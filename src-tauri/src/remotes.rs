@@ -144,7 +144,11 @@ pub(crate) fn read(root: &Path) -> Result<State, String> {
     .stdout;
     let entries = label_own(parse_config(&all), &parse_config(&own));
     let refs = parse_refs(&listed);
-    let raw = raw_remotes(&entries);
+    let raw = raw_remotes(
+        entries
+            .iter()
+            .map(|entry| (entry.key.as_str(), entry.value.as_deref())),
+    );
     let rewrites = entries.iter().any(|entry| entry.key.starts_with("url."));
     let mut remotes = Vec::new();
     let mut all_effective = Vec::new();
@@ -239,10 +243,10 @@ fn remote_key(key: &str) -> Option<(&str, &str)> {
 }
 
 /// The remotes in the order Git first reads them, with their stored values.
-fn raw_remotes(entries: &[Entry]) -> Vec<Raw> {
+fn raw_remotes<'a>(entries: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> Vec<Raw> {
     let mut raw: Vec<Raw> = Vec::new();
-    for entry in entries {
-        let Some((name, variable)) = remote_key(&entry.key) else {
+    for (key, value) in entries {
+        let Some((name, variable)) = remote_key(key) else {
             continue;
         };
         let index = match raw.iter().position(|remote| remote.name == name) {
@@ -263,7 +267,7 @@ fn raw_remotes(entries: &[Entry]) -> Vec<Raw> {
             "fetch" => &mut raw[index].refspecs,
             _ => continue,
         };
-        values.push(entry.value.clone().unwrap_or_default());
+        values.push(value.unwrap_or_default().to_owned());
     }
     raw
 }
@@ -277,6 +281,44 @@ pub(crate) fn effective_urls(root: &Path, name: &str) -> Result<Vec<String>, Str
         .lines()
         .map(str::to_owned)
         .collect())
+}
+
+/// Checks the push remote and, if requested, derives the future upstream from
+/// the same captured configuration used to resolve the push URL.
+pub(crate) fn push_tracking_ref<'a>(
+    entries: impl Iterator<Item = (&'a str, Option<&'a str>)>,
+    name: &str,
+    destination: &str,
+    set_upstream: bool,
+) -> Result<Option<String>, String> {
+    let remotes = raw_remotes(entries);
+    let remote = remotes
+        .iter()
+        .find(|remote| remote.name == name)
+        .ok_or("The push remote is not configured")?;
+    if remotes
+        .iter()
+        .any(|other| other.name != name && collide(remote, other))
+    {
+        return Err("The push remote has overlapping tracking namespaces".to_owned());
+    }
+    let space = namespace(name);
+    let mapping = if remote
+        .refspecs
+        .iter()
+        .all(|spec| stays_inside(spec, &space))
+    {
+        tracking_ref(&remote.refspecs, destination)
+            .map_err(|_| "The upstream fetch mapping is ambiguous")
+    } else {
+        Err("The upstream fetch mapping can write outside the remote namespace")
+    };
+    match (set_upstream, mapping) {
+        (_, Ok(Some(tracking))) => Ok(Some(tracking)),
+        (false, _) => Ok(None),
+        (true, Ok(None)) => Err("No tracking ref maps to the requested upstream".to_owned()),
+        (true, Err(error)) => Err(error.to_owned()),
+    }
 }
 
 pub(crate) fn namespace(name: &str) -> String {
@@ -353,6 +395,34 @@ fn tracked(refspecs: &[String], refname: &str) -> bool {
         .iter()
         .filter_map(|spec| spec.strip_prefix('^'))
         .any(|excluded| capture(excluded, &source).is_some())
+}
+
+/// The remote-tracking ref a fetch with `refspecs` writes for the remote ref `source` (GM-97): `Ok(None)` when no
+/// positive refspec maps it or a negative one excludes it, `Err` when several map it to different refs. Computed here
+/// because Git's `%(upstream)` ignores negative refspecs (measured on 2.51).
+pub(crate) fn tracking_ref(refspecs: &[String], source: &str) -> Result<Option<String>, String> {
+    if refspecs
+        .iter()
+        .filter_map(|spec| spec.strip_prefix('^'))
+        .any(|excluded| capture(excluded, source).is_some())
+    {
+        return Ok(None);
+    }
+    let mut destinations: Vec<String> = positive(refspecs)
+        .filter_map(|(pattern, destination)| {
+            capture(pattern, source).map(|matched| destination.replacen('*', matched, 1))
+        })
+        .collect();
+    destinations.sort();
+    destinations.dedup();
+    match &destinations[..] {
+        [] => Ok(None),
+        [one] => Ok(Some(one.clone())),
+        several => Err(format!(
+            "the remote's refspecs map '{source}' to several refs ({})",
+            several.join(", ")
+        )),
+    }
 }
 
 fn is_true(value: Option<&str>) -> bool {

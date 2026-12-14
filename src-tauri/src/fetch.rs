@@ -88,14 +88,23 @@ pub(crate) struct FetchProgress {
     pub(crate) outcome: Outcome,
 }
 
-/// The fetch running in the app, and a cancel that arrived before its fetch started (IPC calls may cross).
+/// The fetch or pull running in the app (one network operation at a time, GM-97 shares the slot), and a cancel that
+/// arrived before its operation started (IPC calls may cross).
 #[derive(Default)]
 pub(crate) struct Fetches(Mutex<Slots>);
 
 #[derive(Default)]
 struct Slots {
-    running: Option<(String, Arc<AtomicBool>)>,
+    /// Pull and push also block the index and branch writers.
+    running: Option<(String, Arc<AtomicBool>, Operation)>,
     cancelled_early: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Operation {
+    Fetch,
+    Pull,
+    Push,
 }
 
 /// The slot of the running fetch, freed when dropped, whatever the way the fetch ended.
@@ -115,8 +124,22 @@ impl Fetches {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes the slot for `operation_id`. One fetch at a time; a cancel sent earlier for this id applies.
+    /// Takes the slot for the fetch `operation_id`. One fetch or pull at a time; a cancel sent earlier for this id
+    /// applies.
     pub(crate) fn start(&self, operation_id: &str) -> Result<Running<'_>, String> {
+        self.take(operation_id, Operation::Fetch)
+    }
+
+    /// Takes the slot for the pull `operation_id` (GM-97), as `start`.
+    pub(crate) fn start_pull(&self, operation_id: &str) -> Result<Running<'_>, String> {
+        self.take(operation_id, Operation::Pull)
+    }
+
+    pub(crate) fn start_push(&self, operation_id: &str) -> Result<Running<'_>, String> {
+        self.take(operation_id, Operation::Push)
+    }
+
+    fn take(&self, operation_id: &str, operation: Operation) -> Result<Running<'_>, String> {
         if operation_id.is_empty()
             || operation_id.len() > 64
             || !operation_id
@@ -128,12 +151,13 @@ impl Fetches {
         let mut slots = self.slots();
         if slots.running.is_some() {
             return Err(
-                "A fetch is already running; wait for it to finish or cancel it".to_owned(),
+                "A network operation is already running; wait for it to finish or cancel it"
+                    .to_owned(),
             );
         }
         let early = slots.cancelled_early.take().as_deref() == Some(operation_id);
         let cancel = Arc::new(AtomicBool::new(early));
-        slots.running = Some((operation_id.to_owned(), Arc::clone(&cancel)));
+        slots.running = Some((operation_id.to_owned(), Arc::clone(&cancel), operation));
         Ok(Running {
             fetches: self,
             cancel,
@@ -146,7 +170,7 @@ impl Fetches {
     pub(crate) fn cancel(&self, operation_id: &str) -> bool {
         let mut slots = self.slots();
         match &slots.running {
-            Some((id, cancel)) if id == operation_id => {
+            Some((id, cancel, _)) if id == operation_id => {
                 cancel.store(true, Ordering::Relaxed);
                 true
             }
@@ -159,6 +183,20 @@ impl Fetches {
 
     pub(crate) fn is_running(&self) -> bool {
         self.slots().running.is_some()
+    }
+
+    pub(crate) fn pull_running(&self) -> bool {
+        self.slots()
+            .running
+            .as_ref()
+            .is_some_and(|(_, _, operation)| *operation == Operation::Pull)
+    }
+
+    pub(crate) fn push_running(&self) -> bool {
+        self.slots()
+            .running
+            .as_ref()
+            .is_some_and(|(_, _, operation)| *operation == Operation::Push)
     }
 }
 
@@ -220,7 +258,7 @@ pub(crate) fn fetch(
             )
         } else {
             event(Outcome::Running);
-            fetch_one(root, &shown, &name, prune, context)
+            fetch_one(root, &shown, &name, prune, None, context)
         };
         event(result.outcome);
         report.remotes.push(result);
@@ -239,7 +277,7 @@ fn not_run(name: &str, outcome: Outcome, message: String) -> RemoteFetch {
 }
 
 /// Every ref of the repository.
-fn snapshot(root: &Path) -> Result<Vec<RemoteRef>, String> {
+pub(crate) fn snapshot(root: &Path) -> Result<Vec<RemoteRef>, String> {
     let output = execute_ok(
         git_in(root, &["for-each-ref", REF_FORMAT]),
         Collect {
@@ -251,7 +289,7 @@ fn snapshot(root: &Path) -> Result<Vec<RemoteRef>, String> {
 }
 
 /// The refs that differ, by name, split into those under `namespace` and the others.
-fn diff(
+pub(crate) fn diff(
     before: &[RemoteRef],
     after: &[RemoteRef],
     namespace: &str,
@@ -280,7 +318,7 @@ fn diff(
 /// helper, nothing ssh or Git could read as an option. Unlike add (`check_url` in remotes.rs), a password in the URL
 /// and a relative path are kept for remotes configured outside GitMiro (owner decision, audit 7.5): Git resolves the
 /// path against the working tree, where GitMiro runs it.
-fn check_fetch_url(url: &str) -> Result<(), String> {
+pub(crate) fn check_fetch_url(url: &str) -> Result<(), String> {
     let refused = |why: &str| Err(format!("its URL {why}"));
     let transport_end = url
         .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
@@ -337,11 +375,16 @@ fn check_fetch_url(url: &str) -> Result<(), String> {
 /// Git's messages (LC_ALL=C) for a transfer that stalled or a connection that timed out.
 const TIMEOUT_ERRORS: [&str; 3] = ["Operation too slow", "timed out", "Timeout was reached"];
 
-fn fetch_one(
+/// Fetches the remote `name`. `required` (GM-97): a remote ref, `refs/heads/<x>`, that must exist on the remote. It is
+/// added first as a refspec without destination: it writes nothing but `FETCH_HEAD` (first line, forced with
+/// `--write-fetch-head`), and when the remote no longer has it the whole fetch fails before writing any ref
+/// (`couldn't find remote ref`), so a stale remote-tracking ref is never taken for the remote's state.
+pub(crate) fn fetch_one(
     root: &Path,
     shown: &State,
     name: &str,
     prune: bool,
+    required: Option<&str>,
     context: &Context,
 ) -> RemoteFetch {
     let refused = |message: String| not_run(name, Outcome::Refused, message);
@@ -418,9 +461,10 @@ fn fetch_one(
             "--no-auto-maintenance",
             "--no-write-commit-graph",
             if prune { "--prune" } else { "--no-prune" },
-            "--",
-            name,
         ])
+        .args(required.map(|_| "--write-fetch-head"))
+        .args(["--", name])
+        .args(required)
         .args(&raw.refspecs)
         .env("LC_ALL", "C")
         .env("GIT_ALLOW_PROTOCOL", CLONE_PROTOCOLS.join(":"))
