@@ -25,6 +25,8 @@ import {
 } from "./branches";
 import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, RemoteDetails, RemoteDialog } from "./RemoteActions";
 import { SyncActions } from "./SyncActions";
+import { TagActions } from "./TagActions";
+import type { CheckoutPreparation } from "./tag-actions";
 import {
   type FetchPrompt,
   type FetchRun,
@@ -129,7 +131,6 @@ const COMMIT_ROW_HEIGHT = 50;
 const REFERENCE_GROUPS: Array<{ kind: GitReference["kind"]; label: string }> = [
   { kind: "local", label: "Local branches" },
   { kind: "remote", label: "Remotes" },
-  { kind: "tag", label: "Tags" },
 ];
 
 function referenceKey(reference: GitReference) {
@@ -321,6 +322,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const systemLight = useSystemLight();
   const theme = useMemo(() => resolveTheme(themePreview ?? settings, systemLight), [themePreview, settings, systemLight]);
   const [repository, setRepository] = useState<RepositorySummary | null>(null);
+  const [repositoryEpoch, setRepositoryEpoch] = useState(0);
   const [recentRepositories, setRecentRepositories] = useState(readRecentRepositories);
   const [recentFilter, setRecentFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -328,6 +330,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [revealError, setRevealError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [historyFilter, setHistoryFilter] = useState("");
+  const [historyTargetCommit, setHistoryTargetCommit] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
   const [selectedDiff, setSelectedDiff] = useState<{ path: string; pathBytes: number[]; group: StatusGroup } | null>(null);
@@ -557,6 +560,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setActivity(`Opened ${opened.name} on ${opened.branch}`);
       resetHistoryPaging();
       setHistoryFilter("");
+      setHistoryTargetCommit(null);
       statusRefreshRef.current++;
       setStatusError(null);
       setRevealError(null);
@@ -566,6 +570,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setIsAmend(false);
       setCommitError(null);
       setIdentityPrompt(null);
+      setRepositoryEpoch((epoch) => epoch + 1);
       setRepository(opened);
       // Branch answers still pending belong to the repository shown before, even when it is this one reopened.
       branchGuard.setRepository(opened.path);
@@ -786,6 +791,36 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       .find((element) => element?.isConnected && !element.matches(":disabled"));
   }
 
+  // GM-103: runs a confirmed detached tag checkout once, like a branch action: success or error, the repository (HEAD,
+  // history, status) and the branches are read again; the history filter, draft and open diff stay when they still apply.
+  async function checkoutTag(preparation: CheckoutPreparation): Promise<string | null> {
+    if (!repository || changingStatusRef.current || committingRef.current || openingRef.current) return "Another action is running. Nothing was changed.";
+    const path = repository.path;
+    const current = branchGuard.begin(path);
+    const latestList = branchGuard.begin(path, true);
+    changingStatusRef.current = true;
+    setChangingStatus(true);
+    statusRefreshRef.current++; // a status read begun before the checkout would show the old status
+    setActivity(`Checking out tag ${preparation.name}…`);
+    const result = await runBranchMutation<RepositorySummary>(invoke as Invoke, path, {
+      command: "checkout_tag_confirmed",
+      args: { preparation, confirmation: { token: preparation.token } },
+      running: "",
+      done: "",
+    });
+    changingStatusRef.current = false;
+    setChangingStatus(false);
+    if (!current()) return result.error;
+    if (result.summary) showSummary(result.summary);
+    else setError(`Could not read the repository again: ${result.reloadError}. Open it again to see its state.`);
+    if (latestList()) {
+      if (result.branches) setBranches(result.branches);
+      setBranchesError(result.branchesError);
+    }
+    setActivity(result.error ? "" : `HEAD is detached at tag ${preparation.name} (${preparation.commit_id})`);
+    return result.error;
+  }
+
   // GM-94: the sidebar's remote list; the last read wins, and none applies to another repository.
   async function loadRemotes(path: string) {
     const current = remoteGuard.begin(path, true);
@@ -950,6 +985,23 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     refreshAfterFetch(path);
   }
 
+  // Pull, push and tag publication (GM-99/GM-103): the network slot blocks other writers, and the refs are read
+  // again once the operation and any action it waited for are done.
+  function syncNetwork(busy: boolean) {
+    setSyncNetworkBusy(busy);
+    changingStatusRef.current = busy;
+    setChangingStatus(busy);
+  }
+
+  function syncFinished(path: string, message: string) {
+    setActivity(message);
+    pendingFetchRefreshRef.current = path;
+    if (!changingStatusRef.current && !committingRef.current && !openingRef.current) {
+      pendingFetchRefreshRef.current = null;
+      refreshAfterFetch(path);
+    }
+  }
+
   function refreshAfterFetch(path: string) {
     void loadRemotes(path);
     void loadBranches(path);
@@ -1038,10 +1090,17 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const branchReference = repository?.history_refs.references.find(
     (reference) => referenceKey(reference) === historyFilter,
   );
+  const selectedHistoryCommit = repository?.commits.find((commit) => commit.id === historyTargetCommit) ?? null;
   const reachableCommits = useMemo(() => {
     if (!repository || !historyFilter || !branchReference) return null;
     return reachableCommitIds(repository.commits, branchReference.id);
   }, [repository?.commits, branchReference, historyFilter]);
+
+  useEffect(() => {
+    if (!historyTargetCommit) return;
+    const row = document.getElementById(`history-commit-${historyTargetCommit}`);
+    row?.scrollIntoView({ block: "nearest" });
+  }, [historyTargetCommit, repository?.commits]);
 
   const diffKeys = selectedKeys(lineSelection, fileDiff?.snapshot);
   const diffBody = fileDiff?.patch?.slice(fileDiff.snapshot?.length ?? 0); // the patch without its header
@@ -1445,19 +1504,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 remotes={remotes}
                 networkBusy={fetching || syncNetworkBusy}
                 locked={opening || changingStatus || committing}
-                onNetwork={(busy) => {
-                  setSyncNetworkBusy(busy);
-                  changingStatusRef.current = busy;
-                  setChangingStatus(busy);
-                }}
-                onFinished={(path, message) => {
-                  setActivity(message);
-                  pendingFetchRefreshRef.current = path;
-                  if (!changingStatusRef.current && !committingRef.current && !openingRef.current) {
-                    pendingFetchRefreshRef.current = null;
-                    refreshAfterFetch(path);
-                  }
-                }}
+                onNetwork={syncNetwork}
+                onFinished={syncFinished}
               />
               {REFERENCE_GROUPS.map(({ kind, label }) => kind === "remote" ? (
                 <section className="reference-group remotes-group" aria-label={label} key={kind}>
@@ -1549,6 +1597,28 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   </ul>
                 </section>
               ))}
+              <TagActions
+                path={repository.path}
+                head={repository.history_head}
+                refreshKey={`${repositoryEpoch}|${repository.history_refs.references.filter((reference) => reference.kind === "tag").map((reference) => `${reference.name}:${reference.id}`).join("\n")}`}
+                selectedCommit={selectedHistoryCommit}
+                busy={branchBusy || fetching}
+                onNavigate={(_refname, commitId) => {
+                  setHistoryFilter("");
+                  setHistoryTargetCommit(commitId);
+                  if (repository.commits.some((commit) => commit.id === commitId)) {
+                    setActivity(`Showing tag target commit ${commitId}`);
+                  } else {
+                    setActivity(`Tag target ${commitId} is outside the loaded history; load older commits to find it`);
+                  }
+                }}
+                onChanged={() => { void reloadRepository(repository.path); }}
+                onCheckout={checkoutTag}
+                remotes={remotes?.remotes.map((remote) => remote.name) ?? []}
+                remotesToken={remotes?.token ?? ""}
+                onNetwork={syncNetwork}
+                onFinished={syncFinished}
+              />
             </aside>
             <section className="history-panel" aria-label="Commit history">
               {selectedDiff ? (
@@ -1717,7 +1787,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px` } as CSSProperties}>
                       <ol className="commit-list">
                         {repository.commits.map((commit) => (
-                          <li className={reachableCommits && !reachableCommits.has(commit.id) ? "commit-dimmed" : undefined} key={commit.id}>
+                          <li id={`history-commit-${commit.id}`} aria-current={historyTargetCommit === commit.id ? "true" : undefined} className={[reachableCommits && !reachableCommits.has(commit.id) ? "commit-dimmed" : "", historyTargetCommit === commit.id ? "commit-selected" : ""].filter(Boolean).join(" ") || undefined} key={commit.id}>
                             <CommitGraph commit={commit} colors={theme.graphColors} />
                             <code>{commit.id.slice(0, 7)}</code>
                             <span className="commit-refs">
@@ -1727,7 +1797,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                 </span>
                               ))}
                             </span>
-                            <span className="commit-subject">{commit.subject}</span>
+                            <button type="button" className="commit-subject commit-target-button" aria-pressed={historyTargetCommit === commit.id} onClick={() => { setHistoryTargetCommit(commit.id); setActivity(`Selected ${commit.id} as the tag target`); }}>{commit.subject}</button>
                             <span className="commit-meta">{commit.author} · {new Date(commit.date).toLocaleString()}</span>
                           </li>
                         ))}

@@ -26,6 +26,7 @@ mod push_transport;
 mod remotes;
 mod reveal;
 mod settings;
+mod tags;
 
 const MAX_GIT_STDOUT_BYTES: usize = 512 * 1024;
 const MAX_GIT_STDERR_BYTES: usize = 16 * 1024;
@@ -2109,17 +2110,22 @@ async fn open_repository(
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         no_repository_switch_running(&state)?;
-        *state
-            .0
-            .pending_push
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = push::Pending::default();
         // summary.path is the root Git reported; reusing it saves a Git spawn.
-        *state
+        let previous = state
             .0
             .open_root
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(summary.path.clone());
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(summary.path.clone());
+        // Re-reading the same repository (a refresh) keeps a pending push or tag publication and its
+        // verification token: each is bound to its root and revalidated before use (GM-103).
+        if previous.as_deref() != Some(summary.path.as_str()) {
+            *state
+                .0
+                .pending_push
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = push::Pending::default();
+        }
         Ok(summary)
     })
     .await
@@ -2645,6 +2651,115 @@ async fn change_remotes<T: Send + 'static>(
     .await
 }
 
+/// Local tag commands. Preparations are read-only; confirmed mutations revalidate under the shared mutation lock.
+#[tauri::command]
+async fn list_tags(state: tauri::State<'_, AppState>, path: String) -> Result<tags::Tags, String> {
+    in_open_repository(state, path, false, "Could not list tags", tags::list).await
+}
+
+#[tauri::command]
+async fn prepare_tag_creation(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    request: tags::CreateRequest,
+) -> Result<tags::CreatePreparation, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not prepare tag creation",
+        move |root| tags::prepare_create(root, &request),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn create_tag_confirmed(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    request: tags::CreateRequest,
+    preparation: tags::CreatePreparation,
+) -> Result<(), String> {
+    let app = state.inner().clone();
+    in_open_repository(state, path, true, "Could not create tag", move |root| {
+        no_fetch_running(&app)?;
+        tags::create(root, &request, &preparation)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn prepare_tag_deletion(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+) -> Result<tags::DeletePreparation, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not prepare tag deletion",
+        move |root| tags::prepare_delete(root, &refname),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn delete_tag_confirmed(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    preparation: tags::DeletePreparation,
+    confirmation: tags::Confirmation,
+) -> Result<(), String> {
+    let app = state.inner().clone();
+    in_open_repository(state, path, true, "Could not delete tag", move |root| {
+        no_fetch_running(&app)?;
+        tags::delete(root, &preparation, &confirmation)
+    })
+    .await
+}
+
+/// GM-103: read-only preparation of a detached checkout of the tag `refname`'s commit.
+#[tauri::command]
+async fn prepare_tag_checkout(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+) -> Result<tags::CheckoutPreparation, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not prepare the tag checkout",
+        move |root| tags::prepare_checkout(root, &refname),
+    )
+    .await
+}
+
+/// GM-103: checks out the prepared commit as a detached HEAD once everything still reads as prepared. Under the
+/// mutation lock, refused while a fetch, pull or push runs.
+#[tauri::command]
+async fn checkout_tag_confirmed(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    preparation: tags::CheckoutPreparation,
+    confirmation: tags::Confirmation,
+) -> Result<RepositorySummary, String> {
+    let app = state.inner().clone();
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not check out the tag",
+        move |root| {
+            no_fetch_running(&app)?;
+            tags::checkout(root, &preparation, &confirmation)?;
+            repository_summary(root)
+        },
+    )
+    .await
+}
+
 /// Remote changes are refused while a fetch runs: it checked the remotes once and fetches them one by one (GM-93).
 /// Called under the mutation lock, which a fetch also takes to check its request, so neither sees the other half-way.
 fn no_fetch_running(state: &AppState) -> Result<(), String> {
@@ -2716,6 +2831,38 @@ async fn push_local_preview(
     })
     .await
     .map_err(|_| push::Issue::unavailable("Could not prepare the push"))?
+}
+
+/// GM-103: local preparation of the publication of the tag `refname` to `remote`, under the same name. Reads the
+/// tag and freezes the push destination; does not contact the remote. The other steps reuse the push commands:
+/// `push_observe_remote`, `push_validate_confirmation`, `push_confirmed` (`typedDestination: null`),
+/// `push_recheck_remote` and `cancel_fetch`, whose server-held snapshot knows it is a tag.
+#[tauri::command]
+async fn tag_publish_preview(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    remote: String,
+    refname: String,
+) -> Result<push::LocalPreview, push::Issue> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _mutation = state
+            .0
+            .mutation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let root = state
+            .open_root(&path)
+            .map_err(|_| push::Issue::SnapshotStale)?;
+        state
+            .0
+            .pending_push
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .tag_preview(Path::new(&root), &remote, &refname)
+    })
+    .await
+    .map_err(|_| push::Issue::unavailable("Could not prepare the tag publication"))?
 }
 
 /// Checks a server-held confirmation and, for force-with-lease, the typed branch name.
@@ -3046,10 +3193,18 @@ pub fn run() {
             add_remote,
             update_remote,
             remove_remote,
+            list_tags,
+            prepare_tag_creation,
+            create_tag_confirmed,
+            prepare_tag_deletion,
+            delete_tag_confirmed,
+            prepare_tag_checkout,
+            checkout_tag_confirmed,
             fetch_remotes,
             cancel_fetch,
             pull_preview,
             push_local_preview,
+            tag_publish_preview,
             push_validate_confirmation,
             push_observe_remote,
             push_confirmed,
@@ -4303,6 +4458,26 @@ mod regression_tests {
         );
         drop(push);
         assert!(no_repository_switch_running(&state).is_ok());
+    }
+
+    /// GM-103: `checkout_tag_confirmed` runs `no_pull_running` (in `in_open_repository`) then `no_fetch_running`.
+    #[test]
+    fn tag_checkout_is_refused_while_a_fetch_pull_or_push_runs() {
+        let state = AppState::default();
+        let guards = |state: &AppState| {
+            crate::no_pull_running(state).and_then(|()| crate::no_fetch_running(state))
+        };
+        assert!(guards(&state).is_ok());
+        let fetch = state.0.fetches.start("fetch-op").unwrap();
+        assert!(guards(&state).unwrap_err().contains("fetch is running"));
+        drop(fetch);
+        let pull = state.0.fetches.start_pull("pull-op").unwrap();
+        assert!(guards(&state).unwrap_err().contains("pull is running"));
+        drop(pull);
+        let push = state.0.fetches.start_push("push-op").unwrap();
+        assert!(guards(&state).unwrap_err().contains("push is running"));
+        drop(push);
+        assert!(guards(&state).is_ok());
     }
 
     #[test]
