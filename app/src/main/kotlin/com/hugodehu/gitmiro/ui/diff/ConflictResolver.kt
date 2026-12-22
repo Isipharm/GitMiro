@@ -264,6 +264,9 @@ fun ConflictResolver(
                                 firstLineNumber = lineNumbers.current,
                                 lineNumberDigits = lineNumberDigits,
                                 syntaxHighlighter = syntaxHighlighter,
+                                conflictNumber = chunk.index + 1,
+                                blockState = blockState(choice.keepCurrent, choice.isCurrentPartial),
+                                onBlockKeptChanged = { choices[chunk.index] = choice.withCurrent(it) },
                                 isKept = { choice.keepsCurrentLine(it) },
                                 isLocked = isEditedByHand,
                                 color = MaterialTheme.colors.graphColors[1],
@@ -280,6 +283,9 @@ fun ConflictResolver(
                                 firstLineNumber = lineNumbers.incoming,
                                 lineNumberDigits = lineNumberDigits,
                                 syntaxHighlighter = syntaxHighlighter,
+                                conflictNumber = chunk.index + 1,
+                                blockState = blockState(choice.keepIncoming, choice.isIncomingPartial),
+                                onBlockKeptChanged = { choices[chunk.index] = choice.withIncoming(it) },
                                 isKept = { choice.keepsIncomingLine(it) },
                                 isLocked = isEditedByHand,
                                 color = MaterialTheme.colors.addFile,
@@ -523,8 +529,15 @@ private fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+private fun blockState(isKept: Boolean, isPartial: Boolean) = when {
+    !isKept -> ToggleableState.Off
+    isPartial -> ToggleableState.Indeterminate
+    else -> ToggleableState.On
+}
+
 /**
- * One side of a conflicting block. Every line has its own checkbox, so lines can be picked from both sides one by one.
+ * One side of a conflicting block. The checkbox at the top keeps the whole block, including a side without lines, and
+ * every line has its own checkbox, so lines can be picked from both sides one by one.
  */
 @Composable
 private fun ConflictSide(
@@ -534,6 +547,9 @@ private fun ConflictSide(
     firstLineNumber: Int,
     lineNumberDigits: Int,
     syntaxHighlighter: SyntaxHighlighter,
+    conflictNumber: Int,
+    blockState: ToggleableState,
+    onBlockKeptChanged: (Boolean) -> Unit,
     isKept: (Int) -> Boolean,
     isLocked: Boolean,
     color: Color,
@@ -542,15 +558,36 @@ private fun ConflictSide(
     modifier: Modifier,
 ) {
     Column(modifier = modifier) {
-        if (lines.isEmpty()) {
+        // Partially kept goes to fully kept, like the checkbox of the whole side
+        val onBlockClick = {
+            if (isLocked) onLockedClick() else onBlockKeptChanged(blockState != ToggleableState.On)
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .background(color.copy(alpha = if (blockState == ToggleableState.On) 0.4f else 0.2f))
+                .handMouseClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onBlockClick,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.width(CHECKBOX_GUTTER_WIDTH)) {
+                AppCheckbox(
+                    state = blockState,
+                    onClick = onBlockClick,
+                    enabled = !isLocked,
+                )
+            }
             Text(
-                text = "No lines",
+                text = "Conflict $conflictNumber · " + if (lines.isEmpty()) "no lines" else "whole block",
                 style = MaterialTheme.typography.caption,
-                color = MaterialTheme.colors.onBackgroundSecondary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(color.copy(alpha = 0.12f))
-                    .padding(start = CHECKBOX_GUTTER_WIDTH, top = 4.dp, bottom = 4.dp),
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colors.onBackground,
+                maxLines = 1,
             )
         }
 
