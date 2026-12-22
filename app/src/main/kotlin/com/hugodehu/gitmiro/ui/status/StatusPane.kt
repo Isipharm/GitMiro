@@ -936,8 +936,25 @@ private fun UncommittedFileEntry(
         onClick = onClick,
         onDoubleClick = onButtonClick,
         onGenerateContextMenu = { onGenerateContextMenu(statusEntry) },
-        // Staging is done with a double click or from the context menu, there is no button over the row
-        trailingAction = null,
+        trailingAction = { isHovered ->
+            if (isHovered) {
+                // Opaque background, as the button is drawn over the end of long file names
+                Text(
+                    text = actionTitle,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 12.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .background(MaterialTheme.colors.background)
+                        .border(1.dp, actionColor, MaterialTheme.shapes.small)
+                        .handMouseClickable(onClick = onButtonClick)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.caption,
+                    color = actionColor,
+                    maxLines = 1,
+                )
+            }
+        },
     )
 }
 
