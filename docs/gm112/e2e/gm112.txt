@@ -1,0 +1,203 @@
+== keyboard
+PASS accessibility: the banner is a named region, its instruction a live status
+PASS accessibility: the disabled Continue is exposed with its reason -> {"role":"button","name":"Continue…","description":"Continue: 2 conflicts left to resolve and stage.","disabled":true,"modal":false}
+PASS keyboard: Tab goes from Resolve to Abort, past the disabled Continue -> operation-abort
+PASS accessibility: the dialog has its title as name and what the action does as description, and is modal -> {"role":"dialog","name":"Abort the merge?","description":"HEAD stays where it is. Git puts the files of the merge back to HEAD's version.","disabled":false,"modal":true}
+PASS accessibility: the risk lists are lists named with their count -> Changes that will be lost, 1 | Conflicted files, 2
+PASS accessibility: the no-backup warning and the counts are text the tree exposes
+PASS accessibility: the acknowledgement is a named checkbox, not ticked; the confirmation is disabled
+PASS keyboard: Shift+Tab reaches the acknowledgement, Space ticks it, Tab reaches the confirmation -> operation-acknowledge, operation-confirm
+PASS keyboard: Tab never leaves the open dialog for the page behind it -> the document itself
+PASS keyboard: Enter confirms, the focus goes to the result -> operation-result-title
+PASS accessibility: a refusal is an alert, and Close has the focus
+PASS keyboard: Escape closes the refusal and gives the focus back to Abort -> operation-abort
+12/12 passed in 27 s
+exit 0
+== head
+PASS commit in a terminal: the history shows it when the window gets the focus back
+PASS commit in a terminal: HEAD of the sidebar follows -> On main at 7e371c2
+PASS commit in a terminal: read again once -> open_repository 1, list_branches 1
+PASS commit in a terminal: the message being typed is kept
+PASS focus with nothing new: one status, no reload -> ["refresh_repository_status","refresh_repository_status"]
+PASS another branch on the same commit is noticed -> On same at 7e371c2
+PASS HEAD detached on the same commit is noticed -> Detached HEAD at 7e371c2
+PASS a branch without commit is noticed, its history is empty -> On empty, no commit yet
+PASS back on main
+PASS the message is kept through every move
+PASS amend: refused once a terminal moved HEAD, and says so -> HEAD moved since the repository was read (another branch or commit). Nothing was committed; check the branch and the last commit, then commit again
+PASS amend: the commit made in the terminal is untouched
+PASS amend: the page then shows that commit, with Amend off and the message kept
+PASS commit: refused on another branch of the same commit -> COMMIT MESSAGE Amend previous commit Commit staged changes HEAD moved since the repository was read (another branch or commit). Nothing was committed; check the branch and the last commit, then commit again
+PASS commit: goes through once the page shows the branch it lands on
+PASS amend ticked, then HEAD moved: unticked, and the message copied from the old commit goes -> "My draft" then ""
+PASS unreadable HEAD: an error is shown, not an empty repository -> fatal: No such ref: HEAD
+PASS unreadable HEAD: readable again, the error goes
+PASS amend during a merge the page had not seen: refused, the merge keeps the message Git gave it
+PASS author asked for an amend, then HEAD moved: the dialog closes, nothing is committed, the message stays
+PASS linked worktree: a commit in the main one does not move its HEAD
+PASS linked worktree: its own commit is noticed
+22/22 passed in 105 s
+exit 0
+== commits
+PASS commit prepared, then a merge started in a terminal on the same HEAD: refused, with its reason -> A merge is in progress: use Continue or Abort instead of committing
+PASS that refusal changed nothing: HEAD, refs, reflog, index, files, markers, messages, configuration
+PASS the page then shows the merge and its Continue
+PASS Continue still makes the merge commit
+PASS identity to save, commit refused by a hook: the global configuration is untouched
+PASS identity to save, commit made: saved
+6/6 passed in 77 s
+exit 0
+== forged
+PASS edit stop: an ordinary commit is refused, only the amend is taken -> A rebase is in progress and stopped to edit a commit: that commit can only be amended
+PASS merge resolved: forged commits and amends are all refused, nothing changed -> A merge is in progress: use Continue or Abort instead of committing
+PASS pick resolved: forged commits and amends are all refused, nothing changed -> A cherry-pick or a revert is in progress: use the actions GitMiro offers for it, or a terminal, instead of committing
+PASS pick in conflict: forged commits and amends are all refused, nothing changed -> A cherry-pick or a revert is in progress: use the actions GitMiro offers for it, or a terminal, instead of committing
+PASS single revert --no-commit: forged commits and amends are all refused, nothing changed -> A cherry-pick or a revert is in progress: use the actions GitMiro offers for it, or a terminal, instead of committing
+5/5 passed in 189 s
+exit 0
+== forged-sequences
+PASS pick sequence: forged commits and amends are all refused, nothing changed -> A cherry-pick or a revert is in progress: use the actions GitMiro offers for it, or a terminal, instead of committing
+PASS revert sequence: forged commits and amends are all refused, nothing changed -> A cherry-pick or a revert is in progress: use the actions GitMiro offers for it, or a terminal, instead of committing
+PASS --no-commit sequence: forged commits and amends are all refused, nothing changed -> A cherry-pick or a revert is in progress: use the actions GitMiro offers for it, or a terminal, instead of committing
+PASS rebase conflict resolved: forged commits and amends are all refused, nothing changed -> A rebase is in progress: use Continue, Skip or Abort instead of committing
+PASS conflicts without an operation: forged commits and amends are all refused, nothing changed -> Resolve and stage every conflict before committing
+5/5 passed in 182 s
+exit 0
+== owners
+PASS edit stop shown, rebase left in a terminal on the same HEAD: the amend is refused
+PASS the page then shows that no rebase runs any more
+PASS edit stop on the same commit again: the message typed for it is given back
+PASS edit stop: the amend goes through
+PASS amend refused after HEAD moved: the draft of another tool is untouched
+PASS reopened: the other tool's draft is offered, not the message of the refused amend -> "Left by another tool\n"
+PASS Amend on the new commit starts from its own message -> "Second from a terminal"
+PASS back on the first commit: its message is given back once Amend is ticked, not before -> ["","Reworded for the first commit"]
+PASS a branch named (detached) is shown as a branch -> On (detached) at a472837
+PASS a branch named (detached): Continue is confirmed and moves it -> Done Merge completed HEAD moved from a472837 to 7fb07b0. Git's output Dismiss
+PASS a branch named (detached): Abort works -> Done Merge aborted Dismiss
+PASS really detached on the same commit: told apart
+12/12 passed in 44 s
+exit 0
+== late
+PASS HEAD found moved, then a staging that fails while the read is on its way: read again after the failure -> first read held true, reads 2, failure shown true
+PASS the page ends on the terminal's commit, without another focus
+PASS Commit works again
+3/3 passed in 10 s
+exit 0
+== answers
+PASS HEAD on another branch of the same commit: the open confirmation is dropped
+PASS HEAD on another branch: nothing ran
+PASS HEAD on another branch: Check again names it and keeps the message typed -> Continue the merge? Git creates the merge commit on twin from what is staged. Repository D:/gitmiro-e2e/gitmiro-gm89-FQ7Xhw/stale HEAD twin at c3fe42e811bbff4b8
+PASS HEAD moved between the preview and the confirmation: Rust refuses, nothing ran -> only the symbolic-ref of this test: headRef reflog
+PASS late status answer: the other repository stays on screen, with its own status -> status asked before the switch, answered 1499 ms after the other repository was shown
+5/5 passed in 89 s
+exit 0
+== merge
+PASS merge started in a terminal: recognised
+PASS restart during the conflict: the same operation, conflicts and actions -> Merge in progress main 2 conflicts Resolve conflicts Continue… Abort… Merging 451fa25 Topic adds y Resolve and stage the; actions: abort
+PASS restart: opening and reopening changed nothing in Git
+PASS ConflictResolver: the file is written and staged, the count follows, HEAD stays
+PASS file resolved in an editor, staged in GitMiro: Continue becomes available
+PASS signature: the dialog says the commit will be signed
+PASS signature: the refusal is told as such, no success -> Problem Merge could not continue The commit could not be signed. The repository did not change. Git's output Refresh Dismiss
+PASS signature: HEAD, index, files, stash and operation are untouched
+PASS Continue: the merge commit has the message typed, both parents -> Merge topic by hand With a body |69cabc462626c1766437d999050b30b799968191 451fa25b478e4610f9607f932cab8ff55e009bd6
+PASS Continue: only HEAD's branch, the reflog and the operation's files changed; the local edit, untracked and ignored files stay -> head refs reflog markers
+PASS risky Abort: the staged file is a certain loss, the conflicted ones possible losses -> Abort the merge? HEAD stays where it is. Git puts the files of the merge back to HEAD's version. Before you confirm Certain loss: changes that will be lost (1 file). Possible loss: conflicted files (2 files). GitMiro does not create a backup. Discarded changes
+PASS risky Abort: an unstaged edit Git keeps is not announced as lost
+PASS risky Abort: cancelled, nothing changed
+PASS risky Abort: HEAD, refs, index and files are those of before the merge, the unstaged edit and the untracked file included -> Done Merge aborted Dismiss changed: origHead reflog
+PASS staged and changed again: abort is refused with its reason, nothing to confirm -> Abort the merge? Abort is not possible now. Nothing was changed. Git would refuse this action: changed again after staging: new.txt Repository D:/gitmiro-e2e/gitmiro-gm89-Z9bHsu/merge-both HEAD main at 3ca911c009d98fa2e0
+PASS staged and changed again: the refusal changed nothing in Git
+16/16 passed in 192 s
+exit 0
+== rebase
+PASS merge backend: progress, commit and one conflict -> Rebase in progress topic Step 2 of 4 1 conflict Resolve conflicts Continue… Skip… Abort… b078b38 Topic changes a Resolve and stage the remaining confl; actions: skip abort
+PASS merge backend: Continue reaches the next conflict and says so -> Attention Rebase paused: conflicts detected Some steps were done before it stopped. HEAD moved from 2affaa8 to 0bdc4fa. Git's output Refresh Dismiss
+PASS merge backend: the branch has not moved yet
+PASS merge backend: Skip leaves that commit out and ends the rebase -> Done Rebase completed HEAD moved from 0bdc4fa to 22c8ea0. Git's output Dismiss
+PASS merge backend: the page shows the rewritten branch without any refresh
+PASS merge backend: Abort after a replayed step puts back the branch, index and files -> changed: origHead reflog
+PASS apply backend: progress, commit and one conflict -> Rebase in progress topic Step 2 of 4 1 conflict Resolve conflicts Continue… Skip… Abort… 2d5b95e Topic changes a Resolve and stage the remaining confl; actions: skip abort
+PASS apply backend: Continue reaches the next conflict and says so -> Attention Rebase paused: conflicts detected Some steps were done before it stopped. HEAD moved from fdf73fc to d35410b. Git's output Refresh Dismiss
+PASS apply backend: the branch has not moved yet
+PASS apply backend: Skip leaves that commit out and ends the rebase -> Done Rebase completed HEAD moved from d35410b to 5a935e9. Git's output Dismiss
+PASS apply backend: the page shows the rewritten branch without any refresh
+PASS apply backend: Abort after a replayed step puts back the branch, index and files -> changed: origHead reflog
+12/12 passed in 150 s
+exit 0
+== rebase-stops
+PASS edit stop: the draft typed before the rebase comes back once the stop is over -> A draft typed before the rebase
+PASS edit stop: Amend is offered
+PASS edit stop: an amend clicked after a terminal commit is refused, that commit stays -> Amend commit 6951abe Topic adds x Commit message The rebase stopped here to edit this commit: it can only be amended. Amend commit HEAD moved since the repository was read (another branch or commit).
+PASS edit stop: no commit is offered once HEAD moved
+PASS edit stop, HEAD moved, staged changes: continue is refused with its reason, nothing to confirm -> Continue the rebase? Continue is not possible now. Nothing was changed. HEAD moved at this edit stop and changes are staged: Git refuses to continue. Commit or unstage them first Repository D:/gitmiro-e2e/gitmiro-gm89-cx
+PASS edit stop, HEAD moved, staged changes: the refusal changed nothing in Git
+PASS edit stop: with nothing staged, Continue keeps the commit made by hand -> Done Rebase completed HEAD moved from a147200 to 1489718. Git's output Dismiss
+PASS a hand-edited resolution is not carried to the next step on the same file -> Result Undecided blocks are marked Edit result Apply resolution… Block 1 is undecided
+PASS a hand-edited resolution is not carried to the next step on the same file, even read before the operation -> Result Undecided blocks are marked Edit result Apply resolution… Block 1 is undecided
+PASS a hand-edited resolution is not carried to the next step on the same file, even with a second focus during the read -> Result Undecided blocks are marked Edit result Apply resolution… Block 1 is undecided
+PASS empty commit: the dialog says it may disappear and asks for an acknowledgement -> Continue the rebase? Git commits what is staged as this step, then goes on with the next ones. It can stop again. Before you confirm Later commits whose changes are already in the new base may be dropped by Git. 89e6833
+PASS empty commit: Git dropped it, as announced
+PASS exec: the failed command is a stop between two steps -> Rebase in progress topic Step 2 of 8 Continue… Abort… Stopped between two steps (a break, a failed command or a failed step). Details Skip unavailable: its effect at this stop is not established. Use
+PASS exec: continue is refused with its reason, nothing to confirm -> Continue the rebase? Continue is not possible now. Nothing was changed. The rebase todo holds exec instructions that Continue or Skip would run; GitMiro does not run them (finish in a terminal, or abort) Repository D:/gi
+PASS exec: the refusal changed nothing in Git
+PASS exec: no Skip is offered, with the reason
+PASS exec: Abort works and ran no command -> origHead reflog
+PASS rebase -r stopped on a merge: explained, no action, the resolver stays -> Rebase in progress r Step 7 of 7 1 conflict Resolve conflicts f326abe Merge branch 'f' into r The rebase stopped on a merge commit (rebase -r), which GitMiro does not handle. Finish it in a terminal.
+PASS autostash: a restore that fails is told, with the stash entry -> Attention Rebase aborted Your local changes (autostash) could not be applied again. Git kept them in the stash as 5504925. HEAD moved from 12cbcdb to 51ed81d. Git's output Refresh Dismiss
+PASS autostash: nothing popped nor dropped, the file in the way untouched
+PASS partial result: said as such, with what changed and no rollback claimed -> Problem The rebase did not end as expected. Part of the action may be done The prepare-commit-msg hook failed. Some steps were done before it stopped. Changed: HEAD, the index, the working tree, the operation's files. HEAD moved from f228fb6 to f851e25. Nothing was rolled back. Check the state before you go on. Git's o
+PASS partial result: HEAD is one step further, the banner shows the stop -> Rebase in progress topic Step 4 of 4 Continue… Skip… Abort… 793111e Topic adds y This step is applied but not committed: it is empty, or a hook or the signature
+22/22 passed in 318 s
+exit 0
+== sequences
+PASS single pick: no sequence is invented
+PASS single pick: Continue commits once with the message typed
+PASS sequence: 3 commits left at the first conflict -> Cherry-pick in progress main 3 commits left, this one included 1 conflict Resolve conflicts Continue… Skip… Abort… Picking 013bcbe Topic changes a Resolve and s
+PASS sequence: Abort takes back the commit already picked -> origHead reflog
+PASS sequence: Continue goes on to the next conflict -> Attention Cherry-pick paused: conflicts detected Some steps were done before it stopped. HEAD moved from eee0f78 to fb6d2e0. Git's output Refresh Dismiss
+PASS manual commit in the sequence: Continue only, Abort refused with its reason -> Cherry-pick in progress main 2 commits left Continue… This step was committed by hand. The sequence waits for its next step. Details Skip has nothing to do: this step was committed by hand, so Git has nothing to skip. Abort unavailable: a commit was made by hand inside the sequence, so Git would not
+PASS manual commit in the sequence: Continue does the rest
+PASS revert sequence: Continue exists, unlike a single revert
+PASS revert sequence: Continue commits and goes on to its end -> Revert "Two" Revert "One"
+PASS single revert: Skip leaves it out, HEAD does not move -> Done Revert completed Dismiss
+PASS --no-commit cherry-pick sequence: explained, no action, no commit -> Cherry-pick in progress main 3 commits left, this one included 1 conflict Resolve conflicts This sequence was started with --no-commit, which GitMiro does not handle. Finish it in a terminal. Details
+PASS --no-commit revert sequence: explained, no action, no commit -> Revert in progress main 2 commits left, this one included 1 conflict Resolve conflicts Reverting 3b9524b One This sequence was started with --no-commit, which GitMiro does not handle. Finish it in a t
+12/12 passed in 162 s
+exit 0
+== states
+PASS index.lock: the banner names it and says GitMiro leaves it
+PASS index.lock: abort is refused with its reason, nothing to confirm -> Abort the merge? Abort is not possible now. Nothing was changed. index.lock exists: another Git process is running or one crashed. GitMiro never removes it Repository D:/gitmiro-e2e/gitmiro-gm89-t7VnLo/index-lock HEAD ma
+PASS index.lock: the refusal changed nothing in Git
+PASS index.lock: still there
+PASS file edited after the preview: Abort refused, the edit is safe -> Abort the merge? The repository has changed. The previous preview is no longer valid. Review the current repository state before continuing. GitMiro did not app
+PASS linked worktree: its rebase does not show in the main one
+PASS linked worktree: its rebase shows there
+PASS linked worktree: Abort there leaves HEAD, index and files of the main one alone -> changed: worktrees (the list of worktrees now shows topic instead of a detached HEAD)
+PASS unreadable operation files: said as such, no action, no commit -> Operation that cannot be identified Detached HEAD 1 conflict Resolve conflicts GitMiro cannot read this operation's state. Check it in a terminal. Details and conflicted files
+PASS git am started in a terminal: noticed on focus, no action
+PASS then a bisect: noticed on focus, commits stay possible
+PASS then conflicts of a stash pop: resolution only
+12/12 passed in 139 s
+exit 0
+== timeout
+PASS timeout: set up on the last conflict, a commit left to pick after it -> Cherry-pick in progress main 2 commits left, this one included 1 conflict Resolve conflicts Continue… Skip… Abort… Picki
+PASS timeout: while Git runs, the dialog says it cannot be cancelled and Escape does not close it
+PASS timeout: Escape during the run closes nothing
+PASS timeout: after 120 s the result is unknown, never a success -> 132 s; Problem The result of the skip is unknown Git was stopped before it finished, or could not be followed to its end. Changed: the index, the working tree, the operation's files. Refresh to read the repository again. The action is not run again. Git's output Refr
+PASS timeout: it was run once and the page shows what is really there -> Cherry-pick in progress main 1 commit left, this one included Continue… Skip… Abort… Picking 525434f Topic adds y No conflict left at this commit. Continue when
+INFO timeout: index.lock left by the stopped Git: false
+5/5 passed in 188 s
+exit 0
+== sync
+PASS push prepared before a rebase: the rebase is stopped on its conflict
+PASS push prepared before a rebase: refused, the remote is untouched -> PUSH BRANCH REMOTE Choose a remote… origin REMOTE BRANCH UNDER REFS/HEADS/ Normal push Force-with-lease… Configure upstream after a successful push (optional) A rebase is rewriting this branch: continue or abort it before pushing Cancel Prepare preview
+PASS push prepared before a rebase: the rebase is untouched
+PASS during a rebase: HEAD is detached, no push of the rebased branch is offered -> SYNC Detached HEAD: pull and push require a current local branch.
+PASS checkout during a rebase: refused with its reason, nothing changed -> Switch to main? A rebase is in progress: finish or abort it before changing branches. Nothing was changed The repository and its branches were reloaded. Nothing is retried: reload to review the branch again before confirming. Reload Cancel Switch branch
+PASS after Abort: the branch is back
+PASS after Abort: a normal push works again
+PASS after recovery: a checkout works again
+8/8 passed in 131 s
+exit 0

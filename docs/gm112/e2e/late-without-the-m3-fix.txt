@@ -1,0 +1,6 @@
+Throwaway Release build of dece577e with only the review's M3 fix removed from src/App.tsx (deleted afterwards)
+FAIL HEAD found moved, then a staging that fails while the read is on its way: read again after the failure -> first read held true, reads 1, failure shown true
+FAIL the page ends on the terminal's commit, without another focus
+FAIL Commit works again
+0/3 passed in 66 s
+exit 1

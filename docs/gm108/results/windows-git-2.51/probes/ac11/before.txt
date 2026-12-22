@@ -1,0 +1,61 @@
+## head
+refs/heads/main
+9748e9709bf6347c462545a60f516b1659cab2cc
+## git-dir
+.git
+.git
+## refs
+9748e9709bf6347c462545a60f516b1659cab2cc refs/heads/main
+8e9fb8c3c4a28faa9086f11081e46b7fcb284d3a refs/heads/side
+3b05c9ed65f023a43ce520b5f5cad827fa08afdc refs/heads/topic
+## markers
+MERGE_MSG:
+  | topic: a3
+  | 
+  | # Conflicts:
+  | #	a.txt
+AUTO_MERGE:
+  | ec5761dd13ed9047d0186a077e6579057db2cbbe
+CHERRY_PICK_HEAD:
+  | 7802bf6e12a8a1cbf45862c991731a4e74c4cdcb
+## detect
+cherry-pick unmerged=1 prog= seq= stop=conflict bisect=0 markers=[CHERRY_PICK_HEAD]
+## git-status-says
+You are currently cherry-picking commit 7802bf6.
+## index
+100644 397b4a7624e35fa60563a9c03b1213d93f7b6546 0	.gitignore
+100644 b8cb000a15a7fc5e44750b59e867c859c6050a92 1	a.txt
+100644 c5d942c526712553293199fa02312a069631fcc6 2	a.txt
+100644 bac5bf9fb05162f05684043b908330f94da7a91b 3	a.txt
+100644 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 0	b.txt
+100644 e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef 0	w.txt
+100644 b68025345d5301abad4d9ec9166f455243a0d746 0	z.txt
+## status
+1 .M N... 100644 100644 100644 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 b.txt
+u UU N... 100644 100644 100644 100644 b8cb000a15a7fc5e44750b59e867c859c6050a92 c5d942c526712553293199fa02312a069631fcc6 bac5bf9fb05162f05684043b908330f94da7a91b a.txt
+## worktree
+./.gitignore 397b4a7624e35fa60563a9c03b1213d93f7b6546
+  | *.log
+./a.txt a8473ec23a7bfb67534bf9d0dfd328c2ee570a71
+  | l1
+  | l2
+  | <<<<<<< HEAD
+  | main3b
+  | =======
+  | topic3
+  | >>>>>>> 7802bf6 (topic: a3)
+  | l4
+./b.txt 9f1162c3edace4721ab2276a4b52b910c03383df
+  | b-dur
+./w.txt e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef
+  | w
+./z.txt b68025345d5301abad4d9ec9166f455243a0d746
+  | z
+## stash
+## reflog
+9748e9709bf6347c462545a60f516b1659cab2cc commit: main: add w
+4b8c93ef3483aac472ba5a246ff0597c7bcbb941 commit: main: a3b
+4c3174354e3faee9479fbe3b38fb783ec1ac031b commit: main: add z
+6d31e097bd1db050957edb048c7944054f868233 commit: main: a3
+cb237197fcb1d4e0e1410285bccedf5c9ec8ba40 checkout: moving from side to main
+8e9fb8c3c4a28faa9086f11081e46b7fcb284d3a commit: side: add s

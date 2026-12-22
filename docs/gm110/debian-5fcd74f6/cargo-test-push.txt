@@ -1,0 +1,43 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s
+     Running unittests src/lib.rs (target/debug/deps/gitmiro-aadadb2b858920fb)
+
+running 31 tests
+test push::tests::graph_analysis_never_fetches_missing_promisor_objects ... ok
+test push::tests::graph_analysis_ignores_replace_and_refuses_grafts_shallow_and_missing_objects ... ok
+test push::tests::credential_helper_is_frozen_and_its_stderr_stays_private ... ok
+test push::tests::preview_is_local_redacted_and_rejects_ambiguous_destinations ... ok
+test push::tests::push_slot_excludes_sync_and_index_writers_until_drop ... ok
+test push::tests::push_observation_never_follows_http_redirects_and_omits_raw_errors ... ok
+test push::tests::preview_refuses_mirror_custom_vcs_and_unsupported_signing ... ok
+test push::tests::normal_push_refuses_unborn_detached_and_missing_remote_history ... ok
+test push::tests::http_push_can_be_interrupted_after_the_pack_request_starts ... ok
+test push::tests::tag_publication::tag_publication_holds_the_shared_network_slot_and_blocks_repository_switch ... ok
+test push::tests::distinct_fetch_url_does_not_get_a_tracking_ref_from_the_push_destination ... ok
+test push::tests::frozen_transport_ignores_temporary_rewrites_additional_urls_and_includes ... ok
+test push::tests::a_branch_being_rebased_is_never_pushed_even_when_prepared_before ... ok
+test push::tests::confirmed_push_stays_pinned_if_hook_changes_destination_and_branch ... ok
+test push::tests::client_hook_and_server_refusals_do_not_advance_the_remote ... ok
+test push::tests::tag_publication::tag_publication_refuses_ambiguous_or_unsupported_transports_and_hides_secrets ... ok
+test push::tests::tag_publication::http_tag_publication_can_be_interrupted_without_leaking_the_url ... ok
+test push::tests::force_confirmation_requires_exact_name_and_normal_refuses_divergence ... ok
+test push::tests::worktree_push_url_is_captured_with_the_worktree_identity ... ok
+test push::tests::tag_publication::tag_publication_stays_pinned_when_a_hook_moves_the_tag_and_redirects_the_remote ... ok
+test push::tests::observation_and_confirmation_bind_full_snapshot_and_exact_remote_ref ... ok
+test push::tests::tag_publication::concurrent_remote_tag_creation_is_never_replaced_or_claimed ... ok
+test push::tests::confirmed_push_runs_hook_in_live_worktree_and_sends_only_confirmed_ref ... ok
+test push::tests::tag_publication::existing_remote_tags_are_reported_or_refused_without_any_push ... ok
+test push::tests::tag_publication::cancelled_tag_publication_is_rechecked_at_its_frozen_destination_without_retry ... ok
+test push::tests::tag_publication::tag_publication_sends_only_the_exact_lightweight_and_signed_tag_objects ... ok
+test push::tests::tracking_hook_refusal_preserves_push_success_and_skips_upstream ... ok
+test push::tests::cancelled_push_rechecks_its_frozen_destination_without_retrying ... ok
+test push::tests::force_with_lease_requires_exact_confirmation_and_refuses_a_moved_ref ... ok
+test push::tests::publication_uses_empty_lease_and_sets_upstream_only_on_request ... ok
+test push::tests::tag_publication::tag_publication_snapshot_is_bound_to_the_tag_the_repository_and_the_transport ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 370 filtered out; finished in 4.52s
+
+     Running unittests src/main.rs (target/debug/deps/gitmiro-af54e32877b704c8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

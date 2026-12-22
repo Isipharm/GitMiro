@@ -261,6 +261,7 @@ impl Intent {
         }
         let repository = Repository::read(root).map_err(Issue::refused)?;
         let (refname, id, current_upstream) = source(root)?;
+        not_rewritten(&repository, &refname)?;
         let config = Config::read(root).map_err(Issue::refused)?;
         let branch = refname
             .strip_prefix("refs/heads/")
@@ -401,6 +402,10 @@ impl Intent {
     }
 
     fn revalidate(&self, root: &Path) -> Result<(), Issue> {
+        // A9: a rebase started since the preparation is a refusal of its own, not a stale preview.
+        if self.target.tag.is_none() {
+            not_rewritten(&self.repository, &self.target.source_ref)?;
+        }
         let current = match self.target.tag {
             Some(_) => Self::read_tag(root, &self.request.remote, &self.target.source_ref),
             None => Self::read(root, self.request.clone()),
@@ -420,6 +425,19 @@ impl Intent {
         }
         Ok(())
     }
+}
+
+/// A9 (GM-110): a branch that a rebase is rewriting, in this worktree or another one, is not published until the
+/// rebase is over (finished or aborted).
+fn not_rewritten(repository: &Repository, refname: &str) -> Result<(), Issue> {
+    let rewritten =
+        crate::operation::rewritten_branches(&repository.common_dir).map_err(Issue::refused)?;
+    if rewritten.iter().any(|branch| branch == refname) {
+        return Err(Issue::refused(
+            "A rebase is rewriting this branch: continue or abort it before pushing",
+        ));
+    }
+    Ok(())
 }
 
 fn source(root: &Path) -> Result<(String, String, Option<String>), Issue> {
@@ -569,14 +587,21 @@ impl Pending {
         else {
             return Err(Issue::SnapshotStale);
         };
-        if intent.revalidate(root).is_err()
-            || graph.as_ref().is_some_and(|graph| {
-                analyze_graph(&intent.repository, &intent.target.source_id, remote).as_ref()
-                    != Ok(graph)
-            })
-        {
+        // A9: a rebase that started since the preparation is reported as such (`revalidate`).
+        let refusal = match intent.revalidate(root) {
+            Err(issue @ Issue::SecurityRefusal { .. }) => Some(issue),
+            Err(_) => Some(Issue::SnapshotStale),
+            Ok(()) => graph
+                .as_ref()
+                .is_some_and(|graph| {
+                    analyze_graph(&intent.repository, &intent.target.source_id, remote).as_ref()
+                        != Ok(graph)
+                })
+                .then_some(Issue::SnapshotStale),
+        };
+        if let Some(refusal) = refusal {
             self.0 = None;
-            return Err(Issue::SnapshotStale);
+            return Err(refusal);
         }
         if intent.request.mode == Mode::ForceWithLease
             && typed_destination != intent.request.destination.strip_prefix("refs/heads/")

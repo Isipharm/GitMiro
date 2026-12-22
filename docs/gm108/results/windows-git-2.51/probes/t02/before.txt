@@ -1,0 +1,66 @@
+## head
+refs/heads/main
+9748e9709bf6347c462545a60f516b1659cab2cc
+## git-dir
+.git
+.git
+## refs
+9748e9709bf6347c462545a60f516b1659cab2cc refs/heads/main
+8e9fb8c3c4a28faa9086f11081e46b7fcb284d3a refs/heads/side
+3b05c9ed65f023a43ce520b5f5cad827fa08afdc refs/heads/topic
+## markers
+MERGE_HEAD:
+  | 3b05c9ed65f023a43ce520b5f5cad827fa08afdc
+MERGE_MSG:
+  | Merge branch 'topic'
+  | 
+  | # Conflicts:
+  | #	a.txt
+MERGE_MODE:
+AUTO_MERGE:
+  | 9e3c4271601cdfe100e6b7b8d7fb82ea75ea74fb
+ORIG_HEAD:
+  | 9748e9709bf6347c462545a60f516b1659cab2cc
+## detect
+merge unmerged=0 prog= seq= stop=other bisect=0 markers=[MERGE_HEAD]
+## git-status-says
+All conflicts fixed but you are still merging.
+## index
+100644 397b4a7624e35fa60563a9c03b1213d93f7b6546 0	.gitignore
+100644 fe05776992fb7ed661230904ea927f44d1e81344 0	a.txt
+100644 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 0	b.txt
+100644 e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef 0	w.txt
+100644 587be6b4c3f93f93c489c0111bba5596147a26cb 0	x.txt
+100644 975fbec8256d3e8a3797e7a3611380f27c49f4ac 0	y.txt
+100644 b68025345d5301abad4d9ec9166f455243a0d746 0	z.txt
+## status
+1 M. N... 100644 100644 100644 c5d942c526712553293199fa02312a069631fcc6 fe05776992fb7ed661230904ea927f44d1e81344 a.txt
+1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 587be6b4c3f93f93c489c0111bba5596147a26cb x.txt
+1 A. N... 000000 100644 100644 0000000000000000000000000000000000000000 975fbec8256d3e8a3797e7a3611380f27c49f4ac y.txt
+## worktree
+./.gitignore 397b4a7624e35fa60563a9c03b1213d93f7b6546
+  | *.log
+./a.txt fe05776992fb7ed661230904ea927f44d1e81344
+  | l1
+  | l2
+  | resolved3
+  | l4
+  | l5
+./b.txt c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061
+  | b1
+./w.txt e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef
+  | w
+./x.txt 587be6b4c3f93f93c489c0111bba5596147a26cb
+  | x
+./y.txt 975fbec8256d3e8a3797e7a3611380f27c49f4ac
+  | y
+./z.txt b68025345d5301abad4d9ec9166f455243a0d746
+  | z
+## stash
+## reflog
+9748e9709bf6347c462545a60f516b1659cab2cc commit: main: add w
+4b8c93ef3483aac472ba5a246ff0597c7bcbb941 commit: main: a3b
+4c3174354e3faee9479fbe3b38fb783ec1ac031b commit: main: add z
+6d31e097bd1db050957edb048c7944054f868233 commit: main: a3
+cb237197fcb1d4e0e1410285bccedf5c9ec8ba40 checkout: moving from side to main
+8e9fb8c3c4a28faa9086f11081e46b7fcb284d3a commit: side: add s

@@ -9,6 +9,7 @@ import {
   parseKotlinTheme,
   resolveTheme,
 } from "./theme";
+import { showModal } from "./dialog";
 
 function lightQuery() {
   return window.matchMedia("(prefers-color-scheme: light)");
@@ -18,11 +19,6 @@ function subscribeToSystemTheme(onChange: () => void) {
   const query = lightQuery();
   query.addEventListener("change", onChange);
   return () => query.removeEventListener("change", onChange);
-}
-
-// Stable, so React calls it only when the dialog is mounted.
-function showModal(dialog: HTMLDialogElement | null) {
-  dialog?.showModal();
 }
 
 /** Whether the OS asks for light colors; follows changes while GitMiro runs. */

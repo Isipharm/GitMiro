@@ -10,7 +10,6 @@ type PullDialog = { preview: PullPreview | null; error: string | null; report: P
 type PushDialog = { mode: PushMode; remote: string; destination: string; setUpstream: boolean; upstreamBlocked: string | null; local: PushPreview | null; observation: PushObservation | null; confirmation: PushConfirmation | null; typed: string; report: PushReport | null; check: RemoteCheck | null; error: string | null; operationId: string | null; progress: PushProgress | null; cancelling: boolean };
 const shortRef = (ref: string | null | undefined) => ref?.replace(/^refs\/(heads|remotes)\//, "") ?? "(none)";
 const branchOf = (b: Branches | null) => b?.local.find(x => x.current) ?? null;
-function dialogShow(node: HTMLDialogElement | null) { node?.showModal(); }
 function Id({ id }: { id: string | null | undefined }) { return <code className="sync-id" title={id ?? "unknown"}>{shortOid(id)}</code>; }
 
 /** Pull and push use only the Rust snapshots and confirmation tokens returned by their IPC commands. */
@@ -150,7 +149,7 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
         <button className="status-action" type="button" title="Ctrl+P" disabled={locked||operationBusy} onClick={e=>openPush(e.currentTarget)}>Push… <kbd>Ctrl+P</kbd></button>
       </div>
     </>}
-    {pull && <dialog className="dialog branch-dialog sync-dialog" aria-labelledby="sync-pull-title" ref={node=>{pullRef.current=node;if(node&&!node.open)dialogShow(node);}} onCancel={onEscape}>
+    {pull && <dialog className="dialog branch-dialog sync-dialog" aria-labelledby="sync-pull-title" ref={node=>{pullRef.current=node;if(node&&!node.open)node.showModal();}} onCancel={onEscape}>
       <form onSubmit={e=>{e.preventDefault();if(pull.report?.outcome==="needs_confirmation") void observePull(true); else void observePull(false);}}>
         <h2 id="sync-pull-title">Pull · fast-forward only</h2>
         {!pull.preview&&!pull.error&&<p role="status">Reading local branch and upstream state…</p>}
@@ -176,7 +175,7 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
         </footer>
       </form>
     </dialog>}
-    {push&&<dialog className="dialog branch-dialog sync-dialog" aria-labelledby="sync-push-title" ref={node=>{pushRef.current=node;if(node&&!node.open){dialogShow(node);node.querySelector<HTMLElement>("[data-cancel]")?.focus();}}} onCancel={onEscape}>
+    {push&&<dialog className="dialog branch-dialog sync-dialog" aria-labelledby="sync-push-title" ref={node=>{pushRef.current=node;if(node&&!node.open){node.showModal();node.querySelector<HTMLElement>("[data-cancel]")?.focus();}}} onCancel={onEscape}>
       <form onSubmit={e=>{e.preventDefault();if(push.report?.outcome==="remote_unknown")void verifyRemote();else if(push.confirmation)void executePush();else if(push.observation)void confirmPush();else if(push.local)void observeRemote();else void prepareLocal();}}>
         <h2 id="sync-push-title">{push.mode==="force_with_lease"?"Force push with lease":"Push branch"}</h2>
         {!push.observation&&!push.report&&<>

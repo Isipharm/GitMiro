@@ -244,7 +244,10 @@ fn splits_two_separate_blocks_and_stages_the_chosen_sides() {
     assert_staged(&repo, "f.txt", expected);
     assert!(status.staged.iter().any(|entry| entry.path == "f.txt"));
     assert!(status.unstaged.iter().all(|entry| entry.path != "f.txt"));
-    assert!(status.merging, "the merge still waits for its commit");
+    assert!(
+        crate::regression_tests::merging(&status),
+        "the merge still waits for its commit"
+    );
     assert_eq!(read(&repo, "keep.txt"), keep_file);
     assert!(!repo.path.join(".git/index.lock").exists());
 }

@@ -83,7 +83,8 @@ const evaluate = async code => {
   return response.result.result.value;
 };
 const button = (scope, label) => `[...document.querySelectorAll(${JSON.stringify(scope + " button")})].find(b=>b.textContent.trim().startsWith(${JSON.stringify(label)}))`;
-const click = selector => evaluate(`const e=${selector}; if(!e) throw Error('missing target'); e.click(); return true`);
+// GM-112: waits for the button to be usable; on a slower machine Confirm was clicked while the preview was still being read.
+const click = async selector => await wait(`${selector}&&!${selector}.disabled`) && evaluate(`const e=${selector}; if(!e) throw Error('missing target'); e.click(); return true`);
 const text = selector => evaluate(`return document.querySelector(${JSON.stringify(selector)})?.textContent??null`);
 const repoId = repo => run(repo, "rev-parse", "HEAD").trim();
 const bareId = () => run(bare, "rev-parse", "refs/heads/main").trim();

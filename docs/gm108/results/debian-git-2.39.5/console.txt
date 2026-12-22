@@ -1,0 +1,187 @@
+# GM-108 probes - git version 2.39.5 - Linux - 2026-12-21T14:59:47Z
+d01    PASS              clean repository
+d02    PASS              index modified
+d03    PASS              worktree modified
+d04    PASS              untracked file
+d05    PASS              ignored file
+d06    PASS              detached HEAD
+d07    PASS              unborn branch
+d08    PASS              conflicts without operation (stash pop)
+d09    PASS              conflicts without operation (merge --squash)
+m01    PASS              merge conflict
+m02    PASS              merge --no-commit
+m03    PASS              merge conflict resolved, not staged
+m04    PASS              merge conflict resolved and staged
+m05    PASS              MERGE_MSG content
+m06    PASS              merge --autostash in conflict
+r01    PASS              rebase merge backend conflict
+r02    PASS              rebase apply backend conflict
+r03    PASS              rebase -i stopped for edit
+r04    PASS              rebase -i reword, editor fails
+r05    PASS              rebase, commit becomes empty (default)
+r06    PASS              rebase --empty=ask stop
+r07    PASS              rebase -i started outside, conflict
+r08    PASS              rebase --autostash in conflict
+r09    PASS              rebase --update-refs in conflict
+c01    PASS              cherry-pick single conflict
+c02    PASS              cherry-pick sequence, conflict on first
+c03    PASS              cherry-pick sequence, conflict in middle
+c04    PASS              cherry-pick of an already applied commit
+c05    PASS              cherry-pick sequence after manual commit
+c06    PASS              cherry-pick --no-commit conflict
+v01    PASS              revert single conflict
+v02    PASS              revert sequence, conflict on first
+v03    PASS              revert sequence, conflict in middle
+v04    PASS              revert of an already reverted commit
+v05    PASS              revert sequence after manual commit
+v06    PASS              revert --no-commit conflict
+o01    PASS              git am -3 conflict
+o02    PASS              git bisect
+o03    PASS              linked worktree, merge in main worktree
+o04    PASS              three worktrees in different states
+o05    PASS              index.lock during a merge
+o06    PASS              contradictory: MERGE_HEAD + CHERRY_PICK_HEAD
+o07    PASS              stale REBASE_HEAD alone
+o08    PASS              incomplete rebase-merge directory
+o09    PASS              MERGE_HEAD not an object id
+o10    PASS              sequencer with unreadable todo
+o11    PASS              rebase -r stopped on a merge conflict
+o12    PASS              cherry-pick conflict inside a rebase edit stop
+o13    PASS              merge conflict inside a rebase edit stop
+o14    PASS              conflicted file edited: status unchanged
+o15    PASS              external rebase --skip between two reads
+am01   PASS              continue, resolved and staged
+am02   EXPECTED_REFUSAL  continue, unresolved
+am03   EXPECTED_REFUSAL  continue, editor fails
+am04   EXPECTED_REFUSAL  continue, pre-commit hook fails
+am05   EXPECTED_REFUSAL  continue, commit-msg hook fails
+am06   EXPECTED_REFUSAL  continue, signing fails
+am07   PASS              continue, signing succeeds
+am08   PASS              continue after --no-commit
+am09   EXPECTED_REFUSAL  continue --no-edit accepted?
+am10   PASS              conclude with commit --no-edit
+am11   EXPECTED_REFUSAL  merge --skip does not exist
+am20   PASS              abort
+am21   PASS              abort, unstaged change present before merge
+am22   PASS              abort, unstaged change made during merge
+am23   PASS              abort, staged change made during merge
+am24   EXPECTED_REFUSAL  abort, staged then modified change
+am25   PASS              abort, untracked file made during merge
+am26   PASS              abort, manual resolution not staged
+am27   PASS              abort, resolution staged
+am28   PASS              abort with autostash
+am29   PASS              continue, autostash restore conflicts
+am30   EXPECTED_REFUSAL  abort with index.lock
+am31   EXPECTED_REFUSAL  continue with index.lock
+am32   PASS              abort leaves another worktree alone
+am33   PASS              abort with -c submodule.recurse=false
+am34   EXPECTED_REFUSAL  abort --no-overwrite-ignore accepted?
+ar01   PASS              continue, resolved and staged
+ar02   EXPECTED_REFUSAL  continue, unresolved
+ar03   PASS              continue, resolution equals HEAD
+ar04   PASS              continue, editor fails
+ar05   PASS              continue, pre-commit hook fails
+ar06   PASS              continue, signing configured after launch
+ar07   PASS              continue, signing configured at launch
+ar08   EXPECTED_REFUSAL  continue, signing at launch, program fails later
+ar09   EXPECTED_REFUSAL  launch with failing signing program
+ar10   PASS              skip
+ar11   PASS              skip, unstaged change made during stop
+ar12   PASS              skip, staged change made during stop
+ar13   PASS              skip, untracked file made during stop
+ar20   PASS              abort
+ar21   PASS              abort, unstaged change made during stop
+ar22   PASS              abort, staged change made during stop
+ar23   PASS              abort, untracked file made during stop
+ar24   PASS              abort, manual resolution not staged
+ar25   PASS              abort with autostash
+ar26   PASS              continue, autostash restore conflicts
+ar27   PASS              abort with --update-refs
+ar28   PASS              continue with --update-refs
+ar29   PASS              continue from edit stop
+ar30   PASS              skip from edit stop
+ar31   PASS              continue after reword editor failure
+ar32   EXPECTED_REFUSAL  continue, untracked file collides with next pick
+ar33   PASS              continue, ignored file collides with next pick
+ar34   EXPECTED_REFUSAL  continue --no-autostash accepted?
+ar35   EXPECTED_REFUSAL  continue --no-update-refs accepted?
+ar36   EXPECTED_REFUSAL  continue --no-autosquash accepted?
+ar37   EXPECTED_REFUSAL  abort with index.lock
+ar38   EXPECTED_REFUSAL  skip with index.lock
+ar39   PASS              continue at --empty=ask stop
+ar40   PASS              skip at --empty=ask stop
+ar41   PASS              continue, commit-msg hook fails
+aa01   PASS              continue, resolved and staged
+aa02   EXPECTED_REFUSAL  continue, resolution equals HEAD
+aa03   PASS              skip
+aa04   PASS              apply abort, unstaged change made during stop
+aa05   PASS              apply skip, unstaged change made during stop
+aa06   PASS              continue, pre-commit hook fails
+aa07   PASS              apply continue, untracked file collides
+ac01   PASS              continue, resolved and staged
+ac02   EXPECTED_REFUSAL  continue, unresolved
+ac03   EXPECTED_REFUSAL  continue, resolution equals HEAD
+ac04   PASS              skip
+ac05   PASS              abort
+ac06   PASS              abort, unstaged change present before pick
+ac07   PASS              abort, unstaged change made during pick
+ac08   PASS              abort, staged change made during pick
+ac09   PASS              abort, untracked file made during pick
+ac10   PASS              abort, manual resolution not staged
+ac11   PASS              skip, unstaged change made during pick
+ac12   PASS              skip, staged change made during pick
+ac13   PASS              continue, editor fails
+ac14   EXPECTED_REFUSAL  continue, pre-commit hook fails
+ac15   EXPECTED_REFUSAL  continue, signing fails
+ac16   EXPECTED_REFUSAL  continue, commit-msg hook fails
+ac20   PASS              sequence continue
+ac21   PASS              sequence skip
+ac22   PASS              sequence abort
+ac23   PASS              sequence abort, unstaged change made during pick
+ac24   PASS              sequence continue after manual commit
+ac25   PASS              sequence abort after manual commit
+ac26   EXPECTED_REFUSAL  empty pick continue
+ac27   PASS              empty pick skip
+ac28   EXPECTED_REFUSAL  abort after --no-commit conflict
+ac29   EXPECTED_REFUSAL  continue --no-rerere-autoupdate accepted?
+ac30   PASS              sequence continue, untracked file collides
+ac31   EXPECTED_REFUSAL  sequence abort with index.lock
+ac32   PASS              continue, signing succeeds
+av01   PASS              continue
+av02   PASS              skip
+av03   PASS              abort
+av04   PASS              abort, unstaged change made during revert
+av05   PASS              abort, staged change made during revert
+av06   PASS              sequence abort
+av07   PASS              sequence skip
+av08   EXPECTED_REFUSAL  continue, pre-commit hook fails
+av09   EXPECTED_REFUSAL  revert of an already reverted commit stops nothing
+av10   PASS              continue, editor fails
+av11   EXPECTED_REFUSAL  continue, signing fails
+av12   PASS              sequence continue
+e01    PASS              GIT_EDITOR overrides core.editor
+e02    PASS              core.editor used without GIT_EDITOR
+e03    EXPECTED_REFUSAL  no editor configured, TERM=dumb
+e03b   PASS              no editor configured, TERM=xterm, no tty
+e04    PASS              GIT_EDITOR=: keeps MERGE_MSG
+e05    PASS              rerere.autoUpdate=true stages a replayed resolution
+e06    PASS              -c rerere.autoUpdate=false keeps the conflict
+e07    EXPECTED_REFUSAL  merge.verifySignatures refuses at launch
+e08    PASS              merge.verifySignatures ignored by continue
+e09    PASS              rebase.autoStash=true at launch
+e10    EXPECTED_REFUSAL  --no-autostash overrides rebase.autoStash
+e11    PASS              rebase.updateRefs=true at launch
+e12    PASS              --no-update-refs overrides rebase.updateRefs
+e13    PASS              rebase.autoSquash=true, non-interactive
+e14    PASS              rebase.autoSquash=true, interactive
+e15    PASS              --no-autosquash overrides rebase.autoSquash
+e16    PASS              merge overwrites an ignored file by default
+e17    PASS              merge --no-overwrite-ignore and an ignored file
+e18    PASS              hooks run by merge --abort
+/p/probe-ops.sh: line 178: 38229 Killed                  env "${envs[@]}" timeout -s "${KSIG:-TERM}" "${TMO:-60}" "$@" < /dev/null > "$PD/stdout.txt" 2> "$PD/stderr.txt"
+t01    PASS              merge --continue killed during pre-commit
+t02    PASS              merge --continue terminated during pre-commit
+t03    PASS              rebase --continue killed during commit-msg
+# totals
+     36 EXPECTED_REFUSAL
+    146 PASS

@@ -7,22 +7,47 @@ import { type CSSProperties, Fragment, useEffect, useLayoutEffect, useMemo, useR
 import { cloneDestination, cloneFolderName } from "./clone";
 import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict-blocks";
 import { ConflictResolver } from "./ConflictResolver";
+import { showModal } from "./dialog";
 import { type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
 import {
   type Branch,
   type BranchAction,
   type Branches,
+  type Head,
   type Invoke,
   actionBlocker,
   branchBadges,
   branchMutation,
   createRequestGuard,
   defaultUpstream,
+  headMoved,
   headText,
   readSnapshot,
   runBranchMutation,
   trackingName,
 } from "./branches";
+import { Commit, OperationBanner, OperationDialog, OperationResult } from "./OperationActions";
+import {
+  type Action,
+  type Conflict,
+  type OperationPrompt,
+  type OperationState,
+  type ResultView,
+  composer,
+  confirmable,
+  dropStale,
+  lostResultView,
+  matchesStatus,
+  newOperationPrompt,
+  operationKey,
+  operationName,
+  outcomeView,
+  prepareOperation,
+  prepared,
+  refusalText,
+  runOperation,
+  sidesText,
+} from "./operations";
 import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, RemoteDetails, RemoteDialog } from "./RemoteActions";
 import { SyncActions } from "./SyncActions";
 import { TagActions } from "./TagActions";
@@ -88,11 +113,29 @@ type CommitIdentity = { name: string | null; email: string | null };
 type CommitMetadata = {
   draft: string;
   previous_message: string | null;
+  /** The message left unfinished while amending this very HEAD. */
+  amend_draft: string | null;
   local_identity: CommitIdentity;
   global_identity: CommitIdentity;
 };
 
-type RepositoryStatus = { staged: StatusEntry[]; unstaged: StatusEntry[]; truncated: boolean; merging: boolean };
+/** What an amend of HEAD starts from. */
+const amendMessage = (commit: CommitMetadata) => commit.amend_draft ?? commit.previous_message ?? "";
+
+function hasIdentity({ local_identity: local, global_identity: global }: CommitMetadata) {
+  return !!((local.name?.trim() || global.name?.trim()) && (local.email?.trim() || global.email?.trim()));
+}
+
+type RepositoryStatus = {
+  staged: StatusEntry[];
+  unstaged: StatusEntry[];
+  truncated: boolean;
+  /** HEAD as this status read it; `branch` and `history_head` of the summary are those the history was read on. */
+  head: Head;
+  operation: OperationState;
+  /** The actions Rust offers for `operation`; their preparation can still refuse them. */
+  operation_actions: Action[];
+};
 type StatusEntry = { path: string; path_bytes: number[]; kind: "added" | "modified" | "removed" | "conflicting" };
 type ConflictVersion = { kind: "text" | "binary" | "submodule" | "deleted" | "tooLarge"; content: string | null };
 /** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
@@ -298,6 +341,7 @@ function DiffHunks({ hunks, group, keys, busy, blocker, unstagesAll, onToggle, o
   );
 }
 
+const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
 const RECENT_REPOSITORIES_KEY = "gitmiro.recentRepositories";
 
 function readRecentRepositories(): string[] {
@@ -307,11 +351,6 @@ function readRecentRepositories(): string[] {
   } catch {
     return [];
   }
-}
-
-// Stable, so React calls it only when the dialog is mounted.
-function showModal(dialog: HTMLDialogElement | null) {
-  dialog?.showModal();
 }
 
 function App({ initialSettings }: { initialSettings: LoadedSettings }) {
@@ -346,8 +385,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [lineSelection, setLineSelection] = useState<LineSelection>({ snapshot: null, keys: new Set() });
   const [commitMessage, setCommitMessage] = useState("");
   const [isAmend, setIsAmend] = useState(false);
-  // A merge in progress cannot be amended (Git refuses), whatever the box was ticked to before the merge began.
-  const amending = isAmend && !repository?.status.merging;
+  // GM-111: what the commit panel offers during an operation; a box ticked before it began does not count.
+  const operation = repository?.status.operation ?? NO_OPERATION;
+  const compose = composer(operation, repository?.status.operation_actions ?? []);
+  // At an identified edit stop an amend is the only commit: no box to tick.
+  const amending = compose.mode === "amend" || (isAmend && compose.mode === "commit");
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState<string | null>(null);
   const [identityPrompt, setIdentityPrompt] = useState<{ name: string; email: string; save: boolean } | null>(null);
@@ -363,6 +405,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const loadingMoreRef = useRef(false);
   const loadMoreFailedRef = useRef(false);
   const repositoryPathRef = useRef<string | null>(null);
+  const repositoryRef = useRef<RepositorySummary | null>(null);
+  // The operation at the last full read. A later status may already show another step: until a full read shows it too, each
+  // focus asks for one, since a second focus can drop the read the first one started.
+  const readOperationRef = useRef("");
   const fileDiffRef = useRef<FileDiff | null>(null);
   const identityOpenerRef = useRef<HTMLElement | null>(null);
   const [keepSide, setKeepSide] = useState<KeepSide | null>(null);
@@ -400,8 +446,19 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const pendingFetchRefreshRef = useRef<string | null>(null);
   const [remoteGuard] = useState(createRequestGuard);
   const fetching = isRunning(fetchRun);
+  // GM-111: the open Continue, Skip or Abort confirmation, and what the last one did (kept through refreshes).
+  const [operationPrompt, setOperationPrompt] = useState<OperationPrompt | null>(null);
+  const [operationResult, setOperationResult] = useState<ResultView | null>(null);
+  const operationOpenerRef = useRef<HTMLElement | null>(null);
+  const [operationGuard] = useState(createRequestGuard);
 
+  // GM-111: the commit an edit stop amends, in this repository. Its own message fills the box once; what the user types
+  // then is kept through refreshes while this key holds, and never carried to another commit or repository.
+  const amendKey = compose.mode === "amend" && repository ? JSON.stringify([repository.path, repository.history_head]) : null;
+  const amendKeyRef = useRef<string | null>(null);
+  const draftBeforeAmendRef = useRef("");
   repositoryPathRef.current = repository?.path ?? null;
+  repositoryRef.current = repository;
   fileDiffRef.current = fileDiff;
 
   // Before paint, so a theme change never shows a frame of the old colors.
@@ -411,6 +468,22 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   useEffect(() => {
     if (openGeneration > 0) repositoryHeadingRef.current?.focus();
   }, [openGeneration]);
+
+  // Reaching an edit stop fills the box with the message of the commit it amends; leaving it (HEAD moved, the rebase went
+  // on or ended) puts back what the user was writing before, so that message never goes to another commit.
+  useEffect(() => {
+    if (amendKeyRef.current === amendKey) return;
+    if (amendKeyRef.current === null) draftBeforeAmendRef.current = repository && commitMessage === amendMessage(repository.commit) ? "" : commitMessage;
+    amendKeyRef.current = amendKey;
+    clearPersistTimer();
+    setCommitError(null);
+    if (amendKey && repository) setCommitMessage(amendMessage(repository.commit));
+    else if (draftBeforeAmendRef.current) changeCommitMessage(draftBeforeAmendRef.current);
+    else setCommitMessage(""); // not saved: that would delete a draft the user never saw here
+  }, [amendKey]);
+
+  // Choices and edits made on a conflict never apply to another step or repository, even for the same path.
+  useEffect(() => conflictDraftsRef.current.clear(), [repository?.path, operationKey(operation)]);
 
   useEffect(() => {
     if (!repository) return;
@@ -444,7 +517,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     // A control disabled in this very render still holds the focus until Chromium's next frame: it counts as lost.
     const active = document.activeElement;
     if (active && active !== document.body && !active.matches(":disabled")) return;
-    [target(), document.getElementById("commit-message")]
+    // During an operation there may be no message box: its banner is the next place to act.
+    [target(), document.getElementById("commit-message"), document.querySelector<HTMLElement>(".operation-banner button:not(:disabled)")]
       .find((element) => element?.isConnected && !element.matches(":disabled"))
       ?.focus();
   });
@@ -462,9 +536,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       } else if (event.key === "Escape" && selectedDiffRef.current) {
         event.preventDefault();
         backToHistory();
-      } else if (event.key === "F6") {
-        // F6 / Shift+F6 move between the reference, history (or diff) and status panes, as in Windows applications.
-        const panes = [...document.querySelectorAll<HTMLElement>(".reference-sidebar, .history-panel, .status-column")];
+      } else if (event.key === "F6" && !dialog) {
+        // F6 / Shift+F6 move between the operation banner and the reference, history (or diff) and status panes, as in
+        // Windows applications.
+        const panes = [...document.querySelectorAll<HTMLElement>(".operation-banner, .reference-sidebar, .history-panel, .status-column")];
         if (!panes.length) return;
         event.preventDefault();
         const step = event.shiftKey ? -1 : 1;
@@ -566,14 +641,22 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setRevealError(null);
       closeFileDiff(); // also ends a pending diff load, which would otherwise hold every focus move back
       clearPersistTimer();
-      setCommitMessage(opened.commit.draft);
+      // During an operation the draft on disk is a message Git wrote for one of its commits, not the user's.
+      const mode = composer(opened.status.operation, []).mode;
+      setCommitMessage(mode === "commit" ? opened.commit.draft : mode === "amend" ? amendMessage(opened.commit) : "");
+      amendKeyRef.current = mode === "amend" ? JSON.stringify([opened.path, opened.history_head]) : null;
+      draftBeforeAmendRef.current = "";
       setIsAmend(false);
       setCommitError(null);
       setIdentityPrompt(null);
       setRepositoryEpoch((epoch) => epoch + 1);
       setRepository(opened);
+      readOperationRef.current = operationKey(opened.status.operation);
       // Branch answers still pending belong to the repository shown before, even when it is this one reopened.
       branchGuard.setRepository(opened.path);
+      operationGuard.setRepository(opened.path);
+      setOperationPrompt(null);
+      setOperationResult(null);
       setBranches(null);
       setBranchesError(null);
       setBranchPrompt(null);
@@ -608,6 +691,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     commitPersistTimerRef.current = null;
   }
 
+  // The commit an amend rewrites: its message is saved for that commit, never as the draft of a new one.
+  const amendOf = amending ? repository?.history_head ?? null : null;
+
   function changeCommitMessage(message: string) {
     setCommitMessage(message);
     setCommitError(null);
@@ -616,20 +702,24 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     clearPersistTimer();
     commitPersistTimerRef.current = window.setTimeout(() => {
       commitPersistTimerRef.current = null;
-      void invoke("persist_commit_message", { path: targetPath, message }).catch((error) => {
+      void invoke("persist_commit_message", { path: targetPath, message, amendOf }).catch((error) => {
         setCommitError(String(error));
       });
     }, 1000);
   }
 
 
+  // Git refuses a commit while unmerged entries remain (conflicts without an operation). HEAD moved in a terminal: not
+  // before the page shows the branch and commit it moved to.
+  const canCommit = commitMessage.length > 0 && !!repository && !repository.status.operation.conflicts.length
+    && !headMoved(repository, repository.status.head)
+    && (amending || (compose.mode === "commit" && !!repository.status.staged.length));
+
   async function commitChanges(identity?: { name: string; email: string }, persistIdentity = false) {
     if (!repository || committingRef.current || changingStatusRef.current) return;
-    // A merge can be concluded with nothing staged (its result may equal HEAD).
-    if (!commitMessage.length || (!amending && repository.status.staged.length === 0 && !repository.status.merging)) return;
+    if (!canCommit) return;
     if (amending && !repository.history_head) return;
-    const { local_identity: local, global_identity: global } = repository.commit;
-    if (!identity && !((local.name?.trim() || global.name?.trim()) && (local.email?.trim() || global.email?.trim()))) {
+    if (!identity && !hasIdentity(repository.commit)) {
       identityOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setIdentityError(null);
       setIdentityPrompt({
@@ -649,14 +739,18 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     const targetPath = repository.path;
     statusRefreshRef.current++; // a status read that started before the commit would show the old index
     clearPersistTimer();
+    let failed = false;
     try {
-      await invoke("persist_commit_message", { path: targetPath, message: commitMessage });
+      await invoke("persist_commit_message", { path: targetPath, message: commitMessage, amendOf });
       const updated = await invoke<RepositorySummary>("commit_repository", {
         path: targetPath,
         message: commitMessage,
         amend: amending,
         identity: identity ?? null,
         persistIdentity,
+        // Refused if a terminal moved HEAD, or started, ended or changed an operation since.
+        head: repository.status.head,
+        operation: repository.status.operation,
       });
       // Opening another repository is blocked while committing; still never let a late result replace the visible one.
       if (repositoryPathRef.current !== targetPath) return;
@@ -666,6 +760,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setIdentityPrompt(null);
       void loadBranches(targetPath); // the branch moved: its ahead/behind did too
     } catch (error) {
+      failed = true;
       const message = String(error);
       setCommitError(message);
       setActivity("");
@@ -677,14 +772,31 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       committingRef.current = false;
       setCommitting(false);
     }
+    // HEAD may have moved, or a hook changed files before it refused: show what is there now.
+    if (failed) void refreshStatusAndDiff(setStatusError);
   }
 
   // Shows a summary read after a commit or a branch action, keeping what the user was doing: the commit draft, the
   // history filter while its reference still exists, and the open diff, which follows its file.
   function showSummary(updated: RepositorySummary, headMayHaveMoved = true) {
+    const shown = repositoryRef.current;
+    const moved = shown?.path === updated.path
+      && (headMoved(shown, updated.status.head) || readOperationRef.current !== operationKey(updated.status.operation));
     setRepository(updated);
-    // An amend targets the HEAD commit it was ticked on: a branch action may have moved HEAD to another one.
-    if (headMayHaveMoved) setIsAmend(false);
+    readOperationRef.current = operationKey(updated.status.operation);
+    // An amend targets the HEAD commit it was ticked on: a branch action or a terminal may have moved HEAD to another one.
+    if (headMayHaveMoved || moved) {
+      setIsAmend(false);
+      // The message Amend copied from that commit goes with it; anything the user typed stays. An edit stop fills its own.
+      if (composer(updated.status.operation, []).mode !== "amend") {
+        setCommitMessage((message) => shown && message === amendMessage(shown.commit) ? "" : message);
+      }
+    }
+    // The author was asked for a commit or an amend on the former HEAD or operation: Continue would now make another one.
+    if (moved && document.getElementById("author-name")) {
+      setIdentityPrompt(null);
+      focusTargetRef.current ??= () => document.getElementById("commit-message");
+    }
     // The history and status were replaced: earlier errors no longer apply either.
     resetHistoryPaging();
     setError(null);
@@ -696,6 +808,86 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       if (entry) void viewFileDiff(entry, selection.group);
       else closeFileDiff();
     }
+  }
+
+  // GM-111: opens a Continue, Skip or Abort confirmation. It only reads: the preparation it shows is the only thing that can be
+  // confirmed, once.
+  function openOperationDialog(action: Action, opener: HTMLElement | null) {
+    clearPersistTimer(); // a draft saved now could change the operation's message under the preview
+    operationOpenerRef.current = opener;
+    void readOperationPrompt(newOperationPrompt(action));
+  }
+
+  async function readOperationPrompt(prompt: OperationPrompt) {
+    if (!repository) return;
+    const path = repository.path;
+    const current = operationGuard.begin(path, true);
+    setOperationPrompt(prompt);
+    // Only while this very read is the dialog's, as for the branches.
+    const update = (next: OperationPrompt) => {
+      if (current()) setOperationPrompt((shown) => shown === prompt ? next : shown);
+    };
+    // An identity set in a terminal since the repository was read: the commit metadata comes with a full read only.
+    if (prompt.action === "continue" && !hasIdentity(repository.commit)) void reloadRepository(path);
+    try {
+      const preparation = await prepareOperation(invoke as Invoke, path, prompt.action);
+      update(prepared(prompt, preparation));
+      // The preview is newer than the page: the banner behind it follows.
+      if (current() && repositoryRef.current && !matchesStatus(preparation, repositoryRef.current.status)) void refreshStatusAndDiff(setStatusError);
+    } catch (error) {
+      update({ ...prompt, error: String(error) });
+    }
+  }
+
+  // Runs the confirmed action once. Whatever its outcome, the repository and the branches are read again and the outcome
+  // is shown apart from the errors a refresh clears. Only a refusal (nothing ran) keeps the dialog, without its
+  // preparation.
+  async function confirmOperation() {
+    const prompt = operationPrompt;
+    if (!repository || !prompt || !confirmable(prompt)
+      || changingStatusRef.current || committingRef.current || openingRef.current || fetchingRef.current) return;
+    const path = repository.path;
+    const command = prompt.preparation?.command ?? null;
+    const current = operationGuard.begin(path);
+    const latestList = branchGuard.begin(path, true);
+    changingStatusRef.current = true;
+    setChangingStatus(true);
+    statusRefreshRef.current++; // a status read begun before the action would show the old state
+    clearPersistTimer();
+    setOperationResult(null);
+    setOperationPrompt({ ...prompt, running: true });
+    setActivity(`Running ${command}…`);
+    document.getElementById("operation-progress")?.focus(); // every control of the dialog is about to be disabled
+    const run = await runOperation<RepositorySummary>(invoke as Invoke, path, prompt);
+    changingStatusRef.current = false;
+    setChangingStatus(false);
+    if (!current()) return;
+    if (run.summary) showSummary(run.summary);
+    else setError(`Could not read the repository again: ${run.reloadError}. Open it again to see its state.`);
+    if (latestList()) {
+      if (run.branches) setBranches(run.branches);
+      setBranchesError(run.branchesError);
+    }
+    if (run.outcome?.kind === "refused") {
+      setActivity("");
+      setOperationPrompt({ ...prompt, preparation: null, acknowledged: false, error: refusalText(run.outcome.refusal) });
+      document.getElementById("operation-progress")?.blur(); // it held the focus while Git ran
+      focusTargetRef.current = () => document.getElementById("operation-cancel");
+      return;
+    }
+    // The identity as read before the action: a reload does not set one.
+    const view = run.outcome ? outcomeView(run.outcome, { noIdentity: !hasIdentity(repository.commit) }) : lostResultView(command, run.error ?? "");
+    setOperationPrompt(null);
+    setOperationResult(view);
+    setActivity(view.title);
+    focusTargetRef.current = () => document.getElementById("operation-result-title");
+  }
+
+  function openConflict(conflict: Conflict) {
+    // Given up so that the resolver takes the focus once it is loaded: the banner is far from it in the tab order.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    focusTargetRef.current = () => document.getElementById("conflict-blocks-title") ?? document.getElementById("diff-back");
+    void viewFileDiff(conflict, "unstaged");
   }
 
   // The sidebar's branch list; the last read wins, and none applies to another repository.
@@ -834,14 +1026,14 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
   }
 
-  // Reads the repository again after a fetch or a remote removal (remote-tracking refs changed), keeping the draft,
-  // amend, filter and diff. Skipped while another action runs: that action reads it again itself.
-  async function reloadRepository(path: string) {
+  // Reads the repository again after a fetch or a remote removal (remote-tracking refs changed) or an operation that
+  // moved in a terminal, keeping the draft, filter, diff, and amend unless HEAD may have moved. Skipped while another action runs: that action reads it again itself.
+  async function reloadRepository(path: string, headMayHaveMoved = false) {
     if (changingStatusRef.current || committingRef.current || openingRef.current) return;
     const refreshId = ++statusRefreshRef.current;
     try {
       const updated = await invoke<RepositorySummary>("open_repository", { path });
-      if (refreshId === statusRefreshRef.current && repositoryPathRef.current === path) showSummary(updated, false);
+      if (refreshId === statusRefreshRef.current && repositoryPathRef.current === path) showSummary(updated, headMayHaveMoved);
     } catch (error) {
       if (refreshId === statusRefreshRef.current) setError(`Could not read the repository again: ${error}. Open it again to see its state.`);
     }
@@ -1008,12 +1200,13 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     void reloadRepository(path);
   }
 
-  // A fetch that ended while another action ran: read everything again once that action is done.
+  // A fetch that ended, or a HEAD found moved, while another action ran: read everything again once that action is done,
+  // whether it succeeded or not.
   useEffect(() => {
-    const path = pendingFetchRefreshRef.current;
-    if (!path || opening || committing || changingStatus) return;
+    if (opening || committing || changingStatus || !repository) return;
+    const fetched = pendingFetchRefreshRef.current === repository.path;
     pendingFetchRefreshRef.current = null;
-    if (repositoryPathRef.current === path) refreshAfterFetch(path);
+    if (fetched || headMoved(repository, repository.status.head)) refreshAfterFetch(repository.path);
   }, [opening, committing, changingStatus]);
 
   function cancelFetch() {
@@ -1311,8 +1504,15 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       const status = await invoke<RepositoryStatus>("refresh_repository_status", { path: targetPath });
       if (refreshId !== statusRefreshRef.current || repositoryPathRef.current !== targetPath) return;
       setStatusError(null);
+      const shown = repositoryRef.current;
+      const moved = !!shown && (headMoved(shown, status.head) || readOperationRef.current !== operationKey(status.operation));
       setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo);
-      refreshOpenDiff(status);
+      setOperationPrompt((prompt) => dropStale(prompt, status));
+      // HEAD moved, or an operation started, moved or ended, in a terminal: history and branches are no longer those shown.
+      if (moved) {
+        void loadBranches(targetPath);
+        void reloadRepository(targetPath, true);
+      } else refreshOpenDiff(status);
     } catch (error) {
       if (refreshId === statusRefreshRef.current) onError(String(error));
     }
@@ -1477,6 +1677,31 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
             </div>
           </header>
           {error && <p className="error-message repository-error" role="alert">{error}</p>}
+          {operation.kind !== "none" && (
+            <OperationBanner
+              state={operation}
+              offered={repository.status.operation_actions}
+              branch={repository.branch}
+              busy={branchBusy || fetching}
+              busyReason={fetching ? FETCH_RUNNING : undefined}
+              onAction={(action, event) => openOperationDialog(action, event.currentTarget)}
+              onResolve={openConflict}
+            />
+          )}
+          {operationResult && (
+            <OperationResult
+              view={operationResult}
+              busy={branchBusy}
+              onRefresh={() => {
+                void loadBranches(repository.path);
+                void reloadRepository(repository.path, true);
+              }}
+              onDismiss={() => {
+                setOperationResult(null);
+                focusTargetRef.current = () => document.querySelector<HTMLElement>(".operation-banner button:not(:disabled)");
+              }}
+            />
+          )}
           <div className="repository-layout">
             <aside className="reference-sidebar" aria-label="Repository references">
               <section className="reference-group branch-head" aria-label="HEAD">
@@ -1670,7 +1895,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                         {conflictBlocks?.status === "ready"
                           ? "Keep a complete side to resolve and stage this file, or resolve it block by block below."
                           : "Keep a complete side to resolve and stage this file."}
+                        {` ${sidesText(operation)}`}
                         {!fileDiff.snapshot && " Keep current and Keep incoming are unavailable: the file in the working tree cannot be read."}
+                      </p>
+                      <p className="muted conflict-note">
+                        You can also resolve it in your editor or merge tool, then use Stage resolution in the list of unstaged changes.
                       </p>
                       <div className="conflict-preview">
                         {(["current", "incoming"] as const).map((side) => {
@@ -1821,7 +2050,12 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
             </section>
             <aside className="status-column" aria-label="Repository status">
               <section className="commit-composer" aria-label="Create commit">
-                <label htmlFor="commit-message">Commit message</label>
+                {compose.mode === "amend" && operation.kind === "rebase" && operation.current && (
+                  <p id="composer-amend-target" className="composer-amend">
+                    <strong>Amend commit</strong> <Commit commit={operation.current} />
+                  </p>
+                )}
+                {compose.mode !== "operation" && <><label htmlFor="commit-message">Commit message</label>
                 <textarea
                   id="commit-message"
                   value={commitMessage}
@@ -1834,8 +2068,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   }}
                   rows={4}
                   disabled={committing}
-                />
-                {repository.history_head && (
+                /></>}
+                {repository.history_head && compose.mode === "commit" && (
                   <label className="amend-option">
                     <input
                       type="checkbox"
@@ -1843,23 +2077,36 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                       onChange={(event) => {
                         const amend = event.target.checked;
                         setIsAmend(amend);
-                        if (amend && !commitMessage && repository.commit.previous_message) {
-                          changeCommitMessage(repository.commit.previous_message);
-                        }
+                        if (amend && !commitMessage) setCommitMessage(amendMessage(repository.commit)); // nothing typed: not saved
                       }}
-                      disabled={committing || repository.status.merging}
+                      disabled={committing}
                     />
                     Amend previous commit
                   </label>
                 )}
-                <button
-                  className="button button-primary"
-                  type="button"
-                  onClick={() => void commitChanges()}
-                  disabled={committing || changingStatus || !commitMessage.length || (!amending && !repository.status.staged.length && !repository.status.merging)}
-                >
-                  {committing ? "Committing…" : amending ? "Amend commit" : repository.status.merging ? "Commit merge" : "Commit staged changes"}
-                </button>
+                {compose.note && <p className="muted composer-note">{compose.note}</p>}
+                {compose.mode !== "operation" ? (
+                  <button
+                    className="button button-primary"
+                    type="button"
+                    onClick={() => void commitChanges()}
+                    disabled={committing || changingStatus || !canCommit}
+                  >
+                    {committing ? "Committing…" : amending ? "Amend commit" : "Commit staged changes"}
+                  </button>
+                ) : (operation.kind === "merge" || operation.kind === "cherry_pick" || operation.kind === "revert")
+                  && repository.status.operation_actions.includes("continue") && (
+                  <button
+                    id="composer-continue"
+                    className="button button-primary"
+                    type="button"
+                    aria-describedby={operation.conflicts.length ? "operation-continue-reason" : undefined}
+                    onClick={(event) => openOperationDialog("continue", event.currentTarget)}
+                    disabled={branchBusy || fetching || operation.conflicts.length > 0}
+                  >
+                    Continue {operationName(operation)}…
+                  </button>
+                )}
                 {commitError && <p className="error-message" role="alert">{commitError}</p>}
               </section>
               {repository.status.truncated && (
@@ -2043,6 +2290,20 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
           onReload={() => {
             focusTargetRef.current = () => document.getElementById("branch-cancel");
             void readBranchPrompt({ ...branchPrompt, snapshot: null, readError: null, error: null });
+          }}
+        />
+      )}
+      {operationPrompt && (
+        <OperationDialog
+          prompt={operationPrompt}
+          state={operation}
+          noIdentity={!repository || !hasIdentity(repository.commit)}
+          onChange={(change) => setOperationPrompt((prompt) => prompt && { ...prompt, ...change })}
+          onCancel={() => closeDialog(setOperationPrompt, operationOpenerRef)}
+          onConfirm={() => void confirmOperation()}
+          onReload={() => {
+            document.getElementById("operation-cancel")?.focus(); // Check again is about to go
+            void readOperationPrompt({ ...operationPrompt, preparation: null, error: null, acknowledged: false });
           }}
         />
       )}

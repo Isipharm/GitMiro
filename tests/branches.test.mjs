@@ -7,6 +7,7 @@ import {
   branchMutation,
   createRequestGuard,
   defaultUpstream,
+  headMoved,
   headText,
   readSnapshot,
   runBranchMutation,
@@ -260,4 +261,24 @@ test("an answer for a repository closed or reopened since, or overtaken by a lat
   guard.setRepository("/two");
   assert.equal(reopened(), false, "the same repository opened again starts afresh");
   assert.equal(guard.begin("/one")(), false, "a request for a repository that is not open never applies");
+});
+
+test("HEAD moved in a terminal: another commit, another branch on the same commit, detached, or no commit any more", () => {
+  const on = (name, id = A) => ({ state: "attached", refname: `refs/heads/${name}`, name, id });
+  const shown = { branch: "main", history_head: A };
+  assert.equal(headMoved(shown, on("main")), false);
+  assert.equal(headMoved(shown, on("main", B)), true, "same branch, another commit");
+  assert.equal(headMoved(shown, on("topic")), true, "another branch, same commit");
+  assert.equal(headMoved(shown, { state: "detached", id: A }), true, "detached on the same commit");
+  assert.equal(headMoved(shown, { state: "unborn", refname: "refs/heads/main", name: "main" }), true, "an orphan branch");
+  const detached = { branch: "Detached HEAD", history_head: A };
+  assert.equal(headMoved(detached, { state: "detached", id: A }), false);
+  assert.equal(headMoved(detached, on("main")), true);
+  // `(detached)` is a valid branch name: the state tells it from a detached HEAD, never the label.
+  assert.equal(headMoved({ branch: "(detached)", history_head: A }, on("(detached)")), false);
+  assert.equal(headMoved({ branch: "(detached)", history_head: A }, { state: "detached", id: A }), true);
+  assert.equal(headMoved(detached, on("(detached)")), true);
+  const unborn = { branch: "main", history_head: null };
+  assert.equal(headMoved(unborn, { state: "unborn", refname: "refs/heads/main", name: "main" }), false);
+  assert.equal(headMoved(unborn, on("main")), true, "the first commit");
 });

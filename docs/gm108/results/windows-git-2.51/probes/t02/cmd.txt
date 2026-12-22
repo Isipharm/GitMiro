@@ -1,0 +1,1 @@
+ env HOOK_SLEEP=pre-commit git merge --continue

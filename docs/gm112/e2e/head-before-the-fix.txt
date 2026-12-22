@@ -1,0 +1,24 @@
+FAIL commit in a terminal: the history shows it when the window gets the focus back
+FAIL commit in a terminal: HEAD of the sidebar follows -> On main at b0e5c6c
+FAIL commit in a terminal: read again once -> open_repository 0, list_branches 0
+PASS commit in a terminal: the message being typed is kept
+PASS focus with nothing new: one status, no reload -> ["refresh_repository_status"]
+FAIL another branch on the same commit is noticed -> On main at b0e5c6c
+FAIL HEAD detached on the same commit is noticed -> On main at b0e5c6c
+FAIL a branch without commit is noticed, its history is empty -> On main at b0e5c6c
+FAIL back on main
+PASS the message is kept through every move
+FAIL amend: refused once a terminal moved HEAD, and says so
+FAIL amend: the commit made in the terminal is untouched
+FAIL amend: the page then shows that commit, with Amend off and the message kept
+FAIL commit: refused on another branch of the same commit -> COMMIT MESSAGE Amend previous commit Commit staged changes
+FAIL commit: goes through once the page shows the branch it lands on
+FAIL amend ticked, then HEAD moved: unticked, and the message copied from the old commit goes -> "My draft" then "My draft"
+FAIL unreadable HEAD: an error is shown, not an empty repository
+PASS unreadable HEAD: readable again, the error goes
+FAIL amend during a merge the page had not seen: refused, the merge keeps the message Git gave it
+FAIL author asked for an amend, then HEAD moved: the dialog closes, nothing is committed, the message stays
+PASS linked worktree: a commit in the main one does not move its HEAD
+FAIL linked worktree: its own commit is noticed
+5/22 passed in 270 s
+exit 1

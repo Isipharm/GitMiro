@@ -1,0 +1,4 @@
+Rebasing (3/3)Applying autostash resulted in conflicts.
+Your changes are safe in the stash.
+You can run "git stash pop" or "git stash drop" at any time.
+Successfully rebased and updated refs/heads/topic.

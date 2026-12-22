@@ -1,0 +1,67 @@
+id	category	verdict	exit	detect_before	detect_after	changed	editor_calls	hooks	gpg_calls	title	failures	notes
+g01	b1	PASS	-	revert	revert	-	0	-	0	single revert in conflict: markers		markers=MERGE_MSG AUTO_MERGE REVERT_HEAD ; MERGE_MSG1=Revert "main: a3"
+g02	b1	PASS	-	revert	revert	-	0	-	0	single revert -n in conflict: markers		markers=MERGE_MSG AUTO_MERGE REVERT_HEAD ; MERGE_MSG1=Revert "main: a3"
+g03	b1	PASS	0	revert	none	yes	0	-	0	revert -n over a staged change, abort		exit=0 after=none; b.txt LOST(now 'b1'); b.txt index=HEAD
+g04	b1	PASS	0	revert	none	yes	0	-	0	revert -n over a staged change, skip		exit=0 after=none; b.txt LOST(now 'b1'); b.txt index=HEAD
+g05	b1	PASS	0	revert	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	revert -n over a staged change, continue		exit=0 after=none; COMMIT CREATED files=a.txt b.txt
+g06	b1	EXPECTED_REFUSAL	128	none	none	no	0	-	0	plain revert over a staged change		plain revert over a staged change: exit=128 after=none
+g07	b1	PASS	0	revert	none	yes	0	-	0	revert -n over an unstaged change, abort		exit=0; b.txt kept
+g08	b1	PASS	0	revert	none	yes	0	-	0	revert -n, clean index, abort
+g09	b1	PASS	0	revert	none	yes	0	-	0	revert -n, clean index, skip		exit=0 after=none
+g10	b2	PASS	-	cherry-pick-stopped	cherry-pick-stopped	-	0	-	0	cherry-pick -n over a range: markers		markers=MERGE_MSG AUTO_MERGE sequencer  opts=[options] 	no-commit = true ; detect=cherry-pick-stopped seq=2
+g11	b2	PASS	128	cherry-pick-stopped	cherry-pick-stopped	no	0	-	0	cherry-pick -n over a range, continue		exit=128 after=cherry-pick-stopped HEAD-moved=no
+g12	b2	PASS	0	cherry-pick-stopped	none	yes	0	-	0	cherry-pick -n over a range, staged change, abort		exit=0 after=none; b.txt LOST(now 'b1'); b.txt index=HEAD
+g13	b2	PASS	-	revert	revert	-	0	-	0	revert -n over several commits: markers		markers=MERGE_MSG AUTO_MERGE REVERT_HEAD sequencer  opts=[options] 	no-commit = true ; detect=revert seq=2
+g15	a12	PASS	128	cherry-pick-stopped	cherry-pick-stopped	no	0	-	0	cherry-pick sequence, manual commit, skip		exit=128 after=cherry-pick-stopped ORIG..HEAD=2 HEAD=man?yes
+g16	a12	PASS	128	revert-stopped	revert-stopped	no	0	-	0	revert sequence, manual commit, skip		exit=128 after=revert-stopped ORIG..HEAD=2 HEAD=man?yes
+g20	a13	PASS	0	rebase-m+merge	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	rebase -r merge stop, continue		exit=0 after=none parents=2
+g21	a13	PASS	0	rebase-m+merge	none	yes	0	post-rewrite	0	rebase -r merge stop, skip		exit=0 after=none parents=1
+g22	a13	PASS	0	rebase-m+merge	none	yes	0	-	0	rebase -r merge stop, abort
+g25	b4	PASS	0	rebase-a	none	yes	0	applypatch-msg,post-applypatch,post-rewrite,pre-applypatch	0	apply continue, ignored file collides		exit=0 after=none; y.txt LOST(now 'y')
+g26	b4	PASS	0	rebase-a	none	yes	0	-	0	apply abort, staged change		b.txt LOST(now 'b1')
+g27	b4	PASS	1	rebase-a	rebase-a	no	0	pre-applypatch	1	apply continue, signing fails		exit=1 after=rebase-a unmerged=0 prog=2/3
+g28	b4	PASS	1	rebase-a	rebase-a	yes	0	applypatch-msg,post-applypatch,pre-applypatch	0	apply continue, applypatch-msg fails		exit=1 after=rebase-a unmerged=0 prog=3/3
+g29	b4	PASS	-	rebase-a	rebase-a	-	0	applypatch-msg,post-applypatch,post-checkout,pre-applypatch,pre-rebase	0	apply --autostash: markers		markers=AUTO_MERGE REBASE_HEAD ORIG_HEAD rebase-apply  autostash=yes
+g30	b3	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	edit stop, amended, continue		side..topic=3 T1:x=x2
+g31	b3	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	edit stop, extra commit, continue		side..topic=4
+g32	b3	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	edit stop, staged change, continue		exit=0 after=none side..topic=3 T1:x=x-staged
+g33	b3	EXPECTED_REFUSAL	1	rebase-m	rebase-m	no	0	-	0	edit stop, amended plus staged change, continue		exit=1 after=rebase-m; b.txt kept
+g34	b3	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	edit stop, amended, skip		exit=0 after=none side..topic=3 x=x2
+g35	b3	PASS	0	rebase-m	none	yes	0	-	0	edit stop, amended, abort
+g36	b3	PASS	1	rebase-m	rebase-m	no	0	-	0	edit stop, unstaged change, continue		exit=1 after=rebase-m; b.txt kept
+g37	empty	PASS	1	cherry-pick	cherry-pick	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	sequence continue, next pick becomes empty		exit=1 after=cherry-pick unmerged=0 prog= seq=1 ORIG..HEAD=1
+g38	empty	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	rebase continue, next step becomes empty		exit=0 after=none base2..topic=2
+g40	b7	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	exec remaining, continue		todo-exec=2 first=exec echo ran >> "$GM110_LOG/exec.log"; exit=0 after=none exec-before=1 exec-after=3
+g41	b7	PASS	0	rebase-m	none	yes	0	-	0	exec remaining, abort		exec-before=1 exec-after=1
+g42	b7	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	exec remaining, skip		exit=0 after=none exec-before=1 exec-after=3
+g43	b7	PASS	1	rebase-m	rebase-m	yes	0	-	0	failed exec rescheduled, continue		stop: todo-exec=3 first=exec echo ran >> "$GM110_LOG/exec.log";  unmerged=0; exit=1 after=rebase-m exec-before=1 exec-after=2 first=exec echo ran >> "$GM110_LOG/exec.log";
+g44	b7	PASS	1	rebase-m	rebase-m	yes	0	-	0	failed exec not rescheduled, continue		stop: todo-exec=2 first=pick 1bb4f0741da9a33fae7bf70cd96bf2db613; exit=1 after=rebase-m exec-before=1 exec-after=1
+g50	a11	PASS	0	cherry-pick	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	sequence continue, ignored file collides		exit=0 after=none; y.txt LOST(now 'y')
+g51	a11	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	rebase skip, ignored file collides		exit=0 after=none; y.txt LOST(now 'y')
+g52	a11	PASS	1	rebase-m	rebase-m	yes	1	post-commit,prepare-commit-msg	0	rebase continue, untracked directory where a file comes		exit=1 after=rebase-m unmerged=0 prog=3/3; y.txt/inner kept
+g53	a11	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	rebase continue, ignored directory where a file comes		exit=0 after=none unmerged=0 prog=; y.txt/inner DELETED
+g54	a11	PASS	1	rebase-m	rebase-m	yes	1	post-commit,prepare-commit-msg	0	rebase continue, untracked file where a directory comes		exit=1 after=rebase-m unmerged=0 prog=4/4; d kept
+g55	a11	PASS	128	rebase-m	rebase-m	no	0	-	0	rebase abort, untracked file at a path of orig-head		exit=128 after=rebase-m; y.txt kept
+g56	a11	PASS	0	rebase-m	none	yes	0	-	0	rebase abort, ignored file at a path of orig-head		exit=0 after=none; y.txt LOST(now 'y')
+g57	a11	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	rebase skip, ignored file where a directory comes		exit=0 after=none unmerged=0 prog=; d LOST(now '')
+g60	changes	PASS	1	rebase-m	rebase-m	no	0	-	0	rebase continue, unstaged change		exit=1 after=rebase-m; b.txt kept; committed b=b1
+g61	changes	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	rebase continue, staged change		exit=0 after=none; b.txt kept; T2 files=a.txt b.txt
+g62	changes	PASS	0	cherry-pick	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	sequence continue, unstaged change		exit=0 after=none; b.txt kept
+g63	changes	PASS	0	merge	none	yes	1	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	merge continue, unstaged change		b.txt kept; committed b=b1
+g65	a14	PASS	0	rebase-m	none	yes	0	-	0	rebase autostash, abort cannot restore		exit=0 after=none stash=1; n.txt kept
+g66	a14	PASS	0	merge	none	yes	0	-	0	merge autostash, abort cannot restore		exit=0 after=none stash=1; n.txt kept
+g70	lock	EXPECTED_REFUSAL	128	cherry-pick	cherry-pick	no	0	-	0	cherry-pick continue with index.lock
+g71	lock	EXPECTED_REFUSAL	128	revert	revert	no	0	-	0	revert skip with index.lock
+g72	lock	EXPECTED_REFUSAL	1	rebase-m	rebase-m	no	0	-	0	rebase continue with index.lock
+g73	hooks	PASS	1	rebase-m	rebase-m	no	0	prepare-commit-msg	0	rebase continue, prepare-commit-msg fails		exit=1 after=rebase-m unmerged=0 prog=2/3
+g74	hooks	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	rebase continue, post-rewrite fails		exit=0 after=none
+g75	hooks	EXPECTED_REFUSAL	1	revert	revert	no	0	commit-msg,pre-commit,prepare-commit-msg	0	revert continue, commit-msg fails
+g76	trace	EXPECTED_REFUSAL	1	merge	merge	no	0	pre-commit	0	merge continue, pre-commit fails, trace2		hooks=[pre-commit ] classes=[hook ] exits=[1 ] gpg=[0]
+g77	trace	EXPECTED_REFUSAL	128	cherry-pick	cherry-pick	no	0	commit-msg,pre-commit,prepare-commit-msg	1	cherry-pick continue, signing fails, trace2		hooks=[commit-msg pre-commit prepare-commit-msg ] classes=[? hook ] exits=[0 0 0 2 128 ] gpg=[1]
+g78	trace	EXPECTED_REFUSAL	1	rebase-m	rebase-m	no	1	prepare-commit-msg	1	rebase continue, signing fails, trace2		hooks=[prepare-commit-msg ] classes=[? editor hook ] exits=[0 0 2 128 ] gpg=[1]
+g79	trace	PASS	1	rebase-m	rebase-m	no	0	prepare-commit-msg	0	rebase continue, prepare-commit-msg fails, trace2		exit=1 hooks=[prepare-commit-msg ] classes=[? hook ] exits=[1 1 ] gpg=[0]
+g80	trace	PASS	0	cherry-pick	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	cherry-pick continue succeeds, trace2		hooks=[commit-msg post-commit pre-commit prepare-commit-msg ] classes=[? hook ] exits=[0 0 0 0 0 0 ] gpg=[0]
+g85	interrupt	PASS	137	rebase-m	rebase-m	yes	1	post-commit,prepare-commit-msg	0	rebase continue killed in prepare-commit-msg		exit=137 after=rebase-m unmerged=0 prog=2/3 lock=no HEAD-moved=yes
+g86	interrupt	PASS	137	cherry-pick	cherry-pick	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	sequence continue killed in the second prepare-commit-msg		exit=137 after=cherry-pick unmerged=0 prog= seq=1 ORIG..HEAD=2 lock=no
+g87	interrupt	PASS	137	rebase-m	rebase-m	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	rebase continue killed in post-rewrite		exit=137 after=rebase-m main..topic=3 branch=refs/heads/topic
+g88	interrupt	PASS	137	merge	none	yes	1	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	merge continue killed in post-commit		exit=137 after=none parents=2

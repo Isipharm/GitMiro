@@ -1,0 +1,13 @@
+Rebasing (3/3)error: The following untracked working tree files would be overwritten by merge:
+	y.txt
+Please move or remove them before you merge.
+Aborting
+hint: Could not execute the todo command
+hint:
+hint:     pick 3b05c9ed65f023a43ce520b5f5cad827fa08afdc # topic: add y
+hint:
+hint: It has been rescheduled; To edit the command before continuing, please
+hint: edit the todo list first:
+hint:
+hint:     git rebase --edit-todo
+hint:     git rebase --continue

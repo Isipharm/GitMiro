@@ -1,0 +1,122 @@
+## head
+(detached)
+80cae7394d89dcda1a92af4ded76fc667c9f6082
+## git-dir
+.git
+.git
+## refs
+9748e9709bf6347c462545a60f516b1659cab2cc refs/heads/main
+8e9fb8c3c4a28faa9086f11081e46b7fcb284d3a refs/heads/side
+3b05c9ed65f023a43ce520b5f5cad827fa08afdc refs/heads/topic
+## markers
+MERGE_MSG:
+  | topic: a3
+  | 
+  | # Conflicts:
+  | #	a.txt
+AUTO_MERGE:
+  | 968fa106b9d265a892c6f961d29f87c7876447de
+REBASE_HEAD:
+  | 7802bf6e12a8a1cbf45862c991731a4e74c4cdcb
+ORIG_HEAD:
+  | 3b05c9ed65f023a43ce520b5f5cad827fa08afdc
+rebase-merge/author-script:
+  | GIT_AUTHOR_NAME='GM108 Probe'
+  | GIT_AUTHOR_EMAIL='probe@example.invalid'
+  | GIT_AUTHOR_DATE='@1767225780 +0000'
+rebase-merge/done:
+  | pick 7b0a92c99c65bd926ef046813fa5e402050825bd # topic: add x
+  | pick 7802bf6e12a8a1cbf45862c991731a4e74c4cdcb # topic: a3
+rebase-merge/drop_redundant_commits:
+rebase-merge/end:
+  | 3
+rebase-merge/git-rebase-todo:
+  | pick 3b05c9ed65f023a43ce520b5f5cad827fa08afdc # topic: add y
+rebase-merge/git-rebase-todo.backup:
+  | pick 7b0a92c99c65bd926ef046813fa5e402050825bd # topic: add x
+  | pick 7802bf6e12a8a1cbf45862c991731a4e74c4cdcb # topic: a3
+  | pick 3b05c9ed65f023a43ce520b5f5cad827fa08afdc # topic: add y
+  | 
+  | # Rebase 9748e97..3b05c9e onto 9748e97 (3 commands)
+  | #
+  | # Commands:
+  | # p, pick <commit> = use commit
+  | # r, reword <commit> = use commit, but edit the commit message
+  | # e, edit <commit> = use commit, but stop for amending
+  | # s, squash <commit> = use commit, but meld into previous commit
+  | # f, fixup [-C | -c] <commit> = like "squash" but keep only the previous
+rebase-merge/head-name:
+  | refs/heads/topic
+rebase-merge/interactive:
+rebase-merge/message:
+  | topic: a3
+  | 
+  | # Conflicts:
+  | #	a.txt
+rebase-merge/msgnum:
+  | 2
+rebase-merge/no-reschedule-failed-exec:
+rebase-merge/onto:
+  | 9748e9709bf6347c462545a60f516b1659cab2cc
+rebase-merge/orig-head:
+  | 3b05c9ed65f023a43ce520b5f5cad827fa08afdc
+rebase-merge/patch:
+  | diff --git a/a.txt b/a.txt
+  | index b8cb000..bac5bf9 100644
+  | --- a/a.txt
+  | +++ b/a.txt
+  | @@ -1,5 +1,5 @@
+  |  l1
+  |  l2
+  | -l3
+  | +topic3
+  |  l4
+  |  l5
+rebase-merge/rewritten-list:
+  | 7b0a92c99c65bd926ef046813fa5e402050825bd 80cae7394d89dcda1a92af4ded76fc667c9f6082
+rebase-merge/stopped-sha:
+  | 7802bf6e12a8a1cbf45862c991731a4e74c4cdcb
+## detect
+rebase-m unmerged=0 prog=2/3 seq= stop=other bisect=0 markers=[rebase-merge]
+## git-status-says
+interactive rebase in progress; onto 9748e97
+Last commands done (2 commands done):
+Next command to do (1 remaining command):
+You are currently rebasing branch 'topic' on '9748e97'.
+## index
+100644 397b4a7624e35fa60563a9c03b1213d93f7b6546 0	.gitignore
+100644 fe05776992fb7ed661230904ea927f44d1e81344 0	a.txt
+100644 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 0	b.txt
+100644 e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef 0	w.txt
+100644 587be6b4c3f93f93c489c0111bba5596147a26cb 0	x.txt
+100644 b68025345d5301abad4d9ec9166f455243a0d746 0	z.txt
+## status
+1 M. N... 100644 100644 100644 c5d942c526712553293199fa02312a069631fcc6 fe05776992fb7ed661230904ea927f44d1e81344 a.txt
+! y.txt
+## worktree
+./.gitignore 397b4a7624e35fa60563a9c03b1213d93f7b6546
+  | *.log
+./a.txt fe05776992fb7ed661230904ea927f44d1e81344
+  | l1
+  | l2
+  | resolved3
+  | l4
+  | l5
+./b.txt c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061
+  | b1
+./w.txt e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef
+  | w
+./x.txt 587be6b4c3f93f93c489c0111bba5596147a26cb
+  | x
+./y.txt d58227009eead76659f1d099c280fef324731a77
+  | mine-ignored
+./z.txt b68025345d5301abad4d9ec9166f455243a0d746
+  | z
+## stash
+## reflog
+80cae7394d89dcda1a92af4ded76fc667c9f6082 rebase (pick): topic: add x
+9748e9709bf6347c462545a60f516b1659cab2cc rebase (start): checkout main
+3b05c9ed65f023a43ce520b5f5cad827fa08afdc checkout: moving from main to topic
+9748e9709bf6347c462545a60f516b1659cab2cc commit: main: add w
+4b8c93ef3483aac472ba5a246ff0597c7bcbb941 commit: main: a3b
+4c3174354e3faee9479fbe3b38fb783ec1ac031b commit: main: add z

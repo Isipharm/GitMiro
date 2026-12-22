@@ -1,0 +1,115 @@
+== layout
+INFO 800x560 at 100 %: {"viewport":"800x560","dpr":1,"banner":63,"result":46,"history":197,"historyPanel":241,"status":116,"header":56,"overflow":false,"cut":[]}
+INFO 1024x640 at 100 %: {"viewport":"1024x640","dpr":1,"banner":63,"result":43,"history":396,"historyPanel":440,"status":440,"header":56,"overflow":false,"cut":[]}
+INFO 1100x720 at 100 %: {"viewport":"1100x720","dpr":1,"banner":63,"result":43,"history":476,"historyPanel":520,"status":520,"header":56,"overflow":false,"cut":[]}
+INFO 1366x768 at 100 %: {"viewport":"1366x768","dpr":1,"banner":63,"result":43,"history":524,"historyPanel":568,"status":568,"header":56,"overflow":false,"cut":[]}
+INFO 1920x1080 at 100 %: {"viewport":"1920x1080","dpr":1,"banner":63,"result":43,"history":836,"historyPanel":880,"status":880,"header":56,"overflow":false,"cut":[]}
+INFO 1093x614 at 125 %: {"viewport":"1093x614","dpr":1.25,"banner":63,"result":43,"history":370,"historyPanel":414,"status":414,"header":56,"overflow":false,"cut":[]}
+INFO 1280x720 at 150 %: {"viewport":"1280x720","dpr":1.5,"banner":63,"result":43,"history":476,"historyPanel":520,"status":520,"header":56,"overflow":false,"cut":[]}
+PASS 800x560: at least 180 px of commit list with the banner and the result, details folded -> 197px
+PASS every size: no control cut or out of the window, no page overflow -> [["800x560",[],false],["1024x640",[],false],["1100x720",[],false],["1366x768",[],false],["1920x1080",[],false],["1093x614",[],false],["1280x720",[],false]]
+2/2 passed in 28 s
+exit 0
+== merge
+PASS merge: banner with operation, branch, commit and conflicts
+PASS merge: the full object id is reachable
+PASS merge: no progress is invented and there is no Skip
+PASS merge: Continue waits for the conflicts and says why
+PASS merge: the banner takes two lines while its details are folded -> 63px
+PASS merge: the commit panel offers no commit
+PASS details: the keyboard opens them, with the conflicted files and Git's markers
+PASS details: Tab reaches the Resolve button of a conflicted file -> Resolve readme.txt
+PASS merge: Resolve opens the existing resolver and gives it the focus -> conflict-blocks-title
+PASS merge: the banner stays above the resolver, which names its sides by operation
+PASS abort: Cancel has the first focus -> operation-cancel
+PASS abort: reinforced, off until acknowledged
+PASS abort: the conflicted files are possible losses, long path whole
+PASS abort, 2 files: summary with the no-backup warning, footer and acknowledgement in view, one scroller -> {"footer":true,"cancel":true,"confirm":true,"ack":true,"bodyTop":0,"scrollers":[],"wide":false}
+PASS abort: Shift+Tab and Tab move inside the dialog -> operation-acknowledge, operation-cancel
+PASS abort: F6 does not leave the dialog
+PASS abort: Escape cancels and the focus returns to its button -> operation-abort
+PASS abort: a preview changes nothing
+PASS merge: files resolved outside enable Continue without running it
+PASS continue: Cancel has the first focus, the message can be edited
+PASS continue: Enter and Ctrl+Enter in the message confirm nothing
+PASS hook: the failure is told, HEAD did not move -> Problem Merge could not continue Your message was saved as the message of the operation. The pre-commit hook failed. The repository did not change otherwise. Gi
+PASS hook: the title says the merge could not continue, the cause is the hook
+PASS hook: Git's output opens on demand, its credential masked
+PASS hook: the result survives a refresh, which runs nothing again
+PASS continue: a double click confirms once
+PASS continue: one merge commit with the edited message -> c1615e0289d314b27f737f316477cc6548e150ed 9e2c3a1a9830e582f9b0d4125627a2d232a86b2b|Merge the introduction
+PASS continue: result shown and focused, banner gone, commit panel back, history read again
+28/28 passed in 92 s
+exit 0
+== rebase
+PASS rebase: progress, branch and stopped commit
+PASS rebase: committing is off
+PASS rebase: a resolution made in a terminal shows when the window gets the focus back
+PASS stale: the confirmation is refused, the dialog says so and has nothing to confirm -> The repository has changed. The previous preview is no longer valid. Review the current repository state before continuing. GitMiro did not apply this action.
+PASS stale: nothing ran
+PASS stale: Close has the focus -> operation-cancel
+PASS stale: it says the repository changed, the preview is no longer valid, the action was not applied -> The repository has changed. The previous preview is no longer valid. Review the current repository state before continuing. GitMiro did not apply this action.
+PASS stale: Check again shows the new state, for a new confirmation
+PASS next step: stopped on the conflicts of step 3 -> Attention Rebase paused: conflicts detected Some steps were done before it stopped. HEAD moved from b55e141 to b44480a. Git's output Refresh Dismiss
+PASS skip, 300 files and two groups: full counts and certainties in the summary -> fc793f4 (Third change) will not be part of the result. Later commits whose changes are already in the new base may be dropped by Git. Certain loss: changes that will be lost (300 files). Possible loss: conflicted files (1 file). GitMiro does not create a backup. Discarded changes may be unrecoverable.
+PASS skip: a preview of the paths, the rest one click away
+PASS skip: Cancel first, off until acknowledged
+PASS skip: acknowledgement, Cancel and confirmation in view without scrolling, one scroller -> {"footer":true,"cancel":true,"confirm":true,"ack":true,"bodyTop":0,"scrollers":[],"wide":false}
+PASS skip at 800x560: acknowledgement and buttons in view, the body is the only scroller, nothing wider -> {"footer":true,"cancel":true,"confirm":true,"ack":true,"bodyTop":0,"scrollers":["operation-dialog-body"],"wide":false}
+PASS skip at 800x560: all 300 paths shown on demand, still one scroller and the footer in view -> {"footer":true,"cancel":true,"confirm":true,"ack":true,"bodyTop":0,"scrollers":["operation-dialog-body"],"wide":false}
+PASS skip: Escape cancels and the focus returns to its button -> operation-skip
+PASS small window: the banner leaves the history in view -> 241px
+PASS skip: the rebase ended without the skipped commit -> Fourth change, Second change, First change
+PASS skip: what was announced as lost is lost
+19/19 passed in 72 s
+exit 0
+== recovery
+PASS abort: the autostash risk is told
+PASS abort, 1 file: footer and acknowledgement in view -> {"footer":true,"cancel":true,"confirm":true,"ack":true,"bodyTop":0,"scrollers":[],"wide":false}
+PASS external end: the open preview is dropped and the banner goes
+PASS external end: the commit panel is back with the focus -> commit-message
+PASS external start: the banner appears
+PASS abort: the branch is back where it was, the local change too
+PASS edit stop: Amend commit names the stopped commit and holds its real message -> To edit
+PASS edit stop: no Amend previous commit box, the amend is the only commit and is ready
+PASS edit stop: the message typed is kept through a status refresh -> Edited
+PASS abort, 0 file: no file group, the summary still warns there is no backup -> {"footer":true,"cancel":true,"confirm":true,"ack":null,"bodyTop":0,"scrollers":[],"wide":false}
+PASS edit stop: the message typed is still there after a dialog
+PASS edit stop: Skip says the commit stays
+PASS edit stop: once amended, HEAD moved and no second amend is offered
+PASS edit stop: Continue ends the rebase
+PASS edit stop: the amended message is not carried to the next ordinary commit
+15/15 passed in 61 s
+exit 0
+== others
+PASS cherry-pick: what is left of the sequence
+PASS cherry-pick: no ordinary commit, Continue goes through its confirmation
+PASS cherry-pick: Skip goes on to the end of the sequence
+PASS revert: Continue is refused with its reason in plain words, nowhere offered
+PASS revert: the --no-commit explanation is in the details
+PASS revert abort: its staged resolution is a certain loss, the summary warns there is no backup -> {"footer":true,"cancel":true,"confirm":true,"ack":true,"bodyTop":0,"scrollers":[],"wide":false}
+PASS revert: Abort
+PASS git am: shown without any action -> GitMiro does not handle git am. Finish it in a terminal.
+PASS git am: the commit panel is off
+PASS another repository: the result of the previous one is gone
+PASS bisect: shown without any action -> GitMiro does not handle a bisect. Finish it in a terminal.
+PASS bisect: the commit panel is available
+PASS conflicts only: shown without any action -> No operation to continue or abort (a stash pop can leave this). Resolve and stage the files.
+PASS conflicts only: the commit panel is available
+PASS conflicts only: the resolver stays reachable
+PASS conflicts only: no commit while a conflict remains, Ctrl+Enter included
+PASS ambiguous: shown without any action -> Git left traces of more than one operation, so GitMiro cannot tell which one to resume. Finish it in a terminal.
+PASS ambiguous: the commit panel is off
+PASS ambiguous: explained simply, the marker names only in the details
+19/19 passed in 84 s
+exit 0
+== identity
+PASS identity: the Continue dialog says no author is set, how to set it, and offers Check again
+PASS identity: Git's refusal is shown as a missing author, not a hook or signature, and nothing changed -> Problem Merge could not continue No author name and email are set: Git needs them to commit. See Git's output. The repository did not change. Git's output Refresh Dismiss
+PASS identity: GitMiro wrote no configuration, local or global
+PASS identity: nothing is retried on its own
+PASS identity: a new preparation reads the identity again, the warning goes
+PASS identity: the merge is concluded with the identity the user set -> Terminal User|9d0ed31cc1fb99927c28f48c34e69cedfe2719a8 8e4f0986c30583ea208be1cf6e7b56ff63dd1028
+INFO focus return after an external commit without operation: history does not show it; HEAD shown HEAD On main at 5a394d4 New branch…; HEAD is 5a394d4
+6/6 passed in 41 s
+exit 0

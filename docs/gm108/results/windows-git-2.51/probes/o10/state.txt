@@ -1,0 +1,54 @@
+## head
+refs/heads/main
+dcd34bd1457475d7aa50caa1c0385a8911f5f2e5
+## git-dir
+.git
+.git
+## refs
+dcd34bd1457475d7aa50caa1c0385a8911f5f2e5 refs/heads/main
+8e9fb8c3c4a28faa9086f11081e46b7fcb284d3a refs/heads/side
+3b05c9ed65f023a43ce520b5f5cad827fa08afdc refs/heads/topic
+## markers
+sequencer/abort-safety:
+  | 80cae7394d89dcda1a92af4ded76fc667c9f6082
+sequencer/head:
+  | 9748e9709bf6347c462545a60f516b1659cab2cc
+sequencer/todo:
+  | garbage
+## detect
+unknown unmerged=0 prog= seq=1 stop=other bisect=0 markers=[sequencer]
+## git-status-says
+nothing to commit, working tree clean
+## index
+100644 397b4a7624e35fa60563a9c03b1213d93f7b6546 0	.gitignore
+100644 fe05776992fb7ed661230904ea927f44d1e81344 0	a.txt
+100644 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 0	b.txt
+100644 e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef 0	w.txt
+100644 587be6b4c3f93f93c489c0111bba5596147a26cb 0	x.txt
+100644 b68025345d5301abad4d9ec9166f455243a0d746 0	z.txt
+## status
+## worktree
+./.gitignore 397b4a7624e35fa60563a9c03b1213d93f7b6546
+  | *.log
+./a.txt fe05776992fb7ed661230904ea927f44d1e81344
+  | l1
+  | l2
+  | resolved3
+  | l4
+  | l5
+./b.txt c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061
+  | b1
+./w.txt e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef
+  | w
+./x.txt 587be6b4c3f93f93c489c0111bba5596147a26cb
+  | x
+./z.txt b68025345d5301abad4d9ec9166f455243a0d746
+  | z
+## stash
+## reflog
+dcd34bd1457475d7aa50caa1c0385a8911f5f2e5 commit (cherry-pick): topic: a3
+80cae7394d89dcda1a92af4ded76fc667c9f6082 cherry-pick: topic: add x
+9748e9709bf6347c462545a60f516b1659cab2cc commit: main: add w
+4b8c93ef3483aac472ba5a246ff0597c7bcbb941 commit: main: a3b
+4c3174354e3faee9479fbe3b38fb783ec1ac031b commit: main: add z
+6d31e097bd1db050957edb048c7944054f868233 commit: main: a3

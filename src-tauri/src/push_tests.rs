@@ -1510,3 +1510,69 @@ fn graph_analysis_never_fetches_missing_promisor_objects() {
 
 #[path = "push_tag_tests.rs"]
 mod tag_publication;
+
+#[test]
+fn a_branch_being_rebased_is_never_pushed_even_when_prepared_before() {
+    // A9 (GM-110): checked at the preparation and again just before the push.
+    let repo = TempRepo::new();
+    repo.commit_file("file", "base\n", "base");
+    let tmp = TempDir::new("gm110-push-rebase");
+    let server = bare(&repo, &tmp, "server.git");
+    repo.git(&["remote", "add", "origin", &server]);
+    repo.git(&["tag", "v1"]);
+    repo.git(&["switch", "--quiet", "-c", "other"]);
+    repo.commit_file("file", "other\n", "other");
+    repo.git(&["switch", "--quiet", "main"]);
+    repo.commit_file("file", "main\n", "main change");
+    let published = repo.text(&["--git-dir", &server, "rev-parse", "refs/heads/main"]);
+
+    let session = Session::default();
+    let token = session.confirmation(&repo, request("refs/heads/main", Mode::Normal));
+    let rebase = repo.run(&["rebase", "--merge", "other"]);
+    assert!(!rebase.status.success(), "the rebase stops on a conflict");
+    match session.push(&repo, &token, None) {
+        Err(Issue::SecurityRefusal { message }) => assert!(message.contains("rebase"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        repo.text(&["--git-dir", &server, "rev-parse", "refs/heads/main"]),
+        published
+    );
+    assert!(matches!(
+        session.preview(&repo, request("refs/heads/main", Mode::Normal)),
+        Err(Issue::SecurityRefusal { .. })
+    ));
+    // Tag publication is independent of the rebase.
+    assert!(session.tag_preview(&repo, "origin", "refs/tags/v1").is_ok());
+    repo.git(&["rebase", "--abort"]);
+
+    // A rebase in a linked worktree refuses that worktree's branch only, from any worktree.
+    let linked = tmp.0.join("linked");
+    repo.git(&[
+        "worktree",
+        "add",
+        "--quiet",
+        "-b",
+        "feature",
+        &linked.to_string_lossy(),
+        "other",
+    ]);
+    std::fs::write(linked.join("file"), "feature\n").unwrap();
+    repo.git(&[
+        "-C",
+        &linked.to_string_lossy(),
+        "commit",
+        "--quiet",
+        "-am",
+        "feature",
+    ]);
+    let rebase = repo.run(&["-C", &linked.to_string_lossy(), "rebase", "--merge", "main"]);
+    assert!(!rebase.status.success());
+    assert!(
+        session
+            .preview(&repo, request("refs/heads/main", Mode::Normal))
+            .is_ok()
+    );
+    let rewritten = crate::operation::rewritten_branches(&repo.path.join(".git")).unwrap();
+    assert_eq!(rewritten, ["refs/heads/feature"]);
+}

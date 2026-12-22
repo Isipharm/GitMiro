@@ -1,0 +1,13 @@
+candidate.exe	no operation	refresh_repository_status	n=25	median 79 ms	p95 87 ms	min 74	max 89	1 Git processes
+   --no-optional-locks status --porcelain=v2 -z --branch --no-ahead-behind --untracked-files=all
+candidate.exe	no operation	open_repository	n=10	median 701 ms	p95 706 ms	min 673	max 706	10 Git processes
+candidate.exe	merge	refresh_repository_status	n=25	median 148 ms	p95 165 ms	min 140	max 173	2 Git processes
+   --no-optional-locks status --porcelain=v2 -z --branch --no-ahead-behind --untracked-files=all
+   --no-optional-locks cat-file --batch
+candidate.exe	merge	open_repository	n=10	median 766 ms	p95 791 ms	min 753	max 791	11 Git processes
+candidate.exe	rebase	refresh_repository_status	n=25	median 151 ms	p95 251 ms	min 141	max 276	2 Git processes
+   --no-optional-locks status --porcelain=v2 -z --branch --no-ahead-behind --untracked-files=all
+   --no-optional-locks cat-file --batch
+candidate.exe	rebase	open_repository	n=10	median 777 ms	p95 870 ms	min 752	max 870	11 Git processes
+focus after a commit in a terminal, until the history shows it: {"n":8,"median":1168,"p95":1301,"min":1155,"max":1301}
+focus, nothing new: ["refresh_repository_status+refresh_repository_status","refresh_repository_status","refresh_repository_status+refresh_repository_status","refresh_repository_status","refresh_repository_status+refresh_repository_status","refresh_repository_status"]

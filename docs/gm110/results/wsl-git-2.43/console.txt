@@ -1,0 +1,75 @@
+g01    PASS              single revert in conflict: markers
+g02    PASS              single revert -n in conflict: markers
+g03    PASS              revert -n over a staged change, abort
+g04    PASS              revert -n over a staged change, skip
+g05    PASS              revert -n over a staged change, continue
+g06    EXPECTED_REFUSAL  plain revert over a staged change
+g07    PASS              revert -n over an unstaged change, abort
+g08    PASS              revert -n, clean index, abort
+g09    PASS              revert -n, clean index, skip
+g10    PASS              cherry-pick -n over a range: markers
+g11    PASS              cherry-pick -n over a range, continue
+g12    PASS              cherry-pick -n over a range, staged change, abort
+g13    PASS              revert -n over several commits: markers
+g15    PASS              cherry-pick sequence, manual commit, skip
+g16    PASS              revert sequence, manual commit, skip
+g20    PASS              rebase -r merge stop, continue
+g21    PASS              rebase -r merge stop, skip
+g22    PASS              rebase -r merge stop, abort
+g25    PASS              apply continue, ignored file collides
+g26    PASS              apply abort, staged change
+g27    PASS              apply continue, signing fails
+g28    PASS              apply continue, applypatch-msg fails
+g29    PASS              apply --autostash: markers
+g30    PASS              edit stop, amended, continue
+g31    PASS              edit stop, extra commit, continue
+g32    PASS              edit stop, staged change, continue
+g33    EXPECTED_REFUSAL  edit stop, amended plus staged change, continue
+g34    PASS              edit stop, amended, skip
+g35    PASS              edit stop, amended, abort
+g36    PASS              edit stop, unstaged change, continue
+g37    PASS              sequence continue, next pick becomes empty
+g38    PASS              rebase continue, next step becomes empty
+g40    PASS              exec remaining, continue
+g41    PASS              exec remaining, abort
+g42    PASS              exec remaining, skip
+g43    PASS              failed exec rescheduled, continue
+g44    PASS              failed exec not rescheduled, continue
+g50    PASS              sequence continue, ignored file collides
+g51    PASS              rebase skip, ignored file collides
+g52    PASS              rebase continue, untracked directory where a file comes
+g53    PASS              rebase continue, ignored directory where a file comes
+g54    PASS              rebase continue, untracked file where a directory comes
+g55    PASS              rebase abort, untracked file at a path of orig-head
+g56    PASS              rebase abort, ignored file at a path of orig-head
+cat: d: Is a directory
+head: error reading 'd': Is a directory
+g57    PASS              rebase skip, ignored file where a directory comes
+g60    PASS              rebase continue, unstaged change
+g61    PASS              rebase continue, staged change
+g62    PASS              sequence continue, unstaged change
+g63    PASS              merge continue, unstaged change
+g65    PASS              rebase autostash, abort cannot restore
+g66    PASS              merge autostash, abort cannot restore
+g70    EXPECTED_REFUSAL  cherry-pick continue with index.lock
+g71    EXPECTED_REFUSAL  revert skip with index.lock
+g72    EXPECTED_REFUSAL  rebase continue with index.lock
+g73    PASS              rebase continue, prepare-commit-msg fails
+g74    PASS              rebase continue, post-rewrite fails
+g75    EXPECTED_REFUSAL  revert continue, commit-msg fails
+g76    EXPECTED_REFUSAL  merge continue, pre-commit fails, trace2
+g77    EXPECTED_REFUSAL  cherry-pick continue, signing fails, trace2
+g78    EXPECTED_REFUSAL  rebase continue, signing fails, trace2
+g79    PASS              rebase continue, prepare-commit-msg fails, trace2
+g80    PASS              cherry-pick continue succeeds, trace2
+/tmp/gm110-636/probe-actions.sh: line 178: 16733 Killed                  env "${envs[@]}" timeout -s "${KSIG:-TERM}" "${TMO:-60}" "$@" < /dev/null > "$PD/stdout.txt" 2> "$PD/stderr.txt"
+g85    PASS              rebase continue killed in prepare-commit-msg
+/tmp/gm110-636/probe-actions.sh: line 178: 17079 Killed                  env "${envs[@]}" timeout -s "${KSIG:-TERM}" "${TMO:-60}" "$@" < /dev/null > "$PD/stdout.txt" 2> "$PD/stderr.txt"
+g86    PASS              sequence continue killed in the second prepare-commit-msg
+/tmp/gm110-636/probe-actions.sh: line 178: 17437 Killed                  env "${envs[@]}" timeout -s "${KSIG:-TERM}" "${TMO:-60}" "$@" < /dev/null > "$PD/stdout.txt" 2> "$PD/stderr.txt"
+g87    PASS              rebase continue killed in post-rewrite
+/tmp/gm110-636/probe-actions.sh: line 178: 17764 Killed                  env "${envs[@]}" timeout -s "${KSIG:-TERM}" "${TMO:-60}" "$@" < /dev/null > "$PD/stdout.txt" 2> "$PD/stderr.txt"
+g88    PASS              merge continue killed in post-commit
+# totals
+      9 EXPECTED_REFUSAL
+     57 PASS

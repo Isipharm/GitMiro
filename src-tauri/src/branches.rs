@@ -27,7 +27,7 @@ const STALE: &str = "The repository changed since the branches were shown (HEAD,
 const MAX_FINGERPRINT_BYTES: u64 = 256 * 1024 * 1024;
 
 /// What HEAD stands on. `Unborn`: HEAD names a branch that has no commit yet (a new repository, an orphan branch).
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(crate) enum Head {
     Attached {
@@ -210,10 +210,7 @@ pub(crate) fn read(root: &Path) -> Result<State, String> {
         },
     )?
     .stdout;
-    let conflicts = parse_status(&status, false)?
-        .unstaged
-        .iter()
-        .any(|entry| entry.kind == crate::StatusKind::Conflicting);
+    let conflicts = !parse_status(&status, false)?.operation.conflicts.is_empty();
     let (tracked_changes, untracked) = changes(&status);
     let (token, unverifiable) = match fingerprint(root, &status) {
         Ok(fingerprint) => {
@@ -308,13 +305,14 @@ fn parse_branch_config(output: &[u8]) -> HashMap<String, Vec<Setting>> {
     config
 }
 
-/// What the status does not show: the bytes, type and executable bit of every untracked file and of every tracked
-/// file whose working tree copy differs from the index (`.M`, `.T`, `.A` intent-to-add), whose status line stays the
-/// same when they are edited again. An unchanged tracked file is left to Git: any edit makes it `.M`. Ignored files
+/// What the status does not show: the bytes, type and executable bit of every untracked file, of every tracked
+/// file whose working tree copy differs from the index (`.M`, `.T`, `.A` intent-to-add), and of every unmerged file
+/// (GM-110; `absent` when deleted), whose status line stays the same when they are edited again. An unchanged tracked
+/// file is left to Git: any edit makes it `.M`. Ignored files
 /// are not in the status, so not here either (`--no-overwrite-ignore` protects them on a switch). Reads the files and
 /// writes nothing (`hash-object` without `-w` or filters, no index refresh). An unreadable or vanished file, another
 /// file type, or over `MAX_FINGERPRINT_BYTES` is an error, never a partial fingerprint.
-fn fingerprint(root: &Path, status: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn fingerprint(root: &Path, status: &[u8]) -> Result<Vec<u8>, String> {
     let malformed = || "Malformed Git status record".to_owned();
     // (path, type and mode, read by hash-object)
     let mut entries = Vec::new();
@@ -337,6 +335,8 @@ fn fingerprint(root: &Path, status: &[u8]) -> Result<Vec<u8>, String> {
                 changed(10)?
             }
             Some(b'?') => Some(record.get(2..).ok_or_else(malformed)?),
+            // GM-110: a conflicted file's content changes without changing its status line (GM-108 o14).
+            Some(b'u') => record.splitn(11, |byte| *byte == b' ').nth(10),
             _ => None,
         };
         let Some(path) = path else { continue };
@@ -344,7 +344,17 @@ fn fingerprint(root: &Path, status: &[u8]) -> Result<Vec<u8>, String> {
         let unreadable = |error: std::io::Error| format!("'{shown}' could not be read: {error}");
         let file =
             root.join(os_path(path).ok_or_else(|| format!("'{shown}' is not a valid path here"))?);
-        let metadata = fs::symlink_metadata(&file).map_err(unreadable)?;
+        let metadata = match fs::symlink_metadata(&file) {
+            // An unmerged path deleted in the working tree (DD, UD, DU resolved by deletion).
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && record.first() == Some(&b'u') =>
+            {
+                entries.push((path, b"absent".to_vec(), false));
+                continue;
+            }
+            result => result.map_err(unreadable)?,
+        };
         let kind = metadata.file_type();
         let description = if kind.is_symlink() {
             // The target's own bytes: display() or a UTF-8 conversion maps different non-UTF-8 targets to one text.
@@ -416,7 +426,7 @@ fn fingerprint(root: &Path, status: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Appends `path` as one `--stdin-paths` line, C-quoted so that no name can end the line or start Git's own quoting
 /// (a leading `"`, a newline, a trailing CR).
-fn quote(path: &[u8], out: &mut Vec<u8>) {
+pub(crate) fn quote(path: &[u8], out: &mut Vec<u8>) {
     out.push(b'"');
     for &byte in path {
         if byte < 0x20 || byte == 0x7f || byte == b'"' || byte == b'\\' {
@@ -429,7 +439,7 @@ fn quote(path: &[u8], out: &mut Vec<u8>) {
 }
 
 /// A path from Git's output: any bytes on Unix, UTF-8 on Windows (Git for Windows writes UTF-8).
-fn os_path(bytes: &[u8]) -> Option<PathBuf> {
+pub(crate) fn os_path(bytes: &[u8]) -> Option<PathBuf> {
     #[cfg(unix)]
     {
         Some(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(bytes).into())
@@ -440,7 +450,7 @@ fn os_path(bytes: &[u8]) -> Option<PathBuf> {
     }
 }
 
-fn head(root: &Path) -> Result<Head, String> {
+pub(crate) fn head(root: &Path) -> Result<Head, String> {
     let symbolic = optional_text(git_output(root, &["symbolic-ref", "--quiet", "HEAD"])?)?;
     let id = history_head(root)?;
     Ok(match (symbolic, id) {
@@ -588,17 +598,12 @@ pub(crate) fn refusal(root: &Path, state: &State) -> Result<(), String> {
         ("sequencer", "A cherry-pick or revert sequence"),
         ("BISECT_LOG", "A bisect"),
     ];
-    let mut args = vec!["rev-parse", "--path-format=absolute"];
-    for (marker, _) in markers {
-        args.extend(["--git-path", marker]);
-    }
-    let paths = crate::git_text(root, &args)?;
-    for ((_, operation), path) in markers.iter().zip(paths.lines()) {
-        if Path::new(path).exists() {
-            return Err(format!(
-                "{operation} is in progress: finish or abort it before changing branches. Nothing was changed"
-            ));
-        }
+    // The markers the operation detector reads (GM-109); their content does not matter here: any of them refuses.
+    let present = crate::operation::markers(root)?;
+    if let Some((_, operation)) = markers.iter().find(|(marker, _)| present.contains(marker)) {
+        return Err(format!(
+            "{operation} is in progress: finish or abort it before changing branches. Nothing was changed"
+        ));
     }
     if state.conflicts {
         return Err(

@@ -30,7 +30,8 @@ const freePort = () => new Promise((resolve, reject) => {
   });
 });
 // Accepts and never answers: a fetch from it runs until cancelled.
-const silent = createServer((socket) => socket.on("error", () => {})).listen(0, "127.0.0.1");
+let silentConnections = 0;
+const silent = createServer((socket) => { silentConnections++; socket.on("error", () => {}); }).listen(0, "127.0.0.1");
 await new Promise((resolve) => silent.once("listening", resolve));
 // Asks for credentials: with no credential helper and prompts off, Git fails to authenticate.
 const auth = createHttpServer((_, response) => {
@@ -402,11 +403,14 @@ try {
   await waitFor(fetchDialogReady);
   await ev(`${submit}.click()`);
   check("slow fetch running", await waitFor("document.querySelector('.fetch-panel [role=status]')?.textContent === 'Fetching slow (1 of 1)…'"));
+  // GM-112: Git has contacted the remote, so the refs "before" the fetch are read; the commit below then comes after them.
+  for (const end = Date.now() + 15000; !silentConnections && Date.now() < end; await sleep(50));
   await ev(`document.querySelector('[aria-label="Stage a.txt"]').click()`);
   check("staged during the fetch", await waitFor("document.querySelector('[aria-label=\"Unstage a.txt\"]')"));
   await ev(`${button(".commit-composer", "Commit staged changes")}.click()`);
   check("committed during the fetch", await waitFor("document.querySelector('.titlebar [role=status]')?.textContent.startsWith('Committed')") && git("log", "-1", "--format=%s").trim() === "Draft kept across fetches");
   check("fetch still running after the commit", await ev("return !!document.getElementById('fetch-cancel')"));
+  writeFileSync(join(repo, "b.txt"), "b\n"); // for 8b: the refresh that follows this fetch shows it (GM-112)
   await mouseClick("document.getElementById('fetch-cancel')");
   check("cancelled; the commit listed as another ref changed while Git ran", await fetchDone()
     && (await text(".fetch-panel")).includes("slow cancelled while running")
@@ -420,7 +424,7 @@ try {
   // the fetch's refresh waits for it (Code Review findings 2, 3, 5).
   const hook = join(repo, ".git", "hooks", "pre-commit");
   writeFileSync(hook, "#!/bin/sh\nsleep 4\n");
-  writeFileSync(join(repo, "b.txt"), "b\n");
+  await waitFor("document.querySelector('[aria-label=\"Stage b.txt\"]')");
   await ev(`${button(".remotes-group > .branch-actions", "Reload")}.click()`);
   await selectRemote("slow");
   await ev(`${button(".remote-details", "Fetch…")}.click()`);

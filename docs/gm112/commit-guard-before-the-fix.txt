@@ -1,0 +1,31 @@
+8 of the 9 new Rust tests of dece577e run on the product code of 22943855 (WSL, Git 2.43); the ninth needs functions that did not exist.
+test tests::paginates_commits_without_dropping_the_next_page_marker ... ok
+test recovery::tests::a_branch_named_detached_is_a_branch ... FAILED
+test recovery::tests::commits_without_an_operation_keep_working ... FAILED
+test recovery::tests::continue_concludes_a_merge_whose_resolved_index_equals_head ... FAILED
+test recovery::tests::an_unseen_pick_or_revert_takes_no_ordinary_commit ... FAILED
+test recovery::tests::an_unseen_merge_or_rebase_takes_no_ordinary_commit ... FAILED
+test recovery::tests::an_edit_stop_takes_only_the_amend_the_page_prepared_on_it ... FAILED
+test recovery::tests::a_sequence_after_a_manual_commit_takes_no_other_ordinary_commit ... FAILED
+test recovery::tests::an_unseen_sequence_takes_no_ordinary_commit ... FAILED
+failures:
+thread 'recovery::tests::a_branch_named_detached_is_a_branch' (12196) panicked at src/recovery_tests.rs:1512:5:
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+thread 'recovery::tests::commits_without_an_operation_keep_working' (12202) panicked at src/recovery_tests.rs:1278:9:
+conflicts without an operation, amend false: Stage changes before committing
+thread 'recovery::tests::continue_concludes_a_merge_whose_resolved_index_equals_head' (12203) panicked at src/recovery_tests.rs:1277:57:
+merge equal to HEAD: ()
+thread 'recovery::tests::an_unseen_pick_or_revert_takes_no_ordinary_commit' (12200) panicked at src/recovery_tests.rs:1278:9:
+pick in conflict, amend false: Stage changes before committing
+thread 'recovery::tests::an_unseen_merge_or_rebase_takes_no_ordinary_commit' (12199) panicked at src/recovery_tests.rs:1277:57:
+merge ready to commit: ()
+thread 'recovery::tests::an_edit_stop_takes_only_the_amend_the_page_prepared_on_it' (12198) panicked at src/recovery_tests.rs:1411:76:
+called `Result::unwrap_err()` on an `Ok` value: ()
+thread 'recovery::tests::a_sequence_after_a_manual_commit_takes_no_other_ordinary_commit' (12197) panicked at src/recovery_tests.rs:1277:57:
+sequence after a manual commit: ()
+thread 'recovery::tests::an_unseen_sequence_takes_no_ordinary_commit' (12201) panicked at src/recovery_tests.rs:1277:57:
+pick sequence: ()
+failures:
+test result: FAILED. 1 passed; 8 failed; 0 ignored; 0 measured; 413 filtered out; finished in 0.25s
+error: test failed, to rerun pass `--lib`
+done

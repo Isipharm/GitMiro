@@ -1,0 +1,4 @@
+# Scripts run in WSL and Linux containers: keep LF.
+* text eol=lf
+# Raw evidence keeps Git output as produced (empty TSV columns, trailing blanks).
+results/** -whitespace

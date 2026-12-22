@@ -1,0 +1,183 @@
+id	category	verdict	exit	detect_before	detect_after	changed	editor_calls	hooks	gpg_calls	title	failures	notes
+d01	detect	PASS	-	none	none	-	0	-	0	clean repository		
+d02	detect	PASS	-	none	none	-	0	-	0	index modified		
+d03	detect	PASS	-	none	none	-	0	-	0	worktree modified		
+d04	detect	PASS	-	none	none	-	0	-	0	untracked file		
+d05	detect	PASS	-	none	none	-	0	-	0	ignored file		
+d06	detect	PASS	-	none	none	-	0	post-checkout	0	detached HEAD		
+d07	detect	PASS	-	none	none	-	0	-	0	unborn branch		
+d08	detect	PASS	-	conflicts-only	conflicts-only	-	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	conflicts without operation (stash pop)		
+d09	detect	PASS	-	conflicts-only	conflicts-only	-	0	post-merge	0	conflicts without operation (merge --squash)		
+m01	detect	PASS	-	merge	merge	-	0	-	0	merge conflict		
+m02	detect	PASS	-	merge	merge	-	0	-	0	merge --no-commit		
+m03	detect	PASS	-	merge	merge	-	0	-	0	merge conflict resolved, not staged		
+m04	detect	PASS	-	merge	merge	-	0	-	0	merge conflict resolved and staged		
+m05	detect	PASS	-	merge	merge	-	0	-	0	MERGE_MSG content		
+m06	detect	PASS	-	merge	merge	-	0	-	0	merge --autostash in conflict		
+r01	detect	PASS	-	rebase-m	rebase-m	-	0	post-checkout,post-commit,pre-rebase,prepare-commit-msg	0	rebase merge backend conflict		
+r02	detect	PASS	-	rebase-a	rebase-a	-	0	applypatch-msg,post-applypatch,post-checkout,pre-applypatch,pre-rebase	0	rebase apply backend conflict		
+r03	detect	PASS	-	rebase-m	rebase-m	-	0	post-checkout,post-commit,pre-rebase,prepare-commit-msg	0	rebase -i stopped for edit		
+r04	detect	PASS	-	rebase-m	rebase-m	-	1	post-checkout,post-commit,pre-commit,pre-rebase,prepare-commit-msg	0	rebase -i reword, editor fails		
+r05	detect	PASS	0	none	none	yes	0	post-checkout,post-commit,post-rewrite,pre-rebase,prepare-commit-msg	0	rebase, commit becomes empty (default)		commits kept side..topic=2
+r06	detect	PASS	-	rebase-m	rebase-m	-	0	commit-msg,post-checkout,post-commit,pre-commit,pre-rebase,prepare-commit-msg	0	rebase --empty=ask stop		
+r07	detect	PASS	-	rebase-m	rebase-m	-	0	post-checkout,post-commit,pre-rebase,prepare-commit-msg	0	rebase -i started outside, conflict		
+r08	detect	PASS	-	rebase-m	rebase-m	-	0	post-checkout,post-commit,pre-rebase,prepare-commit-msg	0	rebase --autostash in conflict		
+r09	detect	PASS	-	rebase-m	rebase-m	-	0	post-checkout,post-commit,pre-rebase,prepare-commit-msg	0	rebase --update-refs in conflict		label=rebase-m
+c01	detect	PASS	-	cherry-pick	cherry-pick	-	0	-	0	cherry-pick single conflict		seq=
+c02	detect	PASS	-	cherry-pick	cherry-pick	-	0	-	0	cherry-pick sequence, conflict on first		seq=2
+c03	detect	PASS	-	cherry-pick	cherry-pick	-	0	post-commit,prepare-commit-msg	0	cherry-pick sequence, conflict in middle		seq=2
+c04	detect	PASS	-	cherry-pick	cherry-pick	-	0	-	0	cherry-pick of an already applied commit		empty pick: cherry-pick
+c05	detect	PASS	-	cherry-pick-stopped	cherry-pick-stopped	-	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	cherry-pick sequence after manual commit		
+c06	detect	PASS	-	conflicts-only	conflicts-only	-	0	-	0	cherry-pick --no-commit conflict		pick -n: conflicts-only
+v01	detect	PASS	-	revert	revert	-	0	-	0	revert single conflict		seq=
+v02	detect	PASS	-	revert	revert	-	0	-	0	revert sequence, conflict on first		seq=2
+v03	detect	PASS	-	revert	revert	-	0	post-commit,prepare-commit-msg	0	revert sequence, conflict in middle		seq=2
+v04	detect	PASS	-	none	none	-	0	post-commit,prepare-commit-msg	0	revert of an already reverted commit		
+v05	detect	PASS	-	revert-stopped	revert-stopped	-	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	revert sequence after manual commit		
+v06	detect	PASS	-	revert	revert	-	0	-	0	revert --no-commit conflict		revert -n: revert
+o01	detect	PASS	-	am	am	-	0	applypatch-msg	0	git am -3 conflict		
+o02	detect	PASS	-	bisect	bisect	-	0	post-checkout	0	git bisect		
+o03	detect	PASS	-	merge	merge	-	0	post-checkout	0	linked worktree, merge in main worktree		
+o04	detect	PASS	-	merge	merge	-	0	post-checkout,post-commit,pre-rebase,prepare-commit-msg	0	three worktrees in different states		
+o05	detect	PASS	-	merge	merge	-	0	-	0	index.lock during a merge		
+o06	detect	PASS	-	ambiguous	ambiguous	-	0	-	0	contradictory: MERGE_HEAD + CHERRY_PICK_HEAD		
+o07	detect	PASS	-	none	none	-	0	-	0	stale REBASE_HEAD alone		
+o08	detect	PASS	-	unknown	unknown	-	0	post-checkout,post-commit,pre-rebase,prepare-commit-msg	0	incomplete rebase-merge directory		
+o09	detect	PASS	-	unknown	unknown	-	0	-	0	MERGE_HEAD not an object id		
+o10	detect	PASS	-	unknown	unknown	-	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	sequencer with unreadable todo		
+o11	detect	PASS	-	rebase-m+merge	rebase-m+merge	-	0	commit-msg,post-checkout,post-commit,pre-commit,pre-rebase,prepare-commit-msg	0	rebase -r stopped on a merge conflict		rebase -r merge conflict: rebase-m+merge unmerged=1 prog=7/7 seq= stop=conflict bisect=0 markers=[rebase-merge MERGE_HEAD]
+o12	detect	PASS	-	ambiguous	ambiguous	-	0	post-checkout,post-commit,pre-rebase,prepare-commit-msg	0	cherry-pick conflict inside a rebase edit stop		ambiguous unmerged=1 prog= seq= stop=conflict bisect=0 markers=[rebase-merge CHERRY_PICK_HEAD]
+o13	detect	PASS	-	ambiguous	ambiguous	-	0	commit-msg,post-checkout,post-commit,pre-commit,pre-rebase,prepare-commit-msg	0	merge conflict inside a rebase edit stop		
+o14	detect	PASS	-	merge	merge	-	0	-	0	conflicted file edited: status unchanged		status identical, worktree content changed
+o15	detect	PASS	-	none	none	-	0	post-checkout,post-commit,post-rewrite,pre-rebase,prepare-commit-msg	0	external rebase --skip between two reads		before: rebase-m unmerged=1 prog=2/3 seq= stop=conflict bisect=0  after: none unmerged=0 prog= seq= stop=other bisect=0 
+am01	merge	PASS	0	merge	none	yes	1	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	continue, resolved and staged		
+am02	merge	EXPECTED_REFUSAL	128	merge	merge	no	0	-	0	continue, unresolved		
+am03	merge	EXPECTED_REFUSAL	1	merge	merge	no	1	pre-commit,prepare-commit-msg	0	continue, editor fails		
+am04	merge	EXPECTED_REFUSAL	1	merge	merge	no	0	pre-commit	0	continue, pre-commit hook fails		
+am05	merge	EXPECTED_REFUSAL	1	merge	merge	no	1	commit-msg,pre-commit,prepare-commit-msg	0	continue, commit-msg hook fails		
+am06	merge	EXPECTED_REFUSAL	128	merge	merge	no	1	commit-msg,pre-commit,prepare-commit-msg	1	continue, signing fails		
+am07	merge	PASS	0	merge	none	yes	1	commit-msg,post-commit,pre-commit,prepare-commit-msg	1	continue, signing succeeds		
+am08	merge	PASS	0	merge	none	yes	1	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	continue after --no-commit		
+am09	merge	EXPECTED_REFUSAL	129	merge	merge	no	0	-	0	continue --no-edit accepted?		merge --continue --no-edit exit=129
+am10	merge	PASS	0	merge	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	conclude with commit --no-edit		
+am11	merge	EXPECTED_REFUSAL	129	merge	merge	no	0	-	0	merge --skip does not exist		
+am20	merge	PASS	0	merge	none	yes	0	-	0	abort		
+am21	risk	PASS	0	merge	none	yes	0	-	0	abort, unstaged change present before merge		b.txt kept
+am22	risk	PASS	0	merge	none	yes	0	-	0	abort, unstaged change made during merge		b.txt kept
+am23	risk	PASS	0	merge	none	yes	0	-	0	abort, staged change made during merge		b.txt LOST(now 'b1')
+am24	risk	EXPECTED_REFUSAL	128	merge	merge	no	0	-	0	abort, staged then modified change		
+am25	risk	PASS	0	merge	none	yes	0	-	0	abort, untracked file made during merge		n.txt kept
+am26	risk	PASS	0	merge	none	yes	0	-	0	abort, manual resolution not staged		a.txt LOST(now 'l1')
+am27	merge	PASS	0	merge	none	yes	0	-	0	abort, resolution staged		
+am28	risk	PASS	0	merge	none	yes	0	-	0	abort with autostash		b.txt kept
+am29	risk	PASS	0	merge	conflicts-only	yes	1	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	continue, autostash restore conflicts		exit=0 after=conflicts-only unmerged=1
+am30	merge	EXPECTED_REFUSAL	128	merge	merge	no	0	-	0	abort with index.lock		
+am31	merge	EXPECTED_REFUSAL	128	merge	merge	no	0	-	0	continue with index.lock		
+am32	merge	PASS	0	merge	none	yes	0	-	0	abort leaves another worktree alone		
+am33	config	PASS	0	merge	none	yes	0	-	0	abort with -c submodule.recurse=false		
+am34	config	EXPECTED_REFUSAL	129	merge	merge	no	0	-	0	abort --no-overwrite-ignore accepted?		exit=129
+ar01	rebase	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	continue, resolved and staged		
+ar02	rebase	EXPECTED_REFUSAL	1	rebase-m	rebase-m	no	0	-	0	continue, unresolved		
+ar03	rebase	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	continue, resolution equals HEAD		resolution=HEAD exit=0 after=none main..topic=2
+ar04	rebase	PASS	1	rebase-m	rebase-m	no	1	prepare-commit-msg	0	continue, editor fails		editor failure stops the rebase; exit=1
+ar05	rebase	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	continue, pre-commit hook fails		exit=0 after=none
+ar06	rebase	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	continue, signing configured after launch		signing configured after launch: not applied
+ar07	rebase	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	2	continue, signing configured at launch		
+ar08	rebase	EXPECTED_REFUSAL	1	rebase-m	rebase-m	no	1	prepare-commit-msg	1	continue, signing at launch, program fails later		signing at launch, failing program at continue: after=rebase-m unmerged=0 prog=2/3 seq= stop=other
+ar09	rebase	EXPECTED_REFUSAL	1	none	rebase-m	yes	0	post-checkout,pre-rebase,prepare-commit-msg	1	launch with failing signing program		signing fails from the first pick: exit=1 after=rebase-m unmerged=0 prog=1/3 seq= stop=uncommitted HEAD=9748e97
+ar10	rebase	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	skip		
+ar11	risk	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	skip, unstaged change made during stop		exit=0; b.txt LOST(now 'b1')
+ar12	risk	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	skip, staged change made during stop		exit=0; b.txt LOST(now 'b1')
+ar13	risk	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	skip, untracked file made during stop		n.txt kept
+ar20	rebase	PASS	0	rebase-m	none	yes	0	-	0	abort		
+ar21	risk	PASS	0	rebase-m	none	yes	0	-	0	abort, unstaged change made during stop		b.txt LOST(now 'b1')
+ar22	risk	PASS	0	rebase-m	none	yes	0	-	0	abort, staged change made during stop		b.txt LOST(now 'b1')
+ar23	risk	PASS	0	rebase-m	none	yes	0	-	0	abort, untracked file made during stop		n.txt kept
+ar24	risk	PASS	0	rebase-m	none	yes	0	-	0	abort, manual resolution not staged		a.txt LOST(now 'l1')
+ar25	risk	PASS	0	rebase-m	none	yes	0	-	0	abort with autostash		b.txt kept
+ar26	risk	PASS	0	rebase-m	conflicts-only	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	continue, autostash restore conflicts		exit=0 after=conflicts-only unmerged=1
+ar27	rebase	PASS	0	rebase-m	none	yes	0	-	0	abort with --update-refs		
+ar28	rebase	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	continue with --update-refs		
+ar29	rebase	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	continue from edit stop		
+ar30	rebase	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	skip from edit stop		edit stop skipped: side..topic=3
+ar31	rebase	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	continue after reword editor failure		
+ar32	risk	EXPECTED_REFUSAL	1	rebase-m	rebase-m	yes	1	post-commit,prepare-commit-msg	0	continue, untracked file collides with next pick		y.txt kept; after=rebase-m unmerged=0 prog=3/3
+ar33	risk	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	continue, ignored file collides with next pick		exit=0 after=none; y.txt LOST(now 'y')
+ar34	config	EXPECTED_REFUSAL	129	rebase-m	rebase-m	no	0	-	0	continue --no-autostash accepted?		exit=129
+ar35	config	EXPECTED_REFUSAL	129	rebase-m	rebase-m	no	0	-	0	continue --no-update-refs accepted?		exit=129
+ar36	config	EXPECTED_REFUSAL	129	rebase-m	rebase-m	no	0	-	0	continue --no-autosquash accepted?		exit=129
+ar37	rebase	EXPECTED_REFUSAL	128	rebase-m	rebase-m	no	0	-	0	abort with index.lock		exit=128 changed=no HEAD=80cae73 after=rebase-m
+ar38	rebase	EXPECTED_REFUSAL	128	rebase-m	rebase-m	no	0	-	0	skip with index.lock		exit=128
+ar39	rebase	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	continue at --empty=ask stop		empty-ask continue exit=0 after=none side..topic=2
+ar40	rebase	PASS	0	rebase-m	none	yes	0	post-commit,post-rewrite,prepare-commit-msg	0	skip at --empty=ask stop		side..topic=2
+ar41	rebase	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	continue, commit-msg hook fails		exit=0 after=none
+aa01	rebase-apply	PASS	0	rebase-a	none	yes	0	applypatch-msg,post-applypatch,post-rewrite,pre-applypatch	0	continue, resolved and staged		
+aa02	rebase-apply	EXPECTED_REFUSAL	1	rebase-a	rebase-a	no	0	-	0	continue, resolution equals HEAD		
+aa03	rebase-apply	PASS	0	rebase-a	none	yes	0	applypatch-msg,post-applypatch,post-rewrite,pre-applypatch	0	skip		
+aa04	risk	PASS	0	rebase-a	none	yes	0	-	0	apply abort, unstaged change made during stop		b.txt LOST(now 'b1')
+aa05	risk	PASS	0	rebase-a	none	yes	0	applypatch-msg,post-applypatch,post-rewrite,pre-applypatch	0	apply skip, unstaged change made during stop		exit=0; b.txt LOST(now 'b1')
+aa06	rebase-apply	PASS	0	rebase-a	none	yes	0	applypatch-msg,post-applypatch,post-rewrite,pre-applypatch	0	continue, pre-commit hook fails		exit=0 after=none
+aa07	risk	PASS	1	rebase-a	rebase-a	yes	0	applypatch-msg,post-applypatch,pre-applypatch	0	apply continue, untracked file collides		exit=1 after=rebase-a unmerged=0 prog=3/3; y.txt kept
+ac01	cherry-pick	PASS	0	cherry-pick	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	continue, resolved and staged		
+ac02	cherry-pick	EXPECTED_REFUSAL	128	cherry-pick	cherry-pick	no	0	-	0	continue, unresolved		
+ac03	cherry-pick	EXPECTED_REFUSAL	1	cherry-pick	cherry-pick	no	0	pre-commit	0	continue, resolution equals HEAD		resolution=HEAD exit=1 after=cherry-pick
+ac04	cherry-pick	PASS	0	cherry-pick	none	yes	0	-	0	skip		
+ac05	cherry-pick	PASS	0	cherry-pick	none	yes	0	-	0	abort		
+ac06	risk	PASS	0	cherry-pick	none	yes	0	-	0	abort, unstaged change present before pick		b.txt kept
+ac07	risk	PASS	0	cherry-pick	none	yes	0	-	0	abort, unstaged change made during pick		b.txt kept
+ac08	risk	PASS	0	cherry-pick	none	yes	0	-	0	abort, staged change made during pick		b.txt LOST(now 'b1')
+ac09	risk	PASS	0	cherry-pick	none	yes	0	-	0	abort, untracked file made during pick		n.txt kept
+ac10	risk	PASS	0	cherry-pick	none	yes	0	-	0	abort, manual resolution not staged		a.txt LOST(now 'l1')
+ac11	risk	PASS	0	cherry-pick	none	yes	0	-	0	skip, unstaged change made during pick		b.txt kept
+ac12	risk	PASS	0	cherry-pick	none	yes	0	-	0	skip, staged change made during pick		b.txt LOST(now 'b1')
+ac13	cherry-pick	PASS	0	cherry-pick	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	continue, editor fails		exit=0 editor not required without a terminal
+ac14	cherry-pick	EXPECTED_REFUSAL	1	cherry-pick	cherry-pick	no	0	pre-commit	0	continue, pre-commit hook fails		
+ac15	cherry-pick	EXPECTED_REFUSAL	128	cherry-pick	cherry-pick	no	0	commit-msg,pre-commit,prepare-commit-msg	1	continue, signing fails		
+ac16	cherry-pick	EXPECTED_REFUSAL	1	cherry-pick	cherry-pick	no	0	commit-msg,pre-commit,prepare-commit-msg	0	continue, commit-msg hook fails		
+ac20	cherry-pick	PASS	0	cherry-pick	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	sequence continue		
+ac21	cherry-pick	PASS	0	cherry-pick	none	yes	0	post-commit,prepare-commit-msg	0	sequence skip		
+ac22	cherry-pick	PASS	0	cherry-pick	none	yes	0	-	0	sequence abort		
+ac23	risk	PASS	0	cherry-pick	none	yes	0	-	0	sequence abort, unstaged change made during pick		b.txt kept
+ac24	cherry-pick	PASS	0	cherry-pick-stopped	none	yes	0	post-commit,prepare-commit-msg	0	sequence continue after manual commit		
+ac25	risk	PASS	0	cherry-pick-stopped	none	yes	0	-	0	sequence abort after manual commit		abort exits 0 without rewinding: HEAD stays on the manual commit
+ac26	cherry-pick	EXPECTED_REFUSAL	1	cherry-pick	cherry-pick	no	0	pre-commit	0	empty pick continue		empty pick continue exit=1 after=cherry-pick
+ac27	cherry-pick	PASS	0	cherry-pick	none	yes	0	-	0	empty pick skip		
+ac28	cherry-pick	EXPECTED_REFUSAL	128	conflicts-only	conflicts-only	no	0	-	0	abort after --no-commit conflict		pick -n abort exit=128 after=conflicts-only
+ac29	config	EXPECTED_REFUSAL	128	cherry-pick	cherry-pick	no	0	-	0	continue --no-rerere-autoupdate accepted?		exit=128
+ac30	risk	PASS	128	cherry-pick	cherry-pick-stopped	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	sequence continue, untracked file collides		exit=128 after=cherry-pick-stopped unmerged=0 prog= seq=1; y.txt kept
+ac31	cherry-pick	EXPECTED_REFUSAL	128	cherry-pick	cherry-pick	no	0	-	0	sequence abort with index.lock		exit=128
+ac32	cherry-pick	PASS	0	cherry-pick	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	1	continue, signing succeeds		
+av01	revert	PASS	0	revert	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	continue		
+av02	revert	PASS	0	revert	none	yes	0	-	0	skip		
+av03	revert	PASS	0	revert	none	yes	0	-	0	abort		
+av04	risk	PASS	0	revert	none	yes	0	-	0	abort, unstaged change made during revert		b.txt kept
+av05	risk	PASS	0	revert	none	yes	0	-	0	abort, staged change made during revert		b.txt LOST(now 'b1')
+av06	revert	PASS	0	revert	none	yes	0	-	0	sequence abort		
+av07	revert	PASS	0	revert	none	yes	0	post-commit,prepare-commit-msg	0	sequence skip		
+av08	revert	EXPECTED_REFUSAL	1	revert	revert	no	0	pre-commit	0	continue, pre-commit hook fails		
+av09	revert	EXPECTED_REFUSAL	1	none	none	yes	0	-	0	revert of an already reverted commit stops nothing		refused, no REVERT_HEAD, MERGE_MSG left behind
+av10	revert	PASS	0	revert	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	continue, editor fails		exit=0
+av11	revert	EXPECTED_REFUSAL	128	revert	revert	no	0	commit-msg,pre-commit,prepare-commit-msg	1	continue, signing fails		
+av12	revert	PASS	0	revert	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	sequence continue		
+e01	config	PASS	0	merge	none	yes	1	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	GIT_EDITOR overrides core.editor		
+e02	config	PASS	0	merge	none	yes	1	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	core.editor used without GIT_EDITOR		
+e03	config	EXPECTED_REFUSAL	1	merge	merge	no	0	pre-commit,prepare-commit-msg	0	no editor configured, TERM=dumb		no editor, TERM=dumb: exit=1 after=merge err=error: Terminal is dumb, but EDITOR unset
+e03b	config	PASS	1	merge	merge	no	0	pre-commit,prepare-commit-msg	0	no editor configured, TERM=xterm, no tty		no editor, TERM=xterm, no tty: exit=1 after=merge err=Standard input is not a terminal
+e04	config	PASS	0	merge	none	yes	0	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	GIT_EDITOR=: keeps MERGE_MSG		
+e05	config	PASS	1	none	merge	yes	0	-	0	rerere.autoUpdate=true stages a replayed resolution		rerere autoUpdate=true: exit=1
+e06	config	PASS	1	none	merge	yes	0	-	0	-c rerere.autoUpdate=false keeps the conflict		
+e07	config	EXPECTED_REFUSAL	128	none	none	no	0	-	0	merge.verifySignatures refuses at launch		
+e08	config	PASS	0	merge	none	yes	1	commit-msg,post-commit,pre-commit,prepare-commit-msg	0	merge.verifySignatures ignored by continue		verifySignatures checked at launch only
+e09	config	PASS	1	none	rebase-m	yes	0	post-checkout,post-commit,pre-rebase,prepare-commit-msg	0	rebase.autoStash=true at launch		rebase.autoStash=true: exit=1 autostash=yes
+e10	config	EXPECTED_REFUSAL	1	none	none	no	0	-	0	--no-autostash overrides rebase.autoStash		
+e11	config	PASS	1	none	rebase-m	yes	0	post-checkout,post-commit,pre-rebase,prepare-commit-msg	0	rebase.updateRefs=true at launch		updateRefs=true: update-refs=yes
+e12	config	PASS	1	none	rebase-m	yes	0	post-checkout,post-commit,pre-rebase,prepare-commit-msg	0	--no-update-refs overrides rebase.updateRefs		
+e13	config	PASS	0	none	none	yes	0	post-checkout,post-commit,post-rewrite,pre-rebase,prepare-commit-msg	0	rebase.autoSquash=true, non-interactive		autoSquash=true non-interactive: side..topic=4
+e14	config	PASS	0	none	none	yes	0	post-checkout,post-commit,post-rewrite,pre-rebase,prepare-commit-msg	0	rebase.autoSquash=true, interactive		autoSquash=true -i: side..topic=3
+e15	config	PASS	0	none	none	yes	0	post-checkout,post-commit,post-rewrite,pre-rebase,prepare-commit-msg	0	--no-autosquash overrides rebase.autoSquash		
+e16	risk	PASS	0	none	none	yes	0	commit-msg,post-merge,pre-merge-commit,prepare-commit-msg	0	merge overwrites an ignored file by default		merge default exit=0; s.log LOST(now 'theirs')
+e17	risk	PASS	0	none	none	yes	0	commit-msg,post-merge,pre-merge-commit,prepare-commit-msg	0	merge --no-overwrite-ignore and an ignored file		exit=0; s.log LOST(now 'theirs')
+e18	config	PASS	0	merge	none	yes	0	-	0	hooks run by merge --abort		post-merge/post-checkout hooks: see hooks column
+t01	timeout	PASS	137	merge	merge	no	0	pre-commit	0	merge --continue killed during pre-commit		killed: exit=137 lock=no after=merge; after hook end: lock=no HEAD=9748e97
+t02	timeout	PASS	124	merge	merge	no	0	pre-commit	0	merge --continue terminated during pre-commit		TERM: exit=124 lock=no after=merge; after hook end: lock=no HEAD=9748e97
+t03	timeout	PASS	0	rebase-m	none	yes	1	post-commit,post-rewrite,prepare-commit-msg	0	rebase --continue killed during commit-msg		killed in commit-msg: exit=0 after=none unmerged=0 prog= lock=no

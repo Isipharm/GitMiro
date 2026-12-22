@@ -1138,7 +1138,7 @@ fn reports_a_clean_repository_as_empty() {
     repo.commit_file("file.txt", "content\n", "base");
     let status = repository_status(&repo.path).unwrap();
     assert!(status.staged.is_empty() && status.unstaged.is_empty());
-    assert!(!status.truncated && !status.merging);
+    assert!(!status.truncated && !crate::regression_tests::merging(&status));
 }
 
 #[test]

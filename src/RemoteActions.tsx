@@ -15,11 +15,7 @@ import {
   scopeText,
   shortId,
 } from "./remotes";
-
-// Stable, so React calls it only when the dialog is mounted.
-function showModal(dialog: HTMLDialogElement | null) {
-  dialog?.showModal();
-}
+import { showModal } from "./dialog";
 
 export const FETCH_RUNNING = "A fetch is running: wait for it to finish or cancel it.";
 

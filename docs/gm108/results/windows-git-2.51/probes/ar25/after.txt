@@ -1,0 +1,49 @@
+## head
+refs/heads/topic
+3b05c9ed65f023a43ce520b5f5cad827fa08afdc
+## git-dir
+.git
+.git
+## refs
+9748e9709bf6347c462545a60f516b1659cab2cc refs/heads/main
+8e9fb8c3c4a28faa9086f11081e46b7fcb284d3a refs/heads/side
+3b05c9ed65f023a43ce520b5f5cad827fa08afdc refs/heads/topic
+## markers
+AUTO_MERGE:
+  | 3e184132180e4edf512a8c58c48892aeaa549ba1
+ORIG_HEAD:
+  | 3b05c9ed65f023a43ce520b5f5cad827fa08afdc
+## detect
+none unmerged=0 prog= seq= stop=other bisect=0 markers=[]
+## git-status-says
+## index
+100644 397b4a7624e35fa60563a9c03b1213d93f7b6546 0	.gitignore
+100644 bac5bf9fb05162f05684043b908330f94da7a91b 0	a.txt
+100644 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 0	b.txt
+100644 587be6b4c3f93f93c489c0111bba5596147a26cb 0	x.txt
+100644 975fbec8256d3e8a3797e7a3611380f27c49f4ac 0	y.txt
+## status
+1 .M N... 100644 100644 100644 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 b.txt
+## worktree
+./.gitignore 397b4a7624e35fa60563a9c03b1213d93f7b6546
+  | *.log
+./a.txt bac5bf9fb05162f05684043b908330f94da7a91b
+  | l1
+  | l2
+  | topic3
+  | l4
+  | l5
+./b.txt 523d42bf97c75e327ad68c67058ddb784e86cd62
+  | b-pre
+./x.txt 587be6b4c3f93f93c489c0111bba5596147a26cb
+  | x
+./y.txt 975fbec8256d3e8a3797e7a3611380f27c49f4ac
+  | y
+## stash
+## reflog
+3b05c9ed65f023a43ce520b5f5cad827fa08afdc rebase (abort): returning to refs/heads/topic
+80cae7394d89dcda1a92af4ded76fc667c9f6082 rebase (pick): topic: add x
+9748e9709bf6347c462545a60f516b1659cab2cc rebase (start): checkout main
+3b05c9ed65f023a43ce520b5f5cad827fa08afdc checkout: moving from main to topic
+9748e9709bf6347c462545a60f516b1659cab2cc commit: main: add w
+4b8c93ef3483aac472ba5a246ff0597c7bcbb941 commit: main: a3b

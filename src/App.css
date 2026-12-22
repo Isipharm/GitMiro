@@ -292,6 +292,7 @@
 }
 
 .commit-composer textarea,
+.operation-dialog textarea,
 .dialog input:not([type="checkbox"]) {
   width: 100%;
   min-height: 36px;
@@ -309,6 +310,7 @@
 }
 
 .commit-composer textarea:focus-visible,
+.operation-dialog textarea:focus-visible,
 .dialog input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -1400,4 +1402,336 @@
 
 .fetch-results > li + li {
   margin-top: 6px;
+}
+
+/* GM-111: the operation in progress, its confirmations and the result of the last one. */
+.button-danger {
+  border-color: var(--error);
+  color: var(--error);
+  background: transparent;
+}
+
+.button-danger:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.button-danger:disabled {
+  border-color: var(--border);
+}
+
+.operation-banner,
+.operation-result {
+  flex: none;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+/* Opened details scroll inside the banner, never the panes away. */
+.operation-banner {
+  max-height: 40vh;
+  border-left: 3px solid var(--accent);
+}
+
+.operation-result {
+  display: flex;
+  max-height: 30vh;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 12px;
+  border-left: 3px solid var(--success);
+}
+
+.operation-result-text {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+/* The title and what it means read as one sentence. */
+.operation-result-text h2,
+.operation-result-text p {
+  display: inline;
+}
+
+.operation-result .operation-result-text p {
+  margin: 0 0 0 8px;
+}
+
+.operation-result > .operation-message {
+  flex: 1 0 100%;
+  margin-bottom: 2px;
+}
+
+.operation-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+}
+
+.operation-toggle {
+  padding: 0;
+  border: 0;
+  color: var(--accent);
+  background: none;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.operation-toggle:disabled {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.operation-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.operation-result-stopped {
+  border-left-color: var(--accent);
+}
+
+.operation-result-failed {
+  border-left-color: var(--error);
+}
+
+.operation-banner h2,
+.operation-result h2 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.operation-banner p,
+.operation-result p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.operation-summary,
+.operation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.operation-summary .branch-label {
+  flex: 0 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.operation-actions {
+  flex: none;
+  margin-left: auto;
+}
+
+.operation-actions .button {
+  min-height: 30px;
+  padding: 0 10px;
+}
+
+.operation-conflict-count {
+  color: var(--status-conflicting);
+  font-weight: 600;
+}
+
+.operation-result h2:focus-visible,
+.operation-message:focus-visible,
+.operation-acknowledge input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.operation-list {
+  margin: 6px 0 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-window);
+  list-style: none;
+}
+
+.operation-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.operation-list code {
+  flex: 1;
+  min-width: 0;
+}
+
+.operation-list code,
+.operation-facts code,
+.operation-message {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.operation-facts {
+  margin: 8px 0 0;
+}
+
+.operation-facts > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.operation-facts dt {
+  color: var(--ink-muted);
+}
+
+.operation-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.operation-message {
+  max-height: 168px;
+  margin: 6px 0 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow-y: auto;
+  background: var(--surface-window);
+}
+
+.operation-dialog {
+  width: min(680px, calc(100% - 48px));
+  max-height: calc(100vh - 32px);
+  padding: 18px 22px 16px;
+}
+
+/* The title and the footer (acknowledgement and buttons) stay in view; the body is the only thing that scrolls. */
+.operation-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.operation-dialog-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 2px 2px 8px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.operation-dialog footer {
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.operation-dialog footer .clone-progress {
+  flex: 1 1 0;
+  margin: 0;
+}
+
+.operation-identity {
+  margin-top: 10px;
+}
+
+.operation-dialog h3 {
+  margin: 14px 0 0;
+  font-size: 12px;
+}
+
+.operation-dialog-body p {
+  margin: 6px 0 0;
+}
+
+.operation-dialog-body > label:not(.amend-option) {
+  display: block;
+  margin: 12px 0 4px;
+}
+
+.operation-dialog textarea {
+  resize: vertical;
+}
+
+.operation-risks {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.operation-effects {
+  margin-top: 12px;
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+}
+
+.operation-effects-certain {
+  border-left-color: var(--error);
+}
+
+.operation-effects-possible {
+  border-left-style: dashed;
+  border-left-color: var(--error);
+}
+
+.operation-certainty {
+  margin-left: 4px;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+.operation-effects-certain .operation-certainty,
+.operation-effects-possible .operation-certainty,
+.operation-result-failed .operation-certainty {
+  color: var(--error);
+}
+
+.operation-result .operation-certainty {
+  margin: 0 4px 0 0;
+}
+
+.operation-acknowledge {
+  flex: 1 1 260px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.composer-note {
+  margin: 0;
+}
+
+/* Narrow window: the status column goes under the history. During an operation it holds no message box, and its own
+   lists scroll: kept low, it leaves the history at least 180 px at 800x560 with a banner and a result. */
+@media (max-width: 900px) {
+  .repository-view:has(.operation-banner) .status-column {
+    max-height: 132px;
+    padding-block: 8px;
+  }
+
+  /* The lists scroll inside their pane, not the column around them. */
+  .repository-view:has(.operation-banner) .status-pane {
+    min-height: 0;
+  }
+}
+
+.composer-amend {
+  margin: 0;
+  overflow-wrap: anywhere;
 }

@@ -1,0 +1,202 @@
+// GM-112: what the Windows E2E drivers of the Story share: an isolated folder of throwaway Git repositories, a real Tauri
+// Release executable driven through its WebView2 DevTools port (loopback only), and the checks. Nothing is mocked. The same
+// helpers as docs/gm111/e2e-operations.mjs, which stays as the GM-111 evidence was made with. Imported, never run alone.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { dirname, join, parse } from "node:path";
+import { createWorkDir } from "../gm89/e2e-workdir.mjs";
+
+/** `<script> <release-exe> <out-dir> [group]`. Without a group, runs each group in its own process, side by side. */
+export async function main(script, groups) {
+  const [exe, out, group, ...rest] = process.argv.slice(2);
+  if (!out || rest.length || (group && !groups[group]) || !existsSync(exe) || !statSync(exe).isFile()) {
+    console.error(`usage: node ${script} <release-exe> <out-dir> [${Object.keys(groups).join("|")}]`);
+    process.exit(2);
+  }
+  mkdirSync(out, { recursive: true });
+  target.exe = exe; target.out = out;
+  if (!group) {
+    const codes = await Promise.all(Object.keys(groups).map((name) => new Promise((resolve) => {
+      const child = spawn(process.execPath, [script, exe, out, name], { stdio: ["ignore", "pipe", "inherit"] });
+      let text = "";
+      child.stdout.on("data", (chunk) => { text += chunk; });
+      child.on("close", (code) => { console.log(`== ${name}\n${text.trimEnd()}`); resolve(code); });
+    })));
+    process.exitCode = codes.some(Boolean) ? 1 : 0;
+    return;
+  }
+  const started = Date.now();
+  try {
+    await launch();
+    await groups[group]();
+  } catch (error) {
+    check(`the ${group} group runs to its end`, false, String(error.stack ?? error));
+  } finally {
+    ws?.close();
+    if (app?.pid) try { execFileSync("taskkill", ["/T", "/F", "/PID", String(app.pid)], { stdio: "ignore" }); } catch { /* already gone */ }
+  }
+  console.log(`${results.filter(Boolean).length}/${results.length} passed in ${Math.round((Date.now() - started) / 1000)} s`);
+  process.exitCode = results.every(Boolean) ? 0 : 1;
+}
+const target = { exe: "", out: "" };
+
+// Fixture paths show in the captures: a neutral root keeps the Windows user name out of them.
+const neutral = join(parse(process.cwd()).root, "gitmiro-e2e");
+mkdirSync(neutral, { recursive: true });
+process.env.TEMP = process.env.TMP = neutral;
+const { work, gitConfig, webviewData, cleanup } = createWorkDir();
+process.once("exit", () => { cleanup(); try { rmdirSync(neutral); } catch { /* used by another group */ } });
+const IDENTITY = "[user]\n\tname = GM-112\n\temail = gm112@example.invalid\n";
+writeFileSync(gitConfig, `${IDENTITY}[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n\teditor = true\n[init]\n\tdefaultBranch = main\n`);
+const env = { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
+delete env.GIT_ASKPASS;
+const run = (cwd, argv, extra = {}) => spawnSync("git", ["-C", cwd, ...argv], { encoding: "utf8", env: { ...env, ...extra } });
+const git = (cwd, ...argv) => {
+  const done = run(cwd, argv);
+  if (done.status !== 0) throw Error(`git ${argv.join(" ")}: ${done.stderr}${done.stdout}`);
+  return done.stdout.trim();
+};
+const write = (repo, path, text) => { mkdirSync(dirname(join(repo, path)), { recursive: true }); writeFileSync(join(repo, path), text); };
+const commit = (repo, message, files) => {
+  for (const [path, text] of Object.entries(files)) write(repo, path, text);
+  git(repo, "add", "-A"); git(repo, "-c", "user.name=GM-112", "-c", "user.email=gm112@example.invalid", "commit", "-q", "-m", message);
+  return git(repo, "rev-parse", "HEAD");
+};
+const create = (name, files) => { const repo = join(work, name); mkdirSync(repo); git(repo, "init", "-q"); commit(repo, "Base", files); return repo; };
+const head = (repo) => git(repo, "rev-parse", "HEAD");
+/** The path of a Git file in this worktree, wherever it is kept. */
+const gitPath = (repo, name) => { const path = git(repo, "rev-parse", "--git-path", name); return /^([a-z]:|\/)/i.test(path) ? path : join(repo, path); };
+const files = (dir, base = "") => !existsSync(dir) ? [] : readdirSync(dir).sort().flatMap((name) => {
+  const path = join(dir, name);
+  return lstatSync(path).isDirectory() ? files(path, `${base}${name}/`) : [[`${base}${name}`, createHash("sha1").update(readFileSync(path)).digest("hex")]];
+});
+const OPERATION_FILES = ["MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "AUTO_MERGE", "BISECT_LOG", "index.lock"];
+/** The Git state of a repository, one entry per thing a refusal must leave alone (section 10 of GM-112). */
+const snapshot = (repo) => {
+  const hashed = (list) => list.split("\0").filter(Boolean).sort().map((path) => [path, existsSync(join(repo, path)) && lstatSync(join(repo, path)).isFile() ? createHash("sha1").update(readFileSync(join(repo, path))).digest("hex") : null]);
+  return {
+    head: run(repo, ["rev-parse", "HEAD"]).stdout.trim(),
+    headRef: run(repo, ["symbolic-ref", "-q", "HEAD"]).stdout.trim() || "detached",
+    refs: git(repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags", "refs/remotes"),
+    origHead: run(repo, ["rev-parse", "-q", "--verify", "ORIG_HEAD"]).stdout.trim(),
+    reflog: run(repo, ["reflog", "--format=%H %gs"]).stdout,
+    index: git(repo, "ls-files", "-s"),
+    tracked: hashed(git(repo, "ls-files", "-z")),
+    untracked: hashed(git(repo, "ls-files", "-z", "--others", "--exclude-standard")),
+    ignored: hashed(git(repo, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")),
+    markers: OPERATION_FILES.map((name) => [name, existsSync(gitPath(repo, name)) && readFileSync(gitPath(repo, name), "utf8")]),
+    sequencer: ["sequencer", "rebase-merge", "rebase-apply"].map((name) => [name, files(gitPath(repo, name))]),
+    stash: run(repo, ["stash", "list", "--format=%H"]).stdout,
+    config: files(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")).filter(([name]) => name === "config" || name.startsWith("hooks/")),
+    worktrees: git(repo, "worktree", "list", "--porcelain").split("\n\n").filter((entry) => !entry.startsWith(`worktree ${git(repo, "rev-parse", "--show-toplevel")}\n`)).join("\n\n"),
+  };
+};
+/** The names of what differs between two snapshots, in a fixed order. */
+const changed = (before, after) => Object.keys(before).filter((name) => JSON.stringify(before[name]) !== JSON.stringify(after[name])).join(" ");
+
+const port = await new Promise((resolve) => { const server = createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let app, ws, seq = 1;
+const pending = new Map();
+const ipc = []; // the Tauri commands the page called, from the WebView's own network log
+const cdp = (method, params = {}) => new Promise((resolve) => { const id = seq++; pending.set(id, resolve); ws.send(JSON.stringify({ id, method, params })); });
+async function launch() {
+  app = spawn(target.exe, [], { env: { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: webviewData }, stdio: "ignore" });
+  let url;
+  for (let i = 0; i < 150 && !url; i++) {
+    try { url = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((page) => page.type === "page")?.webSocketDebuggerUrl; } catch { /* not listening yet */ }
+    if (!url) await sleep(200);
+  }
+  if (!url) throw Error("No WebView2 DevTools page");
+  ws = new WebSocket(url);
+  await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(Error("DevTools connect failed")); });
+  ws.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.id) { pending.get(message.id)?.(message); pending.delete(message.id); }
+    else if (message.method === "Network.requestWillBeSent" && message.params.request.method === "POST") {
+      const at = message.params.request.url.match(/^http:\/\/ipc\.localhost\/(.+)$/);
+      if (at) ipc.push({ name: decodeURIComponent(at[1]), request: message.params.requestId, start: Date.now(), end: null });
+    } else if (message.method === "Network.loadingFinished") {
+      const call = ipc.find((entry) => entry.request === message.params.requestId);
+      if (call) call.end = Date.now();
+    }
+  };
+  for (const domain of ["Runtime", "Page", "Network"]) await cdp(`${domain}.enable`);
+  await wait("document.querySelector('.titlebar')");
+}
+async function ev(code) {
+  const { result } = await cdp("Runtime.evaluate", { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true });
+  if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description);
+  return result.result.value;
+}
+async function wait(expression, timeout = 15000) {
+  for (const end = Date.now() + timeout; Date.now() < end; await sleep(50)) { try { if (await ev(`return !!(${expression})`)) return true; } catch { /* reloading */ } }
+  return false;
+}
+const id = (name) => `document.getElementById(${JSON.stringify(name)})`;
+const text = (selector) => ev(`return document.querySelector(${JSON.stringify(selector)})?.innerText??''`);
+const enabled = (name) => `(${id(name)}&&!${id(name)}.disabled)`;
+async function press(name) { if (!await wait(enabled(name))) throw Error(`${name} is not available`); await ev(`${id(name)}.focus();${id(name)}.click()`); }
+async function key(name, code = name, vk = 0, more = {}) {
+  await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: name, code, windowsVirtualKeyCode: vk, ...more });
+  await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: name, code, windowsVirtualKeyCode: vk });
+}
+const results = [];
+const check = (name, ok, detail = "") => { results.push(!!ok); console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` -> ${detail.trim()}` : ""}`); };
+async function theme(name) {
+  await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: name }] });
+  await wait(`document.documentElement.dataset.theme===${JSON.stringify(name)}`);
+}
+async function shot(name) {
+  for (const mode of ["light", "dark"]) {
+    await theme(mode); await sleep(200);
+    const { result } = await cdp("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(target.out, `${name}-${mode}.png`), Buffer.from(result.data, "base64"));
+  }
+}
+async function openRepository(repo) {
+  await ev(`localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(repo)}]))`);
+  await cdp("Page.reload"); await sleep(200);
+  await wait("document.querySelector('.recent-repository')");
+  await ev("document.querySelector('.recent-repository').click()");
+  if (!await wait("document.querySelector('.repository-layout')")) throw Error(`cannot open ${repo}`);
+  await wait("document.querySelector('.commit-target-button')&&!/Reading (the )?(branches|remotes|tags)/.test(document.querySelector('.reference-sidebar').innerText)");
+}
+/** A real loss and return of the window's focus: it is what makes the page read the repository again. */
+function refocus() {
+  const script = `$p=Get-Process -Id ${app.pid};Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int c);[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);';`
+    + "[void][N.W]::ShowWindow($p.MainWindowHandle,6);Start-Sleep -Milliseconds 300;[void][N.W]::ShowWindow($p.MainWindowHandle,9);[void][N.W]::SetForegroundWindow($p.MainWindowHandle)";
+  execFileSync("powershell", ["-NoProfile", "-Command", script], { stdio: "ignore" });
+}
+const prepared = () => wait("document.querySelector('.operation-dialog #operation-dialog-text:not([role=status])')");
+async function openDialog(action) { await press(`operation-${action}`); await prepared(); }
+const banner = () => text(".operation-banner");
+/** Runs an action through its dialog, acknowledged when the dialog asks for it, and returns the text of its result. */
+async function act(action, timeout = 30000) {
+  await openDialog(action);
+  if (await ev(`return !!${id("operation-acknowledge")}`)) await ev(`${id("operation-acknowledge")}.click()`);
+  await press("operation-confirm");
+  if (!await wait("!document.querySelector('.operation-dialog')&&document.querySelector('.operation-result')", timeout)) throw Error(`${action}: no result; dialog says ${await text(".operation-dialog")}`);
+  return (await result()).replace(/\s+/g, " ");
+}
+const result = () => text(".operation-result");
+const has = (selector) => ev(`return !!document.querySelector(${JSON.stringify(selector)})`);
+/** The actions the banner lets the user start now. */
+const actions = () => ev("return ['continue','skip','abort'].filter((name)=>{const b=document.getElementById('operation-'+name);return b&&!b.disabled}).join(' ')");
+const button = (scope, label) => `[...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find((b)=>b.textContent.trim().startsWith(${JSON.stringify(label)}))`;
+async function click(expression) { if (!await wait(`${expression}&&!${expression}.disabled`, 40000)) throw Error(`cannot click ${expression}`); await ev(`${expression}.click()`); }
+async function type(name, value) { await ev(`${id(name)}.focus();${id(name)}.select?.()`); await cdp("Input.insertText", { text: value }); }
+const closed = () => wait("!document.querySelector('dialog[open]')");
+async function escape() { await key("Escape", "Escape", 27); await closed(); }
+/** Closes the window as a user does and waits for the process: the WebView writes what it keeps. */
+async function quit() {
+  ws.close();
+  const gone = new Promise((resolve) => app.once("exit", resolve));
+  execFileSync("taskkill", ["/PID", String(app.pid)], { stdio: "ignore" });
+  await gone;
+}
+
+export { act, actions, app, banner, button, cdp, changed, check, click, closed, commit, create, enabled, env, escape, ev, git, gitConfig, gitPath,
+  has, head, id, ipc, key, launch, openDialog, openRepository, press, quit, refocus, result, run, shot, sleep, snapshot, target, text, type, wait, work, write };

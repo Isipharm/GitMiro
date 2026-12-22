@@ -1,0 +1,6 @@
+Merge made by the 'ort' strategy.
+ s.log | 1 +
+ s.txt | 1 +
+ 2 files changed, 2 insertions(+)
+ create mode 100644 s.log
+ create mode 100644 s.txt

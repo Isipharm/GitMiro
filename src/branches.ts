@@ -46,6 +46,13 @@ export function headText(head: Head) {
   return `On ${head.name}, no commit yet`;
 }
 
+/** HEAD is no longer the one the history was read on: another commit, another branch (on the same commit too), detached or
+ * attached again. `shown` is the summary Rust filled from one read of HEAD (GM-112). */
+export function headMoved(shown: { branch: string; history_head: string | null }, head: Head): boolean {
+  return shown.history_head !== (head.state === "unborn" ? null : head.id)
+    || shown.branch !== (head.state === "detached" ? "Detached HEAD" : head.name);
+}
+
 /** Ahead/behind of a present upstream; `null` is unknown, never shown as 0. */
 export function aheadBehindText({ ahead, behind }: Upstream) {
   if (ahead === null || behind === null) return "ahead/behind unknown";

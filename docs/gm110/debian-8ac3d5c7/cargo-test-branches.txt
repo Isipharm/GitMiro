@@ -1,0 +1,72 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
+     Running unittests src/lib.rs (target/debug/deps/gitmiro-aadadb2b858920fb)
+
+running 60 tests
+test branches::tests::lists_a_detached_head ... ok
+test branches::tests::checks_out_a_local_branch ... ok
+test branches::tests::keeps_the_new_branch_when_git_switched_but_its_outcome_was_lost ... ok
+test branches::tests::lists_branches_with_head_upstreams_and_counts ... ok
+test branches::tests::lists_a_diverged_branch ... ok
+test branches::tests::creates_from_a_chosen_commit_and_switches ... ok
+test branches::tests::listing_writes_nothing ... ok
+test branches::tests::name_check_runs_no_option ... ok
+test branches::tests::carries_local_changes_that_do_not_collide ... ok
+test branches::tests::creates_from_head_and_switches ... ok
+test branches::tests::deletes_a_squash_merged_branch_whose_commits_a_remote_tracking_branch_keeps ... ok
+test branches::tests::creates_a_tracking_branch_from_a_remote_branch ... ok
+test branches::tests::deletes_a_merged_branch_and_nothing_else ... ok
+test branches::tests::reads_settings_of_every_scope_and_leaves_other_files_alone ... ok
+test branches::tests::keeps_the_new_branch_when_head_cannot_be_read_after_the_switch ... ok
+test branches::tests::deletes_a_gone_branch_only_when_its_commits_are_kept ... ok
+test branches::tests::checks_out_a_branch_whose_name_reads_as_an_option ... ok
+test branches::tests::an_unborn_branch_is_not_an_existing_branch ... ok
+test branches::tests::refuses_a_branch_checked_out_in_a_linked_worktree ... ok
+test branches::tests::refuses_a_target_that_moved_since_it_was_shown ... ok
+test branches::tests::reads_and_creates_in_a_sha256_repository ... ok
+test branches::tests::refuses_creating_a_branch_onto_settings_left_for_its_name ... ok
+test branches::tests::refuses_a_stale_snapshot_when_a_non_utf8_link_target_changed ... ok
+test branches::tests::refuses_a_checkout_that_is_not_a_local_branch ... ok
+test branches::tests::refuses_renaming_or_deleting_a_branch_in_a_linked_worktree ... ok
+test branches::tests::refuses_a_stale_snapshot ... ok
+test branches::tests::refuses_leaving_commits_only_a_detached_head_holds ... ok
+test branches::tests::refuses_name_collisions ... ok
+test branches::tests::refuses_a_stale_snapshot_when_a_link_a_mode_or_an_odd_name_changed ... ok
+test branches::tests::refuses_deletes_that_could_lose_commits ... ok
+test branches::tests::refuses_a_stale_snapshot_when_only_file_bytes_changed ... ok
+test branches::tests::refuses_when_the_local_changes_cannot_be_read ... ok
+test branches::tests::refuses_operations_in_progress_and_conflicts ... ok
+test branches::tests::refuses_deletes_of_stale_or_wrong_targets ... ok
+test branches::tests::refuses_changes_that_the_switch_would_overwrite ... ok
+test branches::tests::removes_the_new_branch_when_the_switch_fails ... ok
+test branches::tests::removes_the_new_branch_when_git_did_not_switch_and_its_outcome_was_lost ... ok
+test branches::tests::refuses_unsafe_tracking_branch_requests ... ok
+test branches::tests::removes_a_gone_or_unmapped_upstream ... ok
+test branches::tests::reports_a_partly_changed_upstream ... ok
+test branches::tests::renames_a_branch_with_every_setting_of_its_section ... ok
+test branches::tests::reports_a_rename_whose_outcome_was_lost ... ok
+test branches::tests::renames_the_current_branch_and_head_follows ... ok
+test branches::tests::reports_a_delete_whose_outcome_was_lost_or_unreadable ... ok
+test branches::tests::renames_a_branch_keeping_its_commits_reflog_and_upstream ... ok
+test branches::tests::reports_a_rename_whose_upstream_settings_could_not_move ... ok
+test branches::tests::refuses_renaming_onto_existing_settings_of_any_key ... ok
+test branches::tests::reports_an_upstream_change_whose_outcome_was_lost ... ok
+test branches::tests::reports_an_upstream_that_could_not_be_set ... ok
+test branches::tests::reports_a_switch_that_happened_before_git_failed ... ok
+test branches::tests::refuses_untracked_and_ignored_files_the_switch_would_overwrite ... ok
+test branches::tests::reports_gits_own_refusal_with_nothing_changed ... ok
+test branches::tests::reports_upstream_settings_left_after_a_delete ... ok
+test branches::tests::reports_settings_left_after_deleting_a_branch_with_only_rebase ... ok
+test branches::tests::sets_the_upstream_when_the_switch_happened_before_git_failed ... ok
+test branches::tests::reports_gits_refusal_to_set_an_upstream_with_nothing_changed ... ok
+test branches::tests::refuses_invalid_names ... ok
+test branches::tests::refuses_unsafe_upstream_changes ... ok
+test branches::tests::sets_replaces_and_removes_an_upstream ... ok
+test branches::tests::refuses_unsafe_renames ... ok
+
+test result: ok. 60 passed; 0 failed; 0 ignored; 0 measured; 350 filtered out; finished in 4.20s
+
+     Running unittests src/main.rs (target/debug/deps/gitmiro-af54e32877b704c8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

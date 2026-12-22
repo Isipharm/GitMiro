@@ -1,0 +1,13 @@
+baseline-ca3d42a9.exe	no operation	refresh_repository_status	n=25	median 82 ms	p95 99 ms	min 75	max 99	1 Git processes
+   --no-optional-locks status --porcelain=v2 -z --untracked-files=all
+baseline-ca3d42a9.exe	no operation	open_repository	n=10	median 897 ms	p95 929 ms	min 871	max 929	12 Git processes
+baseline-ca3d42a9.exe	merge	refresh_repository_status	n=25	median 163 ms	p95 190 ms	min 143	max 193	2 Git processes
+   --no-optional-locks status --porcelain=v2 -z --untracked-files=all
+   --no-optional-locks cat-file --batch
+baseline-ca3d42a9.exe	merge	open_repository	n=10	median 985 ms	p95 1020 ms	min 956	max 1020	13 Git processes
+baseline-ca3d42a9.exe	rebase	refresh_repository_status	n=25	median 161 ms	p95 172 ms	min 145	max 172	2 Git processes
+   --no-optional-locks status --porcelain=v2 -z --untracked-files=all
+   --no-optional-locks cat-file --batch
+baseline-ca3d42a9.exe	rebase	open_repository	n=10	median 960 ms	p95 978 ms	min 936	max 978	13 Git processes
+focus after a commit in a terminal, until the history shows it: "never shown"
+focus, nothing new: ["refresh_repository_status+refresh_repository_status","refresh_repository_status","refresh_repository_status+refresh_repository_status","refresh_repository_status","refresh_repository_status+refresh_repository_status","refresh_repository_status"]

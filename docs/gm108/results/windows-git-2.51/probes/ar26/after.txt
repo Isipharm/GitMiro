@@ -1,0 +1,62 @@
+## head
+refs/heads/topic
+ee3b0cbe9f0f11c3d249c0e79a10995931bc3ce2
+## git-dir
+.git
+.git
+## refs
+9748e9709bf6347c462545a60f516b1659cab2cc refs/heads/main
+8e9fb8c3c4a28faa9086f11081e46b7fcb284d3a refs/heads/side
+ee3b0cbe9f0f11c3d249c0e79a10995931bc3ce2 refs/heads/topic
+ecc72ff111311a2e303389d0199a3ad7504f857f refs/stash
+## markers
+AUTO_MERGE:
+  | 864f3bb7151a27381f1e9c597f071068a01a1ee8
+ORIG_HEAD:
+  | 3b05c9ed65f023a43ce520b5f5cad827fa08afdc
+## detect
+conflicts-only unmerged=1 prog= seq= stop=conflict bisect=0 markers=[]
+## git-status-says
+## index
+100644 397b4a7624e35fa60563a9c03b1213d93f7b6546 0	.gitignore
+100644 bac5bf9fb05162f05684043b908330f94da7a91b 1	a.txt
+100644 fe05776992fb7ed661230904ea927f44d1e81344 2	a.txt
+100644 708dfc06dc32d0136175551e71b75d469061c1e3 3	a.txt
+100644 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 0	b.txt
+100644 e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef 0	w.txt
+100644 587be6b4c3f93f93c489c0111bba5596147a26cb 0	x.txt
+100644 975fbec8256d3e8a3797e7a3611380f27c49f4ac 0	y.txt
+100644 b68025345d5301abad4d9ec9166f455243a0d746 0	z.txt
+## status
+u UU N... 100644 100644 100644 100644 bac5bf9fb05162f05684043b908330f94da7a91b fe05776992fb7ed661230904ea927f44d1e81344 708dfc06dc32d0136175551e71b75d469061c1e3 a.txt
+## worktree
+./.gitignore 397b4a7624e35fa60563a9c03b1213d93f7b6546
+  | *.log
+./a.txt 3ef3dddee31d13949302c5c7dbe28c8ff8946e7c
+  | l1
+  | l2
+  | <<<<<<< Updated upstream
+  | resolved3
+  | =======
+  | dirty3
+  | >>>>>>> Stashed changes
+  | l4
+./b.txt c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061
+  | b1
+./w.txt e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef
+  | w
+./x.txt 587be6b4c3f93f93c489c0111bba5596147a26cb
+  | x
+./y.txt 975fbec8256d3e8a3797e7a3611380f27c49f4ac
+  | y
+./z.txt b68025345d5301abad4d9ec9166f455243a0d746
+  | z
+## stash
+stash@{0} ecc72ff111311a2e303389d0199a3ad7504f857f On topic: autostash
+## reflog
+ee3b0cbe9f0f11c3d249c0e79a10995931bc3ce2 rebase (finish): returning to refs/heads/topic
+ee3b0cbe9f0f11c3d249c0e79a10995931bc3ce2 rebase (pick): topic: add y
+3faf05a2bc50058cb8b6f1f09fdeb39487da26d0 rebase (continue): topic: a3
+80cae7394d89dcda1a92af4ded76fc667c9f6082 rebase (pick): topic: add x
+9748e9709bf6347c462545a60f516b1659cab2cc rebase (start): checkout main
+3b05c9ed65f023a43ce520b5f5cad827fa08afdc checkout: moving from main to topic

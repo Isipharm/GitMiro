@@ -1,0 +1,45 @@
+Release executable of 3ea70634 (SHA-256 e2231910aecb5ca55961ffbeba30294d05c2b40c1a5f6d1897d71440df187950), same checks as the driver committed with this file
+== commits
+FAIL commit prepared, then a merge started in a terminal on the same HEAD: refused, with its reason
+FAIL that refusal changed nothing: HEAD, refs, reflog, index, files, markers, messages, configuration -> head refs reflog markers
+FAIL the page then shows the merge and its Continue
+FAIL the commits group runs to its end -> Error: operation-continue is not available
+    at press (docs/gm112/harness.mjs:142:68)
+    at async openDialog (docs/gm112/harness.mjs:175:37)
+    at async act (docs/gm112/harness.mjs:179:3)
+    at async Object.commitsGroup [as commits] (docs/gm112/e2e-recovery.mjs:163:73)
+    at async Module.main (docs/gm112/harness.mjs:33:5)
+    at async docs/gm112/e2e-recovery.mjs:715:1
+0/4 passed in 68 s
+== forged
+FAIL edit stop: an ordinary commit is refused, only the amend is taken -> Stage changes before committing
+FAIL merge resolved: forged commits and amends are all refused, nothing changed -> COMMITTED | HEAD moved since the repository was read (another branch or commit). Nothing was committed; check the branch and the last commit, then commit again
+FAIL pick resolved: forged commits and amends are all refused, nothing changed -> COMMITTED | HEAD moved since the repository was read (another branch or commit). Nothing was committed; check the branch and the last commit, then commit again
+FAIL pick in conflict: forged commits and amends are all refused, nothing changed -> Stage changes before committing | fatal: You are in the middle of a cherry-pick -- cannot amend.
+FAIL single revert --no-commit: forged commits and amends are all refused, nothing changed -> COMMITTED | HEAD moved since the repository was read (another branch or commit). Nothing was committed; check the branch and the last commit, then commit again
+0/5 passed in 103 s
+== forged-sequences
+FAIL pick sequence: forged commits and amends are all refused, nothing changed -> COMMITTED | HEAD moved since the repository was read (another branch or commit). Nothing was committed; check the branch and the last commit, then commit again
+FAIL revert sequence: forged commits and amends are all refused, nothing changed -> COMMITTED | HEAD moved since the repository was read (another branch or commit). Nothing was committed; check the branch and the last commit, then commit again
+FAIL --no-commit sequence: forged commits and amends are all refused, nothing changed -> COMMITTED | HEAD moved since the repository was read (another branch or commit). Nothing was committed; check the branch and the last commit, then commit again
+PASS rebase conflict resolved: forged commits and amends are all refused, nothing changed -> A rebase is in progress: use Continue, Skip or Abort instead of committing
+FAIL conflicts without an operation: forged commits and amends are all refused, nothing changed -> Stage changes before committing | U	a.txt
+error: Committing is not possible because you have unmerged files.
+hint: Fix them up in the work tree, and then use 'git add/rm <file>'
+hint: as appropriate to mark resolution and make a commit.
+fatal: Exiting because of an unresolved conflict.
+1/5 passed in 105 s
+== owners
+FAIL edit stop shown, rebase left in a terminal on the same HEAD: the amend is refused
+PASS the page then shows that no rebase runs any more
+FAIL edit stop on the same commit again: the message typed for it is given back
+FAIL edit stop: the amend goes through
+FAIL amend refused after HEAD moved: the draft of another tool is untouched
+FAIL reopened: the other tool's draft is offered, not the message of the refused amend -> "Reworded for the first commit"
+PASS Amend on the new commit starts from its own message -> "Second from a terminal"
+FAIL back on the first commit: its message is given back once Amend is ticked, not before -> ["","Base"]
+FAIL a branch named (detached) is shown as a branch -> On (detached) at e9185e2
+PASS a branch named (detached): Continue is confirmed and moves it -> Done Merge completed HEAD moved from e9185e2 to 39ed892. Git's output Dismiss
+PASS a branch named (detached): Abort works -> Done Merge aborted Dismiss
+PASS really detached on the same commit: told apart
+5/12 passed in 93 s

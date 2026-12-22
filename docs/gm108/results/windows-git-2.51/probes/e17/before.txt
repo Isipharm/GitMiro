@@ -1,0 +1,48 @@
+## head
+refs/heads/main
+9748e9709bf6347c462545a60f516b1659cab2cc
+## git-dir
+.git
+.git
+## refs
+9748e9709bf6347c462545a60f516b1659cab2cc refs/heads/main
+3aa35eb5d6780578685c062118df0d4132e69d34 refs/heads/side
+3b05c9ed65f023a43ce520b5f5cad827fa08afdc refs/heads/topic
+## markers
+## detect
+none unmerged=0 prog= seq= stop=other bisect=0 markers=[]
+## git-status-says
+nothing to commit, working tree clean
+## index
+100644 397b4a7624e35fa60563a9c03b1213d93f7b6546 0	.gitignore
+100644 c5d942c526712553293199fa02312a069631fcc6 0	a.txt
+100644 c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061 0	b.txt
+100644 e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef 0	w.txt
+100644 b68025345d5301abad4d9ec9166f455243a0d746 0	z.txt
+## status
+! s.log
+## worktree
+./.gitignore 397b4a7624e35fa60563a9c03b1213d93f7b6546
+  | *.log
+./a.txt c5d942c526712553293199fa02312a069631fcc6
+  | l1
+  | l2
+  | main3b
+  | l4
+  | l5
+./b.txt c9c6af7f78bc47490dbf3e822cf2f3c24d4b9061
+  | b1
+./s.log d58227009eead76659f1d099c280fef324731a77
+  | mine-ignored
+./w.txt e556b830cfd4d2bf3f4501b4ff7cf2ce00c052ef
+  | w
+./z.txt b68025345d5301abad4d9ec9166f455243a0d746
+  | z
+## stash
+## reflog
+9748e9709bf6347c462545a60f516b1659cab2cc checkout: moving from side to main
+3aa35eb5d6780578685c062118df0d4132e69d34 commit: side: add s.log
+8e9fb8c3c4a28faa9086f11081e46b7fcb284d3a checkout: moving from main to side
+9748e9709bf6347c462545a60f516b1659cab2cc commit: main: add w
+4b8c93ef3483aac472ba5a246ff0597c7bcbb941 commit: main: a3b
+4c3174354e3faee9479fbe3b38fb783ec1ac031b commit: main: add z

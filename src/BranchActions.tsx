@@ -15,6 +15,7 @@ import {
   trackingText,
   upstreamTargets,
 } from "./branches";
+import { showModal } from "./dialog";
 
 /** A confirmation: what it was opened on, its fresh read (null while reading), and what the user typed or chose. */
 export type BranchPrompt = BranchRequest & {
@@ -26,11 +27,6 @@ export type BranchPrompt = BranchRequest & {
   name: string;
   target: string;
 };
-
-// Stable, so React calls it only when the dialog is mounted.
-function showModal(dialog: HTMLDialogElement | null) {
-  dialog?.showModal();
-}
 
 /** Shown under the selected branch of the sidebar: its state and every action, each disabled with its reason. */
 export function BranchDetails({ branch, head, busy, onAction }: {

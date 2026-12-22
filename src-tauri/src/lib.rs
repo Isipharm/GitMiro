@@ -20,9 +20,11 @@ mod branches;
 mod conflict_blocks;
 mod conflict_side;
 mod fetch;
+mod operation;
 mod pull;
 mod push;
 mod push_transport;
+mod recovery;
 mod remotes;
 mod reveal;
 mod settings;
@@ -131,6 +133,8 @@ struct CommitIdentity {
 struct CommitMetadata {
     draft: String,
     previous_message: Option<String>,
+    /// The message being written to amend this very HEAD (`amend_draft_path`), never the one of another commit.
+    amend_draft: Option<String>,
     local_identity: CommitIdentity,
     global_identity: CommitIdentity,
 }
@@ -140,8 +144,13 @@ struct RepositoryStatus {
     staged: Vec<StatusEntry>,
     unstaged: Vec<StatusEntry>,
     truncated: bool,
-    /// A merge is waiting for its commit; it can be committed with an empty index.
-    merging: bool,
+    /// HEAD as this very status read it: how the page notices that a terminal moved it (GM-112). Always set by
+    /// `repository_status`; an unreadable HEAD is an error, never an empty repository.
+    head: Option<branches::Head>,
+    /// The operation in progress and the conflicts with their codes and stages (GM-109).
+    operation: operation::OperationState,
+    /// The actions the matrix allows for that operation (GM-110); their preparation may still refuse them.
+    operation_actions: Vec<recovery::Action>,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -609,6 +618,12 @@ fn parse_status(output: &[u8], truncated: bool) -> Result<RepositoryStatus, Stri
         };
 
         let pair = fields[1];
+        if record_type == b'u' {
+            status
+                .operation
+                .conflicts
+                .push(operation::conflict_record(&fields)?);
+        }
         if record_type == b'u' || pair.contains(&b'U') {
             status.unstaged.push(status_entry(
                 fields[field_count - 1],
@@ -708,11 +723,57 @@ fn append_display_text(output: &mut String, text: &str) {
     }
 }
 
+/// HEAD from the `# branch.oid` and `# branch.head` lines of `git status --porcelain=v2 --branch`: no extra process.
+/// Git prints `(detached)`, `(unknown)` (a HEAD it cannot resolve, with `(initial)` as if there were no commit) or a null
+/// string (a ref outside `refs/heads`) in place of a branch: all but the first are read again, which fails rather than
+/// report an empty repository. `(detached)` is a valid branch name too, so that label alone proves nothing: HEAD is
+/// detached when its own file holds the commit id instead of naming a ref; anything else is asked from Git.
+fn status_head(path: &Path, status: &[u8]) -> Result<branches::Head, String> {
+    let field = |prefix: &[u8]| {
+        status
+            .split(|byte| *byte == 0)
+            .take_while(|record| record.starts_with(b"#"))
+            .find_map(|record| record.strip_prefix(prefix))
+            .map(|value| String::from_utf8_lossy(value).into_owned())
+    };
+    let id = field(b"# branch.oid ").filter(|id| is_object_id(id));
+    Ok(match (id, field(b"# branch.head ")) {
+        (Some(id), Some(name)) if name == "(detached)" && head_file_holds(path, &id) => {
+            branches::Head::Detached { id }
+        }
+        (id, Some(name)) if !name.starts_with('(') => {
+            let refname = format!("refs/heads/{name}");
+            match id {
+                Some(id) => branches::Head::Attached { refname, name, id },
+                None => branches::Head::Unborn { refname, name },
+            }
+        }
+        _ => branches::head(path)?,
+    })
+}
+
+fn head_file_holds(path: &Path, id: &str) -> bool {
+    operation::Paths::read(path)
+        .ok()
+        .and_then(|paths| fs::read_to_string(paths.get("HEAD")).ok())
+        .is_some_and(|head| head.trim_end() == id)
+}
+
 fn repository_status(path: &Path) -> Result<RepositoryStatus, String> {
     let (output, truncated) = execute(
         git_in(
             path,
-            &["status", "--porcelain=v2", "-z", "--untracked-files=all"],
+            // No index refresh: a status refreshed without the mutation lock (window focus) must not take
+            // index.lock while a recovery action or another writer runs (GM-110).
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--branch",
+                "--no-ahead-behind", // no walk to the upstream: only HEAD is read from it
+                "--untracked-files=all",
+            ],
         ),
         Collect {
             allow_truncated_stdout: true,
@@ -723,17 +784,16 @@ fn repository_status(path: &Path) -> Result<RepositoryStatus, String> {
         return Err(stderr_text(&output));
     }
     let mut status = parse_status(&output.stdout, truncated)?;
-    status.merging = merge_in_progress(path)?;
+    status.head = Some(status_head(path, &output.stdout)?);
+    // A cut status may have lost unmerged records: read them from the index instead of guessing.
+    let conflicts = if truncated {
+        operation::unmerged(path)?
+    } else {
+        std::mem::take(&mut status.operation.conflicts)
+    };
+    status.operation = operation::detect(path, conflicts)?;
+    status.operation_actions = recovery::offers(&status.operation);
     Ok(status)
-}
-
-fn merge_in_progress(path: &Path) -> Result<bool, String> {
-    // Plain repositories keep MERGE_HEAD in `.git`; skip a Git spawn on the hot status path.
-    let dot_git = path.join(".git");
-    if dot_git.is_dir() {
-        return Ok(dot_git.join("MERGE_HEAD").exists());
-    }
-    Ok(git_path(path, "MERGE_HEAD")?.exists())
 }
 
 /// Refuses a path the page could not have taken from a status entry.
@@ -1435,14 +1495,6 @@ fn layout_commits(commits: &mut [Commit], state: &mut GraphState) {
     }
 }
 
-fn current_branch(path: &Path) -> Result<String, String> {
-    Ok(optional_text(git_output(
-        path,
-        &["symbolic-ref", "--quiet", "--short", "HEAD"],
-    )?)?
-    .unwrap_or_else(|| "Detached HEAD".to_owned()))
-}
-
 fn repository_root(path: &Path) -> Result<String, String> {
     if !path.is_dir() {
         return Err("Selected path is not a directory".to_owned());
@@ -1726,16 +1778,25 @@ fn git_path(path: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(output))
 }
 
-/// Where the commit message draft lives: MERGE_MSG while a merge waits for its commit.
-fn commit_message_path(path: &Path) -> Result<PathBuf, String> {
-    git_path(
-        path,
-        if merge_in_progress(path)? {
-            "MERGE_MSG"
-        } else {
-            "COMMIT_EDITMSG"
-        },
-    )
+/// Where the commit message draft lives: MERGE_MSG while a merge waits for its commit (`MERGE_HEAD`), as before
+/// GM-109; the draft of a cherry-pick or revert follows its operation in GM-110/GM-111 (A8).
+fn commit_message_path(paths: &operation::Paths) -> &Path {
+    paths.get(if paths.merging() {
+        "MERGE_MSG"
+    } else {
+        "COMMIT_EDITMSG"
+    })
+}
+
+/// The message typed to amend `commit`, next to COMMIT_EDITMSG in this worktree's Git directory. It has its own file, named
+/// after the commit it rewrites, so that it is given back for that commit only and never replaces the draft of a new one.
+// ponytail: the drafts of commits never amended stay until deleted by hand (a few bytes each); prune by age if they pile up.
+fn amend_draft_path(paths: &operation::Paths, commit: &str) -> PathBuf {
+    paths
+        .get("COMMIT_EDITMSG")
+        .with_file_name("gitmiro")
+        .join("amend-drafts")
+        .join(commit)
 }
 
 fn config_value(path: &Path, scope: &str, key: &str) -> Option<String> {
@@ -1756,9 +1817,10 @@ fn read_identity(path: &Path, scope: &str) -> CommitIdentity {
 }
 
 fn commit_message_metadata(path: &Path) -> Result<CommitMetadata, String> {
-    let merging = merge_in_progress(path)?;
+    let paths = operation::Paths::read(path)?;
+    let merging = paths.merging();
     // Lossy: a message written by another tool in a legacy encoding must not block opening the repository.
-    let draft = match fs::read(commit_message_path(path)?) {
+    let draft = match fs::read(commit_message_path(&paths)) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(format!("Could not read commit message: {error}")),
@@ -1772,7 +1834,12 @@ fn commit_message_metadata(path: &Path) -> Result<CommitMetadata, String> {
             .trim()
             .to_owned()
     };
-    let previous_message = history_head(path)?
+    let head = history_head(path)?;
+    let amend_draft = head
+        .as_ref()
+        .and_then(|head| fs::read(amend_draft_path(&paths, head)).ok())
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let previous_message = head
         .map(|_| git_text(path, &["log", "-1", "--format=%B"]))
         .transpose()?;
     let draft = if merging {
@@ -1789,49 +1856,92 @@ fn commit_message_metadata(path: &Path) -> Result<CommitMetadata, String> {
     Ok(CommitMetadata {
         draft,
         previous_message,
+        amend_draft,
         local_identity: read_identity(path, "--local"),
         global_identity: read_identity(path, "--global"),
     })
 }
 
 fn write_commit_message(path: &Path, message: &str) -> Result<(), String> {
-    let message_path = commit_message_path(path)?;
+    let paths = operation::Paths::read(path)?;
+    // The message of a merge is Git's, reviewed when the merge is continued: a draft typed before a terminal started it
+    // must neither replace nor erase it.
+    if paths.merging() {
+        return Ok(());
+    }
+    write_draft(commit_message_path(&paths), message)
+}
+
+fn write_amend_draft(path: &Path, commit: &str, message: &str) -> Result<(), String> {
+    if !is_object_id(commit) {
+        return Err("Invalid commit ID".to_owned());
+    }
+    let file = amend_draft_path(&operation::Paths::read(path)?, commit);
+    if !message.is_empty() {
+        fs::create_dir_all(file.parent().expect("a file in a folder"))
+            .map_err(|error| format!("Could not save commit message: {error}"))?;
+    }
+    write_draft(&file, message)
+}
+
+fn write_draft(file: &Path, message: &str) -> Result<(), String> {
     if message.is_empty() {
-        match fs::remove_file(message_path) {
+        match fs::remove_file(file) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(format!("Could not clear commit message: {error}")),
         }
     } else {
-        fs::write(message_path, message)
-            .map_err(|error| format!("Could not save commit message: {error}"))
+        fs::write(file, message).map_err(|error| format!("Could not save commit message: {error}"))
     }
 }
 
+const HEAD_MOVED: &str = "HEAD moved since the repository was read (another branch or commit). Nothing was committed; check \
+                          the branch and the last commit, then commit again";
+
+const OPERATION_CHANGED: &str = "The Git operation in progress changed since the repository was read. Nothing was committed; \
+                                 check it, then commit again";
+
+/// `shown` and `shown_operation` are HEAD and the operation as the page showed them: on another HEAD, an amend would replace
+/// a commit made in a terminal meanwhile, and a commit would land on another branch; on the same HEAD, an operation can
+/// still have started, ended or been replaced (GM-112). They can only add a refusal: what a commit may do is decided from the
+/// repository read here (`recovery::commit_refusal`).
+#[allow(clippy::too_many_arguments)]
 fn commit_changes(
     path: &Path,
     message: &str,
     amend: bool,
     identity: Option<CommitIdentity>,
     persist_identity: bool,
+    shown: &branches::Head,
+    shown_operation: &serde_json::Value,
 ) -> Result<RepositorySummary, String> {
     if message.is_empty() {
         return Err("Commit message cannot be empty".to_owned());
     }
-    let status = repository_status(path)?;
-    // A merge whose result equals HEAD leaves nothing staged but still has to be concluded.
-    if !amend && status.staged.is_empty() && !status.merging {
-        return Err("Stage changes before committing".to_owned());
-    }
-    if amend && history_head(path)?.is_none() {
-        return Err("There is no commit to amend".to_owned());
-    }
-
+    // Read before the checks: as little as possible runs between them and Git.
     let CommitMetadata {
         local_identity: local,
         global_identity: global,
         ..
     } = commit_message_metadata(path)?;
+    let status = repository_status(path)?;
+    if status.head.as_ref() != Some(shown) {
+        return Err(HEAD_MOVED.to_owned());
+    }
+    if let Some(refusal) = recovery::commit_refusal(&status.operation, amend) {
+        return Err(refusal.to_owned());
+    }
+    if serde_json::to_value(&status.operation).ok().as_ref() != Some(shown_operation) {
+        return Err(OPERATION_CHANGED.to_owned());
+    }
+    if !amend && status.staged.is_empty() {
+        return Err("Stage changes before committing".to_owned());
+    }
+    if amend && matches!(shown, branches::Head::Unborn { .. }) {
+        return Err("There is no commit to amend".to_owned());
+    }
+
     let override_identity = identity.is_some();
     let identity = identity.unwrap_or(CommitIdentity {
         name: local.name.or(global.name),
@@ -1841,14 +1951,6 @@ fn commit_changes(
     let (Some(name), Some(email)) = (non_empty(&identity.name), non_empty(&identity.email)) else {
         return Err("Git author name and email are required".to_owned());
     };
-    if persist_identity {
-        for (key, value) in [("user.name", &name), ("user.email", &email)] {
-            execute_ok(
-                git_in(path, &["config", "--global", "--replace-all", key, value]),
-                Collect::default(),
-            )?;
-        }
-    }
 
     let user_name = format!("user.name={name}");
     let user_email = format!("user.email={email}");
@@ -1859,18 +1961,29 @@ fn commit_changes(
         if override_identity {
             args.push(&author);
         }
-    } else if status.merging {
-        args.push("--allow-empty");
     }
     args.extend(["--file", "-"]);
-    let (output, _) = execute(
+    let paths = operation::Paths::read(path)?;
+    let editmsg = paths.get("COMMIT_EDITMSG");
+    let draft = amend.then(|| fs::read(editmsg));
+    let result = execute(
         git_in(path, &args),
         Collect {
             input: Some(message.as_bytes()),
             stop: Stop::After(GIT_COMMIT_TIMEOUT),
             ..Collect::default()
         },
-    )?;
+    );
+    // Git writes the message to COMMIT_EDITMSG before its last hooks: once the amend failed, it would be offered as the draft
+    // of a new commit. It is kept for the commit it amends (`amend_draft_path`); that file gets back what it held.
+    if !matches!(&result, Ok((output, _)) if output.status.success()) {
+        let _ = match draft {
+            Some(Ok(draft)) => fs::write(editmsg, draft),
+            Some(Err(error)) if error.kind() == io::ErrorKind::NotFound => fs::remove_file(editmsg),
+            _ => Ok(()),
+        };
+    }
+    let (output, _) = result?;
     if !output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         let error = stderr_text(&output);
@@ -1885,6 +1998,25 @@ fn commit_changes(
         });
     }
     write_commit_message(path, "")?;
+    if let (true, branches::Head::Attached { id, .. } | branches::Head::Detached { id }) =
+        (amend, shown)
+    {
+        write_amend_draft(path, id, "")?;
+    }
+    // Last: a commit refused by GitMiro, Git or a hook leaves the configuration alone.
+    if persist_identity {
+        for (key, value) in [("user.name", &name), ("user.email", &email)] {
+            execute_ok(
+                git_in(path, &["config", "--global", "--replace-all", key, value]),
+                Collect::default(),
+            )
+            .map_err(|error| {
+                format!(
+                    "The commit was made, but the identity could not be saved globally: {error}"
+                )
+            })?;
+        }
+    }
 
     repository_summary(path)
 }
@@ -2022,7 +2154,13 @@ fn commit_page(
 fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
     let root_path = repository_root(path)?;
     let root = Path::new(&root_path);
-    let history_head = history_head(root)?;
+    let status = repository_status(root)?;
+    // The branch, the history and the status show one same read of HEAD: the page compares the next status with it.
+    let (branch, history_head) = match status.head.clone().expect("set by repository_status") {
+        branches::Head::Attached { name, id, .. } => (name, Some(id)),
+        branches::Head::Detached { id } => ("Detached HEAD".to_owned(), Some(id)),
+        branches::Head::Unborn { name, .. } => (name, None),
+    };
     let history_refs = history_refs(root, history_head.as_deref())?;
     Ok(RepositorySummary {
         page: commit_page(root, &history_refs, 0, GraphState::default())?,
@@ -2032,10 +2170,10 @@ fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
             .and_then(|name| name.to_str())
             .unwrap_or("Repository")
             .to_owned(),
-        branch: current_branch(root)?,
+        branch,
         history_head,
         history_refs,
-        status: repository_status(root)?,
+        status,
         commit: commit_message_metadata(root)?,
     })
 }
@@ -2072,6 +2210,8 @@ struct AppStateInner {
     /// The fetched upstream id a pull waits to have confirmed (GM-97): one at a time, replaced by the next pull.
     pending_pull: Mutex<Option<pull::Pending>>,
     pending_push: Mutex<push::Pending>,
+    /// The Continue, Skip or Abort waiting for its confirmation (GM-110): one at a time, replaced by the next one.
+    pending_recovery: Mutex<Option<recovery::Pending>>,
 }
 
 impl AppState {
@@ -2190,11 +2330,13 @@ async fn in_open_repository<T: Send + 'static>(
     .map_err(|error| format!("{failure}: {error}"))?
 }
 
+/// Saves the message being typed: the draft of a new commit, or of the amend of `amend_of`.
 #[tauri::command]
 async fn persist_commit_message(
     state: tauri::State<'_, AppState>,
     path: String,
     message: String,
+    amend_of: Option<String>,
 ) -> Result<(), String> {
     // Under the mutation lock, but not refused during a pull: a draft save touches neither the index nor a ref.
     let app = state.inner().clone();
@@ -2209,13 +2351,18 @@ async fn persist_commit_message(
                 .mutation
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            write_commit_message(root, &message)
+            match amend_of {
+                Some(commit) => write_amend_draft(root, &commit, &message),
+                None => write_commit_message(root, &message),
+            }
         },
     )
     .await
 }
 
+/// An ordinary commit or amend, never the end of an operation: that is `confirm_operation_action`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn commit_repository(
     state: tauri::State<'_, AppState>,
     path: String,
@@ -2223,9 +2370,19 @@ async fn commit_repository(
     amend: bool,
     identity: Option<CommitIdentity>,
     persist_identity: bool,
+    head: branches::Head,
+    operation: serde_json::Value,
 ) -> Result<RepositorySummary, String> {
     in_open_repository(state, path, true, "Could not create commit", move |root| {
-        commit_changes(root, &message, amend, identity, persist_identity)
+        commit_changes(
+            root,
+            &message,
+            amend,
+            identity,
+            persist_identity,
+            &head,
+            &operation,
+        )
     })
     .await
 }
@@ -2760,6 +2917,62 @@ async fn checkout_tag_confirmed(
     .await
 }
 
+/// GM-110: what Continue, Skip or Abort would do to the operation in progress, and whether it may run. Writes
+/// nothing; a confirmable preparation replaces the pending one.
+#[tauri::command]
+async fn prepare_operation_action(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    action: recovery::Action,
+) -> Result<recovery::Preparation, String> {
+    let app = state.inner().clone();
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not prepare the action",
+        move |root| {
+            let mut pending = app
+                .0
+                .pending_recovery
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            recovery::prepare(root, action, &mut pending)
+        },
+    )
+    .await
+}
+
+/// GM-110: runs the prepared action once everything still reads as prepared, then reads the repository back. Under
+/// the mutation lock, refused while a fetch, pull or push runs. The token is single use.
+#[tauri::command]
+async fn confirm_operation_action(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    action: recovery::Action,
+    token: String,
+    message: Option<String>,
+) -> Result<recovery::Outcome, String> {
+    let app = state.inner().clone();
+    in_open_repository(state, path, true, "Could not run the action", move |root| {
+        no_fetch_running(&app)?;
+        let mut pending = app
+            .0
+            .pending_recovery
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok(recovery::confirm(
+            root,
+            action,
+            &token,
+            message.as_deref(),
+            &mut pending,
+            action.timeout(),
+        ))
+    })
+    .await
+}
+
 /// Remote changes are refused while a fetch runs: it checked the remotes once and fetches them one by one (GM-93).
 /// Called under the mutation lock, which a fetch also takes to check its request, so neither sees the other half-way.
 fn no_fetch_running(state: &AppState) -> Result<(), String> {
@@ -3211,6 +3424,8 @@ pub fn run() {
             push_recheck_remote,
             pull_branch,
             confirm_pull,
+            prepare_operation_action,
+            confirm_operation_action,
             load_settings,
             save_settings
         ])
@@ -3222,10 +3437,10 @@ pub fn run() {
 mod tests {
     use super::{
         COMMIT_PAGE_SIZE, Commit, CommitIdentity, ConflictSide, ConflictVersionKind, FileDiffKind,
-        GraphState, MAX_GIT_STDOUT_BYTES, StatusGroup, StatusKind, commit_changes,
-        commit_message_metadata, commit_page, current_branch, file_diff, history_head,
-        history_refs, is_gitlink, is_object_id, page_commits, parse_commits, parse_status,
-        read_capped, repository_root, repository_status, resolve_conflict_side, stage_status_path,
+        GraphState, MAX_GIT_STDOUT_BYTES, StatusGroup, StatusKind, commit_message_metadata,
+        commit_page, file_diff, history_head, history_refs, is_gitlink, is_object_id, page_commits,
+        parse_commits, parse_status, read_capped, regression_tests::commit_changes,
+        repository_root, repository_status, resolve_conflict_side, stage_status_path,
         unstage_status_path, validate_graph_state, write_commit_message,
     };
 
@@ -3242,7 +3457,7 @@ mod tests {
         let output = b"1 M. N... 100644 100644 100644 abc abc staged file.txt\0\
 1 .M N... 100644 100644 100644 abc abc worktree.txt\0\
 ? new\nfile.txt\0\
-u UU N... 100644 100644 100644 100644 abc abc abc conflict.txt\0\
+u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccccccccccccc conflict.txt\0\
 2 R. N... 100644 100644 100644 abc abc R100 renamed file.txt\0old file.txt\0";
 
         let status = parse_status(output, false).unwrap();
@@ -3262,12 +3477,27 @@ u UU N... 100644 100644 100644 100644 abc abc abc conflict.txt\0\
         assert!(matches!(status.unstaged[1].kind, StatusKind::Added));
         assert_eq!(status.unstaged[2].path, "worktree.txt");
         assert!(matches!(status.unstaged[2].kind, StatusKind::Modified));
+        let conflict = &status.operation.conflicts[0];
+        assert_eq!(conflict.code, crate::operation::ConflictCode::UU);
+        assert_eq!(conflict.stage3.as_ref().unwrap().id, "c".repeat(40));
     }
 
     #[test]
     fn rejects_malformed_porcelain_v2_records() {
         assert!(parse_status(b"1 M. missing fields\0", false).is_err());
         assert!(parse_status(b"2 R. missing original path\0", false).is_err());
+        // An unmerged record whose object ids or conflict code Git would never print.
+        let id = "a".repeat(40);
+        for record in [
+            "u UU N... 100644 100644 100644 100644 abc abc abc f.txt".to_owned(),
+            format!("u XY N... 100644 100644 100644 100644 {id} {id} {id} f.txt"),
+            format!("u UU N... 1006x4 100644 100644 100644 {id} {id} {id} f.txt"),
+        ] {
+            assert!(
+                parse_status(format!("{record}\0").as_bytes(), false).is_err(),
+                "{record}"
+            );
+        }
     }
 
     #[test]
@@ -4095,9 +4325,10 @@ u UU N... 100644 100644 100644 100644 abc abc abc conflict.txt\0\
             .unwrap();
         assert!(init.success());
 
-        let branch = current_branch(&path).unwrap();
+        let summary = super::repository_summary(&path).unwrap();
         let _ = fs::remove_dir_all(&path);
-        assert_ne!(branch, "Detached HEAD");
+        assert_ne!(summary.branch, "Detached HEAD");
+        assert_eq!(summary.history_head, None);
     }
 }
 
@@ -4165,10 +4396,10 @@ mod regression_tests {
     //! GM-67 regression tests. Each one reproduces a defect on a throwaway repository.
     use super::test_dirs::TempDir;
     use super::{
-        AppState, Collect, ConflictSide, StatusGroup, StatusKind, Stop, collect_output,
-        commit_changes, commit_message_metadata, commit_page, file_diff, git_command, history_refs,
-        no_repository_switch_running, repository_root, repository_status, resolve_conflict_side,
-        write_commit_message,
+        AppState, Collect, CommitIdentity, ConflictSide, RepositorySummary, StatusGroup,
+        StatusKind, Stop, branches::Head, collect_output, commit_message_metadata, commit_page,
+        file_diff, git_command, history_refs, no_repository_switch_running, repository_root,
+        repository_status, resolve_conflict_side, write_commit_message,
     };
     use std::{
         fs,
@@ -4176,6 +4407,31 @@ mod regression_tests {
         process::{Output, Stdio},
         time::Duration,
     };
+
+    /// A commit asked for on the repository as it is now.
+    pub(super) fn commit_changes(
+        path: &Path,
+        message: &str,
+        amend: bool,
+        identity: Option<CommitIdentity>,
+        persist_identity: bool,
+    ) -> Result<RepositorySummary, String> {
+        let shown = repository_status(path)?;
+        super::commit_changes(
+            path,
+            message,
+            amend,
+            identity,
+            persist_identity,
+            &shown.head.unwrap(),
+            &serde_json::to_value(&shown.operation).unwrap(),
+        )
+    }
+
+    /// `MERGE_HEAD` exists.
+    pub(super) fn merging(status: &super::RepositoryStatus) -> bool {
+        status.operation.markers.contains(&"MERGE_HEAD")
+    }
 
     /// Runs Git in `dir` and requires it to succeed.
     pub(super) fn git_in(dir: &Path, args: &[&str]) -> Output {
@@ -4260,25 +4516,114 @@ mod regression_tests {
         }
     }
 
+    /// GM-112: what the page compares on focus. Each move of HEAD made in a terminal reads differently, and a HEAD Git
+    /// cannot read is an error, not an empty repository.
     #[test]
-    fn commits_a_merge_whose_resolved_index_equals_head() {
+    fn the_status_tells_every_move_of_head() {
         let repo = TempRepo::new();
-        repo.commit_file("file.txt", "base\n", "base");
-        repo.git(&["checkout", "--quiet", "-b", "side"]);
-        repo.commit_file("file.txt", "changed\n", "side change");
-        repo.git(&["checkout", "--quiet", "main"]);
-        repo.commit_file("file.txt", "changed\n", "same change on main");
-        repo.git(&["merge", "--no-commit", "--no-ff", "side"]);
+        let head = || {
+            repository_status(&repo.path)
+                .map(|status| status.head.expect("a status always has HEAD"))
+        };
+        let attached = |name: &str| Head::Attached {
+            refname: format!("refs/heads/{name}"),
+            name: name.to_owned(),
+            id: repo.text(&["rev-parse", "HEAD"]),
+        };
+        let unborn = |name: &str| Head::Unborn {
+            refname: format!("refs/heads/{name}"),
+            name: name.to_owned(),
+        };
+        assert_eq!(head(), Ok(unborn("main")));
+        repo.commit_file("file.txt", "one\n", "one");
+        let first = head().unwrap();
+        assert_eq!(first, attached("main"));
+        // Another branch on the same commit, then another commit on the same branch.
+        repo.git(&["switch", "--quiet", "-c", "topic/é"]);
+        let same_commit = head().unwrap();
+        assert_eq!(same_commit, attached("topic/é"));
+        assert_ne!(same_commit, first);
+        repo.git(&["switch", "--quiet", "main"]);
+        repo.commit_file("file.txt", "two\n", "two");
+        assert_eq!(head(), Ok(attached("main")));
+        assert_ne!(head().unwrap(), first);
+        let id = repo.text(&["rev-parse", "HEAD"]);
+        repo.git(&["switch", "--quiet", "--detach"]);
+        assert_eq!(head(), Ok(Head::Detached { id: id.clone() }));
+        repo.git(&["switch", "--quiet", "--orphan", "empty"]);
+        assert_eq!(head(), Ok(unborn("empty")));
+        repo.git(&["switch", "--quiet", "main"]);
 
-        let status = repository_status(&repo.path).unwrap();
-        assert!(status.staged.is_empty() && status.unstaged.is_empty());
-        assert!(status.merging);
+        // A linked worktree has its own HEAD.
+        let linked = TempDir::new("gm112-linked");
+        let linked_path = linked.0.join("w");
+        repo.git(&[
+            "worktree",
+            "add",
+            "--quiet",
+            linked_path.to_str().unwrap(),
+            "topic/é",
+        ]);
+        assert!(matches!(
+            repository_status(&linked_path).unwrap().head,
+            Some(Head::Attached { name, .. }) if name == "topic/é"
+        ));
+        assert_eq!(head(), Ok(attached("main")));
 
-        commit_changes(&repo.path, "Merge side", false, None, false).unwrap();
+        // The summary shows the very HEAD of its status.
+        let summary = super::repository_summary(&repo.path).unwrap();
+        assert_eq!(
+            (summary.branch.as_str(), summary.history_head),
+            ("main", Some(id.clone()))
+        );
 
-        let parents = repo.text(&["rev-list", "--parents", "-n", "1", "HEAD"]);
-        assert_eq!(parents.split(' ').count(), 3, "HEAD must be a merge commit");
-        assert!(!repository_status(&repo.path).unwrap().merging);
+        // A ref outside refs/heads: Git's status does not name it.
+        repo.git(&["update-ref", "refs/other/place", &id]);
+        fs::write(repo.path.join(".git/HEAD"), "ref: refs/other/place\n").unwrap();
+        assert!(
+            matches!(head(), Ok(Head::Attached { refname, .. }) if refname == "refs/other/place")
+        );
+        fs::write(repo.path.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+
+        // Git's status calls a branch it cannot read `(initial)`, as if there were no commit.
+        for damaged in [
+            "garbage\n",
+            "",
+            "1111111111111111111111111111111111111111\n",
+        ] {
+            fs::write(repo.path.join(".git/refs/heads/main"), damaged).unwrap();
+            assert!(head().is_err(), "{damaged:?}: {:?}", head());
+            assert!(super::repository_summary(&repo.path).is_err());
+        }
+    }
+
+    #[test]
+    fn a_commit_or_amend_is_refused_once_head_moved() {
+        let repo = TempRepo::new();
+        repo.commit_file("file.txt", "one\n", "one");
+        let shown = repository_status(&repo.path).unwrap();
+        let operation = serde_json::to_value(&shown.operation).unwrap();
+        let shown = shown.head.unwrap();
+        let commit = |amend| {
+            super::commit_changes(&repo.path, "mine", amend, None, false, &shown, &operation)
+        };
+        let refused = |amend| {
+            let before = repo.text(&["rev-parse", "HEAD"]);
+            let error = commit(amend).err();
+            assert_eq!(error.as_deref(), Some(super::HEAD_MOVED));
+            assert_eq!(repo.text(&["rev-parse", "HEAD"]), before);
+        };
+        repo.commit_file("file.txt", "two\n", "made in a terminal");
+        repo.write("file.txt", "three\n");
+        repo.git(&["add", "-A"]);
+        refused(true);
+        refused(false);
+        repo.git(&["reset", "--quiet", "--soft", "HEAD~1"]);
+        repo.git(&["switch", "--quiet", "-c", "other"]); // the commit shown, on another branch
+        refused(true);
+        refused(false);
+        repo.git(&["switch", "--quiet", "main"]);
+        commit(false).unwrap();
     }
 
     #[test]
@@ -4337,6 +4682,25 @@ mod regression_tests {
             commit_message_metadata(&repo.path).unwrap().draft,
             "work in progress"
         );
+    }
+
+    /// GM-112: a draft (or its clearing) sent before the page saw a merge started in a terminal.
+    #[test]
+    fn a_draft_never_touches_the_message_of_a_merge() {
+        let repo = TempRepo::new();
+        repo.commit_file("file.txt", "base\n", "base");
+        repo.git(&["switch", "--quiet", "-c", "side"]);
+        repo.commit_file("side.txt", "side\n", "side");
+        repo.git(&["switch", "--quiet", "main"]);
+        repo.git(&["merge", "--quiet", "--no-ff", "--no-commit", "side"]);
+        let message = fs::read_to_string(repo.path.join(".git/MERGE_MSG")).unwrap();
+        for draft in ["amended text", ""] {
+            write_commit_message(&repo.path, draft).unwrap();
+            assert_eq!(
+                fs::read_to_string(repo.path.join(".git/MERGE_MSG")).unwrap(),
+                message
+            );
+        }
     }
 
     #[test]
@@ -4664,7 +5028,7 @@ exit 1
         repo.write_executable(
             "hooks/pre-commit",
             "#!/bin/sh
-sleep 25 &
+sleep 60 &
 exit 0
 ",
         );
@@ -4680,7 +5044,7 @@ exit 0
         commit_changes(&repo.path, "committed", false, None, false).unwrap();
 
         assert!(
-            started.elapsed() < Duration::from_secs(15),
+            started.elapsed() < Duration::from_secs(45),
             "waited {:?} for the hook's background process",
             started.elapsed()
         );

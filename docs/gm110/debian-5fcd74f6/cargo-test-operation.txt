@@ -1,0 +1,39 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/gitmiro-aadadb2b858920fb)
+
+running 27 tests
+test operation::tests::a_non_utf8_conflicted_path_keeps_its_bytes ... ok
+test operation::tests::files_changing_while_read_are_unknown ... ok
+test operation::tests::index_lock_is_reported_and_left_alone ... ok
+test operation::tests::cherry_pick_no_commit_sequence ... ok
+test operation::tests::merge_in_conflict_then_resolved ... ok
+test operation::tests::a_symbolic_link_marker_is_not_followed ... ok
+test operation::tests::every_conflict_code_with_its_stages ... ok
+test operation::tests::linked_worktrees_each_report_their_own_operation ... ok
+test operation::tests::leftover_markers_are_not_operations ... ok
+test operation::tests::rebase_apply_backend_in_conflict ... ok
+test operation::tests::ordinary_states_have_no_operation ... ok
+test operation::tests::trace_git_calls ... ignored
+test operation::tests::rebase_edit_stop ... ok
+test operation::tests::rebase_stop_without_conflict_on_an_empty_commit ... ok
+test operation::tests::merge_without_commit_and_with_autostash ... ok
+test operation::tests::rebase_r_stopped_on_a_merge ... ok
+test operation::tests::conflicts_without_an_operation ... ok
+test operation::tests::cherry_pick_single_and_sequence ... ok
+test operation::tests::sha256_repositories_use_64_character_ids ... ok
+test operation::tests::am_and_bisect_are_notices ... ok
+test operation::tests::rebase_autostash_and_update_refs ... ok
+test operation::tests::rebase_merge_backend_in_conflict ... ok
+test operation::tests::detection_writes_nothing ... ok
+test operation::tests::revert_single_sequence_and_no_commit ... ok
+test operation::tests::contradictory_markers_are_ambiguous ... ok
+test operation::tests::malformed_state_files_are_unknown_never_none ... ok
+test operation::tests::branch_refusal_covers_every_operation ... ok
+
+test result: ok. 26 passed; 0 failed; 1 ignored; 0 measured; 374 filtered out; finished in 2.43s
+
+     Running unittests src/main.rs (target/debug/deps/gitmiro-af54e32877b704c8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

@@ -1,0 +1,27 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.30s
+     Running unittests src/lib.rs (target/debug/deps/gitmiro-aadadb2b858920fb)
+
+running 15 tests
+test regression_tests::repository_cannot_switch_while_pull_or_push_runs ... ok
+test regression_tests::tag_checkout_is_refused_while_a_fetch_pull_or_push_runs ... ok
+test regression_tests::a_clean_non_merge_state_still_refuses_an_empty_commit ... ok
+test regression_tests::never_runs_a_repository_configured_fsmonitor_command ... ok
+test regression_tests::reads_the_identity_from_included_config_files ... ok
+test regression_tests::only_the_opened_repository_is_accepted_by_commands ... ok
+test regression_tests::a_non_utf8_commit_draft_does_not_block_opening ... ok
+test regression_tests::a_hook_rejecting_a_large_message_still_reports_its_own_output ... ok
+test regression_tests::a_terminal_commit_does_not_leave_a_stale_draft ... ok
+test regression_tests::never_runs_a_repository_configured_signature_program ... ok
+test regression_tests::resolves_a_both_deleted_conflict ... ok
+test regression_tests::stops_a_git_process_that_never_finishes ... ok
+test regression_tests::commits_a_merge_whose_resolved_index_equals_head ... ok
+test regression_tests::opens_a_repository_with_thousands_of_long_references ... ok
+test regression_tests::a_commit_does_not_wait_for_a_process_its_hook_left_running ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 395 filtered out; finished in 3.30s
+
+     Running unittests src/main.rs (target/debug/deps/gitmiro-af54e32877b704c8)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
