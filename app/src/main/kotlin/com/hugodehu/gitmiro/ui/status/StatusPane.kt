@@ -210,6 +210,7 @@ fun StatusPane(
                     onSearchFilterToggled = { onAction(StatusAction.SearchFilterToggledUnstaged(it)) },
                     onSearchFocused = { onAction(StatusAction.AddUnstagedSearchToCloseableView) },
                     extraItems = stashItems,
+                    onStashAll = onStash.takeIf { stashItems.isNotEmpty() },
                     onDiscardAll = if (canDiscard && statusState.hasUnstagedFiles) {
                         { discardScope = DiscardScope.UNSTAGED }
                     } else {
@@ -303,6 +304,7 @@ fun ColumnScope.StatusChangesList(
     onHistoryFile: (String) -> Unit,
     onAction: (StatusAction) -> Unit,
     extraItems: List<ContextMenuElement> = emptyList(),
+    onStashAll: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
@@ -340,6 +342,7 @@ fun ColumnScope.StatusChangesList(
         onDiscardAll = onDiscardAll,
         count = entries.count { it is TreeItem.File<*> },
         extraItems = extraItems,
+        onStashAll = onStashAll,
         onBlameFile = onBlameFile,
         onHistoryFile = onHistoryFile,
         onAction = onAction,
@@ -367,6 +370,7 @@ fun ColumnScope.ChangesList(
     onDiscardAll: (() -> Unit)?,
     count: Int,
     extraItems: List<ContextMenuElement>,
+    onStashAll: (() -> Unit)?,
     onBlameFile: (String) -> Unit,
     onHistoryFile: (String) -> Unit,
     onAction: (StatusAction) -> Unit,
@@ -426,6 +430,7 @@ fun ColumnScope.ChangesList(
         onDiscardAll = onDiscardAll,
         count = count,
         extraItems = extraItems,
+        onStashAll = onStashAll,
         onAlternateShowAsTree = { onAction(StatusAction.ToggleShowAsTree) },
     ) {
         if (entries.isEmpty()) {
@@ -516,6 +521,7 @@ fun ColumnScope.ChangesList(
     onDiscardAll: (() -> Unit)?,
     count: Int,
     extraItems: List<ContextMenuElement>,
+    onStashAll: (() -> Unit)?,
     onAlternateShowAsTree: () -> Unit,
     content: LazyListScope.() -> Unit,
 ) {
@@ -532,6 +538,7 @@ fun ColumnScope.ChangesList(
             onDiscardAll = onDiscardAll,
             count = count,
             extraItems = extraItems,
+            onStashAll = onStashAll,
             onAlternateShowAsTree = onAlternateShowAsTree,
             searchFilter = searchFilter,
             onSearchFilterChanged = onSearchFilterChanged,

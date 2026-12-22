@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hugodehu.gitmiro.extensions.handMouseClickable
 import com.hugodehu.gitmiro.ui.components.tooltip.InstantTooltip
@@ -31,6 +32,7 @@ import com.hugodehu.gitmiro.theme.addFile
 import com.hugodehu.gitmiro.theme.onBackgroundSecondary
 import com.hugodehu.gitmiro.ui.context_menu.ContextMenuElement
 import com.hugodehu.gitmiro.ui.context_menu.DropDownMenu
+import com.hugodehu.gitmiro.app.generated.resources.stash
 import com.hugodehu.gitmiro.app.generated.resources.search
 import com.hugodehu.gitmiro.app.generated.resources.tree
 import com.hugodehu.gitmiro.theme.tertiarySurface
@@ -59,6 +61,7 @@ fun FilesChangedHeader(
     extraItems: List<ContextMenuElement> = emptyList(),
     onAllAction: (() -> Unit)? = null,
     onDiscardAll: (() -> Unit)? = null,
+    onStashAll: (() -> Unit)? = null,
     onAlternateShowAsTree: () -> Unit,
     onSearchFilterToggled: (Boolean) -> Unit,
     onSearchFocused: () -> Unit,
@@ -82,58 +85,71 @@ fun FilesChangedHeader(
                 .hoverable(headerHoverInteraction),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (stats != null && count != null) {
-                // Commit summary: "14 files +1,204 -18"
-                Text(
-                    modifier = Modifier.padding(start = 18.dp),
-                    text = if (count == 1) "1 file" else "$count files",
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colors.onBackground,
-                    style = MaterialTheme.typography.caption,
-                    maxLines = 1,
-                )
-                Text(
-                    modifier = Modifier.padding(start = 10.dp),
-                    text = "+%,d".format(stats.first),
-                    color = MaterialTheme.colors.addFile,
-                    style = MaterialTheme.typography.caption,
-                    maxLines = 1,
-                )
-                Text(
-                    modifier = Modifier.padding(start = 6.dp),
-                    text = "-%,d".format(stats.second),
-                    color = MaterialTheme.colors.error,
-                    style = MaterialTheme.typography.caption,
-                    maxLines = 1,
-                )
-            } else {
-                Text(
-                    modifier = Modifier.padding(start = 14.dp),
-                    text = title,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Left,
-                    color = MaterialTheme.colors.onBackground,
-                    style = MaterialTheme.typography.body2,
-                    maxLines = 1,
-                )
-
-                if (count != null) {
+            // The title is what shrinks in a narrow panel, so the buttons always stay visible
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (stats != null && count != null) {
+                    // Commit summary: "14 files +1,204 -18"
                     Text(
-                        modifier = Modifier
-                            .padding(start = 8.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colors.onBackground.copy(alpha = 0.08f))
-                            .padding(horizontal = 7.dp, vertical = 1.dp),
-                        text = count.toString(),
-                        fontFamily = monoTypography(),
-                        color = MaterialTheme.colors.onBackgroundSecondary,
+                        modifier = Modifier.padding(start = 18.dp),
+                        text = if (count == 1) "1 file" else "$count files",
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colors.onBackground,
                         style = MaterialTheme.typography.caption,
                         maxLines = 1,
                     )
+                    Text(
+                        modifier = Modifier.padding(start = 10.dp),
+                        text = "+%,d".format(stats.first),
+                        color = MaterialTheme.colors.addFile,
+                        style = MaterialTheme.typography.caption,
+                        maxLines = 1,
+                    )
+                    Text(
+                        modifier = Modifier.padding(start = 6.dp),
+                        text = "-%,d".format(stats.second),
+                        color = MaterialTheme.colors.error,
+                        style = MaterialTheme.typography.caption,
+                        maxLines = 1,
+                    )
+                } else {
+                    Text(
+                        modifier = Modifier.weight(1f, fill = false).padding(start = 14.dp),
+                        text = title,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Left,
+                        color = MaterialTheme.colors.onBackground,
+                        style = MaterialTheme.typography.body2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    if (count != null) {
+                        Text(
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colors.onBackground.copy(alpha = 0.08f))
+                                .padding(horizontal = 7.dp, vertical = 1.dp),
+                            text = count.toString(),
+                            fontFamily = monoTypography(),
+                            color = MaterialTheme.colors.onBackgroundSecondary,
+                            style = MaterialTheme.typography.caption,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            if (onStashAll != null) {
+                HeaderIconButton(
+                    icon = painterResource(Res.drawable.stash),
+                    tooltip = "Stash all changes",
+                    onClick = onStashAll,
+                )
+            }
 
             HeaderIconButton(
                 icon = painterResource(if (showAsTree) Res.drawable.list else Res.drawable.tree),
