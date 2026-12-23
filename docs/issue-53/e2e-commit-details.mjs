@@ -50,14 +50,6 @@ async function detailsGroup() {
   check("their number and the lines added and removed", heading === "Files changed 6 +40003 −2", heading);
   await shot("commit-details");
 
-  check("the page may write to the clipboard", await ev("return isSecureContext&&typeof navigator.clipboard.writeText==='function'"));
-  await ev("window.copied=[];navigator.clipboard.writeText=async(value)=>{window.copied.push(value)}");
-  await click(button(".commit-details", "Copy hash"));
-  check("Copy hash gives the full hash and says so", await wait("/Copied/.test(document.querySelector('.commit-hash').innerText)") && await ev("return window.copied.join()") === changes);
-  await ev("navigator.clipboard.writeText=async()=>{throw Error('denied')}");
-  await click(button(".commit-details", "Copy hash"));
-  check("a copy that fails is said", await wait("/Could not copy: Error: denied/.test(document.querySelector('.commit-hash').innerText)"));
-
   await openFile("src/renamed/new name.txt");
   const renamed = await center();
   check("a renamed file: its former path and only the edited lines", renamed.includes("renamed from src/old name.txt") && renamed.includes("eight")
@@ -71,6 +63,14 @@ async function detailsGroup() {
   check("a diff over the limit: a message, not an error", /exceeds the 512 KiB preview limit/.test(await center()) && !await has(".history-panel [role=alert]"));
   await openFile("gone.txt");
   check("a removed file shows its lines", await ev("return document.querySelectorAll('.diff-removed').length") === 1);
+
+  check("the page may write to the clipboard", await ev("return isSecureContext&&typeof navigator.clipboard.writeText==='function'"));
+  await ev("window.copied=[];navigator.clipboard.writeText=async(value)=>{window.copied.push(value)}");
+  await click(button(".commit-details", "Copy hash"));
+  check("Copy hash gives the full hash and says so", await wait("/Copied/.test(document.querySelector('.commit-hash').innerText)") && await ev("return window.copied.join()") === changes);
+  await ev("navigator.clipboard.writeText=async()=>{throw Error('denied')}");
+  await click(button(".commit-details", "Copy hash"));
+  check("a copy that fails is said", await wait("/Could not copy: Error: denied/.test(document.querySelector('.commit-hash').innerText)"));
 
   await escape();
   check("Escape closes the diff: history, details and focus on the file", await focused(file("gone.txt")) && await has(".commit-list") && await has("#commit-back"));
