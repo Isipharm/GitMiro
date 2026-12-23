@@ -169,14 +169,13 @@ enum ConflictSide {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "camelCase")]
 enum FileDiffKind {
     Text,
     Binary,
     Submodule,
     Conflict,
     /// Only for a commit's file: a status diff over the limit is an error.
-    #[serde(rename = "tooLarge")]
     TooLarge,
 }
 
@@ -514,6 +513,23 @@ fn execute_ok(command: Command, options: Collect) -> Result<Output, String> {
     let (output, _) = execute(command, options)?;
     if output.status.success() {
         Ok(output)
+    } else {
+        Err(stderr_text(&output))
+    }
+}
+
+/// The same, for a Git that is stopped at the output limit (`true`) instead of failing there.
+fn execute_until_limit(command: Command) -> Result<(Output, bool), String> {
+    let (output, truncated) = execute(
+        command,
+        Collect {
+            allow_truncated_stdout: true,
+            kill_on_truncated_stdout: true,
+            ..Collect::default()
+        },
+    )?;
+    if truncated || output.status.success() {
+        Ok((output, truncated))
     } else {
         Err(stderr_text(&output))
     }
@@ -911,21 +927,8 @@ fn resolve_conflict_side(
 fn read_blob(path: &Path, object_id: &[u8]) -> Result<Option<Vec<u8>>, String> {
     let object_id = std::str::from_utf8(object_id)
         .map_err(|_| "Git returned an invalid object ID".to_owned())?;
-    let (output, truncated) = execute(
-        git_in(path, &["cat-file", "blob", object_id]),
-        Collect {
-            allow_truncated_stdout: true,
-            kill_on_truncated_stdout: true,
-            ..Collect::default()
-        },
-    )?;
-    if truncated {
-        return Ok(None);
-    }
-    if !output.status.success() {
-        return Err(stderr_text(&output));
-    }
-    Ok(Some(output.stdout))
+    let (output, truncated) = execute_until_limit(git_in(path, &["cat-file", "blob", object_id]))?;
+    Ok((!truncated).then_some(output.stdout))
 }
 
 fn conflict_versions(

@@ -1898,9 +1898,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               ))}
               <TagActions
                 path={repository.path}
-                head={repository.history_head}
+                target={historyTargetCommit ?? repository.history_head ?? ""}
                 refreshKey={`${repositoryEpoch}|${repository.history_refs.references.filter((reference) => reference.kind === "tag").map((reference) => `${reference.name}:${reference.id}`).join("\n")}`}
-                targetCommit={historyTargetCommit}
                 selectedCommit={selectedHistoryCommit}
                 busy={branchBusy || fetching}
                 onNavigate={(_refname, commitId) => {

@@ -1,12 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { checkoutConfirmable, checkoutHeadLabel, creationTarget, deleteSnapshotMatches } from "../src/tag-actions.ts";
-
-test("new tag uses the selected history commit before falling back to HEAD", () => {
-  assert.equal(creationTarget("b".repeat(40), "a".repeat(40)), "b".repeat(40));
-  assert.equal(creationTarget(null, "a".repeat(40)), "a".repeat(40));
-  assert.equal(creationTarget(null, null), "");
-});
+import { checkoutConfirmable, checkoutHeadLabel, deleteSnapshotMatches } from "../src/tag-actions.ts";
 
 test("delete confirmation accepts only exact tag ref and direct object snapshot", () => {
   const selected = { refname: "refs/tags/release", ref_object_id: "a".repeat(40) };

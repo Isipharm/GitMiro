@@ -1,15 +1,12 @@
 //! Issue #53: what a commit changed. Read-only: nothing here writes to the repository.
 
 use crate::{
-    Collect, FileDiff, FileDiffKind, StatusEntry, StatusKind, check_git_path, diff_command,
-    execute, git_in, git_path_os_string, is_object_id, no_preview, parse_file_diff, status_entry,
-    stderr_text,
+    FileDiff, FileDiffKind, StatusEntry, StatusKind, check_git_path, diff_command,
+    execute_until_limit, git_in, git_path_os_string, is_object_id, no_preview, parse_file_diff,
+    status_entry,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    path::Path,
-    process::{Command, Output},
-};
+use std::path::Path;
 
 /// What "the changes of a commit" means, whatever the config: a merge against its first parent, the first commit
 /// against an empty tree.
@@ -61,7 +58,7 @@ pub(crate) fn commit_details(root: &Path, commit_id: &str) -> Result<CommitDetai
         &revision(commit_id)?,
         "--",
     ]);
-    let (output, truncated) = run(command)?;
+    let (output, truncated) = execute_until_limit(command)?;
     parse_details(&output.stdout, truncated)
         .ok_or_else(|| "Git returned an unexpected description of this commit".to_owned())
 }
@@ -88,7 +85,7 @@ pub(crate) fn file_diff(
         check_git_path(&entry.path_bytes)?;
         command.arg(git_path_os_string(&entry.path_bytes)?);
     }
-    let (output, truncated) = run(command)?;
+    let (output, truncated) = execute_until_limit(command)?;
     if truncated {
         return Ok(no_preview(FileDiffKind::TooLarge));
     }
@@ -104,23 +101,6 @@ fn revision(commit_id: &str) -> Result<String, String> {
         Ok(format!("{commit_id}^{{commit}}"))
     } else {
         Err("Invalid commit ID".to_owned())
-    }
-}
-
-/// The output of a Git that succeeded, or that was stopped at the output limit (`true`).
-fn run(command: Command) -> Result<(Output, bool), String> {
-    let (output, truncated) = execute(
-        command,
-        Collect {
-            allow_truncated_stdout: true,
-            kill_on_truncated_stdout: true,
-            ..Collect::default()
-        },
-    )?;
-    if truncated || output.status.success() {
-        Ok((output, truncated))
-    } else {
-        Err(stderr_text(&output))
     }
 }
 

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { button, cdp, check, click, closed, commit, create, env, ev, git, has, key, main, openRepository, press, run, shot, sleep, text, type, wait, work, write } from "../gm112/harness.mjs";
+import { button, cdp, check, click, closed, commit, create, env, escape, ev, git, has, main, openRepository, press, run, shot, sleep, text, type, wait, work, write } from "../gm112/harness.mjs";
 
 const flat = (value) => value.replace(/\s+/g, " ").trim();
 const row = (id) => `document.querySelector('#history-commit-${id} button')`;
@@ -13,7 +13,6 @@ const file = (path) => `document.querySelector('[aria-label="View diff for ${pat
 const panel = () => text("[aria-label='Commit details']").then(flat);
 const center = () => text(".history-panel").then(flat);
 const focused = (expression) => wait(`document.activeElement===${expression}`, 3000);
-const escape = () => key("Escape", "Escape", 27);
 async function select(id) { await click(row(id)); if (!await wait("document.querySelector('.commit-details h2')")) throw Error(`no details: ${await panel()}`); }
 async function openFile(path) { await click(file(path)); await wait("document.querySelector('.file-diff-view')&&!/Loading diff/.test(document.querySelector('.file-diff-view').innerText)"); }
 
