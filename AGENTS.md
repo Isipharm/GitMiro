@@ -8,13 +8,16 @@ Git operation through the Git CLI; there is no Kotlin, Gradle or JGit code here.
 
 ## Repositories and workflow
 
-- Active repository: `PierreOudin/GitMiro-rust`. Product branch: `main`.
-- Reference repository: `Isipharm/GitMiro`, the original Kotlin/Compose/JGit app. Read it to compare behavior and UI;
-  never push, open PRs or change anything there. This repository is a GitHub fork of it, so GitHub proposes
-  `Isipharm/GitMiro` as the default PR base: always set the base to `PierreOudin/GitMiro-rust:main` and check it
-  before creating a PR.
-- One branch per User Story, then one PR to `main` of this repository. Do not merge without the owner's approval, and
-  do not force-push.
+- Active repository: `Isipharm/GitMiro`. The rewrite lives on the branch `feat/rust-port`; this replaces the GM-68
+  repository split recorded in ADR-001.
+- Reference app: `main` of the same repository, the original Kotlin/Compose/JGit app, still released. Read it to compare
+  behavior and UI. `feat/rust-port` no longer holds the Kotlin code, so merging it into `main` removes that app: never
+  do it without the owner's approval.
+- `PierreOudin/GitMiro-rust` is the fork this branch was taken from, at `b5e445c2`. Fetch from it if needed; never push,
+  open PRs or change anything there.
+- One branch per User Story, created from `feat/rust-port`, then one PR back to it. GitHub proposes `main` as the
+  default PR base: always set the base to `Isipharm/GitMiro:feat/rust-port` and check it before creating a PR. Do not
+  merge without the owner's approval, and do not force-push.
 - Notion is the source of truth for Epics, Features, User Stories, tasks, dependencies, acceptance criteria and Quality
   Gates. Record commits, SHAs, test results and reviews on the Notion task; only record what was actually done.
 - Commits follow Conventional Commits and cite the Notion task ID (e.g. `Refs: GM-68`).
@@ -75,10 +78,11 @@ it (protocol in `docs/perf/gm66-benchmark-report.md`).
 ## CI
 
 `.github/workflows/build_with_tests.yml` runs only on non-draft pull requests to `main` (not on branch pushes,
-merges or docs-only changes), to save GitHub Actions minutes: open the PR as a draft while work is in progress. The
-Windows job runs the frontend tests, `cargo fmt`, `clippy`, `cargo test` and builds the MSI/NSIS installers. Linux and
-macOS jobs build their packages; they do not run the tests, so run
-`npm test` and `cargo clippy`/`cargo test` locally on macOS. There is no release workflow yet: do not publish releases.
+merges or docs-only changes), to save GitHub Actions minutes: open the PR as a draft while work is in progress. Pull
+requests to `feat/rust-port` do not start it: run the checks above locally before asking for a merge. The Windows job
+runs the frontend tests, `cargo fmt`, `clippy`, `cargo test` and builds the MSI/NSIS installers. Linux and macOS jobs
+build their packages; they do not run the tests, so run `npm test` and `cargo clippy`/`cargo test` locally on macOS.
+There is no release workflow yet: do not publish releases.
 
 ## Continuous execution
 

@@ -1,6 +1,6 @@
 # GitMiro - Desktop Git Client
 
-GitMiro is a desktop Git client. This repository holds its rewrite with Tauri v2, React/TypeScript and Rust, where
+GitMiro is a desktop Git client. This branch holds its rewrite with Tauri v2, React/TypeScript and Rust, where
 every Git operation runs through the Git CLI. It looked at so many Git repositories that it went *miro* (French slang
 for short-sighted), hence the name.
 
@@ -13,12 +13,13 @@ or amends staged changes. It is not released yet.
 
 | Repository | Role |
 | --- | --- |
-| [PierreOudin/GitMiro-rust](https://github.com/PierreOudin/GitMiro-rust) (this one) | Active Tauri/React/Rust application. All rewrite work lands on `main`. |
-| [Isipharm/GitMiro](https://github.com/Isipharm/GitMiro) | Original Kotlin/Compose/JGit application, released and still evolving. Functional and visual reference for the rewrite; read-only from this project. |
+| [Isipharm/GitMiro, `feat/rust-port`](https://github.com/Isipharm/GitMiro/tree/feat/rust-port) (this one) | Active Tauri/React/Rust application. All rewrite work lands here. |
+| [Isipharm/GitMiro, `main`](https://github.com/Isipharm/GitMiro) | Original Kotlin/Compose/JGit application, released and still evolving. Functional and visual reference for the rewrite. |
+| [PierreOudin/GitMiro-rust](https://github.com/PierreOudin/GitMiro-rust) | Fork where the rewrite continued from GM-68 to `b5e445c2`. Read-only from this project. |
 
-The Rust port started in Isipharm/GitMiro and was moved here by GM-68 (source commits in
-[ADR-001](docs/adr-001-tauri-react.md#repository-split-gm-68)). The Kotlin application remains in this repository's Git
-history.
+The Rust port started in Isipharm/GitMiro, moved to the fork with GM-68 (source commits in
+[ADR-001](docs/adr-001-tauri-react.md#repository-split-gm-68)) and came back here from `b5e445c2`. The Kotlin
+application remains in this branch's Git history.
 
 ## Development
 
