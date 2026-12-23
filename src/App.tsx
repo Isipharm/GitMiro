@@ -7,6 +7,7 @@ import { type CSSProperties, Fragment, useEffect, useLayoutEffect, useMemo, useR
 import { cloneDestination, cloneFolderName } from "./clone";
 import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict-blocks";
 import { ConflictResolver } from "./ConflictResolver";
+import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
 import { showModal } from "./dialog";
 import { type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
 import {
@@ -141,7 +142,7 @@ type ConflictVersion = { kind: "text" | "binary" | "submodule" | "deleted" | "to
 /** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
 type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string };
 type FileDiff = {
-  kind: "text" | "binary" | "submodule" | "conflict";
+  kind: "text" | "binary" | "submodule" | "conflict" | "tooLarge";
   patch: string | null;
   current: ConflictVersion | null;
   incoming: ConflictVersion | null;
@@ -233,43 +234,49 @@ function LineText({ text }: { text: string }) {
   );
 }
 
-// The hunks of a text diff. Added and removed lines carry a native checkbox (the whole row is its label); each hunk
-// has its own action. With a `blocker` (a deletion) the lines are shown without any control. An action that would
-// unstage all of a staged new file is disabled: Rust refuses it, only the whole-file Unstage removes the file.
-function DiffHunks({ hunks, group, keys, busy, blocker, unstagesAll, onToggle, onClear, onApply }: {
-  hunks: Hunk[];
+/** What the lines of a status diff offer. */
+type LineControls = {
   group: StatusGroup;
   keys: ReadonlySet<string>;
   busy: boolean;
-  blocker: string | null;
   unstagesAll: (selection: HunkSelection[]) => boolean;
   onToggle: (key: string) => void;
   onClear: () => void;
   onApply: (selection: HunkSelection[], noun: string) => void;
-}) {
+};
+
+function DiffToolbar({ hunks, group, keys, busy, unstagesAll, onClear, onApply }: LineControls & { hunks: Hunk[] }) {
   const verb = group === "unstaged" ? "Stage" : "Unstage";
   const selection = toSelection(keys);
   const allSelected = keys.size > 0 && unstagesAll(selection);
   // A staged new file is diffed against /dev/null: always one hunk.
   const wholeFileOnly = unstagesAll(wholeHunk(hunks, 0));
   return (
+    <div className="diff-toolbar">
+      <button
+        className="button button-primary"
+        type="button"
+        disabled={busy || !keys.size || allSelected}
+        onClick={() => onApply(selection, keys.size === 1 ? "1 line" : `${keys.size} lines`)}
+      >
+        {verb} selected lines{keys.size ? ` (${keys.size})` : ""}
+      </button>
+      <button className="button button-secondary" type="button" disabled={busy || !keys.size} onClick={onClear}>
+        Clear selection
+      </button>
+      {wholeFileOnly && <p className="muted" role="status">Use Unstage on the whole file to remove a new file from the index.</p>}
+    </div>
+  );
+}
+
+// The hunks of a text diff. With `controls`, added and removed lines carry a native checkbox (the whole row is its label)
+// and each hunk has its own action; without, the lines are only shown. An action that would unstage all of a staged new
+// file is disabled: Rust refuses it, only the whole-file Unstage removes the file.
+function DiffHunks({ hunks, controls }: { hunks: Hunk[]; controls?: LineControls }) {
+  const verb = controls?.group === "unstaged" ? "Stage" : "Unstage";
+  return (
     <>
-      {blocker ? <p className="muted diff-note" role="status">{blocker}</p> : (
-        <div className="diff-toolbar">
-          <button
-            className="button button-primary"
-            type="button"
-            disabled={busy || !keys.size || allSelected}
-            onClick={() => onApply(selection, keys.size === 1 ? "1 line" : `${keys.size} lines`)}
-          >
-            {verb} selected lines{keys.size ? ` (${keys.size})` : ""}
-          </button>
-          <button className="button button-secondary" type="button" disabled={busy || !keys.size} onClick={onClear}>
-            Clear selection
-          </button>
-          {wholeFileOnly && <p className="muted" role="status">Use Unstage on the whole file to remove a new file from the index.</p>}
-        </div>
-      )}
+      {controls && <DiffToolbar hunks={hunks} {...controls} />}
       <div className="diff-hunks">
         <div className="diff-hunks-content">
           {hunks.map((hunk, hunkIndex) => {
@@ -280,13 +287,13 @@ function DiffHunks({ hunks, group, keys, busy, blocker, unstagesAll, onToggle, o
               <section className="diff-hunk" aria-label={`Hunk ${position}, ${range}`} key={hunkIndex}>
                 <header className="diff-hunk-header">
                   <code>{range}</code>
-                  {!blocker && (
+                  {controls && (
                     <button
                       className="status-action diff-hunk-action"
                       type="button"
                       aria-label={`${verb} hunk ${position}`}
-                      disabled={busy || unstagesAll(wholeHunk(hunks, hunkIndex))}
-                      onClick={() => onApply(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
+                      disabled={controls.busy || controls.unstagesAll(wholeHunk(hunks, hunkIndex))}
+                      onClick={() => controls.onApply(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
                     >
                       {verb} hunk
                     </button>
@@ -305,23 +312,23 @@ function DiffHunks({ hunks, group, keys, busy, blocker, unstagesAll, onToggle, o
                     </>
                   );
                   const key = lineKey(hunkIndex, lineIndex);
-                  const checked = keys.has(key);
+                  const checked = !!controls?.keys.has(key);
                   return (
                     <Fragment key={lineIndex}>
-                      {blocker || line.kind === "context" ? (
+                      {!controls || line.kind === "context" ? (
                         <div className={`diff-line diff-${line.kind}`}><span />{cells}</div>
                       ) : (
                         <label className={`diff-line diff-${line.kind}${checked ? " diff-line-selected" : ""}`}>
                           <input
                             type="checkbox"
                             checked={checked}
-                            disabled={busy}
+                            disabled={controls.busy}
                             aria-label={`${line.kind === "added" ? `Added line ${added}` : `Removed line ${old}`}: ${line.text.replace(/\r/g, "").slice(0, 80)}`}
-                            onChange={() => onToggle(key)}
+                            onChange={() => controls.onToggle(key)}
                             onKeyDown={(event) => {
                               if (event.key === "Enter") {
                                 event.preventDefault();
-                                onToggle(key);
+                                controls.onToggle(key);
                               }
                             }}
                           />
@@ -338,6 +345,62 @@ function DiffHunks({ hunks, group, keys, busy, blocker, unstagesAll, onToggle, o
         </div>
       </div>
     </>
+  );
+}
+
+// The content of a diff other than a conflict. `blocker` says why the lines of a status diff have no controls; a commit's
+// diff, which is only read, has neither.
+function FileDiffContent({ diff, blocker, controls }: { diff: FileDiff; blocker?: string | null; controls?: LineControls }) {
+  const body = diff.patch?.slice(diff.snapshot?.length ?? 0); // the patch without its header
+  return (
+    <>
+      {diff.kind === "binary" && <p className="muted" role="status">Binary file preview is not available.</p>}
+      {diff.kind === "tooLarge" && <p className="muted" role="status">This diff exceeds the 512 KiB preview limit.</p>}
+      {diff.kind === "submodule" && <p className="muted" role="status">Submodule change</p>}
+      {(diff.kind === "text" || diff.kind === "submodule") && (
+        <>
+          {diff.snapshot && (
+            <details className="file-diff-header">
+              <summary>Git diff header</summary>
+              <pre>{diff.snapshot}</pre>
+            </details>
+          )}
+          {diff.kind === "text" && blocker && <p className="muted diff-note" role="status">{blocker}</p>}
+          {diff.hunks.length ? <DiffHunks hunks={diff.hunks} controls={blocker ? undefined : controls} />
+            // A symlink, a mode-only change or an empty file: shown without the header, nothing to select.
+            : body ? <pre className="file-diff-patch">{body}</pre>
+            : <p className="muted diff-note">No content change.</p>}
+        </>
+      )}
+    </>
+  );
+}
+
+/** What a commit changed in one file. Mounted with the file as its `key`: it reads that diff once. */
+function CommitFileDiff({ path, commitId, file, onBack }: { path: string; commitId: string; file: ChangedFile; onBack: () => void }) {
+  const [diff, setDiff] = useState<FileDiff | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    invoke<FileDiff>("get_commit_file_diff", {
+      path,
+      commitId,
+      pathBytes: file.path_bytes,
+      originalPathBytes: file.original?.path_bytes ?? null,
+    }).then(setDiff, (failure) => setError(String(failure)));
+  }, []);
+  return (
+    <div className="file-diff-view" aria-label="File diff">
+      <header className="file-diff-heading">
+        <button id="diff-back" className="button button-secondary" onClick={onBack}>Back to history</button>
+        <div>
+          <h2 title={file.path}>{file.path}</h2>
+          <span>Commit {commitId.slice(0, 7)}{file.original && ` · renamed from ${file.original.path}`}</span>
+        </div>
+      </header>
+      {error ? <p className="error-message" role="alert">{error}</p>
+        : diff ? <FileDiffContent diff={diff} />
+        : <p className="muted" role="status">Loading diff…</p>}
+    </div>
   );
 }
 
@@ -369,7 +432,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [revealError, setRevealError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [historyFilter, setHistoryFilter] = useState("");
+  // The commit whose details replace the local changes, also the default target of a new tag; then its file being read.
   const [historyTargetCommit, setHistoryTargetCommit] = useState<string | null>(null);
+  const [commitFile, setCommitFile] = useState<ChangedFile | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
   const [selectedDiff, setSelectedDiff] = useState<{ path: string; pathBytes: number[]; group: StatusGroup } | null>(null);
@@ -533,9 +598,12 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
         // Cancel button, which a dialog disables or unmarks while Escape must not act (a commit or a clone running).
         event.preventDefault();
         dialog.querySelector<HTMLButtonElement>("button[data-cancel]:not(:disabled)")?.click();
-      } else if (event.key === "Escape" && selectedDiffRef.current) {
+      } else if (event.key === "Escape") {
+        // Closes the open diff, else the commit details: their Back button, first in the document, does it.
+        const back = document.querySelector<HTMLElement>("#diff-back, #commit-back");
+        if (!back) return;
         event.preventDefault();
-        backToHistory();
+        back.click();
       } else if (event.key === "F6" && !dialog) {
         // F6 / Shift+F6 move between the operation banner and the reference, history (or diff) and status panes, as in
         // Windows applications.
@@ -635,11 +703,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setActivity(`Opened ${opened.name} on ${opened.branch}`);
       resetHistoryPaging();
       setHistoryFilter("");
-      setHistoryTargetCommit(null);
       statusRefreshRef.current++;
       setStatusError(null);
       setRevealError(null);
-      closeFileDiff(); // also ends a pending diff load, which would otherwise hold every focus move back
+      selectCommit(null); // also ends a pending diff load, which would otherwise hold every focus move back
       clearPersistTimer();
       // During an operation the draft on disk is a message Git wrote for one of its commits, not the user's.
       const mode = composer(opened.status.operation, []).mode;
@@ -886,6 +953,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   function openConflict(conflict: Conflict) {
     // Given up so that the resolver takes the focus once it is loaded: the banner is far from it in the tab order.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    selectCommit(null);
     focusTargetRef.current = () => document.getElementById("conflict-blocks-title") ?? document.getElementById("diff-back");
     void viewFileDiff(conflict, "unstaged");
   }
@@ -1289,14 +1357,15 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     return reachableCommitIds(repository.commits, branchReference.id);
   }, [repository?.commits, branchReference, historyFilter]);
 
+  // When the commit is selected, when older commits bring its row, and when the history comes back after one of its diffs;
+  // not when more commits load below it, which would pull the list back while the user scrolls.
   useEffect(() => {
     if (!historyTargetCommit) return;
     const row = document.getElementById(`history-commit-${historyTargetCommit}`);
     row?.scrollIntoView({ block: "nearest" });
-  }, [historyTargetCommit, repository?.commits]);
+  }, [historyTargetCommit, !!selectedHistoryCommit, commitFile]);
 
   const diffKeys = selectedKeys(lineSelection, fileDiff?.snapshot);
-  const diffBody = fileDiff?.patch?.slice(fileDiff.snapshot?.length ?? 0); // the patch without its header
   const otherDiffGroup = (["staged", "unstaged"] as const).find((group) => selectedDiff && group !== selectedDiff.group
     && repository?.status[group].some((entry) => samePathBytes(entry.path_bytes, selectedDiff.pathBytes)));
 
@@ -1382,6 +1451,13 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setConflictBlocks(null);
     setConflictError(null);
     setDiffLoading(false);
+  }
+
+  // Shows a commit in place of the local changes, or the local changes again.
+  function selectCommit(id: string | null) {
+    closeFileDiff();
+    setCommitFile(null);
+    setHistoryTargetCommit(id);
   }
 
   function backToHistory() {
@@ -1830,7 +1906,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 busy={branchBusy || fetching}
                 onNavigate={(_refname, commitId) => {
                   setHistoryFilter("");
-                  setHistoryTargetCommit(commitId);
+                  selectCommit(commitId);
                   if (repository.commits.some((commit) => commit.id === commitId)) {
                     setActivity(`Showing tag target commit ${commitId}`);
                   } else {
@@ -1846,7 +1922,18 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               />
             </aside>
             <section className="history-panel" aria-label="Commit history">
-              {selectedDiff ? (
+              {historyTargetCommit && commitFile ? (
+                <CommitFileDiff
+                  key={changedFileId(commitFile)}
+                  path={repository.path}
+                  commitId={historyTargetCommit}
+                  file={commitFile}
+                  onBack={() => {
+                    focusTargetRef.current = () => document.getElementById(changedFileId(commitFile));
+                    setCommitFile(null);
+                  }}
+                />
+              ) : selectedDiff ? (
                 <div className="file-diff-view" aria-label="File diff">
                   <header className="file-diff-heading">
                     <button id="diff-back" className="button button-secondary" onClick={backToHistory}>Back to history</button>
@@ -1888,8 +1975,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                       </button>
                     </div>
                   )}
-                  {fileDiff?.kind === "binary" && <p className="muted" role="status">Binary file preview is not available.</p>}
-                  {fileDiff?.kind === "conflict" && (
+                  {fileDiff?.kind === "conflict" ? (
                     <div className="conflict-view">
                       <p className="muted conflict-note" role="status">
                         {conflictBlocks?.status === "ready"
@@ -1968,40 +2054,23 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                         </p>
                       )}
                     </div>
-                  )}
-                  {fileDiff?.kind === "submodule" && <p className="muted" role="status">Submodule change</p>}
-                  {(fileDiff?.kind === "text" || fileDiff?.kind === "submodule") && (
-                    <>
-                      {fileDiff.snapshot && (
-                        <details className="file-diff-header">
-                          <summary>Git diff header</summary>
-                          <pre>{fileDiff.snapshot}</pre>
-                        </details>
-                      )}
-                      {fileDiff.hunks.length ? (
-                        <DiffHunks
-                          hunks={fileDiff.hunks}
-                          group={selectedDiff.group}
-                          keys={diffKeys}
-                          busy={changingStatus || committing}
-                          blocker={selectionBlocker(fileDiff)}
-                          unstagesAll={(selection) => unstagesAllOfNewFile(fileDiff, selectedDiff.group, selection)}
-                          onToggle={(key) => setLineSelection((current) => toggleLine(current, fileDiff.snapshot ?? "", key))}
-                          onClear={() => {
-                            focusTargetRef.current = () => document.querySelector<HTMLElement>(".diff-line input");
-                            setLineSelection({ snapshot: null, keys: new Set() });
-                          }}
-                          onApply={(selection, noun) => void applyLineSelection(selection, noun)}
-                        />
-                      ) : (
-                        // A symlink, a mode-only change or an empty file: shown without the header, nothing to select.
-                        <>
-                          {fileDiff.kind === "text" && <p className="muted diff-note">{selectionBlocker(fileDiff)}</p>}
-                          {diffBody ? <pre className="file-diff-patch">{diffBody}</pre>
-                            : <p className="muted diff-note">No content change.</p>}
-                        </>
-                      )}
-                    </>
+                  ) : fileDiff && (
+                    <FileDiffContent
+                      diff={fileDiff}
+                      blocker={selectionBlocker(fileDiff)}
+                      controls={{
+                        group: selectedDiff.group,
+                        keys: diffKeys,
+                        busy: changingStatus || committing,
+                        unstagesAll: (selection) => unstagesAllOfNewFile(fileDiff, selectedDiff.group, selection),
+                        onToggle: (key) => setLineSelection((current) => toggleLine(current, fileDiff.snapshot ?? "", key)),
+                        onClear: () => {
+                          focusTargetRef.current = () => document.querySelector<HTMLElement>(".diff-line input");
+                          setLineSelection({ snapshot: null, keys: new Set() });
+                        },
+                        onApply: (selection, noun) => void applyLineSelection(selection, noun),
+                      }}
+                    />
                   )}
                 </div>
               ) : (
@@ -2026,7 +2095,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                 </span>
                               ))}
                             </span>
-                            <button type="button" className="commit-subject commit-target-button" aria-pressed={historyTargetCommit === commit.id} onClick={() => { setHistoryTargetCommit(commit.id); setActivity(`Selected ${commit.id} as the tag target`); }}>{commit.subject}</button>
+                            <button type="button" className="commit-subject commit-target-button" aria-pressed={historyTargetCommit === commit.id} onClick={() => { selectCommit(commit.id); setActivity(`Showing commit ${commit.id.slice(0, 7)}`); }}>{commit.subject}</button>
                             <span className="commit-meta">{commit.author} · {new Date(commit.date).toLocaleString()}</span>
                           </li>
                         ))}
@@ -2048,7 +2117,19 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 </>
               )}
             </section>
-            <aside className="status-column" aria-label="Repository status">
+            {historyTargetCommit ? (
+              <CommitDetails
+                key={historyTargetCommit}
+                path={repository.path}
+                commitId={historyTargetCommit}
+                openFile={commitFile}
+                onOpen={setCommitFile}
+                onClose={() => {
+                  focusTargetRef.current = () => document.querySelector<HTMLElement>(`#history-commit-${historyTargetCommit} button`);
+                  selectCommit(null);
+                }}
+              />
+            ) : <aside className="status-column" aria-label="Repository status">
               <section className="commit-composer" aria-label="Create commit">
                 {compose.mode === "amend" && operation.kind === "rebase" && operation.current && (
                   <p id="composer-amend-target" className="composer-amend">
@@ -2181,7 +2262,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   );
                 })}
               </div>
-            </aside>
+            </aside>}
           </div>
         </section>
       ) : (

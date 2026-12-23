@@ -17,6 +17,7 @@ use std::{
 use tauri::{Emitter, Manager};
 
 mod branches;
+mod commit_details;
 mod conflict_blocks;
 mod conflict_side;
 mod fetch;
@@ -174,6 +175,9 @@ enum FileDiffKind {
     Binary,
     Submodule,
     Conflict,
+    /// Only for a commit's file: a status diff over the limit is an error.
+    #[serde(rename = "tooLarge")]
+    TooLarge,
 }
 
 #[derive(Serialize)]
@@ -256,6 +260,8 @@ enum StatusKind {
     Modified,
     Removed,
     Conflicting,
+    /// Only for a commit's file: the status lists both paths of a rename.
+    Renamed,
 }
 
 #[derive(Serialize)]
@@ -985,41 +991,14 @@ fn file_diff(path: &Path, path_bytes: &[u8], group: StatusGroup) -> Result<FileD
     }
     // Untracked and intent-to-add files (`git add -N`, status `.A`) are both diffed as new files.
     let untracked = group == StatusGroup::Unstaged && entry.kind == StatusKind::Added;
-    // Pinned so that the same blobs always give the same hunks, whatever the repository or user config: the page
-    // displays this diff and `apply_selection` re-runs it, so line indices mean the same lines (GM-60 section 4).
-    let mut args = vec![
-        "-c",
-        "diff.suppressBlankEmpty=false",
-        // Raw non-UTF-8 path bytes in the header would make the diff look binary.
-        "-c",
-        "core.quotePath=true",
-        "--literal-pathspecs",
-        "diff",
-    ];
+    let mut args = vec!["diff"];
     if untracked {
         args.push("--no-index");
     } else if group == StatusGroup::Staged {
         args.push("--cached");
     }
-    args.extend([
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-color",
-        "--no-relative",
-        "--no-renames",
-        "--submodule=short",
-        "--full-index",
-        "--unified=3",
-        "--inter-hunk-context=0",
-        "--diff-algorithm=myers",
-        "--indent-heuristic",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-        "--",
-    ]);
-    let mut command = git_in(path, &args);
-    // `GIT_DIFF_OPTS=-u<n>` would override `--unified=3`.
-    command.env_remove("GIT_DIFF_OPTS");
+    let mut command = diff_command(path, &args);
+    command.arg("--");
     if untracked {
         command.arg(if cfg!(windows) { "NUL" } else { "/dev/null" });
     }
@@ -1034,47 +1013,92 @@ fn file_diff(path: &Path, path_bytes: &[u8], group: StatusGroup) -> Result<FileD
     if !(output.status.success() || untracked && output.status.code() == Some(1)) {
         return Err(stderr_text(&output));
     }
-    let is_binary = output.stdout.split(|byte| *byte == b'\n').any(|line| {
+    let mut diff = parse_file_diff(output.stdout);
+    // A file with a `filter` attribute (Git LFS, clean/smudge), whose diff shows the cleaned form, can only be staged
+    // as a whole file; checked only when there are hunks to withhold. An attribute lookup that fails withholds them
+    // too: the diff still shows, line actions are refused.
+    if !diff.hunks.is_empty() && has_filter_attribute(path, path_bytes).unwrap_or(true) {
+        diff.hunks.clear();
+    }
+    Ok(diff)
+}
+
+/// `git <args>` (a command that prints a patch), pinned so that the same blobs always give the same hunks, whatever the
+/// repository or user config: the page displays this diff and `apply_selection` re-runs it, so line indices mean the
+/// same lines (GM-60 section 4).
+fn diff_command(path: &Path, args: &[&str]) -> Command {
+    let mut command = git_in(
+        path,
+        &[
+            "-c",
+            "diff.suppressBlankEmpty=false",
+            // Raw non-UTF-8 path bytes in the header would make the diff look binary.
+            "-c",
+            "core.quotePath=true",
+            "--literal-pathspecs",
+        ],
+    );
+    command.args(args).args([
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--no-relative",
+        "--no-renames",
+        "--submodule=short",
+        "--full-index",
+        "--unified=3",
+        "--inter-hunk-context=0",
+        "--diff-algorithm=myers",
+        "--indent-heuristic",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ]);
+    // `GIT_DIFF_OPTS=-u<n>` would override `--unified=3`.
+    command.env_remove("GIT_DIFF_OPTS");
+    command
+}
+
+/// A diff with nothing to show but its kind.
+fn no_preview(kind: FileDiffKind) -> FileDiff {
+    FileDiff {
+        kind,
+        patch: None,
+        current: None,
+        incoming: None,
+        snapshot: None,
+        hunks: Vec::new(),
+    }
+}
+
+/// The patch of one file, as `diff_command` prints it.
+fn parse_file_diff(stdout: Vec<u8>) -> FileDiff {
+    let is_binary = stdout.split(|byte| *byte == b'\n').any(|line| {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         line.starts_with(b"Binary files ") && line.ends_with(b" differ")
     });
-    let Some(patch) = String::from_utf8(output.stdout).ok().filter(|_| !is_binary) else {
-        return Ok(FileDiff {
-            kind: FileDiffKind::Binary,
-            patch: None,
-            current: None,
-            incoming: None,
-            snapshot: None,
-            hunks: Vec::new(),
-        });
+    let Some(patch) = String::from_utf8(stdout).ok().filter(|_| !is_binary) else {
+        return no_preview(FileDiffKind::Binary);
     };
     let snapshot = diff_header(&patch).to_owned();
     // By mode, not by text: `--submodule=short` prints a gitlink as a `Subproject commit <id>` text line. The whole
     // patch is scanned, since a type change prints a second file header after the first one's hunks; hunk lines
     // start with ' ', '+' or '-', so they never look like a mode line. A symlink stays `Text` (its target is
-    // readable) but gets no hunks: it can only be staged as a whole file. So does a file with a `filter` attribute
-    // (Git LFS, clean/smudge), whose diff shows the cleaned form; checked only when there are hunks to withhold.
+    // readable) but gets no hunks: it can only be staged as a whole file.
     let (kind, hunks) = if header_modes(&patch).any(|mode| mode == "160000") {
         (FileDiffKind::Submodule, Vec::new())
     } else if header_modes(&patch).any(|mode| mode == "120000") {
         (FileDiffKind::Text, Vec::new())
     } else {
-        let hunks = parse_hunks(&patch).unwrap_or_default();
-        // An attribute lookup that fails withholds the hunks too: the diff still shows, line actions are refused.
-        let filtered = !hunks.is_empty() && has_filter_attribute(path, path_bytes).unwrap_or(true);
-        (
-            FileDiffKind::Text,
-            if filtered { Vec::new() } else { hunks },
-        )
+        (FileDiffKind::Text, parse_hunks(&patch).unwrap_or_default())
     };
-    Ok(FileDiff {
+    FileDiff {
         kind,
         patch: Some(patch),
         current: None,
         incoming: None,
         snapshot: Some(snapshot),
         hunks,
-    })
+    }
 }
 
 /// The part of a one-file diff before its first hunk.
@@ -1332,7 +1356,7 @@ fn apply_selection(
     match diff.kind {
         FileDiffKind::Text => {}
         FileDiffKind::Conflict => return Err("Resolve the conflict first".to_owned()),
-        FileDiffKind::Binary | FileDiffKind::Submodule => {
+        FileDiffKind::Binary | FileDiffKind::Submodule | FileDiffKind::TooLarge => {
             return Err(
                 "Binary files and submodules can only be staged or unstaged as a whole file"
                     .to_owned(),
@@ -2419,6 +2443,49 @@ async fn get_file_diff(
     .await
 }
 
+/// A commit's metadata and the files it changed (issue #53).
+#[tauri::command]
+async fn get_commit_details(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    commit_id: String,
+) -> Result<commit_details::CommitDetails, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read the commit",
+        move |root| commit_details::commit_details(root, &commit_id),
+    )
+    .await
+}
+
+/// What a commit changed in one of its files; `original_path_bytes` is the file's former path when it was renamed.
+#[tauri::command]
+async fn get_commit_file_diff(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    commit_id: String,
+    path_bytes: Vec<u8>,
+    original_path_bytes: Option<Vec<u8>>,
+) -> Result<FileDiff, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not load file diff",
+        move |root| {
+            commit_details::file_diff(
+                root,
+                &commit_id,
+                &path_bytes,
+                original_path_bytes.as_deref(),
+            )
+        },
+    )
+    .await
+}
+
 #[tauri::command]
 /// Keeps one side of a conflicting file and stages it, unless the conflict no longer reads as it did for `token`
 /// (the conflict diff's `snapshot`); what stood at the path is moved to the backup folder first (GM-81).
@@ -3388,6 +3455,8 @@ pub fn run() {
             persist_commit_message,
             commit_repository,
             get_file_diff,
+            get_commit_details,
+            get_commit_file_diff,
             resolve_conflict_file,
             get_conflict_blocks,
             apply_conflict_blocks,
