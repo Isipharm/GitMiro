@@ -1,5 +1,5 @@
-# Checks the Tauri app on pull requests to main only, to save GitHub Actions minutes:
-# no run on branch pushes, on merges to main, on draft PRs or on docs-only changes.
+# Checks the Tauri app on pull requests to main and feat/rust-port only, to save GitHub Actions minutes:
+# no run on branch pushes, on merges, on draft PRs or on docs-only changes.
 # Marking a draft ready for review starts the run; a newer push cancels the running one.
 # Windows is the product target: it runs every check and builds the MSI/NSIS installers.
 # Linux and macOS (development platform) only build their packages.
@@ -8,7 +8,7 @@ name: Test Build
 
 on:
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "feat/rust-port" ]
     types: [ opened, synchronize, reopened, ready_for_review ]
     paths-ignore:
       - "docs/**"

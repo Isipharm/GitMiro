@@ -18,9 +18,11 @@ Git operation through the Git CLI; there is no Kotlin, Gradle or JGit code here.
 - One branch per User Story, created from `feat/rust-port`, then one PR back to it. GitHub proposes `main` as the
   default PR base: always set the base to `Isipharm/GitMiro:feat/rust-port` and check it before creating a PR. Do not
   merge without the owner's approval, and do not force-push.
-- Notion is the source of truth for Epics, Features, User Stories, tasks, dependencies, acceptance criteria and Quality
-  Gates. Record commits, SHAs, test results and reviews on the Notion task; only record what was actually done.
-- Commits follow Conventional Commits and cite the Notion task ID (e.g. `Refs: GM-68`).
+- The issues of `Isipharm/GitMiro` labeled `rust-port` are the backlog: one issue per User Story, with its acceptance
+  criteria. Record commits, SHAs, test results and reviews on the issue; only record what was actually done.
+- Commits follow Conventional Commits and cite the issue (e.g. `Refs: #53`). The `GM-` and `US` numbers in older commits
+  and docs come from the fork's Notion backlog, which this project does not use.
+- GitHub closes an issue by keyword only from the default branch: after a merge into `feat/rust-port`, close it by hand.
 - Reviews (from US4.2 / GM-36 on): exactly one Code Review (diff, risks, security, regressions) and one Ponytail
   Review (useful simplifications, superfluous code, maintainability) per Story, preferably on the final SHA. Fix the
   blocking findings and re-check only what changed; no extra review rounds. Record each report with its SHA.
@@ -77,12 +79,11 @@ it (protocol in `docs/perf/gm66-benchmark-report.md`).
 
 ## CI
 
-`.github/workflows/build_with_tests.yml` runs only on non-draft pull requests to `main` (not on branch pushes,
-merges or docs-only changes), to save GitHub Actions minutes: open the PR as a draft while work is in progress. Pull
-requests to `feat/rust-port` do not start it: run the checks above locally before asking for a merge. The Windows job
-runs the frontend tests, `cargo fmt`, `clippy`, `cargo test` and builds the MSI/NSIS installers. Linux and macOS jobs
-build their packages; they do not run the tests, so run `npm test` and `cargo clippy`/`cargo test` locally on macOS.
-There is no release workflow yet: do not publish releases.
+`.github/workflows/build_with_tests.yml` runs only on non-draft pull requests to `main` and `feat/rust-port` (not on
+branch pushes, merges or docs-only changes), to save GitHub Actions minutes: open the PR as a draft while work is in
+progress. The Windows job runs the frontend tests, `cargo fmt`, `clippy`, `cargo test` and builds the MSI/NSIS
+installers. Linux and macOS jobs build their packages; they do not run the tests, so run `npm test` and
+`cargo clippy`/`cargo test` locally on macOS. There is no release workflow yet: do not publish releases.
 
 ## Continuous execution
 
