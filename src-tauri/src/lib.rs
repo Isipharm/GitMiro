@@ -246,14 +246,14 @@ struct HunkSelection {
     lines: Vec<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 struct StatusEntry {
     path: String,
     path_bytes: Vec<u8>,
     kind: StatusKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum StatusKind {
     Added,
@@ -2460,28 +2460,20 @@ async fn get_commit_details(
     .await
 }
 
-/// What a commit changed in one of its files; `original_path_bytes` is the file's former path when it was renamed.
+/// What a commit changed in one of its files, sent back as `get_commit_details` listed it.
 #[tauri::command]
 async fn get_commit_file_diff(
     state: tauri::State<'_, AppState>,
     path: String,
     commit_id: String,
-    path_bytes: Vec<u8>,
-    original_path_bytes: Option<Vec<u8>>,
+    file: commit_details::ChangedFile,
 ) -> Result<FileDiff, String> {
     in_open_repository(
         state,
         path,
         false,
         "Could not load file diff",
-        move |root| {
-            commit_details::file_diff(
-                root,
-                &commit_id,
-                &path_bytes,
-                original_path_bytes.as_deref(),
-            )
-        },
+        move |root| commit_details::file_diff(root, &commit_id, &file),
     )
     .await
 }

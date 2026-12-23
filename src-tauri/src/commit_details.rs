@@ -5,7 +5,7 @@ use crate::{
     execute, git_in, git_path_os_string, is_object_id, no_preview, parse_file_diff, status_entry,
     stderr_text,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     path::Path,
     process::{Command, Output},
@@ -13,10 +13,9 @@ use std::{
 
 /// What "the changes of a commit" means, whatever the config: a merge against its first parent, the first commit
 /// against an empty tree.
-const COMMIT_CHANGES: [&str; 4] = [
+const COMMIT_CHANGES: [&str; 3] = [
     "--root",
     "--diff-merges=first-parent",
-    "--find-renames",
     "--ignore-submodules=none",
 ];
 
@@ -37,20 +36,23 @@ pub(crate) struct CommitDetails {
     truncated: bool,
 }
 
-#[derive(Debug, Serialize)]
-struct ChangedFile {
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct ChangedFile {
     #[serde(flatten)]
     entry: StatusEntry,
     /// The path a rename took away.
     original: Option<StatusEntry>,
 }
 
+// ponytail: one Git call for everything, so the message waits for the lines to be counted; count them in a second call if
+// commits with huge text files make that slow.
 pub(crate) fn commit_details(root: &Path, commit_id: &str) -> Result<CommitDetails, String> {
     let mut command = git_in(root, &["show"]);
     command.args(COMMIT_CHANGES).args([
         "-z",
         "--raw",
         "--numstat",
+        "--find-renames",
         "--no-ext-diff",
         "--no-textconv",
         "--diff-algorithm=myers", // as in the file diffs, so that the totals match them
@@ -64,21 +66,27 @@ pub(crate) fn commit_details(root: &Path, commit_id: &str) -> Result<CommitDetai
         .ok_or_else(|| "Git returned an unexpected description of this commit".to_owned())
 }
 
-/// The diff of one file of the commit; `original` is its former path when the commit renamed it.
+/// The diff of one file of the commit.
 pub(crate) fn file_diff(
     root: &Path,
     commit_id: &str,
-    path_bytes: &[u8],
-    original: Option<&[u8]>,
+    file: &ChangedFile,
 ) -> Result<FileDiff, String> {
     let mut command = diff_command(root, &["show", "--format="]);
-    // After the options of `diff_command`: `--find-renames` wins over its `--no-renames`.
+    // The path of a file also selects the files below it, when a directory of that name takes its place or leaves it:
+    // the kind of its change tells it apart, as one is then removed and the other added.
     command
         .args(COMMIT_CHANGES)
+        .args(match file.entry.kind {
+            StatusKind::Added => &["--diff-filter=A"][..],
+            StatusKind::Removed => &["--diff-filter=D"],
+            StatusKind::Renamed => &["--diff-filter=R", "--find-renames"], // wins over --no-renames
+            _ => &[],
+        })
         .args([&revision(commit_id)?, "--"]);
-    for path in original.into_iter().chain([path_bytes]) {
-        check_git_path(path)?;
-        command.arg(git_path_os_string(path)?);
+    for entry in file.original.iter().chain([&file.entry]) {
+        check_git_path(&entry.path_bytes)?;
+        command.arg(git_path_os_string(&entry.path_bytes)?);
     }
     let (output, truncated) = run(command)?;
     if truncated {

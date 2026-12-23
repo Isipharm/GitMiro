@@ -381,12 +381,7 @@ function CommitFileDiff({ path, commitId, file, onBack }: { path: string; commit
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    invoke<FileDiff>("get_commit_file_diff", {
-      path,
-      commitId,
-      pathBytes: file.path_bytes,
-      originalPathBytes: file.original?.path_bytes ?? null,
-    }).then(setDiff, (failure) => setError(String(failure)));
+    invoke<FileDiff>("get_commit_file_diff", { path, commitId, file }).then(setDiff, (failure) => setError(String(failure)));
   }, []);
   return (
     <div className="file-diff-view" aria-label="File diff">
@@ -1752,7 +1747,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               </button>
             </div>
           </header>
-          {error && <p className="error-message repository-error" role="alert">{error}</p>}
+          {/* A selected commit hides the column where the last three show. */}
+          {[error, ...(historyTargetCommit ? [commitError, statusError, revealError] : [])].map((message, index) => message && (
+            <p className="error-message repository-error" role="alert" key={index}>{message}</p>
+          ))}
           {operation.kind !== "none" && (
             <OperationBanner
               state={operation}
@@ -1902,6 +1900,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 path={repository.path}
                 head={repository.history_head}
                 refreshKey={`${repositoryEpoch}|${repository.history_refs.references.filter((reference) => reference.kind === "tag").map((reference) => `${reference.name}:${reference.id}`).join("\n")}`}
+                targetCommit={historyTargetCommit}
                 selectedCommit={selectedHistoryCommit}
                 busy={branchBusy || fetching}
                 onNavigate={(_refname, commitId) => {

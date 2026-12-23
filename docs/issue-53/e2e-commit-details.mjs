@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { button, cdp, check, click, closed, commit, create, env, ev, git, has, key, main, openRepository, press, run, shot, sleep, text, wait, work, write } from "../gm112/harness.mjs";
+import { button, cdp, check, click, closed, commit, create, env, ev, git, has, key, main, openRepository, press, run, shot, sleep, text, type, wait, work, write } from "../gm112/harness.mjs";
 
 const flat = (value) => value.replace(/\s+/g, " ").trim();
 const row = (id) => `document.querySelector('#history-commit-${id} button')`;
@@ -104,6 +104,14 @@ async function detailsGroup() {
   await select(changes);
   await shot("commit-details-narrow");
   check("narrow window: nothing out of it", await ev("return document.documentElement.scrollWidth<=innerWidth&&document.querySelector('#commit-back').getBoundingClientRect().bottom<=innerHeight"));
+
+  // A hook refuses a commit after the user went on to read another one.
+  await press("commit-back");
+  write(repo, ".git/hooks/pre-commit", "#!/bin/sh\nsleep 1\necho refused by the hook >&2\nexit 1\n");
+  await type("commit-message", "Refused");
+  await click(button(".commit-composer", "Commit staged changes"));
+  await select(changes);
+  check("a commit that fails meanwhile is said beside the details", await wait("/refused by the hook/.test(document.querySelector('.repository-error')?.innerText)") && await has("#commit-back"));
 }
 
 /** A history longer than a page, whose first commit adds `count` files. */
@@ -121,7 +129,17 @@ function importHistory(name, commits, count) {
 async function limitsGroup() {
   const repo = importHistory("long", 700, 9000);
   const ids = git(repo, "log", "--format=%H").split("\n");
+  git(repo, "tag", "oldest", ids.at(-1));
   await openRepository(repo);
+  await click(button(".tag-group", "oldest"));
+  await click(button("dialog[open]", "Show commit in history")); await closed();
+  await wait("document.querySelector('.commit-details h2')");
+  await click(button(".tag-group", "New tag"));
+  await wait("document.querySelector('dialog[open]')");
+  check("a commit out of the loaded history: its details, and a new tag starts from it", (await panel()).includes("Many files")
+    && !await has(`#history-commit-${ids.at(-1)}`) && await ev("return document.querySelector('dialog[open] input[spellcheck=false]').value") === ids.at(-1));
+  await click(button("dialog[open]", "Cancel")); await closed();
+
   const list = "document.querySelector('.commit-history')";
   await select(ids[1]);
   await ev(`${list}.scrollTop=${list}.scrollHeight`);

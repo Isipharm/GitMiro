@@ -1,5 +1,5 @@
-use super::{CommitDetails, commit_details, file_diff, parse_details};
-use crate::{FileDiffKind, StatusKind, regression_tests::TempRepo};
+use super::{ChangedFile, CommitDetails, commit_details, file_diff, parse_details};
+use crate::{FileDiff, FileDiffKind, StatusKind, regression_tests::TempRepo, status_entry};
 use std::fs;
 
 /// Settings that would change what `git show` prints, or run a program.
@@ -40,6 +40,23 @@ fn files(details: &CommitDetails) -> Vec<(StatusKind, &str, Option<&str>)> {
             )
         })
         .collect()
+}
+
+/// The diff of a listed file, which the page sends back as it got it.
+fn diff(repo: &TempRepo, commit: &str, path: &str) -> FileDiff {
+    let mut files = commit_details(&repo.path, commit).unwrap().files;
+    files.retain(|file| file.entry.path == path);
+    let json = serde_json::to_string(&files[0]).unwrap();
+    file_diff(&repo.path, commit, &serde_json::from_str(&json).unwrap()).unwrap()
+}
+
+/// The lines of the only hunk of that diff.
+fn changed(repo: &TempRepo, commit: &str, path: &str) -> Vec<String> {
+    let diff = diff(repo, commit, path);
+    assert!(matches!(diff.kind, FileDiffKind::Text), "{path}");
+    assert_eq!(diff.hunks.len(), 1, "{path}");
+    let lines = diff.hunks[0].lines.iter();
+    lines.map(|line| line.text.clone()).collect()
 }
 
 #[test]
@@ -111,34 +128,16 @@ fn describes_a_commit_and_the_files_it_changed() {
     assert!(!details.truncated);
 
     // One hunk per edited file; a rename is one file, not a removal and an addition.
-    let diff = |path: &str, original: Option<&str>| {
-        file_diff(
-            &repo.path,
-            &second,
-            path.as_bytes(),
-            original.map(str::as_bytes),
-        )
-        .unwrap()
-    };
-    let changed = |path, original| {
-        let diff = diff(path, original);
-        assert!(matches!(diff.kind, FileDiffKind::Text), "{path}");
-        assert_eq!(diff.hunks.len(), 1, "{path}");
-        diff.hunks[0]
-            .lines
-            .iter()
-            .map(|line| line.text.clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(changed("kept.txt", None), ["kept", "and more"]);
-    assert_eq!(changed("[1].txt", None), ["new"]);
-    assert_eq!(changed("gone.txt", None), ["gone"]);
+    assert_eq!(changed(&repo, &second, "kept.txt"), ["kept", "and more"]);
+    assert_eq!(changed(&repo, &second, "[1].txt"), ["new"]);
+    assert_eq!(changed(&repo, &second, "gone.txt"), ["gone"]);
     assert_eq!(
-        changed("né.txt", Some("old name.txt")),
+        changed(&repo, &second, "né.txt"),
         ["5", "6", "7", "8", "eight"]
     );
-    assert!(matches!(diff("image.bin", None).kind, FileDiffKind::Binary));
-    assert!(matches!(diff("module", None).kind, FileDiffKind::Submodule));
+    let kind = |path| diff(&repo, &second, path).kind;
+    assert!(matches!(kind("image.bin"), FileDiffKind::Binary));
+    assert!(matches!(kind("module"), FileDiffKind::Submodule));
 
     // A merge shows what it brought to its first parent, nothing else.
     repo.git(&["switch", "--quiet", "-c", "side", &first]);
@@ -150,8 +149,7 @@ fn describes_a_commit_and_the_files_it_changed() {
     assert_eq!(details.parents.len(), 2);
     assert_eq!(details.parents[0], second);
     assert_eq!(files(&details), [(StatusKind::Added, "side.txt", None)]);
-    let diff = file_diff(&repo.path, &merge, b"side.txt", None).unwrap();
-    assert_eq!(diff.hunks.len(), 1);
+    assert_eq!(changed(&repo, &merge, "side.txt"), ["side"]);
 
     repo.git(&["commit", "--quiet", "--allow-empty", "-m", "Empty"]);
     let details = commit_details(&repo.path, &head(&repo)).unwrap();
@@ -162,13 +160,46 @@ fn describes_a_commit_and_the_files_it_changed() {
 }
 
 #[test]
+fn a_file_is_told_apart_from_a_directory_of_its_name() {
+    let repo = TempRepo::new();
+    repo.write("moved", "1\n2\n3\n4\n");
+    repo.write("replaced", "file\n");
+    let first = commit_all(&repo, "Files");
+    let module = format!("160000,{first},module");
+    repo.git(&["update-index", "--add", "--cacheinfo", &module]);
+    repo.git(&["commit", "--quiet", "-m", "Submodule"]);
+    let files = head(&repo);
+
+    // Each gives its name to a directory: one moves into it, the others are gone.
+    repo.git(&["rm", "--quiet", "--cached", "moved", "replaced", "module"]);
+    fs::remove_file(repo.path.join("moved")).unwrap();
+    fs::remove_file(repo.path.join("replaced")).unwrap();
+    for name in ["moved", "replaced", "module"] {
+        fs::create_dir_all(repo.path.join(name)).unwrap();
+        repo.write(&format!("{name}/new"), "new\n");
+    }
+    repo.write("moved/file", "1\n2\n3\n4\n5\n");
+    let directories = commit_all(&repo, "Directories");
+    // And the reverse.
+    let tree = format!("{files}^{{tree}}");
+    let back = repo.text(&["commit-tree", "-p", &directories, "-m", "Back", &tree]);
+
+    for (commit, moved) in [(&directories, "moved/file"), (&back, "moved")] {
+        assert_eq!(changed(&repo, commit, moved), ["2", "3", "4", "5"]);
+        assert_eq!(changed(&repo, commit, "replaced"), ["file"]);
+        let module = diff(&repo, commit, "module");
+        assert!(matches!(module.kind, FileDiffKind::Submodule));
+    }
+}
+
+#[test]
 fn a_file_too_large_to_show_is_not_an_error() {
     let repo = TempRepo::new();
     repo.commit_file("large.txt", &"0123456789abcdef\n".repeat(40_000), "Large");
     let commit = head(&repo);
     let details = commit_details(&repo.path, &commit).unwrap();
     assert_eq!((details.added, details.truncated), (40_000, false));
-    let diff = file_diff(&repo.path, &commit, b"large.txt", None).unwrap();
+    let diff = diff(&repo, &commit, "large.txt");
     assert!(matches!(diff.kind, FileDiffKind::TooLarge));
     assert!(diff.patch.is_none());
 }
@@ -180,6 +211,10 @@ fn refuses_what_is_not_a_commit_or_a_file_of_it() {
     repo.commit_file("other.txt", "two\n", "Two");
     let commit = head(&repo);
     let blob = repo.text(&["rev-parse", "HEAD:file.txt"]);
+    let file = |path: &[u8], original: Option<&[u8]>| ChangedFile {
+        entry: status_entry(path, StatusKind::Modified),
+        original: original.map(|path| status_entry(path, StatusKind::Removed)),
+    };
     for id in [
         "",
         "HEAD",
@@ -190,17 +225,18 @@ fn refuses_what_is_not_a_commit_or_a_file_of_it() {
     ] {
         assert!(commit_details(&repo.path, id).is_err(), "{id:?}");
         assert!(
-            file_diff(&repo.path, id, b"other.txt", None).is_err(),
+            file_diff(&repo.path, id, &file(b"other.txt", None)).is_err(),
             "{id:?}"
         );
     }
     for path in [&b""[..], b"file.txt", b"*", b"a\0b"] {
         assert!(
-            file_diff(&repo.path, &commit, path, None).is_err(),
+            file_diff(&repo.path, &commit, &file(path, None)).is_err(),
             "{path:?}"
         );
     }
-    assert!(file_diff(&repo.path, &commit, b"other.txt", Some(b"")).is_err());
+    assert!(file_diff(&repo.path, &commit, &file(b"other.txt", None)).is_ok());
+    assert!(file_diff(&repo.path, &commit, &file(b"other.txt", Some(b""))).is_err());
     assert!(!repo.path.join("stolen").exists());
 }
 
