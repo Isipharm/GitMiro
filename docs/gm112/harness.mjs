@@ -65,6 +65,14 @@ const commit = (repo, message, files) => {
   return git(repo, "rev-parse", "HEAD");
 };
 const create = (name, files) => { const repo = join(work, name); mkdirSync(repo); git(repo, "init", "-q"); commit(repo, "Base", files); return repo; };
+/** `project`, on `main` as its remote has it, and `other`, a clone where someone else commits: `push` sends it to a branch. */
+function withRemote(files) {
+  const repo = create("project", files), bare = join(work, "remote.git"), other = join(work, "other");
+  git(work, "init", "-q", "--bare", bare); git(repo, "remote", "add", "origin", bare);
+  git(repo, "push", "-q", "-u", "origin", "main"); git(work, "clone", "-q", bare, other);
+  const push = (message, files, to = "main") => { const id = commit(other, message, files); git(other, "push", "-q", "origin", `HEAD:${to}`); return id; };
+  return { repo, push, bare };
+}
 const head = (repo) => git(repo, "rev-parse", "HEAD");
 /** The path of a Git file in this worktree, wherever it is kept. */
 const gitPath = (repo, name) => { const path = git(repo, "rev-parse", "--git-path", name); return /^([a-z]:|\/)/i.test(path) ? path : join(repo, path); };
@@ -232,4 +240,4 @@ async function askBranch(name, action, confirm) {
 const refusal = async () => { await wait(`document.querySelector('${DIALOG} [role=alert]')`); return flat(await text(`${DIALOG} [role=alert]`)); };
 
 export { DIALOG, STAGED, UNSTAGED, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
-  has, head, id, ipc, key, last, launch, listed, openDialog, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, type, wait, work, write };
+  has, head, id, ipc, key, last, launch, listed, openDialog, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, type, wait, withRemote, work, write };
