@@ -20,6 +20,7 @@ mod branches;
 mod commit_details;
 mod conflict_blocks;
 mod conflict_side;
+mod discard;
 mod fetch;
 mod operation;
 mod pull;
@@ -238,6 +239,16 @@ enum LineKind {
     Removed,
 }
 
+/// What to do with lines of a diff: of the staged one to unstage them, of the unstaged one otherwise.
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum LineAction {
+    Stage,
+    Unstage,
+    /// The only one that writes the working tree.
+    Discard,
+}
+
 /// Lines picked in one hunk, by position in `Hunk.lines`; a whole hunk is all its added and removed lines.
 #[derive(Deserialize)]
 struct HunkSelection {
@@ -250,9 +261,11 @@ struct StatusEntry {
     path: String,
     path_bytes: Vec<u8>,
     kind: StatusKind,
+    /// A submodule, before or after the change: nothing that discards it touches its folder.
+    submodule: bool,
 }
 
-/// The files to stage or unstage. Everything has to be asked for by name: a missing or empty list never means it.
+/// The files to stage, unstage or discard. Everything has to be asked for by name: a missing or empty list never means it.
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum StatusFiles {
@@ -684,18 +697,16 @@ fn parse_status(output: &[u8], truncated: bool) -> Result<RepositoryStatus, Stri
             ));
             continue;
         }
-        add_status_entry(
-            &mut status.staged,
-            pair[0],
-            fields[field_count - 1],
-            original_path,
-        )?;
-        add_status_entry(
-            &mut status.unstaged,
-            pair[1],
-            fields[field_count - 1],
-            original_path,
-        )?;
+        for (entries, code) in [
+            (&mut status.staged, pair[0]),
+            (&mut status.unstaged, pair[1]),
+        ] {
+            let start = entries.len();
+            add_status_entry(entries, code, fields[field_count - 1], original_path)?;
+            for entry in &mut entries[start..] {
+                entry.submodule = fields[2].starts_with(b"S");
+            }
+        }
     }
     for entries in [&mut status.staged, &mut status.unstaged] {
         entries.sort_by(|left, right| left.path_bytes.cmp(&right.path_bytes));
@@ -733,6 +744,7 @@ fn status_entry(path: &[u8], kind: StatusKind) -> StatusEntry {
         path: display_git_path(path),
         path_bytes: path.to_vec(),
         kind,
+        submodule: false,
     }
 }
 
@@ -1242,15 +1254,15 @@ fn parse_hunks(patch: &str) -> Option<Vec<Hunk>> {
     (remaining == (0, 0)).then_some(hunks)
 }
 
-/// The patch that `git apply --cached` (stage) or `git apply --cached -R` (unstage) applies for the selected lines
-/// of `hunks`, the diff under `header` (GM-60 section 5, step 4). Selected lines stay changes; an unselected removed
-/// line (stage) or added line (unstage) becomes context, the other unselected ones are dropped. Repeated indices
-/// have no effect: the lines are walked in order.
+/// The patch that `git apply --cached` (stage) or, with `reverse`, `git apply --cached -R` (unstage) applies for the
+/// selected lines of `hunks`, the diff under `header` (GM-60 section 5, step 4). Selected lines stay changes; an
+/// unselected removed line (or added line, reversed) becomes context, the other unselected ones are dropped. Repeated
+/// indices have no effect: the lines are walked in order. A discard is checked by building the same reversed patch.
 fn selection_patch(
     header: &str,
     hunks: &[Hunk],
     selection: &[HunkSelection],
-    unstage: bool,
+    reverse: bool,
 ) -> Result<String, String> {
     use std::fmt::Write as _;
 
@@ -1292,7 +1304,7 @@ fn selection_patch(
         .find_map(|line| line.strip_prefix("new file mode "));
     // Reverse-applying all of a creation patch leaves an empty blob in the index, not a removal.
     // A new file only has added lines, and every selected index is one of them.
-    if unstage
+    if reverse
         && new_file_mode.is_some()
         && selected.values().map(BTreeSet::len).sum::<usize>()
             == hunks.iter().map(|hunk| hunk.lines.len()).sum::<usize>()
@@ -1307,7 +1319,7 @@ fn selection_patch(
         .find_map(|line| line.strip_prefix("+++ "))
         .ok_or_else(invalid)?;
     let mut patch = format!("{first_line}\n");
-    match new_file_mode.filter(|_| !unstage) {
+    match new_file_mode.filter(|_| !reverse) {
         Some(mode) => writeln!(patch, "new file mode {mode}\n--- /dev/null\n+++ {new_name}"),
         // The old name is the new one with the `a/` prefix (after the quote when Git quoted it).
         None => writeln!(
@@ -1327,7 +1339,7 @@ fn selection_patch(
         let (mut old_count, mut new_count) = (0_u32, 0_u32);
         let (mut old_ended, mut new_ended) = (false, false);
         for (line_index, line) in hunk.lines.iter().enumerate() {
-            let prefix = match (line.kind, lines.contains(&line_index), unstage) {
+            let prefix = match (line.kind, lines.contains(&line_index), reverse) {
                 (LineKind::Context, ..) => ' ',
                 (LineKind::Added, true, _) => '+',
                 (LineKind::Removed, true, _) => '-',
@@ -1352,7 +1364,7 @@ fn selection_patch(
         // count is the original one.
         let position = |start: u32, count: u32| i64::from(start) + i64::from(count == 0);
         let start = |position: i64, count: u32| position - i64::from(count == 0);
-        let (old_start, new_start) = if unstage {
+        let (old_start, new_start) = if reverse {
             let new_position = position(hunk.new_start, new_count);
             (
                 start(new_position - delta, old_count),
@@ -1394,16 +1406,23 @@ fn has_filter_attribute(path: &Path, path_bytes: &[u8]) -> Result<bool, String> 
     Ok(!matches!(value, b"unspecified" | b"unset"))
 }
 
-/// Stages (`Unstaged` group) or unstages (`Staged` group) the selected lines of one file, as they were in the diff
-/// whose header is `snapshot` (GM-60 section 5). Anything else than a plain text change is refused, never turned
-/// into a whole-file action; the worktree is never written.
+/// Stages, unstages or discards the selected lines of one file, as they were in the diff whose header is `snapshot`
+/// (GM-60 section 5). Anything else than a plain text change is refused, never turned into a whole-file action; only
+/// a discard writes the worktree, and it leaves the index alone.
 fn apply_selection(
     path: &Path,
     path_bytes: &[u8],
-    group: StatusGroup,
+    action: LineAction,
     snapshot: &str,
     selection: &[HunkSelection],
 ) -> Result<RepositoryStatus, String> {
+    if action == LineAction::Discard {
+        discard::no_operation(&operation::detect(path, Vec::new())?)?;
+    }
+    let group = match action {
+        LineAction::Unstage => StatusGroup::Staged,
+        LineAction::Stage | LineAction::Discard => StatusGroup::Unstaged,
+    };
     let diff = file_diff(path, path_bytes, group)?;
     match diff.kind {
         FileDiffKind::Text => {}
@@ -1425,8 +1444,15 @@ fn apply_selection(
                 .to_owned(),
         );
     }
-    let unstage = group == StatusGroup::Staged;
-    let patch = selection_patch(snapshot, &diff.hunks, selection, unstage)?;
+    if action == LineAction::Discard && snapshot.contains("\nnew file mode ") {
+        return Err("A new file has no version to go back to: delete it instead".to_owned());
+    }
+    let reverse = action != LineAction::Stage;
+    let patch = selection_patch(snapshot, &diff.hunks, selection, reverse)?;
+    if action == LineAction::Discard {
+        discard::discard_lines(path, path_bytes, &diff.hunks, selection)?;
+        return repository_status(path);
+    }
     // A repository's `apply.whitespace=error` would reject the patch, and `fix` would rewrite the staged bytes.
     let mut args = vec![
         "-c",
@@ -1436,7 +1462,7 @@ fn apply_selection(
         "apply",
         "--cached",
     ];
-    if unstage {
+    if reverse {
         args.push("-R");
     }
     // ponytail: no compare-and-swap in the Git CLI; an external index writer between this check and the apply is
@@ -1451,10 +1477,10 @@ fn apply_selection(
     repository_status(path)
 }
 
-/// Runs `args` on the files at `paths`, then returns the new status.
+/// Runs `args` on the files at `paths`.
 // ponytail: Git compares each file with each path, 5 s more for 20,000 files. `add --all` does not, but it marks the
 // conflicts as resolved, even those that an exclude pathspec names.
-fn change_index(path: &Path, args: &[&str], paths: &[Vec<u8>]) -> Result<RepositoryStatus, String> {
+fn change_index(path: &Path, args: &[&str], paths: &[Vec<u8>]) -> Result<(), String> {
     // Without a path there is nothing to change, and `reset` would end the merge in progress.
     if !paths.is_empty() {
         let args = [
@@ -1473,7 +1499,7 @@ fn change_index(path: &Path, args: &[&str], paths: &[Vec<u8>]) -> Result<Reposit
             },
         )?;
     }
-    repository_status(path)
+    Ok(())
 }
 
 /// Stages the files listed, or every change but the conflicts and the nested repositories.
@@ -1510,7 +1536,8 @@ fn stage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStat
     // Without `--force`, Git stages the tracked files of an ignored folder, then fails. An untracked file that is ignored
     // is never listed, so nothing more is added.
     args.extend(["add", "--force"]);
-    change_index(path, &args, &paths)
+    change_index(path, &args, &paths)?;
+    repository_status(path)
 }
 
 /// Unstages the files listed, or every staged change. A conflict is never in the staged list, and keeps its sides.
@@ -1521,7 +1548,8 @@ fn unstage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositorySt
         .into_iter()
         .map(|entry| entry.path_bytes.clone())
         .collect();
-    change_index(path, &["reset", "--quiet"], &paths)
+    change_index(path, &["reset", "--quiet"], &paths)?;
+    repository_status(path)
 }
 
 fn next_available_lane(state: &GraphState, min: usize) -> usize {
@@ -2622,14 +2650,28 @@ async fn unstage_status_entries(
     .await
 }
 
-/// Stages (`Unstaged` group) or unstages (`Staged` group) lines of the diff the page showed, named by `snapshot`
-/// and by indices; Rust rebuilds the patch from its own fresh diff, the page never sends patch text.
+/// Gives up the changes of files, or deletes them, once the page has confirmed what is lost (issue #55).
+#[tauri::command]
+async fn discard_status_entries(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    action: discard::Discard,
+    files: StatusFiles,
+) -> Result<RepositoryStatus, String> {
+    in_open_repository(state, path, true, "Could not discard files", move |root| {
+        discard::discard(root, action, &files)
+    })
+    .await
+}
+
+/// Stages, unstages or discards lines of the diff the page showed, named by `snapshot` and by indices; Rust rebuilds
+/// the patch from its own fresh diff, the page never sends patch text.
 #[tauri::command]
 async fn apply_diff_selection(
     state: tauri::State<'_, AppState>,
     path: String,
     path_bytes: Vec<u8>,
-    group: StatusGroup,
+    action: LineAction,
     snapshot: String,
     selection: Vec<HunkSelection>,
 ) -> Result<RepositoryStatus, String> {
@@ -2638,7 +2680,7 @@ async fn apply_diff_selection(
         path,
         true,
         "Could not apply the selection",
-        move |root| apply_selection(root, &path_bytes, group, &snapshot, &selection),
+        move |root| apply_selection(root, &path_bytes, action, &snapshot, &selection),
     )
     .await
 }
@@ -3515,6 +3557,7 @@ pub fn run() {
             apply_conflict_blocks,
             stage_status_entries,
             unstage_status_entries,
+            discard_status_entries,
             apply_diff_selection,
             reveal_in_file_manager,
             list_branches,

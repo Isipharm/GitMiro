@@ -1,7 +1,7 @@
 // GM-111: the banner of the Git operation in progress, the confirmation of its Continue, Skip and Abort, and the result
 // of the last one. Everything shown comes from Rust; the words are in operations.ts.
 import { type MouseEvent, useState } from "react";
-import { showModal } from "./dialog";
+import { showOnCancel } from "./dialog";
 import {
   ACTION_LABEL,
   type Action,
@@ -146,12 +146,6 @@ export function OperationBanner({ state, offered, branch, busy, busyReason, onAc
   );
 }
 
-// Focused here: React does not render autoFocus as an attribute, and showModal() would pick the first focusable element.
-function showPrompt(dialog: HTMLDialogElement | null) {
-  showModal(dialog);
-  dialog?.querySelector<HTMLElement>("#operation-cancel")?.focus();
-}
-
 /** One group of affected paths: the first ones, and every one on demand. Nothing is cut: a path wraps. */
 function EffectGroupView({ group }: { group: EffectGroup }) {
   const [all, setAll] = useState(false);
@@ -196,7 +190,7 @@ export function OperationDialog({ prompt, state, noIdentity, onChange, onCancel,
   const groups = preparation && !refused ? effectGroups(preparation) : [];
   const [heading, ...rest] = prompt.error?.split("\n") ?? [];
   return (
-    <dialog className="dialog operation-dialog" aria-labelledby="operation-dialog-title" aria-describedby="operation-dialog-text" ref={showPrompt}>
+    <dialog className="dialog operation-dialog" aria-labelledby="operation-dialog-title" aria-describedby="operation-dialog-text" ref={showOnCancel}>
       <h2 id="operation-dialog-title">{promptTitle(action, operation)}</h2>
       <div className="operation-dialog-body">
         {!preparation && !prompt.error && <p id="operation-dialog-text" role="status">Reading the repository…</p>}

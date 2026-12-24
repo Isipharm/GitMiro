@@ -474,16 +474,18 @@
 
 .file-diff-heading {
   display: flex;
+  flex-wrap: wrap; /* the buttons go under the title rather than hiding it */
   min-height: 52px;
   align-items: center;
-  gap: 12px;
-  padding: 0 14px;
+  justify-content: flex-end;
+  gap: 6px 12px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--border);
 }
 
 .file-diff-heading > div {
   min-width: 0;
-  margin-right: auto; /* the buttons after the title sit on the right */
+  flex: 1 1 160px;
 }
 
 .repository-view .file-diff-heading h2 {
@@ -956,8 +958,12 @@
 
 .status-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  justify-content: space-between;
+}
+
+.status-heading h2 {
+  white-space: nowrap;
 }
 
 .status-count {
@@ -1635,6 +1641,12 @@
   border-radius: 6px;
   background: var(--surface-window);
   list-style: none;
+}
+
+.discard-files {
+  overflow: auto;
+  max-height: 200px;
+  margin-bottom: 14px;
 }
 
 .operation-list li {

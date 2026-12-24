@@ -2,7 +2,7 @@
 // repository (harness of GM-112). The page's own focus listener is called, as Tauri does: the desktop keeps its focus.
 // Usage: node docs/issue-77/e2e-conflict-focus.mjs <exe> <out-dir>
 import { fileURLToPath } from "node:url";
-import { button, cdp, check, click, commit, create, ev, git, ipc, main, openRepository, run, shot, sleep, text, wait, write } from "../gm112/harness.mjs";
+import { button, cdp, check, click, commit, create, ev, gainFocus, git, ipc, main, openRepository, run, shot, sleep, text, wait, write } from "../gm112/harness.mjs";
 
 const file = (path) => `document.querySelector(${JSON.stringify(`[aria-label="View diff for ${path}"]`)})`;
 const RESOLVER = "document.querySelector('.conflict-blocks')";
@@ -10,7 +10,7 @@ const answered = async (name, from) => { for (let i = 0; i < 200 && !ipc.slice(f
 /** The window gets the focus: the page reads the status, then the open diff. */
 async function focusWindow() {
   const from = ipc.length;
-  await ev("const id=window.focusListener,event={event:'tauri://focus',id:0,payload:null},tauri=window.__TAURI_INTERNALS__;if(tauri.runCallback)tauri.runCallback(id,event);else window['_'+id](event)");
+  await gainFocus();
   await answered("refresh_repository_status", from);
   await answered("get_file_diff", from);
   await sleep(500);
@@ -31,7 +31,6 @@ async function conflict() {
   const repo = create("merge", { "conflict.txt": "base\n", "local.txt": "base\n" });
   git(repo, "switch", "-qc", "topic"); commit(repo, "Topic", { "conflict.txt": "theirs\n" });
   git(repo, "switch", "-q", "main"); write(repo, "conflict.txt", "ours\n");
-  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: "(()=>{const real=window.fetch;window.fetch=(url,options)=>{if(/event(%7C|\\|)listen$/.test(String(url))){const {event,handler}=JSON.parse(options.body);if(event==='tauri://focus')window.focusListener=handler}return real(url,options)}})()" });
   await openRepository(repo);
 
   await click(file("conflict.txt"));

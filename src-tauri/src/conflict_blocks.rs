@@ -213,7 +213,12 @@ pub(crate) fn apply(
     )?;
     let (handle, original) = open_checked(&conflict.file, &conflict.worktree)?;
     let backup = backup.save(Some(&original), "written")?;
-    write_over(handle, &original, &on_disk, &blob, &backup)?;
+    let kept = format!(
+        ". The conflict is still in the index, the resolution is saved as blob {blob} and the previous content is \
+         backed up as {}",
+        backup.display()
+    );
+    write_over(handle, &original, &on_disk, &kept)?;
     if stage {
         lock.stage(root, path_bytes, Some((&conflict.mode, &blob)))
             .and_then(|_| lock.commit())
@@ -811,10 +816,20 @@ fn conflict_marker_line(bytes: &[u8]) -> Option<usize> {
 }
 
 /// Opens the working tree file for writing and checks it still holds `expected`; returns the handle and the bytes read
-/// from it. On Windows the file is opened without sharing write or delete access, so no other program can write,
-/// replace or delete it until the handle is closed; elsewhere locks are advisory and the check and the write are only
-/// milliseconds apart (see the doc).
+/// from it.
 fn open_checked(file: &Path, expected: &[u8]) -> Result<(fs::File, Vec<u8>), String> {
+    let (handle, current) = open_alone(file, STALE)?;
+    if current != expected {
+        return Err(STALE.to_owned());
+    }
+    Ok((handle, current))
+}
+
+/// Opens a file of the working tree for writing and reads it; `stale` is the error when it is no longer there. On Windows
+/// the file is opened without sharing write or delete access, so no other program can write, replace or delete it until
+/// the handle is closed; elsewhere locks are advisory and the read and the write are only milliseconds apart (see the
+/// doc).
+pub(crate) fn open_alone(file: &Path, stale: &str) -> Result<(fs::File, Vec<u8>), String> {
     let mut options = fs::OpenOptions::new();
     options.read(true).write(true);
     #[cfg(windows)]
@@ -829,7 +844,7 @@ fn open_checked(file: &Path, expected: &[u8]) -> Result<(fs::File, Vec<u8>), Str
         _ if error.kind() == io::ErrorKind::PermissionDenied => {
             "Permission denied: the file cannot be written (read-only or locked); nothing was written".to_owned()
         }
-        _ if error.kind() == io::ErrorKind::NotFound => STALE.to_owned(),
+        _ if error.kind() == io::ErrorKind::NotFound => stale.to_owned(),
         _ => format!("Could not open the file: {}; nothing was written", error.kind()),
     })?;
     let opened = handle
@@ -846,35 +861,31 @@ fn open_checked(file: &Path, expected: &[u8]) -> Result<(fs::File, Vec<u8>), Str
     #[cfg(not(unix))]
     let replaced = false;
     if !opened.is_file() || replaced {
-        return Err(STALE.to_owned());
+        return Err(stale.to_owned());
     }
     // A write in place would also change every other name of the file, maybe outside the repository.
     // ponytail: Unix only; std reads no link count on Windows (documented limit).
     #[cfg(unix)]
     if std::os::unix::fs::MetadataExt::nlink(&opened) > 1 {
         return Err(
-            "The file has other hard links, which the resolution would change too; nothing was written"
+            "The file has other hard links, which this would change too; nothing was written"
                 .to_owned(),
         );
     }
     let mut current = Vec::new();
-    (&mut handle)
-        .take(MAX_WORKTREE_BYTES as u64 + 1)
+    handle
         .read_to_end(&mut current)
         .map_err(|error| format!("Could not read the file: {}", error.kind()))?;
-    if current != expected {
-        return Err(STALE.to_owned());
-    }
     Ok((handle, current))
 }
 
-/// Writes `new` over the opened file, which holds `old`. A write that fails after it started puts `old` back.
-fn write_over(
+/// Writes `new` over the opened file, which holds `old`. A write that fails after it started puts `old` back; `kept` ends
+/// its error with what else is left of the two.
+pub(crate) fn write_over(
     mut handle: fs::File,
     old: &[u8],
     new: &[u8],
-    blob: &str,
-    backup: &Path,
+    kept: &str,
 ) -> Result<(), String> {
     let write = |handle: &mut fs::File, bytes: &[u8], faults: bool| -> io::Result<()> {
         if faults {
@@ -893,15 +904,13 @@ fn write_over(
     write(&mut handle, new, true).map_err(|error| {
         let restored = write(&mut handle, old, false).is_ok();
         format!(
-            "Could not write the file ({}); {}. The conflict is still in the index, the resolution is saved as blob \
-             {blob} and the previous content is backed up as {}",
+            "Could not write the file ({}); {}{kept}",
             error.kind(),
             if restored {
                 "its previous content was put back"
             } else {
                 "it may be incomplete"
-            },
-            backup.display()
+            }
         )
     })
 }

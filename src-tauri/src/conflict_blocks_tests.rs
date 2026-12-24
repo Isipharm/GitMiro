@@ -123,6 +123,7 @@ pub(crate) struct State {
     pub(crate) index: Vec<u8>,
     pub(crate) stages: String,
     pub(crate) objects: String,
+    /// The name of an empty folder ends with a slash.
     pub(crate) files: BTreeMap<String, Vec<u8>>,
     pub(crate) status: String,
     /// Every file in the backup folder, complete or not.
@@ -138,7 +139,11 @@ pub(crate) fn state(repo: &TempRepo) -> State {
             if name == ".git" {
                 continue;
             } else if kind.is_dir() {
-                walk(&entry.path(), &format!("{name}/"), files);
+                let (folder, before) = (format!("{name}/"), files.len());
+                walk(&entry.path(), &folder, files);
+                if files.len() == before {
+                    files.insert(folder, Vec::new());
+                }
             } else if kind.is_symlink() {
                 files.insert(
                     name,
