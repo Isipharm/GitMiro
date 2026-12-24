@@ -266,7 +266,7 @@ async function merge() {
   await shows("which stay in the list", UNSTAGED, ["- src 2", "  U conflict.txt", "  A nested/"]);
   check("the conflict and the merge are as they were; nothing left to stage in the folder", unmerged() === before && !!git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD") && await ev(`return ${action(UNSTAGED, "src")}.disabled`) && !await has(".status-column [role=alert]"));
   await mouse(target(UNSTAGED, "src/conflict.txt"));
-  check("the conflict opens from the tree", await wait("document.querySelector('.conflict-blocks')", 40000)); // long on a busy machine: it takes many Git processes
+  check("the conflict opens from the tree", await wait("document.querySelector('.conflict-blocks')"));
   write(repo, "src/conflict.txt", "settled\n");
   await click(action(UNSTAGED, "src/conflict.txt"));
   check("and its resolution is staged from its row", await said("Staged src/conflict.txt") && git(repo, "diff", "--name-only", "--diff-filter=U") === "", git(repo, "status", "--short"));
@@ -299,7 +299,7 @@ async function many() {
 
   const started = Date.now();
   await click(action(UNSTAGED, "src/m1"));
-  check("a folder of 500 files is staged at once", await wait("document.querySelector('.activity').innerText==='Staged 500 files of src/m1'", 60000) && git(repo, "diff", "--cached", "--name-only", "--", "src/m1").split("\n").length === 500 && git(repo, "diff", "--cached", "--name-only").split("\n").length === 500, `${Date.now() - started} ms`);
+  check("a folder of 500 files is staged at once", await said("Staged 500 files of src/m1") && git(repo, "diff", "--cached", "--name-only", "--", "src/m1").split("\n").length === 500 && git(repo, "diff", "--cached", "--name-only").split("\n").length === 500, `${Date.now() - started} ms`);
 
   // A list cut short: Git lists the files of the index first (these are nowhere else), then the conflicts, then the new files.
   const empty = git(repo, "hash-object", "-w", "--stdin"), long = "a long name ".repeat(12).trim();
@@ -309,7 +309,7 @@ async function many() {
   await openRepository(repo);
   check("cut short, the list can show nothing of a folder but a conflict", /truncated at 512 KiB/.test(await text(".status-column")) && (await rows(UNSTAGED)).endsWith("- zone 1\n  U conflict.txt") && await ev(`return ${action(UNSTAGED, "zone")}.title`) === "Stage every change in zone, not its conflicts nor its nested repositories", await ev(`return ${action(UNSTAGED, "zone")}.title`));
   await click(action(UNSTAGED, "zone"));
-  const done = await wait("document.querySelector('.activity').innerText==='Staged all files of zone'", 20000), zone = git(repo, "ls-files", "--stage", "zone").replace(/^\d+ \w+ /gm, "").split("\n").join();
+  const done = await said("Staged all files of zone"), zone = git(repo, "ls-files", "--stage", "zone").replace(/^\d+ \w+ /gm, "").split("\n").join();
   check("what the list leaves out of the folder is staged all the same, and not the conflict", done && zone === "1\tzone/conflict.txt,2\tzone/conflict.txt,3\tzone/conflict.txt,0\tzone/new.txt", zone);
 }
 
