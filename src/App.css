@@ -1593,12 +1593,10 @@
 .rebase-steps {
   overflow: auto;
   max-height: 45vh;
-  margin: 0;
   font-size: 12px;
 }
 
 .rebase-steps li {
-  align-items: center;
   border-radius: 4px;
 }
 
@@ -1628,7 +1626,7 @@
   resize: vertical;
 }
 
-.rebase-steps code {
+.rebase-steps li code {
   flex: none;
   color: var(--ink-muted);
 }

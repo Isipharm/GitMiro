@@ -24,7 +24,7 @@ async function drag(subject, other, offset) {
   for (let step = 1; step <= 8; step++) await mouse("mouseMoved", from.y + (to.y + offset - from.y) * step / 8, 1);
   const during = await ev(`return document.querySelector('${LIST} .rebase-dragged')?.innerText??''`);
   await mouse("mouseReleased", to.y + offset, 0);
-  return during;
+  return await wait(`!document.querySelector('${LIST} .rebase-dragged')`) && during;
 }
 const messages = (repo, base) => git(repo, "log", "--reverse", "--format=%B%x00", `${base}..HEAD`).split("\0").map((message) => message.trim()).filter(Boolean).join(" | ");
 
@@ -54,7 +54,7 @@ async function stepsGroup() {
 
   await ask(base);
   const during = await drag("#4 Four", "One", -4);
-  check("a commit is dragged to the top", await steps() === "pick #4 Four,pick One,pick Two,pick Three" && /#4 Four/.test(during) && !await has(`${LIST} .rebase-dragged`), `${await steps()} / ${flat(during)}`);
+  check("a commit is dragged to the top", await steps() === "pick #4 Four,pick One,pick Two,pick Three" && /#4 Four/.test(during), `${await steps()} / ${flat(during)}`);
   await drag("#4 Four", "Two", 4);
   check("then down again", await steps() === "pick One,pick Two,pick #4 Four,pick Three", await steps());
   await ev(`${handle("Two")}.focus()`); await key("ArrowUp", "ArrowUp", 38);
