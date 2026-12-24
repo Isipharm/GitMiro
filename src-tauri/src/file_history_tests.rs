@@ -404,7 +404,7 @@ fn a_deleted_file_a_folder_in_its_place_and_a_submodule_have_a_history() {
         ["Delete: Removed a", "Edit: Modified a", "Base: Added a"]
     );
     // The last commits are those of the folder: the file comes further.
-    let first = listed(&repo, "a", &["main"], 2).unwrap();
+    let first = listed(&repo, "a", &["main"], 1).unwrap();
     assert!(first.versions.is_empty() && first.has_more);
     assert_eq!(
         history(&repo, "a/b", &["main"]),
