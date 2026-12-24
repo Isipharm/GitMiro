@@ -97,13 +97,7 @@ fn signed(root: &Path, id: &str) -> Result<(), String> {
     }
     // As a merge: the last commit of the branch, unless it is already here. `git rev-list` ignores `gpg.*` in older versions.
     let new = format!("HEAD..{id}");
-    let args = [
-        "log",
-        "--max-count=1",
-        "--no-show-signature",
-        "--format=%G?",
-        &new,
-    ];
+    let args = ["log", "--max-count=1", "--format=%G?", &new];
     match git_text(root, &args)?.as_str() {
         "" | "G" => Ok(()),
         _ => Err(format!(
