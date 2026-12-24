@@ -3,13 +3,14 @@
 //! commit, is continued, skipped or aborted like any other (GM-110).
 
 use crate::{
-    Collect, branches, execute_ok, git_in, git_output, merge, optional_text,
+    Collect, branches, execute_ok, git_in, git_output, merge, operation, optional_text,
     stash::{names, slow},
     stdout_text,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs,
     path::Path,
 };
 
@@ -126,43 +127,30 @@ pub(crate) fn run(
     let signs = ["config", "--type=bool", "--get", "commit.gpgSign"];
     let signed = optional_text(git_output(root, &signs)?)?.as_deref() == Some("true");
     let mut todo = String::new();
-    // Of the commit that a squash goes into, unless it can get another one at a stop.
-    let mut messages: Option<String> = None;
     for Step {
         id,
         action,
         message,
     } in steps
     {
-        let message = message.trim();
-        let line = match (action, &mut messages) {
-            (Action::Pick, _) => format!("pick {id}"),
-            (Action::Edit, _) => format!("edit {id}"),
-            (Action::Fixup, _) => format!("fixup {id}"),
-            (Action::Drop, _) => format!("drop {id}"),
+        todo += &match action {
+            Action::Pick => format!("pick {id}\n"),
+            Action::Edit => format!("edit {id}\n"),
             // Git would ask for the message in an editor when it gets there, maybe after a stop continued in a terminal.
-            (Action::Reword, _) => format!("pick {}", copy(root, commits[id], message, signed)?),
-            // Git would remove the lines that start with `#` from the messages it puts together.
-            (Action::Squash, Some(messages)) => {
-                *messages = format!("{messages}\n\n{message}");
-                format!("fixup -C {}", copy(root, commits[id], messages, signed)?)
-            }
-            (Action::Squash, None) => format!("squash {id}"),
+            Action::Reword => format!("pick {}\n", copy(root, commits[id], message, signed)?),
+            Action::Squash if !message.trim().is_empty() => format!("squash {id}\n"),
+            // Git would refuse the message of a squash that stays empty.
+            Action::Squash | Action::Fixup => format!("fixup {id}\n"),
+            Action::Drop => format!("drop {id}\n"),
         };
-        match action {
-            Action::Pick | Action::Reword => messages = Some(message.to_owned()),
-            Action::Edit => messages = None,
-            Action::Squash | Action::Fixup | Action::Drop => {}
-        }
-        todo += &line;
-        todo.push('\n');
     }
+    let mut lines = steps.iter().flat_map(|step| step.message.lines());
+    let hashes = lines.any(|line| line.starts_with('#'));
     let args = [
         "--interactive",
         "--quiet",
         merge::autostash_option(autostash),
-        // Only what the user drops goes. Git also leaves its comments in the message of a squash when it drops the last
-        // commit that goes into it.
+        // Only what the user drops goes.
         "--empty=keep",
         "--no-autosquash",
         "--no-rebase-merges",
@@ -171,16 +159,22 @@ pub(crate) fn run(
         id,
     ];
     let writes = merge::rebased(root, id)?;
-    merge::start(root, "rebase", &args, writes, autostash, Some(&todo))
+    let todo = Some((todo.as_str(), hashes));
+    merge::start(root, "rebase", &args, writes, autostash, todo)
 }
 
 /// Makes a copy of a commit, by the same author, with another message.
 fn copy(root: &Path, commit: &Commit, message: &str, signed: bool) -> Result<String, String> {
+    let id = &commit.id[..7];
+    let message = accepted(root, message).map_err(|error| {
+        format!(
+            "The commit-msg hook did not accept the new message of {id}. Nothing was changed\n{error}"
+        )
+    })?;
     let message = format!("{}\n", message.trim());
     if message == "\n" {
         return Err(format!(
-            "The new message of {} is empty. Nothing was changed",
-            &commit.id[..7]
+            "The new message of {id} is empty. Nothing was changed"
         ));
     }
     let tree = format!("{}^{{tree}}", commit.id);
@@ -203,7 +197,32 @@ fn copy(root: &Path, commit: &Commit, message: &str, signed: bool) -> Result<Str
         input: Some(message.as_bytes()),
         ..slow()
     };
-    execute_ok(command, options).map(|output| stdout_text(&output))
+    match execute_ok(command, options) {
+        Ok(output) => Ok(stdout_text(&output)),
+        Err(error) => Err(format!(
+            "Git could not make {id} again. Nothing was changed\n{error}"
+        )),
+    }
+}
+
+/// The message as the `commit-msg` hook leaves it, unless it refuses it: Git runs it for a commit whose message changes.
+fn accepted(root: &Path, message: &str) -> Result<String, String> {
+    let paths = operation::Paths::read(root)?;
+    // Hooks look for the message there, where the page keeps the draft of the next commit.
+    let file = paths.get("COMMIT_EDITMSG");
+    let draft = fs::read(file);
+    let text = |error: std::io::Error| error.to_string();
+    fs::write(file, format!("{}\n", message.trim())).map_err(text)?;
+    let hook = ["hook", "run", "--ignore-missing", "commit-msg", "--"];
+    let mut command = git_in(root, &hook);
+    command.arg(file);
+    let left = execute_ok(command, slow()).and_then(|_| fs::read_to_string(file).map_err(text));
+    match draft {
+        Ok(draft) => fs::write(file, draft),
+        Err(_) => fs::remove_file(file),
+    }
+    .map_err(text)?;
+    left
 }
 
 #[cfg(test)]

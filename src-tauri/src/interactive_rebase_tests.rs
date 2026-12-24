@@ -5,10 +5,11 @@ use crate::branches::{list, tests::refused};
 use crate::discard::tests::{files, lists};
 use crate::merge::tests::commit;
 use crate::operation::{Operation, Rebase, RebaseStop, detect, unmerged};
-use crate::recovery::tests::act;
-use crate::recovery::{Action, OutcomeKind};
+use crate::recovery::tests::{act, hook, refused_with};
+use crate::recovery::{Action, OutcomeKind, RefusalCode};
 use crate::regression_tests::{TempRepo, commit_changes};
 use serde_json::json;
+use std::fs;
 
 const NEW: &str = "#9 new\n\n# Why\nBecause";
 
@@ -182,55 +183,137 @@ fn the_rest_follows_a_stop() {
     // The commit is changed, under another message, and the next one goes into it.
     let repo = repository();
     let lines = [
-        ("edit", "#1 one"),
-        ("squash", "two"),
+        ("edit", "two"),
+        ("squash", "#1 one"),
         ("reword", "three"),
         ("pick", "four"),
     ];
     assert_eq!(rebase(&repo, &plan(&repo, &lines), false), Ok(false));
     assert_eq!(stop(&repo).stop, RebaseStop::Edit);
-    repo.write("one.txt", "changed\n");
+    repo.write("two.txt", "changed\n");
     repo.git(&["add", "."]);
-    commit_changes(&repo.path, "one, changed", true, None, false).unwrap();
+    commit_changes(&repo.path, "#2 changed", true, None, false).unwrap();
     let outcome = act(&repo, Action::Continue);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
-    assert_eq!(messages(&repo), ["one, changed\n\ntwo", NEW, "four"]);
-    assert_eq!(files(&repo)["one.txt"], "changed\n");
+    let squashed = "#2 changed\n\n#1 one\n\nWhy one";
+    assert_eq!(messages(&repo), [squashed, NEW, "four"]);
+    assert_eq!(files(&repo)["two.txt"], "changed\n");
+}
 
-    // A commit that goes into another one conflicts.
-    let lines = [
-        ("pick", "#1 one"),
-        ("squash", "four"),
-        ("squash", "two"),
-        ("drop", "three"),
-    ];
-    for (action, expected, text) in [
+const ONE: &str = "#1 one\n\nWhy one";
+
+/// A rebase as these lines say, stopped at the commit `four`, which conflicts without `three`.
+fn stopped(lines: &[(&str, &str)]) -> TempRepo {
+    let repo = repository();
+    let lines = [&[("drop", "three")], lines].concat();
+    assert_eq!(rebase(&repo, &plan(&repo, &lines), false), Ok(false));
+    let stop = stop(&repo);
+    assert_eq!(stop.stop, RebaseStop::Conflict);
+    let message = stop.message.unwrap();
+    assert!(!message.contains(['\u{1}', '\t']), "{message}");
+    repo
+}
+
+fn resolve(repo: &TempRepo) {
+    repo.write("f.txt", "resolved");
+    repo.git(&["add", "."]);
+}
+
+/// Alone, or on its way into another one.
+#[test]
+fn a_resolved_commit_keeps_its_message() {
+    let all = format!("{ONE}\n\nfour\n\ntwo");
+    for (lines, expected) in [
         (
-            Action::Continue,
-            "#1 one\n\nWhy one\n\nfour\n\ntwo",
-            "resolved",
+            [("reword", "four"), ("pick", "#1 one"), ("pick", "two")],
+            &[NEW, ONE, "two"][..],
         ),
-        (Action::Skip, "#1 one\n\nWhy one\n\nfour\n\ntwo", "start\n"),
+        (
+            [("pick", "#1 one"), ("squash", "four"), ("squash", "two")],
+            &[&all],
+        ),
     ] {
-        let repo = repository();
-        assert_eq!(rebase(&repo, &plan(&repo, &lines), false), Ok(false));
-        assert_eq!(stop(&repo).stop, RebaseStop::Conflict);
-        if action == Action::Continue {
-            repo.write("f.txt", "resolved");
-            repo.git(&["add", "."]);
-        }
-        let outcome = act(&repo, action);
+        let repo = stopped(&lines);
+        resolve(&repo);
+        let outcome = act(&repo, Action::Continue);
         assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
-        assert_eq!(messages(&repo), [expected]);
-        assert_eq!(files(&repo)["f.txt"], text);
+        assert_eq!(messages(&repo), expected);
+    }
+}
+
+#[test]
+fn a_commit_left_out_takes_its_message_along() {
+    for action in ["pick", "squash"] {
+        let repo = stopped(&[("pick", "#1 one"), (action, "four"), ("squash", "two")]);
+        let outcome = act(&repo, Action::Skip);
+        assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
+        assert_eq!(messages(&repo), [format!("{ONE}\n\ntwo")]);
     }
 
-    let repo = repository();
-    let before = repo.text(&["rev-parse", "HEAD"]);
-    assert_eq!(rebase(&repo, &plan(&repo, &lines), false), Ok(false));
+    // The next one would go into `start`.
+    let repo = stopped(&[("pick", "four"), ("squash", "two"), ("pick", "#1 one")]);
+    let refused = |action| {
+        let refusals = refused_with(&repo, action, RefusalCode::NotOffered).refusals;
+        assert!(refusals[0].message.contains("none before"), "{refusals:?}");
+    };
+    refused(Action::Skip);
+    // Resolved, and nothing is left of it.
+    repo.git(&["checkout", "--quiet", "HEAD", "f.txt"]);
+    repo.git(&["rm", "--quiet", "--force", "four.txt"]);
+    refused(Action::Continue);
     act(&repo, Action::Abort);
-    assert_eq!(repo.text(&["rev-parse", "HEAD"]), before);
+    assert_eq!(repo.text(&["log", "-1", "--format=%s"]), "four");
     assert_eq!(lists(&repo), [vec![], Vec::<String>::new()]);
+}
+
+/// None of the messages has a line that starts with `#`.
+#[test]
+fn a_terminal_can_end_it() {
+    let repo = repository();
+    repo.git(&["tag", "--force", "start", "HEAD~3"]);
+    let lines = [("pick", "four"), ("drop", "three"), ("pick", "two")];
+    assert_eq!(rebase(&repo, &plan(&repo, &lines), false), Ok(false));
+    resolve(&repo);
+    repo.git(&["-c", "core.editor=true", "rebase", "--continue"]);
+    assert_eq!(messages(&repo), ["four", "two"]);
+}
+
+#[test]
+fn a_hook_checks_a_new_message() {
+    let repo = repository();
+    let script = "#!/bin/sh\ngrep -q '^#9' \"$1\" || { echo 'no number'; exit 1; }\necho '# checked' >> \"$1\"\n";
+    hook(&repo, "commit-msg", script);
+    repo.write(".git/COMMIT_EDITMSG", "a draft\n");
+    let lines = [
+        ("pick", "#1 one"),
+        ("pick", "two"),
+        ("pick", "three"),
+        ("reword", "four"),
+    ];
+    let mut steps = plan(&repo, &lines);
+    steps[3].message = "wip".to_owned();
+    let error = refused(&repo, || rebase(&repo, &steps, false).map(drop));
+    assert!(error.contains("no number"), "{error}");
+    assert_eq!(rebase(&repo, &plan(&repo, &lines), false), Ok(false));
+    assert_eq!(messages(&repo)[3], format!("{NEW}\n# checked"));
+    let draft = fs::read_to_string(repo.path.join(".git/COMMIT_EDITMSG"));
+    assert_eq!(draft.unwrap(), "a draft\n");
+}
+
+#[test]
+fn commits_without_a_message_go_together() {
+    let repo = repository();
+    repo.git(&["tag", "--force", "start", "HEAD"]);
+    for name in ["five", "six"] {
+        repo.write(name, name);
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "--quiet", "--allow-empty-message", "-m", ""]);
+    }
+    let mut steps = steps(&repo.path, &repo.text(&["rev-parse", "start^{commit}"])).unwrap();
+    steps[1].action = super::Action::Squash;
+    assert_eq!(rebase(&repo, &steps, false), Ok(false));
+    let made = repo.text(&["log", "--format=[%B]", "--name-only", "start..HEAD"]);
+    assert_eq!(made, "[]\n\nfive\nsix");
 }
 
 #[test]

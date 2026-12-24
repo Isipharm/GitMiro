@@ -13,7 +13,7 @@ use crate::{
     stash::{self, compare, names, nothing_lost, nothing_replaced, slow, taken, unmark},
     stderr_text, stdout_text, whole_status,
 };
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 
 /// Merges the branch `refname`, which must still point to `expected_id`. `fast_forward`: without a merge commit when the
 /// current branch has no commit of its own. The rest is said by `start`.
@@ -151,25 +151,29 @@ fn checked(
 /// Runs an action that writes the files `writes`, unless it would overwrite something else. `autostash`: Git puts the local
 /// changes aside, then back once it is done or aborted. A stop on conflicts is not an error. Returns whether the changes put
 /// aside stay in the stash, because they no longer apply as they were. `todo`: what an interactive rebase does, instead of
-/// asking for it in an editor.
+/// asking for it in an editor, and whether one of its messages has a line that starts with `#`.
 pub(crate) fn start(
     root: &Path,
     action: &str,
     args: &[&str],
     writes: Vec<Vec<u8>>,
     autostash: bool,
-    todo: Option<&str>,
+    todo: Option<(&str, bool)>,
 ) -> Result<bool, String> {
     let status = whole_status(root)?;
     // `rerere.autoUpdate` would stage the conflicts it resolves, and Git would stop with nothing to say why. A reworded commit
     // is another one, that `rebase.missingCommitsCheck` would miss.
-    let options = [
+    let mut options = vec![
         "-c",
         "rerere.autoUpdate=false",
         "-c",
         "rebase.missingCommitsCheck=ignore",
-        action,
     ];
+    let hashes = todo.is_some_and(|(_, hashes)| hashes);
+    if hashes {
+        options.extend(["-c", operation::OWN_COMMENTS]);
+    }
+    options.push(action);
     let before = last_stash(root)?;
     let result = hidden::kept(root, |hidden| {
         if autostash {
@@ -181,18 +185,23 @@ pub(crate) fn start(
         }
         let mut command = git_in(root, &[&options, args].concat());
         if todo.is_some() {
-            // The shell of Git writes its input as the list. The messages of a squash are kept together as they are.
+            // The shell of Git writes its input as the list. The messages of a squash stay as Git puts them together.
             let copy = r#"while read -r line; do echo "$line"; done >"#;
             command
                 .env("GIT_SEQUENCE_EDITOR", copy)
                 .env("GIT_EDITOR", ":");
         }
         let options = Collect {
-            input: todo.map(str::as_bytes),
+            input: todo.map(|(todo, _)| todo.as_bytes()),
             ..slow()
         };
         Ok(execute(command, options))
     })?;
+    if hashes {
+        // For what continues it. Git removes this folder with the rebase: there is none when it is over.
+        let state = operation::Paths::read(root)?;
+        let _ = fs::write(state.get("rebase-merge").join(operation::HASHES), "");
+    }
     let (after, _, files) = operation::detect_with_files(root, operation::unmerged(root)?)?;
     let error = match result {
         Ok((output, _)) if output.status.success() || !after.conflicts.is_empty() => {
