@@ -397,6 +397,19 @@ fn the_questions_of_openssh_are_told_apart() {
     assert_eq!(plain("a\u{202e}b\u{200b}\u{1b}[31mc\r\nd"), "ab[31mc\nd");
 }
 
+/// The SSH of Windows does not quote a question that starts with `'`, as the user name of an address can make it.
+#[test]
+fn a_question_in_pieces_is_still_a_question() {
+    let home = TempDir::new("gh67-pieces");
+    let name = slashed(&home.0);
+    let typed = user(&name, &[Some("right")]);
+    let ask = format!("\"$SSH_ASKPASS\" \\'a b '{name}: '");
+    let done = shell(&home.0, &ask, 60).unwrap();
+    let asked = typed.join().unwrap();
+    assert_eq!(asked[0]["target"], format!("'a b {name}:"));
+    assert_eq!(stdout_text(&done), "right");
+}
+
 /// The log of `repo`: each subject, and whether the commit is signed.
 fn signed(repo: &TempRepo) -> Vec<(String, bool)> {
     repo.text(&["log", "--format=%H %s"])

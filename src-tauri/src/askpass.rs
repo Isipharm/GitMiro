@@ -4,7 +4,7 @@
 use crate::credentials::{ADDRESS, Answer, PROGRAM, Question};
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io::{self, Read, Write},
     net::{Ipv4Addr, TcpStream},
     process::{Command, Output, Stdio},
@@ -22,12 +22,12 @@ const ASKED: &str = "state[]=gitmiro:asked";
 pub(crate) fn run() -> Option<i32> {
     env::var_os(ADDRESS)?;
     let args: Vec<OsString> = env::args_os().skip(1).collect();
-    match args.as_slice() {
-        [] => None,
-        [question] => Some(ssh(&question.to_string_lossy())),
-        [_credential, operation] => Some(credential(operation == "erase")),
-        _ => Some(sign(&args)),
-    }
+    Some(match &*args.first()?.to_string_lossy() {
+        "credential" => credential(args.last().is_some_and(|operation| operation == "erase")),
+        option if option.starts_with('-') => sign(&args),
+        // In several pieces when it starts with `'`: the SSH of Windows does not quote it then.
+        _ => ssh(&args.join(OsStr::new(" ")).to_string_lossy()),
+    })
 }
 
 /// Asks the app, and waits for the user. `None`: they cancelled, or the app is gone.

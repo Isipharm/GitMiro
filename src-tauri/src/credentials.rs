@@ -166,8 +166,8 @@ fn plain(text: &str) -> String {
     text.replace(hidden, "")
 }
 
-/// What OpenSSH wants, and what names it. It puts `(user@host)` before the words of a server, which therefore cannot pass for
-/// one of its own questions.
+/// What OpenSSH wants, and what names it. Since version 8.5 it puts `(user@host)` before the words of a server, which therefore
+/// cannot pass for one of its own questions.
 fn read_ssh(text: &str) -> (Kind, &str) {
     let key = text.trim_end().strip_prefix(KEY_QUESTION);
     if let Some(key) = key.and_then(|key| key.strip_suffix("':")) {
@@ -230,7 +230,7 @@ pub(crate) struct Session {
     listener: TcpListener,
     token: String,
     /// The command reaches a server. Only then are the kept answers used: the hooks of a local one, which come with the
-    /// repository, must not get them without a dialog.
+    /// repository, must not get them without a dialog. What was typed for this same command is given to all that it runs.
     remote: bool,
     given: Answers,
     pending: Option<Pending>,
