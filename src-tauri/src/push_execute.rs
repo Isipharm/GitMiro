@@ -264,6 +264,7 @@ fn run(
             ..Collect::default()
         },
     );
+    let cancelled = collected.as_ref().is_err_and(|error| error == CANCELLED);
     let output = collected.as_ref().ok().map(|(output, _)| output);
     (report.outcome, report.tags) = output
         .and_then(|output| classify(output, &report))
@@ -281,24 +282,22 @@ fn run(
 
     match report.outcome {
         Outcome::RemoteUnknown => {
-            report.unknown_reason = Some(
-                if collected.as_ref().is_err_and(|error| error == CANCELLED) {
-                    UnknownReason::Cancelled
-                } else if output.is_some_and(|output| {
-                    network_error(output, "push").starts_with("Authentication failed:")
-                }) {
-                    UnknownReason::Authentication
-                } else if output.is_some_and(|output| {
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    stderr.contains("Operation too slow") || stderr.contains("Operation timed out")
-                }) {
-                    UnknownReason::Timeout
-                } else if output.is_some_and(|output| output.status.success()) {
-                    UnknownReason::InvalidResponse
-                } else {
-                    UnknownReason::Transport
-                },
-            );
+            report.unknown_reason = Some(if cancelled {
+                UnknownReason::Cancelled
+            } else if output.is_some_and(|output| {
+                network_error(output, "push").starts_with("Authentication failed:")
+            }) {
+                UnknownReason::Authentication
+            } else if output.is_some_and(|output| {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                stderr.contains("Operation too slow") || stderr.contains("Operation timed out")
+            }) {
+                UnknownReason::Timeout
+            } else if output.is_some_and(|output| output.status.success()) {
+                UnknownReason::InvalidResponse
+            } else {
+                UnknownReason::Transport
+            });
             let token = uuid::Uuid::new_v4().to_string();
             report.verification_token = Some(token.clone());
             pending.lock().unwrap_or_else(PoisonError::into_inner).1 = Some(Recovery {

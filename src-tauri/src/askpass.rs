@@ -299,7 +299,7 @@ fn sign_with_gpg(program: &str, args: &[OsString], input: &[u8]) -> io::Result<O
     Ok(done)
 }
 
-/// ssh-keygen asks once, and only then says that the passphrase was wrong.
+/// ssh-keygen asks once, and only then says that the passphrase was wrong: three tries, as when it connects.
 fn sign_with_ssh(program: &str, args: &[OsString], input: &[u8]) -> io::Result<Output> {
     let key = args
         .iter()
@@ -308,18 +308,17 @@ fn sign_with_ssh(program: &str, args: &[OsString], input: &[u8]) -> io::Result<O
         .cloned()
         .unwrap_or_default();
     let again = OsString::from("1");
-    let mut variables = vec![(SIGNING_KEY, &key)];
+    let says = |done: &Output, text| String::from_utf8_lossy(&done.stderr).contains(text);
+    let mut done = start(program, &[], args, &[(SIGNING_KEY, &key)], input)?;
     for _ in 0..2 {
-        let mut done = start(program, &[], args, &variables, input)?;
-        let errors = String::from_utf8_lossy(&done.stderr);
-        if errors.contains(CANCELLED) {
-            done.stderr = format!("{CANCELLED}\n").into_bytes();
-            return Ok(done);
+        if says(&done, CANCELLED) || !says(&done, "incorrect passphrase") {
+            break;
         }
-        if done.status.success() || !errors.contains("incorrect passphrase") {
-            return Ok(done);
-        }
-        variables.push((ASKED_AGAIN, &again));
+        let variables = [(SIGNING_KEY, &key), (ASKED_AGAIN, &again)];
+        done = start(program, &[], args, &variables, input)?;
     }
-    start(program, &[], args, &variables, input)
+    if says(&done, CANCELLED) {
+        done.stderr = format!("{CANCELLED}\n").into_bytes();
+    }
+    Ok(done)
 }

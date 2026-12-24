@@ -375,15 +375,13 @@ impl Session {
                 again,
             } => {
                 let again = again || self.given.get(&url).is_some_and(|given| given.refused);
-                if let Some(file) = url.strip_prefix("cert:///") {
-                    let file = file.to_owned();
-                    (url, Kind::Certificate, file, username, 0, again)
-                } else {
-                    // A name in look-alike letters shows as what it is, `xn--…`. It has no path most of the time.
-                    let shown = tauri::Url::parse(&url).map(String::from);
-                    let shown = shown.unwrap_or_default().trim_end_matches('/').to_owned();
-                    (url, Kind::Http, shown, username, 0, again)
-                }
+                let (kind, target) = match url.strip_prefix("cert:///") {
+                    Some(file) => (Kind::Certificate, Ok(file.to_owned())),
+                    // A name in look-alike letters shows as what it is, `xn--…`.
+                    None => (Kind::Http, tauri::Url::parse(&url).map(String::from)),
+                };
+                let target = target.unwrap_or_default().trim_end_matches('/').to_owned();
+                (url, kind, target, username, 0, again)
             }
             Question::Refused { url } => {
                 if let Some(given) = self.given.get_mut(&url) {
