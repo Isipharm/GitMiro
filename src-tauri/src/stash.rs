@@ -273,9 +273,18 @@ pub(crate) fn nothing_lost(action: &str, lost: &[Vec<u8>]) -> Result<(), String>
 
 /// What going from one commit to another, the last two arguments, writes or deletes.
 pub(crate) fn compare(root: &Path, args: &[&str]) -> Result<Vec<Vec<u8>>, String> {
-    let command = ["diff-tree", "-r", "-z", "--raw", "--no-renames"];
-    Ok(written(root, &names(root, &[&command, args].concat())?))
+    let args = [&["diff-tree", "-r"], &RAW_DIFF[..], args].concat();
+    Ok(written(root, &names(root, &args)?))
 }
+
+/// The diff that `written` reads: short ids, as the output is limited, and every submodule, whatever `.gitmodules` says.
+pub(crate) const RAW_DIFF: [&str; 5] = [
+    "-z",
+    "--raw",
+    "--abbrev=4",
+    "--no-renames",
+    "--ignore-submodules=none",
+];
 
 /// The paths of a raw diff, where each one follows its modes (`:<old> <new> ...`), but for the submodules whose folder is
 /// there: Git leaves it as it is, and takes it back.

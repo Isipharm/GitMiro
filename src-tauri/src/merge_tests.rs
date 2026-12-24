@@ -445,8 +445,9 @@ fn a_rebase_never_overwrites_what_stands_in_the_way() {
 fn only_a_file_is_in_the_way_of_a_submodule() {
     for action in [merge_topic, onto_topic] {
         let repo = repository(&[], &[]);
+        let hidden = "[submodule \"s\"]\n\tpath = sub.log\n\tignore = all\n";
         nested(&repo, "gone");
-        commit(&repo, &[], "added");
+        commit(&repo, &[(".gitmodules", hidden)], "added");
         repo.git(&["rm", "--quiet", "--cached", "gone"]);
         repo.git(&["commit", "--quiet", "-m", "removed"]);
         repo.git(&["switch", "--quiet", "topic"]);

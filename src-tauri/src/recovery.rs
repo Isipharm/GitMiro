@@ -17,7 +17,7 @@ use crate::{
         self, Backend, CommitRef, Conflict, Files, Notice, Operation, OperationState, RebaseStop,
     },
     optional_text,
-    stash::written,
+    stash::{RAW_DIFF, written},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -913,8 +913,14 @@ fn resolve(root: &Path, names: &[String]) -> Result<Vec<String>, String> {
 }
 
 /// A raw diff, as `written` reads it.
-fn raw_diff(root: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<Vec<u8>>, String> {
-    Ok(read_input(root, args, input)?
+fn raw_diff(
+    root: &Path,
+    command: &str,
+    args: &[&str],
+    input: Option<&[u8]>,
+) -> Result<Vec<Vec<u8>>, String> {
+    let args = [&[command], &RAW_DIFF[..], args].concat();
+    Ok(read_input(root, &args, input)?
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
         .map(<[u8]>::to_vec)
@@ -927,26 +933,13 @@ fn changes_of(root: &Path, commits: &[String]) -> Result<Vec<Vec<u8>>, String> {
         return Ok(Vec::new());
     }
     let input: String = commits.iter().map(|id| format!("{id}\n")).collect();
-    raw_diff(
-        root,
-        &[
-            "diff-tree",
-            "--stdin",
-            "-r",
-            "-m",
-            "--root",
-            "--no-commit-id",
-            "--raw",
-            "-z",
-            "--no-renames",
-        ],
-        Some(input.as_bytes()),
-    )
+    let args = ["--stdin", "-r", "-m", "--root", "--no-commit-id"];
+    raw_diff(root, "diff-tree", &args, Some(input.as_bytes()))
 }
 
 fn changed_between(root: &Path, from: &str, to: &str) -> Result<Vec<Vec<u8>>, String> {
-    let args = ["diff-tree", "-r", "--raw", "-z", "--no-renames", from, to];
-    Ok(written(root, &raw_diff(root, &args, None)?))
+    let changes = raw_diff(root, "diff-tree", &["-r", from, to], None)?;
+    Ok(written(root, &changes))
 }
 
 pub(crate) fn range_paths(
@@ -955,16 +948,7 @@ pub(crate) fn range_paths(
     orig_head: &str,
 ) -> Result<BTreeSet<Vec<u8>>, String> {
     let range = format!("{onto}..{orig_head}");
-    let args = [
-        "log",
-        "--no-renames",
-        "--raw",
-        "-z",
-        "--format=",
-        "--no-merges",
-        &range,
-    ];
-    let changes = raw_diff(root, &args, None)?;
+    let changes = raw_diff(root, "log", &["--format=", "--no-merges", &range], None)?;
     Ok(written(root, &changes).into_iter().collect())
 }
 
