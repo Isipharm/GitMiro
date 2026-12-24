@@ -129,15 +129,12 @@ export function branchActions(branch: Branch): BranchAction[] {
   return isRemote(branch) ? ["track", "pull", "merge", "rebase", "delete-remote"] : ["checkout", "create", "merge", "rebase", "rename", "delete", "upstream", "unupstream"];
 }
 
-const BOTH_KINDS: BranchAction[] = ["merge", "rebase"];
-const REMOTE_ONLY: BranchAction[] = ["track", "pull", "delete-remote"];
-
 /** Why `action` cannot apply to `branch` (null: create on HEAD, or prune), or null. Rust checks again; this only avoids
  * offering what it would always refuse. */
 export function actionBlocker(action: BranchAction, branch: Branch | null, head: Head): string | null {
   if (!branch) return action === "create" && head.state === "unborn" ? "HEAD has no commit yet: make a first commit before creating a branch." : null;
   if (branch.symbolic_target) return `${branch.name} is a symbolic reference to ${branch.symbolic_target}: no action applies to it.`;
-  if (!BOTH_KINDS.includes(action) && REMOTE_ONLY.includes(action) !== isRemote(branch)) return `${ACTION_LABELS[action]} does not apply to ${branch.name}.`;
+  if (!branchActions(branch).includes(action)) return `${ACTION_LABELS[action]} does not apply to ${branch.name}.`;
   const elsewhere = `${branch.name} is checked out in another worktree (${branch.worktree}).`;
   switch (action) {
     case "checkout": return branch.current ? `${branch.name} is already the current branch.` : branch.worktree && elsewhere;

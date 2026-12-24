@@ -322,12 +322,11 @@ fn run(
 
 /// What Git says of each ref: a flag, `<from>:<to>`, and a summary, which says why a ref was refused (`!`).
 fn rows(text: &str) -> impl Iterator<Item = (&str, &str, &str)> {
-    text.lines()
-        .filter(|line| line.as_bytes().get(1) == Some(&b'\t'))
-        .filter_map(|line| {
-            let mut row = line.splitn(3, '\t');
-            Some((row.next()?, row.next()?, row.next()?))
-        })
+    text.lines().filter_map(|line| {
+        let mut row = line.splitn(3, '\t');
+        let flag = row.next().filter(|flag| flag.len() == 1)?;
+        Some((flag, row.next()?, row.next()?))
+    })
 }
 
 fn classify(output: &Output, report: &PushReport) -> Option<(Outcome, Vec<PushedTag>)> {

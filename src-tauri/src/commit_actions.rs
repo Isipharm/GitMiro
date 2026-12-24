@@ -134,15 +134,14 @@ pub(crate) fn lost_with(root: &Path, refname: &str, id: &str) -> Result<Lost, St
     branches::known_commit(root, id)?;
     let itself = refname.strip_prefix("refs/remotes/").unwrap_or(refname);
     let itself = format!("--exclude={itself}");
-    // The HEAD of a remote only points to a branch, maybe this one.
-    let heads = "--exclude=*/HEAD";
     let left = [
         id,
         "--not",
         "--branches",
         "--tags",
         &itself,
-        heads,
+        // The HEAD of a remote only points to a branch, maybe this one.
+        "--exclude=*/HEAD",
         "--remotes",
     ];
     let (commit_count, commits) = commits(root, &left)?;
