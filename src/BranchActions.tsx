@@ -12,7 +12,6 @@ import {
   aheadBehindText,
   branchActions,
   configText,
-  goneBranches,
   hasConfig,
   shortId,
   trackingText,
@@ -186,7 +185,7 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
   const name = prompt.commit ? shortId(prompt.commit.id) : branch?.name ?? prompt.refname?.replace(/^refs\/(heads|remotes)\//, "") ?? "HEAD";
   const named = action === "create" || action === "track" || action === "rename";
   const targets = snapshot && branch && action === "upstream" ? upstreamTargets(snapshot.branches, branch) : [];
-  const gone = snapshot && action === "prune" ? goneBranches(snapshot.branches) : [];
+  const gone = action === "prune" && snapshot?.branches.local.filter(({ prunable }) => prunable) || [];
   const pruned = gone.filter(({ refname }) => !prompt.kept.includes(refname)).length;
   const invalid = named ? !prompt.name || (action === "rename" && prompt.name === branch?.name)
     : action === "prune" ? !pruned

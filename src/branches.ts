@@ -17,6 +17,8 @@ export type Branch = {
   upstream: Upstream | null;
   config: UpstreamConfig;
   worktree: string | null;
+  /** A prune offers to delete it: its branch on a remote is gone. */
+  prunable: boolean;
 };
 /** `local_changes`: staged or unstaged changes of tracked files. */
 export type Branches = { head: Head; local: Branch[]; remote: Branch[]; local_changes: boolean; token: string };
@@ -191,14 +193,6 @@ export function pullSource(branches: Branches): Branch | string {
     ?? `${current.name} has no upstream on a remote: set one, or pull one of the remote branches.`;
 }
 
-const NEVER_PRUNED = ["main", "master", "develop", "dev"];
-
-/** The local branches that a prune offers to delete, as in the Kotlin application: their branch on a remote is gone. */
-export function goneBranches({ local }: Branches): Branch[] {
-  return local.filter(({ name, upstream, current, worktree }) => upstream?.gone && upstream.refname.startsWith("refs/remotes/")
-    && !current && !worktree && !NEVER_PRUNED.includes(name));
-}
-
 /** The local name proposed for a remote-tracking branch: `origin/feature/x` -> `feature/x`. Rust validates it. */
 export function trackingName(remote: Branch) {
   return remote.name.slice(remote.name.indexOf("/") + 1);
@@ -263,7 +257,7 @@ export function branchMutation(action: BranchAction, { branches, branch, commit,
     };
   }
   if (action === "prune") {
-    const pruned = goneBranches(branches).filter(({ refname }) => !input.kept.includes(refname));
+    const pruned = branches.local.filter(({ refname, prunable }) => prunable && !input.kept.includes(refname));
     const names = pruned.length === 1 ? pruned[0].name : `${pruned.length} branches`;
     return {
       command: "delete_gone_branches",

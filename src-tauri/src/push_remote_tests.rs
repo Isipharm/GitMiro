@@ -89,9 +89,21 @@ fn the_tags_that_the_remote_lacks_go_with_the_branch() {
 fn a_refused_tag_does_not_hide_that_the_branch_went() {
     let tmp = TempDir::new("issue61-refused-tag");
     let (repo, server) = with_tags(&tmp);
+    // For Windows and macOS, two tags in one file: the server may refuse one of them.
+    repo.git(&["tag", "case", "main"]);
+    repo.git(&["pack-refs", "--all"]);
+    repo.git(&["tag", "CASE", "of/side"]);
+    repo.git(&["pack-refs", "--all"]);
+    repo.git(&["tag", "same"]);
+    // One made during the push changes nothing to it.
+    let during = "#!/bin/sh\ngit tag during\n";
+    hook(&repo.path.join(".git/hooks/pre-push"), during);
     let session = Session::default();
     let observed = pushed_with_tags(&session, &repo);
-    // Meanwhile, someone else publishes a v2, and the server starts to refuse the tags of the side.
+    let new = ["CASE", "case", "of/side", "same", "v2"];
+    assert_eq!(observed.tags.new, new);
+    // Meanwhile, someone else publishes the same tag, and another v2, and the server starts to refuse the tags of the side.
+    repo.git(&["push", "--quiet", "--no-verify", "origin", "same"]);
     repo.git(&["--git-dir", &server, "tag", "v2", "main"]);
     let theirs = repo.text(&["--git-dir", &server, "rev-parse", "v2"]);
     let refuse = "#!/bin/sh\ncase $1 in refs/tags/of/*) exit 1;; esac\n";
@@ -99,8 +111,16 @@ fn a_refused_tag_does_not_hide_that_the_branch_went() {
     let report = session.push(&repo, confirmed(&observed), None).unwrap();
     assert_eq!(report["outcome"], "fast_forwarded");
     assert_eq!(report["tracking"]["state"], "updated");
+    assert_eq!(repo.text(&["tag", "--list", "during"]), "during");
     let mut tags = report["tags"].as_array().unwrap().clone();
     tags.sort_by_key(|tag| tag["name"].to_string());
+    let case: Vec<_> = tags
+        .extract_if(.., |tag| {
+            tag["name"].to_string().to_lowercase() == "\"case\""
+        })
+        .collect();
+    assert_eq!(case.len(), 2, "{case:?}");
+    assert!(case.iter().any(|tag| tag["refused"].is_null()), "{case:?}");
     assert_eq!(
         json!(tags),
         json!([
@@ -236,12 +256,18 @@ fn a_remote_branch_is_only_deleted_as_it_was_shown() {
     let error = refused(&repo, || deleted(&repo, "refs/remotes/origin/feature/x"));
     assert_eq!(error, "The pre-push hook refused it. Nothing was deleted");
 
-    // A local branch, a pointer, or a ref that two remotes fetch.
+    // A local branch, a pointer, a remote that pushes elsewhere, or a ref that two remotes fetch.
     let error = refused(&repo, || deleted(&repo, "refs/heads/other"));
     assert!(error.contains("no longer exists"), "{error}");
     repo.git(&["remote", "set-head", "origin", "main"]);
     let error = refused(&repo, || deleted(&repo, "refs/remotes/origin/HEAD"));
     assert!(error.contains("is a pointer"), "{error}");
+    config(&repo, "remote.origin.pushurl", &other);
+    let error = refused(&repo, || deleted(&repo, "refs/remotes/origin/feature/x"));
+    assert!(
+        error.starts_with("'origin' does not push where it fetches"),
+        "{error}"
+    );
     repo.git(&["remote", "add", "twin", &server]);
     config(
         &repo,

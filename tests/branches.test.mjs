@@ -9,7 +9,6 @@ import {
   commitBlocker,
   createRequestGuard,
   defaultUpstream,
-  goneBranches,
   headMoved,
   headText,
   pullSource,
@@ -28,7 +27,7 @@ const TOKEN = "gm87-v2 /repo attached refs/heads/main " + A + " 0123";
 const noConfig = { remote: null, merge: null };
 
 function local(name, extra = {}) {
-  return { refname: `refs/heads/${name}`, name, id: A, symbolic_target: null, current: false, upstream: null, config: noConfig, worktree: null, ...extra };
+  return { refname: `refs/heads/${name}`, name, id: A, symbolic_target: null, current: false, upstream: null, config: noConfig, worktree: null, prunable: false, ...extra };
 }
 function remote(name, extra = {}) {
   return { ...local(name, extra), refname: `refs/remotes/${name}`, ...extra };
@@ -250,21 +249,11 @@ test("deleting a remote branch says what is lost with it, and sends what was sho
   assert.match(operationId, /^[\w-]{1,64}$/);
 });
 
-test("a prune offers the branches whose remote branch is gone, and deletes those left ticked", () => {
-  const { upstream: lost } = gone;
-  const spared = [
-    ...["main", "master", "develop", "dev"].map((name) => local(name, { upstream: lost })),
-    local("current", { upstream: lost, current: true }),
-    local("elsewhere", { upstream: lost, worktree: "/tmp/other" }),
-    local("on-local", { upstream: { ...lost, refname: "refs/heads/old" } }),
-    main, topic, unmapped,
-  ];
-  const other = local("fix/dev", { id: B, upstream: lost });
-  const branches = { ...list(), local: [...spared, gone, other] };
-  assert.deepEqual(goneBranches(branches), [gone, other]);
+test("a prune deletes the branches offered that are left ticked", () => {
+  const branches = { ...list(), local: [main, gone, local("old", { prunable: true }), local("fix/dev", { id: B, prunable: true })] };
   assert.equal(actionBlocker("prune", null, { state: "unborn", refname: "refs/heads/new", name: "new" }), null);
   const prune = (kept) => branchMutation("prune", { branches, branch: null }, { kept });
-  assert.deepEqual(prune(["refs/heads/gone"]), {
+  assert.deepEqual(prune(["refs/heads/old"]), {
     command: "delete_gone_branches",
     args: { branches: [{ refname: "refs/heads/fix/dev", id: B }], token: TOKEN },
     running: "Deleting fix/dev…",

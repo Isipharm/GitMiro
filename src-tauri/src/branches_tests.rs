@@ -1511,7 +1511,7 @@ fn deletes_a_gone_branch_only_when_its_commits_are_kept() {
 #[test]
 fn a_prune_deletes_the_gone_branches_with_their_commits() {
     let repo = with_remote();
-    for name in ["gone/a", "gone/b", "kept"] {
+    for name in ["dev", "gone/a", "gone/b", "kept"] {
         let remote = format!("refs/remotes/origin/{name}");
         repo.git(&["switch", "--quiet", "-c", name, "main"]);
         repo.commit_file("u.txt", name, "on no other branch");
@@ -1529,14 +1529,23 @@ fn a_prune_deletes_the_gone_branches_with_their_commits() {
         let shown: Vec<_> = names.iter().map(shown).collect();
         delete_gone(&repo.path, &shown, &token(&repo))
     };
+    let offered = || {
+        let local = list(&repo.path).unwrap().local.into_iter();
+        let offered = local.filter(|branch| branch.prunable);
+        offered.map(|branch| branch.name).collect::<Vec<_>>()
+    };
     // One that must stay refuses them all.
     repo.git(&["switch", "--quiet", "gone/b"]);
-    for name in ["gone/b", "kept", "old"] {
+    assert_eq!(offered(), ["gone/a"]);
+    for name in ["dev", "gone/b", "kept", "old"] {
         let error = refused(&repo, || prune(&["gone/a", name]));
-        let expected = format!("'{name}' is the current branch, or its remote branch is not gone");
-        assert!(error.starts_with(&expected), "{error}");
+        assert_eq!(
+            error,
+            format!("A prune does not delete '{name}'. Nothing was changed")
+        );
     }
     repo.git(&["switch", "--quiet", "main"]);
+    assert_eq!(offered(), ["gone/a", "gone/b"]);
     let moved = Shown {
         refname: "refs/heads/gone/a".to_owned(),
         id: id(&repo, "main"),
@@ -1551,7 +1560,7 @@ fn a_prune_deletes_the_gone_branches_with_their_commits() {
     fs::remove_file(lock).unwrap();
     prune(&["gone/a", "gone/b"]).unwrap();
     let names = ["for-each-ref", "--format=%(refname:short)", "refs/heads"];
-    assert_eq!(repo.text(&names), "kept\nmain\nold");
+    assert_eq!(repo.text(&names), "dev\nkept\nmain\nold");
     assert_eq!(setting(&repo, "branch.gone/a.remote"), None);
 }
 

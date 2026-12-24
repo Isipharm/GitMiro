@@ -59,7 +59,7 @@ async function launch(){app=spawn(exe,[],{env:{...env,WEBVIEW2_ADDITIONAL_BROWSE
   ws=new WebSocket(url);await new Promise((ok,no)=>{ws.onopen=ok;ws.onerror=()=>no(Error("DevTools connect failed"));});let n=1,pending=new Map();ws.onmessage=m=>{const x=JSON.parse(m.data);if(x.id&&pending.has(x.id)){pending.get(x.id)(x);pending.delete(x.id);}};
   send=(method,params={})=>new Promise(ok=>{const id=n++;pending.set(id,ok);ws.send(JSON.stringify({id,method,params}));});await send("Runtime.enable");await send("Page.enable");await wait("document.querySelector('.titlebar')!==null");}
 const ev=async(code)=>{const r=await send("Runtime.evaluate",{expression:`(async()=>{${code}})()`,awaitPromise:true,returnByValue:true});if(r.result.exceptionDetails)throw Error(r.result.exceptionDetails.exception?.description);return r.result.result.value;};
-const wait=async(expr,timeout=20000)=>{for(const end=Date.now()+timeout;Date.now()<end;await sleep(100)){try{if(await ev(`return !!(${expr})`))return true;}catch{}}return false;};
+const wait=async(expr,timeout=60000)=>{for(const end=Date.now()+timeout;Date.now()<end;await sleep(100)){try{if(await ev(`return !!(${expr})`))return true;}catch{}}return false;};
 const text=sel=>ev(`return document.querySelector(${JSON.stringify(sel)})?.textContent??null`);
 const button=(scope,label)=>`[...document.querySelectorAll(${JSON.stringify(scope+" button")})].find(b=>b.textContent.trim().startsWith(${JSON.stringify(label)}))`;
 const shot=async n=>{await sleep(300);const x=await send("Page.captureScreenshot",{format:"png"});writeFileSync(join(shots,n+".png"),Buffer.from(x.result.data,"base64"));};

@@ -166,7 +166,7 @@ fn command(
             context.stall.as_secs().to_string(),
         );
     if !tags.is_empty() {
-        scratch.copy(&repository.objects, tags)?;
+        scratch.copy(tags)?;
         // Without force: Git refuses a tag that the remote has got since for something else.
         command.arg("refs/tags/*:refs/tags/*");
     }
@@ -339,6 +339,8 @@ fn classify(output: &Output, report: &PushReport) -> Option<(Outcome, Vec<Pushed
     };
     let tags = tags
         .into_iter()
+        // Those that the remote has got since are not news.
+        .filter(|(flag, ..)| *flag != "=")
         .map(|(flag, refspec, summary)| {
             let (_, name) = refspec.split_once(':')?;
             name.starts_with("refs/tags/").then(|| PushedTag {
@@ -417,6 +419,11 @@ pub(crate) fn delete(
         let repository = Repository::read(root)?;
         let config = Config::read(root)?;
         let transport = Transport::capture(root, &repository.common_dir, remote, &config)?;
+        if !transport.shares_fetch_destination() {
+            return Err(format!(
+                "'{remote}' does not push where it fetches, and this branch is the one that it fetches. Nothing was deleted"
+            ));
+        }
         let secrets = remotes::secrets(&remotes, &[]);
         (repository, transport, branch.clone(), secrets)
     };
@@ -438,12 +445,13 @@ pub(crate) fn delete(
     );
     let refused_by_hook = hook_refusal.is_file();
     drop(scratch);
-    if context.cancel.load(Ordering::Relaxed) {
-        return Err(format!(
-            "Cancelled, but '{remote}' may have deleted it already: fetch to know"
-        ));
-    }
-    let (output, _) = ran?;
+    let (output, _) = ran.map_err(|error| {
+        if context.cancel.load(Ordering::Relaxed) {
+            format!("Cancelled, but '{remote}' may have deleted it already: fetch to know")
+        } else {
+            error
+        }
+    })?;
     let text = String::from_utf8_lossy(&output.stdout);
     match rows(&text).next() {
         Some(("-", ..)) => (),
@@ -451,7 +459,7 @@ pub(crate) fn delete(
             // Someone else may have deleted it.
             let gone = remote_refs(&repository, &transport, &[&branch], context)
                 .is_ok_and(|refs| !refs.contains_key(&branch));
-            if !gone || !transport.shares_fetch_destination() {
+            if !gone {
                 return Err(format!(
                     "'{remote}' no longer has it at {expected_id}: fetch, then look at its commits. Nothing was deleted"
                 ));

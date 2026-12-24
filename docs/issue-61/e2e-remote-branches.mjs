@@ -115,7 +115,7 @@ async function tagsGroup() {
   await shot("push-tags-done"); await step("Done"); await closed();
 
   const again = await observe(true);
-  check("then there is none left to push", again.includes("The remote already has the local tags. Not pushed, as the remote has another tag of the same name: taken"), again);
+  check("then there is none left to push", again.includes("No tag to create on the remote. Not pushed, as the remote has another tag of the same name: taken"), again);
   await escape();
   const next = commit(repo, "Next", { "next.txt": "1\n" }); git(repo, "tag", "v3"); git(repo, "tag", "v4"); await openRepository(repo);
   await observe(true); git(bare, "tag", "v3", base);

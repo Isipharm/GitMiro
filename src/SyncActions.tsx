@@ -140,7 +140,7 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
     </dialog>}
   </section>;
 }
-function Tags({tags}:{tags:PushTags}) { return <><p>{tags.new.length?`${tags.new.length} tag(s) will be created on the remote:`:"The remote already has the local tags."}</p>
+function Tags({tags}:{tags:PushTags}) { return <><p>{tags.new.length?`${tags.new.length} tag(s) will be created on the remote:`:"No tag to create on the remote."}</p>
   {tags.new.length>0&&<ul aria-label="Tags to push" tabIndex={0}>{tags.new.map(name=><li key={name}><code>{name}</code></li>)}</ul>}
   {tags.different.length>0&&<p className="sync-warning">Not pushed, as the remote has another tag of the same name: <code>{tags.different.join(", ")}</code></p>}</>; }
 function Graph({graph,mode}:{graph:PushGraph;mode:PushMode}) { return <div><p>{graph.outgoing_count} outgoing commit(s). Remote is {graph.remote_is_ancestor===null?"not verifiably related":graph.remote_is_ancestor?"an ancestor of source":"not an ancestor of source"}.</p>{mode==="force_with_lease"&&<><p><strong>{graph.lost_count} commit(s)</strong> will no longer be reachable from this remote branch:</p>{graph.lost_ids.length?<ul>{graph.lost_ids.map(id=><li key={id}><Id id={id}/></li>)}</ul>:<p>None listed.</p>}</>}</div>;}

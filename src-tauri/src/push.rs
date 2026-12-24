@@ -13,7 +13,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError, atomic::Ordering},
@@ -139,6 +139,14 @@ type Tag = (String, String);
 pub(crate) struct Tags {
     new: Vec<String>,
     different: Vec<String>,
+}
+
+fn local_tags(root: &Path) -> Result<Vec<Tag>, Issue> {
+    let refs = fetch::snapshot(root).map_err(Issue::unavailable)?;
+    // A name that is not UTF-8 reads otherwise than it is.
+    let tag = |name: &str| name.starts_with("refs/tags/") && !name.contains('\u{FFFD}');
+    let tags = refs.into_iter().filter(|held| tag(&held.refname));
+    Ok(tags.map(|held| (held.refname, held.id)).collect())
 }
 
 fn tag_name(refname: &str) -> String {
@@ -272,8 +280,6 @@ struct Intent {
     upstream_config: UpstreamConfig,
     transport: Transport,
     tracking_ref: Option<String>,
-    /// Every local tag, when they go too.
-    tags: Vec<Tag>,
 }
 
 impl Intent {
@@ -330,18 +336,6 @@ impl Intent {
             _ => None,
         };
         let proposed_tracking_ref = can_set_upstream.then(|| tracking_ref.clone()).flatten();
-        let tags = if request.tags {
-            let refs = fetch::snapshot(root).map_err(Issue::unavailable)?;
-            refs.into_iter()
-                // A name that is not UTF-8 reads otherwise than it is.
-                .filter(|tag| {
-                    tag.refname.starts_with("refs/tags/") && !tag.refname.contains('\u{FFFD}')
-                })
-                .map(|tag| (tag.refname, tag.id))
-                .collect()
-        } else {
-            Vec::new()
-        };
         let target = Target {
             source_ref: refname,
             refspec: format!("{id}:{}", request.destination),
@@ -364,7 +358,6 @@ impl Intent {
             upstream_config,
             transport,
             tracking_ref,
-            tags,
         })
     }
 
@@ -444,7 +437,6 @@ impl Intent {
             upstream_config: UpstreamConfig::default(),
             transport,
             tracking_ref: None,
-            tags: Vec::new(),
         })
     }
 
@@ -467,7 +459,6 @@ impl Intent {
             || self.upstream_config != current.upstream_config
             || self.transport != current.transport
             || self.tracking_ref != current.tracking_ref
-            || self.tags != current.tags
         {
             return Err(Issue::SnapshotStale);
         }
@@ -634,22 +625,26 @@ impl Pending {
             intent,
             remote,
             graph,
-            ..
+            tags,
         } = self.get(root, token)?
         else {
             return Err(Issue::SnapshotStale);
+        };
+        let tags_changed = || {
+            let now = local_tags(root).unwrap_or_default();
+            let now: HashSet<_> = now.iter().collect();
+            !tags.iter().all(|tag| now.contains(tag))
         };
         // A9: a rebase that started since the preparation is reported as such (`revalidate`).
         let refusal = match intent.revalidate(root) {
             Err(issue @ Issue::SecurityRefusal { .. }) => Some(issue),
             Err(_) => Some(Issue::SnapshotStale),
-            Ok(()) => graph
-                .as_ref()
-                .is_some_and(|graph| {
+            Ok(()) => (!tags.is_empty() && tags_changed()
+                || graph.as_ref().is_some_and(|graph| {
                     analyze_graph(&intent.repository, &intent.target.source_id, remote).as_ref()
                         != Ok(graph)
-                })
-                .then_some(Issue::SnapshotStale),
+                }))
+            .then_some(Issue::SnapshotStale),
         };
         if let Some(refusal) = refusal {
             self.0 = None;
@@ -693,10 +688,21 @@ pub(crate) fn observe(
     let patterns: Vec<_> = std::iter::once(destination).chain(every_tag).collect();
     let remote_refs = remote_refs(&intent.repository, &intent.transport, &patterns, context)?;
     let remote_state = RemoteRef::read(&remote_refs, destination);
-    let (new, known): (Vec<_>, Vec<_>) = intent
-        .tags
-        .iter()
-        .cloned()
+    let _mutation = context
+        .mutation
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
+    pending.get(root, token)?;
+    pending.0 = None;
+    intent.revalidate(root)?;
+    let local_tags = if intent.request.tags {
+        local_tags(root)?
+    } else {
+        Vec::new()
+    };
+    let (new, known): (Vec<_>, Vec<_>) = local_tags
+        .into_iter()
         .partition(|(name, _)| !remote_refs.contains_key(name));
     let tags = Tags {
         new: new.iter().map(|(name, _)| tag_name(name)).collect(),
@@ -706,14 +712,6 @@ pub(crate) fn observe(
             .map(|(name, _)| tag_name(name))
             .collect(),
     };
-    let _mutation = context
-        .mutation
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
-    pending.get(root, token)?;
-    pending.0 = None;
-    intent.revalidate(root)?;
     let preparation = if intent.target.tag.is_some() {
         // Only an observed absence can become a creation; a remote tag is never replaced.
         match &remote_state {

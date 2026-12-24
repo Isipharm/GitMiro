@@ -76,7 +76,9 @@ impl Scratch {
             "--template=",
             "--object-format",
         ])
-        .arg(object_format);
+        .arg(object_format)
+        // `copy` writes a file of this format.
+        .env("GIT_DEFAULT_REF_FORMAT", "files");
         crate::execute_ok(init, Collect::default()).map_err(|_| error)?;
         Ok(scratch)
     }
@@ -120,22 +122,11 @@ impl Scratch {
         command
     }
 
-    /// The same refs here, for a push that sends them by pattern: there may be more than a command line can hold.
-    pub(crate) fn copy(&self, objects: &Path, refs: &[(String, String)]) -> Result<(), String> {
-        let input: String = refs
-            .iter()
-            .map(|(name, id)| format!("create {name} {id}\n"))
-            .collect();
-        let mut command = self.command(&self.0, crate::git_command());
-        command
-            .args(["update-ref", "--stdin"])
-            .env("GIT_OBJECT_DIRECTORY", objects);
-        let options = Collect {
-            input: Some(input.as_bytes()),
-            ..Collect::default()
-        };
-        crate::execute_ok(command, options)
-            .map(drop)
+    /// The same refs here, for a push that sends them by pattern: there may be more than a command line can hold. Packed: names
+    /// that only differ by their case would be a single file on Windows and macOS.
+    pub(crate) fn copy(&self, refs: &[(String, String)]) -> Result<(), String> {
+        let refs = refs.iter().map(|(name, id)| format!("{id} {name}\n"));
+        fs::write(self.0.join("packed-refs"), refs.collect::<String>())
             .map_err(|_| "Could not copy the tags to push".to_owned())
     }
 

@@ -1349,9 +1349,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   async function pruneBranches(opener: HTMLElement) {
     if (!repository) return;
     const snapshot = await invoke<Remotes>("list_remotes", { path: repository.path }).catch((error) => setRemotesError(String(error)));
-    const report = snapshot && await startFetch({ ...newFetchPrompt(null), snapshot, prune: true });
-    if (report?.remotes.some((remote) => remote.outcome === "fetched") && repositoryPathRef.current === repository.path
-      && !document.querySelector("dialog[open]")) openBranchDialog("prune", null, opener);
+    if (!snapshot || repositoryPathRef.current !== repository.path) return;
+    const report = await startFetch({ ...newFetchPrompt(null), snapshot, prune: true });
+    if (report?.remotes.some((remote) => remote.outcome === "fetched") && !document.querySelector("dialog[open]")) {
+      openBranchDialog("prune", null, opener);
+    }
   }
 
   // Starts the confirmed fetch with the read the dialog showed. Progress shows in the sidebar, where it can be
