@@ -12,9 +12,7 @@
 use crate::{
     Collect, GIT_COMMIT_TIMEOUT, GIT_TIMEOUT, MAX_HISTORY_REFS_BYTES, Stop,
     branches::{fingerprint, os_path},
-    collect_output, display_git_path, execute_ok, git_in,
-    hidden::sheltered,
-    history_head, is_object_id,
+    collect_output, display_git_path, execute_ok, git_in, hidden, history_head, is_object_id,
     operation::{
         self, Backend, CommitRef, Conflict, Files, Notice, Operation, OperationState, RebaseStop,
     },
@@ -1344,6 +1342,10 @@ pub(crate) enum Detail {
     ReadbackFailed {
         message: String,
     },
+    /// Issue #84: the local version of a file marked assume-unchanged, and where its copy is.
+    NotPutBack {
+        message: String,
+    },
     /// GitMiro wrote the confirmed message to MERGE_MSG before running Git.
     MessageWritten,
     /// Git exited non-zero and nothing changed.
@@ -1856,12 +1858,18 @@ pub(crate) fn confirm(
         }
         details.push(Detail::MessageWritten);
     }
-    let run = match sheltered(root, || run(root, kind, action, timeout)) {
-        Ok(run) => run,
-        Err(error) => {
-            return message_not_used(action, written, refusal(C::GitNotStarted, error), &before);
-        }
+    let mut ran = None;
+    let kept = hidden::kept(root, |_| {
+        ran = Some(run(root, kind, action, timeout)?);
+        Ok(())
+    });
+    let Some(run) = ran else {
+        let error = kept.err().unwrap_or_default();
+        return message_not_used(action, written, refusal(C::GitNotStarted, error), &before);
     };
+    if let Err(message) = kept {
+        details.push(Detail::NotPutBack { message });
+    }
     let mut outcome = Outcome {
         kind: OutcomeKind::Unknown,
         action,

@@ -6,7 +6,7 @@ use crate::{
     Collect, MAX_HISTORY_REFS_BYTES, RepositoryStatus,
     branches::{self, Head},
     execute, execute_ok, git_in, git_output, git_text,
-    hidden::sheltered,
+    hidden::{self, Hidden},
     operation::{self, Operation},
     optional_text,
     recovery::range_paths,
@@ -26,7 +26,7 @@ pub(crate) fn merge(
     autostash: bool,
 ) -> Result<bool, String> {
     let (current, name) = checked(root, refname, expected_id, token)?;
-    let writes = added_by_merging(root, expected_id)?;
+    let writes = changed_by_merging(root, expected_id)?;
     // As the Kotlin application names it.
     let message = format!("--message=Merge branch '{name}' into {current}");
     // `--no-squash`, `--commit`: `branch.<name>.mergeOptions` may say otherwise.
@@ -66,7 +66,7 @@ pub(crate) fn rebase(
     // ponytail: a file moved so by one commit, then removed by a later one, is not seen.
     let mut writes = range_paths(root, expected_id, "HEAD")?;
     writes.extend(compare(root, &["--diff-filter=A", "HEAD", expected_id])?);
-    writes.extend(added_by_merging(root, expected_id)?);
+    writes.extend(changed_by_merging(root, expected_id)?);
     let args = [
         "--merge",
         "--no-stat",
@@ -113,13 +113,6 @@ fn start(
     autostash: bool,
 ) -> Result<bool, String> {
     let status = whole_status(root)?;
-    if autostash {
-        comes_back(root, &status)?;
-    }
-    nothing_lost(action, &in_the_way(root, writes, &status)?)?;
-    if autostash {
-        unmark(root)?;
-    }
     // `rerere.autoUpdate` would stage the conflicts it resolves, and Git would stop with nothing to say why.
     let options = [
         "-c",
@@ -133,9 +126,16 @@ fn start(
         },
     ];
     let before = last_stash(root)?;
-    let result = sheltered(root, || {
-        execute(git_in(root, &[&options, args].concat()), slow())
-    });
+    let result = hidden::kept(root, |hidden| {
+        if autostash {
+            comes_back(root, &status, hidden)?;
+        }
+        nothing_lost(action, &in_the_way(root, writes, &status, hidden)?)?;
+        if autostash {
+            unmark(root)?;
+        }
+        Ok(execute(git_in(root, &[&options, args].concat()), slow()))
+    })?;
     let (after, _, files) = operation::detect_with_files(root, operation::unmerged(root)?)?;
     let error = match result {
         Ok((output, _)) if output.status.success() || !after.conflicts.is_empty() => {
@@ -183,13 +183,14 @@ fn put_back(root: &Path, action: &str) -> Result<(), String> {
 
 /// Refuses what the autostash of Git would lose: it does not put the index back, and restores the files of the last commit
 /// over what took their place.
-fn comes_back(root: &Path, status: &RepositoryStatus) -> Result<(), String> {
+fn comes_back(root: &Path, status: &RepositoryStatus, hidden: &Hidden) -> Result<(), String> {
     nothing_replaced(root, status)?;
     let unstaged: BTreeSet<_> = status
         .unstaged
         .iter()
         .filter(|entry| !entry.submodule)
         .map(|entry| &entry.path_bytes)
+        .chain(hidden.keys())
         .collect();
     let mut staged = status.staged.iter();
     match staged.find(|entry| unstaged.contains(&entry.path_bytes)) {
@@ -202,8 +203,8 @@ fn comes_back(root: &Path, status: &RepositoryStatus) -> Result<(), String> {
     }
 }
 
-/// The files that merging the commit `id` would add, conflicts included.
-fn added_by_merging(root: &Path, id: &str) -> Result<Vec<Vec<u8>>, String> {
+/// The files that merging the commit `id` would write or delete, conflicts included.
+fn changed_by_merging(root: &Path, id: &str) -> Result<Vec<Vec<u8>>, String> {
     let args = [
         "merge-tree",
         "--write-tree",
@@ -223,7 +224,7 @@ fn added_by_merging(root: &Path, id: &str) -> Result<Vec<Vec<u8>>, String> {
         Some(0 | 1) => {
             let listed = stdout_text(&output);
             let tree = listed.split('\0').next().unwrap_or_default();
-            compare(root, &["--diff-filter=A", "HEAD", tree])
+            compare(root, &["HEAD", tree])
         }
         Some(129) => Err("This needs Git 2.38 or later. Nothing was changed".to_owned()),
         _ => Err(format!("{}. Nothing was changed", stderr_text(&output))),
@@ -231,13 +232,16 @@ fn added_by_merging(root: &Path, id: &str) -> Result<Vec<Vec<u8>>, String> {
 }
 
 /// Which of these files to write would take the place of something else than a file of the last commit. Git overwrites an
-/// ignored file without a word, but for the fast-forward of a merge, whatever `--no-overwrite-ignore` says.
+/// ignored file without a word, but for the fast-forward of a merge, whatever `--no-overwrite-ignore` says; and with an
+/// autostash, the hidden changes of a marked file too.
 fn in_the_way(
     root: &Path,
     mut writes: Vec<Vec<u8>>,
     status: &RepositoryStatus,
+    hidden: &Hidden,
 ) -> Result<Vec<Vec<u8>>, String> {
-    let head = names(root, &["ls-tree", "-r", "-z", "--name-only", "HEAD"])?;
+    let mut head = names(root, &["ls-tree", "-r", "-z", "--name-only", "HEAD"])?;
+    head.retain(|path| !hidden.contains_key(path));
     let mut expected: BTreeSet<_> = head.into_iter().collect();
     writes.retain(|path| !expected.contains(path));
     for entry in status.staged.iter().chain(&status.unstaged) {

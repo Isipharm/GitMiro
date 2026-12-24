@@ -323,6 +323,8 @@ test("a result says what is established, by kind and detail", () => {
   const stash = outcomeView(outcome({ details: [{ kind: "autostash_kept", stash: C, conflicts: true }] }));
   assert.equal(stash.tone, "stopped", "local changes left in the stash are not a plain success");
   assert.match(stash.lines[0], /kept them in the stash as ccccccc/);
+  const replaced = outcomeView(outcome({ action: "abort", details: [{ kind: "not_put_back", message: "Git replaced a.json" }] }));
+  assert.deepEqual([replaced.tone, replaced.lines[0]], ["stopped", "Git replaced a.json."]);
 
   const before = { head: A, head_ref: null, stash: null, operation: rebase() };
   const next = outcomeView(outcome({ kind: "stopped", before, after: { ...before, head: B }, details: [{ kind: "new_conflict" }, { kind: "advanced_partially" }] }));

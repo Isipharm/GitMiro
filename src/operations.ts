@@ -94,7 +94,8 @@ export type Detail =
       | "no_expected_effect" | "message_written" | "git_refused" }
   | { kind: "hook_rejected"; hook: string }
   | { kind: "autostash_kept"; stash: string | null; conflicts: boolean }
-  | { kind: "readback_failed"; message: string };
+  | { kind: "readback_failed"; message: string }
+  | { kind: "not_put_back"; message: string };
 export type OutcomeSummary = { head: string | null; head_ref: string | null; stash: string | null; operation: OperationState };
 export type Differences = { head: boolean; head_ref: boolean; refs: string[]; operation_files: boolean; index: boolean; worktree: boolean };
 export type Outcome = {
@@ -473,6 +474,7 @@ function detailText(detail: Detail): string | null {
     case "timeout": return "Git was stopped before it finished, or could not be followed to its end.";
     case "no_expected_effect": return "Git reported success, but the repository is not in the state this action leads to.";
     case "readback_failed": return `The repository could not be read afterwards: ${detail.message}.`;
+    case "not_put_back": return `${detail.message}.`;
     case "message_written": return "Your message was saved as the message of the operation.";
     case "git_refused": return null; // said by the title
     default: return `Unknown detail (${(detail as { kind: string }).kind}).`;
@@ -510,7 +512,7 @@ export function outcomeView(outcome: Outcome, { noIdentity = false } = {}): Resu
     ({ tone, title, lines: [...lines, ...more.filter((line) => line !== null)], output });
   switch (outcome.kind) {
     case "completed":
-      return view(has("autostash_kept") ? "stopped" : "done", outcome.action === "abort" ? `${Name} aborted` : `${Name} completed`, moved);
+      return view(has("autostash_kept") || has("not_put_back") ? "stopped" : "done", outcome.action === "abort" ? `${Name} aborted` : `${Name} completed`, moved);
     case "stopped": {
       if (has("git_refused")) {
         const explained = has("hook_rejected") || has("signature_failed");
