@@ -16,20 +16,16 @@ use std::{
 /// The largest image that is read.
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
-/// How long the copy of an image that was opened is kept, at least.
-const COPY_AGE: Duration = Duration::from_secs(24 * 60 * 60);
-
 /// The first line of the text that Git holds in place of a file kept by Git LFS.
 const LFS_POINTER: &str = "version https://git-lfs.github.com/spec/v1";
 
 /// The formats that the Kotlin app shows, told by the extension: it also chooses the application that opens the file. SVG is
 /// text there; it is markup too, which must not come from a repository into the page.
 pub(crate) fn is_image(path_bytes: &[u8]) -> bool {
-    let extension = path_bytes.rsplit(|byte| *byte == b'.').next();
-    path_bytes.contains(&b'.')
-        && ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]
-            .iter()
-            .any(|image| extension.is_some_and(|name| name.eq_ignore_ascii_case(image.as_bytes())))
+    let path = path_bytes.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"]
+        .iter()
+        .any(|extension| path.ends_with(extension.as_bytes()))
 }
 
 /// Whether a patch shows a pointer to a file kept by Git LFS.
@@ -179,10 +175,11 @@ pub(crate) fn open_image(
     let name = reveal::component(name.unwrap_or_default())?;
     let bytes = image(root, path_bytes, id, false)?
         .ok_or("Git LFS has not downloaded this version of the image")?;
-    // A recent copy may still be open, from another window too.
+    // The copies of more than a day go: a recent one may still be open, from another window too.
+    let day = Duration::from_secs(24 * 60 * 60);
     for old in fs::read_dir(copies).into_iter().flatten().flatten() {
         let written = old.metadata().and_then(|folder| folder.modified());
-        if written.is_ok_and(|time| time.elapsed().is_ok_and(|age| age > COPY_AGE)) {
+        if written.is_ok_and(|time| time.elapsed().is_ok_and(|age| age > day)) {
             let _ = fs::remove_dir_all(old.path());
         }
     }

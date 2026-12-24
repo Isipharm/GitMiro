@@ -1155,12 +1155,7 @@ fn parse_file_diff(stdout: Vec<u8>, path_bytes: &[u8]) -> FileDiff {
     });
     let patch = String::from_utf8_lossy(&stdout);
     // A link replaced by an image, or the reverse, prints two files: they are not two versions of one.
-    let is_image = file_version::is_image(path_bytes)
-        && patch
-            .lines()
-            .filter(|line| line.starts_with("diff --git "))
-            .count()
-            == 1;
+    let is_image = file_version::is_image(path_bytes) && !patch.contains("\ndiff --git ");
     let patch = match patch {
         Cow::Borrowed(patch)
             if !is_binary && !(is_image && file_version::shows_lfs_pointer(patch)) =>

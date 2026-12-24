@@ -27,7 +27,7 @@ const AT = String.raw`@[\w.:]+`;
 const DIRECTIVE = String.raw`^\s*#\s*\w+`;
 const TEXT_BLOCK: Array<[string, string]> = [['"""', '"""']];
 
-const LANGUAGES: Record<string, Rules> = {
+const RULES: Record<string, Rules> = {
   "kt kts": {
     annotation: AT,
     strings: TEXT_BLOCK,
@@ -146,15 +146,11 @@ function compile({ keywords, comment = "//.*", annotation = "(?!)", mark = "(?!)
   };
 }
 
-const compiled = new Map<string, Language>();
-
-function languageOf(path: string): Language | null {
-  const extension = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
-  const name = Object.keys(LANGUAGES).find((extensions) => extensions.split(" ").includes(extension));
-  if (!name || !path.includes(".")) return null;
-  if (!compiled.has(name)) compiled.set(name, compile(LANGUAGES[name]));
-  return compiled.get(name)!;
-}
+/** The language of each extension, compiled when it is first asked for. */
+const LANGUAGES = new Map(Object.entries(RULES).flatMap(([extensions, rules]) => {
+  let language: Language | undefined;
+  return extensions.split(" ").map((extension): [string, () => Language] => [`.${extension}`, () => (language ??= compile(rules))]);
+}));
 
 /** The tokens of a line that starts inside `block`, if any, and the block that its end leaves open. */
 function tokenize(text: string, { pattern, keywords, blocks, ignoreCase }: Language, block: Block | null): [Token[], Block | null] {
@@ -215,8 +211,8 @@ function startsInside(text: string, open: string, close: string): boolean {
 }
 
 /** The tokens of each line of a hunk of the file `path`. */
-export function highlight({ old_start, lines }: Pick<Hunk, "old_start" | "lines">, path: string): Token[][] {
-  const language = languageOf(path);
+export function highlight({ old_start, lines }: Hunk, path: string): Token[][] {
+  const language = LANGUAGES.get(/\.[^.]*$/.exec(path)?.[0].toLowerCase() ?? "")?.();
   if (!language) return lines.map(({ text }) => [{ text, kind: null }]);
   const shown = lines.filter(({ kind }) => kind !== "removed").map(({ text }) => text).join("\n");
   const start = old_start > 1 ? [...language.blocks].find(([open, { close }]) => startsInside(shown, open, close)) : undefined;
