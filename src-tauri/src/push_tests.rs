@@ -13,6 +13,7 @@ fn request(destination: &str, mode: Mode) -> Request {
         destination: destination.to_owned(),
         mode,
         set_upstream: false,
+        tags: false,
     }
 }
 
@@ -1507,6 +1508,9 @@ fn graph_analysis_never_fetches_missing_promisor_objects() {
     let pack_dir = repo.path.join(".git/objects/pack");
     assert!(std::fs::read_dir(pack_dir).unwrap().next().is_none());
 }
+
+#[path = "push_remote_tests.rs"]
+mod remote_tests;
 
 #[path = "push_tag_tests.rs"]
 mod tag_publication;

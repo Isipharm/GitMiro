@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type CSSProperties, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type FolderRow, folderBytes } from "./changed-files";
 import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
 import { cloneDestination, cloneFolderName } from "./clone";
@@ -11,6 +11,7 @@ import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict
 import { ConflictResolver } from "./ConflictResolver";
 import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
 import { showModal } from "./dialog";
+import { type ConflictVersion, type FileDiff, CommitFileDiff, FileDiffContent } from "./DiffView";
 import { ActionButtons, type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
 import {
   COMMIT_ACTIONS,
@@ -61,6 +62,7 @@ import { TagActions } from "./TagActions";
 import type { CheckoutPreparation } from "./tag-actions";
 import {
   type FetchPrompt,
+  type FetchReport,
   type FetchRun,
   type Listen,
   type RemoteAction,
@@ -80,25 +82,19 @@ import {
 import { type Revealed, revealMessage } from "./reveal";
 import {
   type FileSelection,
-  type Hunk,
   type HunkSelection,
   type LineSelection,
   type StatusEntry,
   type StatusGroup,
   diffGroupAfterChange,
   fileKey,
-  hunkRange,
   keepsShownDiff,
-  lineKey,
-  numberLines,
   samePathBytes,
   selectFile,
   selectedKeys,
   selectionBlocker,
   toggleLine,
-  toSelection,
   unstagesAllOfNewFile,
-  wholeHunk,
 } from "./diff-selection";
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
 import { reachableCommitIds } from "./history-filter";
@@ -152,20 +148,8 @@ type RepositoryStatus = {
   /** The actions Rust offers for `operation`; their preparation can still refuse them. */
   operation_actions: Action[];
 };
-type ConflictVersion = { kind: "text" | "binary" | "submodule" | "deleted" | "tooLarge"; content: string | null };
 /** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
 type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string };
-type FileDiff = {
-  kind: "text" | "binary" | "submodule" | "conflict" | "tooLarge";
-  patch: string | null;
-  current: ConflictVersion | null;
-  incoming: ConflictVersion | null;
-  /** The diff header (blob ids, modes) that `apply_diff_selection` checks; for a conflict, the snapshot token that
-   * `resolve_conflict_file` checks (GM-81); `null` for binary diffs. */
-  snapshot: string | null;
-  hunks: Hunk[];
-};
-
 type Commit = {
   id: string;
   subject: string;
@@ -233,206 +217,6 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
         <circle cx={laneX(commit.lane)} cy={centerY} r="5" fill={color(commit.lane)} />
       )}
     </svg>
-  );
-}
-
-// A carriage return stays in the text (a CRLF blob keeps it in the index) and shows as a visible mark.
-function LineText({ text }: { text: string }) {
-  return (
-    <span className="diff-text">
-      {text.split("\r").map((part, index) => (
-        <Fragment key={index}>
-          {index > 0 && <span className="diff-cr" title="Carriage return">␍</span>}
-          {part}
-        </Fragment>
-      ))}
-    </span>
-  );
-}
-
-/** What the lines of a status diff offer. */
-type LineControls = {
-  group: StatusGroup;
-  keys: ReadonlySet<string>;
-  busy: boolean;
-  unstagesAll: (selection: HunkSelection[]) => boolean;
-  onToggle: (key: string) => void;
-  onClear: () => void;
-  onApply: (selection: HunkSelection[], noun: string) => void;
-  /** Absent when the lines have no earlier version to go back to in the working tree. */
-  onDiscard?: (selection: HunkSelection[], noun: string) => void;
-  discardBlocked?: string;
-};
-
-function DiffToolbar({ hunks, group, keys, busy, unstagesAll, onClear, onApply, onDiscard, discardBlocked }: LineControls & { hunks: Hunk[] }) {
-  const verb = group === "unstaged" ? "Stage" : "Unstage";
-  const selection = toSelection(keys);
-  const noun = keys.size === 1 ? "1 line" : `${keys.size} lines`;
-  const allSelected = keys.size > 0 && unstagesAll(selection);
-  // A staged new file is diffed against /dev/null: always one hunk.
-  const wholeFileOnly = unstagesAll(wholeHunk(hunks, 0));
-  return (
-    <div className="diff-toolbar">
-      <button
-        className="button button-primary"
-        type="button"
-        disabled={busy || !keys.size || allSelected}
-        onClick={() => onApply(selection, noun)}
-      >
-        {verb} selected lines{keys.size ? ` (${keys.size})` : ""}
-      </button>
-      {onDiscard && (
-        <button className="button button-danger" type="button" disabled={busy || !keys.size || !!discardBlocked} title={discardBlocked} onClick={() => onDiscard(selection, noun)}>
-          Discard…
-        </button>
-      )}
-      <button className="button button-secondary" type="button" disabled={busy || !keys.size} onClick={onClear}>
-        Clear selection
-      </button>
-      {wholeFileOnly && <p className="muted" role="status">Use Unstage on the whole file to remove a new file from the index.</p>}
-    </div>
-  );
-}
-
-// The hunks of a text diff. With `controls`, added and removed lines carry a native checkbox (the whole row is its label)
-// and each hunk has its own action; without, the lines are only shown. An action that would unstage all of a staged new
-// file is disabled: Rust refuses it, only the whole-file Unstage removes the file.
-function DiffHunks({ hunks, controls }: { hunks: Hunk[]; controls?: LineControls }) {
-  const verb = controls?.group === "unstaged" ? "Stage" : "Unstage";
-  return (
-    <>
-      {controls && <DiffToolbar hunks={hunks} {...controls} />}
-      <div className="diff-hunks">
-        <div className="diff-hunks-content">
-          {hunks.map((hunk, hunkIndex) => {
-            const numbers = numberLines(hunk);
-            const range = hunkRange(hunk);
-            const position = `${hunkIndex + 1} of ${hunks.length}`;
-            return (
-              <section className="diff-hunk" aria-label={`Hunk ${position}, ${range}`} key={hunkIndex}>
-                <header className="diff-hunk-header">
-                  <code>{range}</code>
-                  {controls && (
-                    <button
-                      className="status-action diff-hunk-action"
-                      type="button"
-                      aria-label={`${verb} hunk ${position}`}
-                      disabled={controls.busy || controls.unstagesAll(wholeHunk(hunks, hunkIndex))}
-                      onClick={() => controls.onApply(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
-                    >
-                      {verb} hunk
-                    </button>
-                  )}
-                  {controls?.onDiscard && (
-                    <button
-                      className="status-action"
-                      type="button"
-                      aria-label={`Discard hunk ${position}`}
-                      title={controls.discardBlocked}
-                      disabled={controls.busy || !!controls.discardBlocked}
-                      onClick={() => controls.onDiscard?.(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
-                    >
-                      Discard hunk…
-                    </button>
-                  )}
-                </header>
-                {hunk.lines.map((line, lineIndex) => {
-                  const { old, new: added } = numbers[lineIndex];
-                  const cells = (
-                    <>
-                      <span className="diff-number">{old ?? ""}</span>
-                      <span className="diff-number">{added ?? ""}</span>
-                      <span className="diff-sign" aria-hidden="true">
-                        {line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "}
-                      </span>
-                      <LineText text={line.text} />
-                    </>
-                  );
-                  const key = lineKey(hunkIndex, lineIndex);
-                  const checked = !!controls?.keys.has(key);
-                  return (
-                    <Fragment key={lineIndex}>
-                      {!controls || line.kind === "context" ? (
-                        <div className={`diff-line diff-${line.kind}`}><span />{cells}</div>
-                      ) : (
-                        <label className={`diff-line diff-${line.kind}${checked ? " diff-line-selected" : ""}`}>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            disabled={controls.busy}
-                            aria-label={`${line.kind === "added" ? `Added line ${added}` : `Removed line ${old}`}: ${line.text.replace(/\r/g, "").slice(0, 80)}`}
-                            onChange={() => controls.onToggle(key)}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter") {
-                                event.preventDefault();
-                                controls.onToggle(key);
-                              }
-                            }}
-                          />
-                          {cells}
-                        </label>
-                      )}
-                      {line.no_newline && <div className="diff-no-newline">\ No newline at end of file</div>}
-                    </Fragment>
-                  );
-                })}
-              </section>
-            );
-          })}
-        </div>
-      </div>
-    </>
-  );
-}
-
-// The content of a diff other than a conflict. `blocker` says why the lines of a status diff have no controls; a commit's
-// diff, which is only read, has neither.
-function FileDiffContent({ diff, blocker, controls }: { diff: FileDiff; blocker?: string | null; controls?: LineControls }) {
-  const body = diff.patch?.slice(diff.snapshot?.length ?? 0); // the patch without its header
-  return (
-    <>
-      {diff.kind === "binary" && <p className="muted" role="status">Binary file preview is not available.</p>}
-      {diff.kind === "tooLarge" && <p className="muted" role="status">This diff exceeds the 512 KiB preview limit.</p>}
-      {diff.kind === "submodule" && <p className="muted" role="status">Submodule change</p>}
-      {(diff.kind === "text" || diff.kind === "submodule") && (
-        <>
-          {diff.snapshot && (
-            <details className="file-diff-header">
-              <summary>Git diff header</summary>
-              <pre>{diff.snapshot}</pre>
-            </details>
-          )}
-          {diff.kind === "text" && blocker && <p className="muted diff-note" role="status">{blocker}</p>}
-          {diff.hunks.length ? <DiffHunks hunks={diff.hunks} controls={blocker ? undefined : controls} />
-            // A symlink, a mode-only change or an empty file: shown without the header, nothing to select.
-            : body ? <pre className="file-diff-patch">{body}</pre>
-            : <p className="muted diff-note">No content change.</p>}
-        </>
-      )}
-    </>
-  );
-}
-
-/** What a commit (`source`, in words) changed in one file. Mounted with the file as its `key`: it reads that diff once. */
-function CommitFileDiff({ path, commitId, source, file, onBack }: { path: string; commitId: string; source: string; file: ChangedFile; onBack: () => void }) {
-  const [diff, setDiff] = useState<FileDiff | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    invoke<FileDiff>("get_commit_file_diff", { path, commitId: file.commit ?? commitId, file }).then(setDiff, (failure) => setError(String(failure)));
-  }, []);
-  return (
-    <div className="file-diff-view" aria-label="File diff">
-      <header className="file-diff-heading">
-        <button id="diff-back" className="button button-secondary" onClick={onBack}>Back to history</button>
-        <div>
-          <h2 title={file.path}>{file.path}</h2>
-          <span>{source} {commitId.slice(0, 7)}{file.original && ` · renamed from ${file.original.path}`}</span>
-        </div>
-      </header>
-      {error ? <p className="error-message" role="alert">{error}</p>
-        : diff ? <FileDiffContent diff={diff} />
-        : <p className="muted" role="status">Loading diff…</p>}
-    </div>
   );
 }
 
@@ -562,8 +346,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [branchesError, setBranchesError] = useState<string | null>(null);
   const [branchPrompt, setBranchPrompt] = useState<BranchPrompt | null>(null);
   const branchOpenerRef = useRef<HTMLElement | null>(null);
-  // The operation of the pull that runs, which cancel_fetch names.
-  const pullRef = useRef<unknown>(null);
+  // The operation of the pull, or of the deletion of a remote branch, that runs: cancel_fetch names it.
+  const branchNetworkRef = useRef<unknown>(null);
   const [branchGuard] = useState(createRequestGuard);
   // GM-94: the remotes shown in the sidebar (each dialog reads its own), the remote whose details are open, the open
   // remote or fetch dialog, and the running or last fetch (one at a time, kept across views until dismissed).
@@ -1077,6 +861,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       rebase: false,
       autostash: true,
       reset: "mixed",
+      kept: [],
     });
   }
 
@@ -1121,10 +906,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     statusRefreshRef.current++; // a status read begun before the action would show the old status
     setActivity(mutation.running);
     focusTargetRef.current = () => document.getElementById("branch-reload") ?? document.getElementById("branch-cancel");
-    pullRef.current = mutation.args.operationId ?? null;
+    branchNetworkRef.current = mutation.args.operationId ?? null;
     const result = await runBranchMutation<RepositorySummary>(invoke as Invoke, path, mutation);
-    if (pullRef.current) void loadRemotes(path);
-    pullRef.current = null;
+    if (branchNetworkRef.current) void loadRemotes(path);
+    branchNetworkRef.current = null;
     changingStatusRef.current = false;
     setChangingStatus(false);
     if (!current()) return;
@@ -1160,11 +945,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       .find((element) => element?.isConnected && !element.matches(":disabled"));
   }
 
-  // A pull goes on until Rust answers: a cancel that comes too late changes nothing.
+  // They go on until Rust answers: a cancel that comes too late changes nothing.
   function cancelBranchAction() {
-    if (!pullRef.current) return closeDialog(setBranchPrompt, branchOpenerRef);
-    setActivity("Cancelling the pull, unless its fetch is already over…");
-    void invoke("cancel_fetch", { operationId: pullRef.current });
+    if (!branchNetworkRef.current) return closeDialog(setBranchPrompt, branchOpenerRef);
+    setActivity(branchPrompt?.action === "pull" ? "Cancelling the pull, unless its fetch is already over…" : "Cancelling, unless it is already deleted…");
+    void invoke("cancel_fetch", { operationId: branchNetworkRef.current });
   }
 
   // Runs a confirmed action once, like a branch action: success or error, the repository (HEAD, history, status) and the
@@ -1342,10 +1127,22 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
   }
 
+  // As in the Kotlin application: fetches every remote with prune, then offers to delete the local branches whose remote
+  // branch is gone, unless the user went on to something else meanwhile.
+  async function pruneBranches(opener: HTMLElement) {
+    if (!repository) return;
+    const snapshot = await invoke<Remotes>("list_remotes", { path: repository.path }).catch((error) => setRemotesError(String(error)));
+    if (!snapshot || repositoryPathRef.current !== repository.path) return;
+    const report = await startFetch({ ...newFetchPrompt(null), snapshot, prune: true });
+    if (report?.remotes.some((remote) => remote.outcome === "fetched") && !document.querySelector("dialog[open]")) {
+      openBranchDialog("prune", null, opener);
+    }
+  }
+
   // Starts the confirmed fetch with the read the dialog showed. Progress shows in the sidebar, where it can be
   // followed and cancelled from any view; afterwards remotes, branches and history are read again, whatever the end.
-  async function startFetch() {
-    const prompt = fetchPrompt;
+  // Returns the report, unless another action still runs.
+  async function startFetch(prompt: FetchPrompt | null) {
     if (!repository || !prompt?.snapshot || fetchingRef.current || changingStatusRef.current || committingRef.current) return;
     const path = repository.path;
     const run: FetchRun = {
@@ -1366,8 +1163,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     const update = (change: (shown: FetchRun) => FetchRun | null) =>
       setFetchRun((shown) => shown?.operationId === run.operationId ? change(shown) : shown);
     let summary = "";
+    let report: FetchReport | null = null;
     try {
-      const report = await runFetch(invoke as Invoke, listen as Listen, run, prompt.snapshot.token,
+      report = await runFetch(invoke as Invoke, listen as Listen, run, prompt.snapshot.token,
         (event) => update((shown) => applyProgress(shown, event)));
       update((shown) => ({ ...shown, report }));
       summary = fetchSummary(report).text;
@@ -1385,6 +1183,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setActivity(summary);
     focusTargetRef.current = () => document.getElementById("fetch-summary") ?? document.getElementById("fetch-retry");
     refreshAfterFetch(path);
+    return report;
   }
 
   // Pull, push and tag publication (GM-99/GM-103): the network slot blocks other writers, and the refs are read
@@ -2038,6 +1837,15 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     <button
                       className="status-action"
                       type="button"
+                      title={fetching ? FETCH_RUNNING : "Fetch, then delete the local branches whose remote branch is gone"}
+                      disabled={branchBusy || fetching || !remotes?.remotes.length}
+                      onClick={(event) => void pruneBranches(event.currentTarget)}
+                    >
+                      Prune…
+                    </button>
+                    <button
+                      className="status-action"
+                      type="button"
                       onClick={() => {
                         void loadRemotes(repository.path);
                         void loadBranches(repository.path);
@@ -2287,6 +2095,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     </div>
                   ) : fileDiff && (
                     <FileDiffContent
+                      file={{ repository: repository.path, path: selectedDiff.path, pathBytes: selectedDiff.pathBytes, onDisk: selectedDiff.group === "unstaged" }}
                       diff={fileDiff}
                       blocker={selectionBlocker(fileDiff)}
                       controls={{
@@ -2749,7 +2558,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
           busy={fetching || syncNetworkBusy}
           onPrune={(prune) => setFetchPrompt({ ...fetchPrompt, prune })}
           onCancel={() => closeDialog(setFetchPrompt, fetchOpenerRef)}
-          onConfirm={() => void startFetch()}
+          onConfirm={() => void startFetch(fetchPrompt)}
           onReload={() => {
             focusTargetRef.current = () => document.getElementById("fetch-dialog-cancel");
             void readFetchPrompt(newFetchPrompt(fetchPrompt.remote));

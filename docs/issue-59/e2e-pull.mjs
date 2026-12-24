@@ -2,9 +2,8 @@
 // changes, and with a remote that does not answer, on a real Tauri executable and real Git repositories (harness of GM-112).
 // Usage: node docs/issue-59/e2e-pull.mjs <exe> <out-dir> [pull|conflicts|changes|network]
 import { createServer } from "node:http";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, head, key, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, work, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, escape, ev, flat, focusOn, git, head, key, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, withRemote, write } from "../gm112/harness.mjs";
 
 const PULL = button(".branch-details", "Pull into current…"), SYNC = button(".sync-group", "Pull…");
 const MERGE = box("Pull with merge"), REBASE = box("Pull with rebase"), ASIDE = box("autostash");
@@ -14,17 +13,8 @@ const ask = async () => { await click(SYNC); await ready(); };
 const confirm = () => click(button(DIALOG, "Pull branch"));
 const remotely = (repo) => git(repo, "rev-parse", "origin/main");
 
-/** `project`, on `main` as its remote has it, and `other`, a clone where someone else commits. */
-function repositories(files) {
-  const repo = create("project", files), bare = join(work, "remote.git"), other = join(work, "other");
-  git(work, "init", "-q", "--bare", bare); git(repo, "remote", "add", "origin", bare);
-  git(repo, "push", "-q", "-u", "origin", "main"); git(work, "clone", "-q", bare, other);
-  const push = (message, files, to = "main") => { const id = commit(other, message, files); git(other, "push", "-q", "origin", `HEAD:${to}`); return id; };
-  return { repo, push, bare };
-}
-
 async function pullGroup() {
-  const { repo, push } = repositories({ "f.txt": "base\n" });
+  const { repo, push } = withRemote({ "f.txt": "base\n" });
   git(repo, "push", "-q", "origin", "main:feature/x"); git(repo, "switch", "-qc", "alone"); git(repo, "switch", "-q", "main");
   const base = head(repo), first = push("First", { "first.txt": "1\n" });
   await openRepository(repo);
@@ -62,7 +52,7 @@ async function pullGroup() {
 }
 
 async function conflictsGroup() {
-  const { repo, push } = repositories({ "f.txt": "base\n" });
+  const { repo, push } = withRemote({ "f.txt": "base\n" });
   commit(repo, "Mine", { "f.txt": "mine\n" }); push("Theirs", { "f.txt": "theirs\n" });
   const before = head(repo);
   await openRepository(repo);
@@ -81,7 +71,7 @@ async function conflictsGroup() {
 }
 
 async function changesGroup() {
-  const { repo, push } = repositories({ "f.txt": "base\n", "mine.txt": "base\n" });
+  const { repo, push } = withRemote({ "f.txt": "base\n", "mine.txt": "base\n" });
   push("Theirs", { "f.txt": "theirs\n" });
   write(repo, "mine.txt", "mine\n"); write(repo, "new.txt", "new\n");
   const before = state(repo), start = head(repo);
@@ -99,7 +89,7 @@ async function changesGroup() {
 }
 
 async function networkGroup() {
-  const { repo, push, bare } = repositories({ "f.txt": "base\n" });
+  const { repo, push, bare } = withRemote({ "f.txt": "base\n" });
   let requests = 0;
   const server = createServer(() => { requests++; }); // never answers
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

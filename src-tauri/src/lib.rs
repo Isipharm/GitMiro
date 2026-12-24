@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs,
@@ -23,6 +24,7 @@ mod conflict_blocks;
 mod conflict_side;
 mod discard;
 mod fetch;
+mod file_version;
 mod hidden;
 mod merge;
 mod operation;
@@ -183,6 +185,8 @@ enum ConflictSide {
 enum FileDiffKind {
     Text,
     Binary,
+    /// Binary contents, or pointers of Git LFS, that `get_image` gives as images.
+    Image,
     Submodule,
     Conflict,
     /// Only for a commit's file: a status diff over the limit is an error.
@@ -218,7 +222,7 @@ struct FileDiff {
     current: Option<ConflictVersion>,
     incoming: Option<ConflictVersion>,
     /// The diff header up to the first `@@` (full blob ids and modes); `apply_diff_selection` refuses a selection made
-    /// on another one. For a conflict, the token `resolve_conflict_file` checks (GM-81). `None` for binary diffs.
+    /// on another one. For a conflict, the token `resolve_conflict_file` checks (GM-81).
     snapshot: Option<String>,
     /// Only for `Text` diffs; empty when Git printed something the parser does not take (a type change).
     hunks: Vec<Hunk>,
@@ -1101,7 +1105,7 @@ fn file_diff(path: &Path, path_bytes: &[u8], group: StatusGroup) -> Result<FileD
     if !(output.status.success() || untracked && output.status.code() == Some(1)) {
         return Err(stderr_text(&output));
     }
-    let mut diff = parse_file_diff(output.stdout);
+    let mut diff = parse_file_diff(output.stdout, path_bytes);
     // A file with a `filter` attribute (Git LFS, clean/smudge), whose diff shows the cleaned form, can only be staged
     // as a whole file; checked only when there are hunks to withhold. An attribute lookup that fails withholds them
     // too: the diff still shows, line actions are refused.
@@ -1158,14 +1162,32 @@ fn no_preview(kind: FileDiffKind) -> FileDiff {
     }
 }
 
-/// The patch of one file, as `diff_command` prints it.
-fn parse_file_diff(stdout: Vec<u8>) -> FileDiff {
+/// The patch of the file `path_bytes`, as `diff_command` prints it.
+fn parse_file_diff(stdout: Vec<u8>, path_bytes: &[u8]) -> FileDiff {
     let is_binary = stdout.split(|byte| *byte == b'\n').any(|line| {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         line.starts_with(b"Binary files ") && line.ends_with(b" differ")
     });
-    let Some(patch) = String::from_utf8(stdout).ok().filter(|_| !is_binary) else {
-        return no_preview(FileDiffKind::Binary);
+    let patch = String::from_utf8_lossy(&stdout);
+    // A link replaced by an image, or the reverse, prints two files: they are not two versions of one.
+    let is_image = file_version::is_image(path_bytes) && !patch.contains("\ndiff --git ");
+    let patch = match patch {
+        Cow::Borrowed(patch)
+            if !is_binary && !(is_image && file_version::shows_lfs_pointer(patch)) =>
+        {
+            patch.to_owned()
+        }
+        // No text to show, but the header still names the two versions.
+        patch => {
+            return FileDiff {
+                snapshot: Some(diff_header(&patch).to_owned()),
+                ..no_preview(if is_image {
+                    FileDiffKind::Image
+                } else {
+                    FileDiffKind::Binary
+                })
+            };
+        }
     };
     let snapshot = diff_header(&patch).to_owned();
     // By mode, not by text: `--submodule=short` prints a gitlink as a `Subproject commit <id>` text line. The whole
@@ -1451,7 +1473,10 @@ fn apply_selection(
     match diff.kind {
         FileDiffKind::Text => {}
         FileDiffKind::Conflict => return Err("Resolve the conflict first".to_owned()),
-        FileDiffKind::Binary | FileDiffKind::Submodule | FileDiffKind::TooLarge => {
+        FileDiffKind::Binary
+        | FileDiffKind::Image
+        | FileDiffKind::Submodule
+        | FileDiffKind::TooLarge => {
             return Err(
                 "Binary files and submodules can only be staged or unstaged as a whole file"
                     .to_owned(),
@@ -2795,6 +2820,68 @@ async fn reveal_in_file_manager(
     .await
 }
 
+/// The whole text of the version `id` of a file, named by the header of its diff (issue #63).
+#[tauri::command]
+async fn get_file_text(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    id: String,
+) -> Result<String, String> {
+    in_open_repository(state, path, false, "Could not read the file", move |root| {
+        file_version::text(root, &id)
+    })
+    .await
+}
+
+/// The bytes of an image: the version `id`, or the one on disk without it; `null` when only a Git LFS server has it, unless
+/// `download` is set (issue #63).
+#[tauri::command]
+async fn get_image(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    path_bytes: Vec<u8>,
+    id: Option<String>,
+    download: bool,
+) -> Result<tauri::ipc::Response, String> {
+    let image = in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read the image",
+        move |root| file_version::image(root, &path_bytes, id.as_deref(), download),
+    );
+    Ok(match image.await? {
+        Some(bytes) => tauri::ipc::Response::new(bytes),
+        None => tauri::ipc::Response::new("null".to_owned()),
+    })
+}
+
+/// Opens a copy of a version of an image in the application the system associates with it (issue #63).
+#[tauri::command]
+async fn open_image(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    path: String,
+    path_bytes: Vec<u8>,
+    id: Option<String>,
+) -> Result<(), String> {
+    let copies = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| format!("Could not locate the cache folder: {error}"))?
+        .join("images");
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not open the image",
+        move |root| {
+            file_version::open_image(root, &path_bytes, id.as_deref(), &copies, reveal::launch)
+        },
+    )
+    .await
+}
+
 /// Local and remote-tracking branches, HEAD (attached, detached or unborn) and the snapshot token the branch actions
 /// require (GM-87). Writes nothing.
 #[tauri::command]
@@ -2904,6 +2991,24 @@ async fn reset_losses(
         false,
         "Could not read what would be lost",
         move |root| commit_actions::lost(root, &commit_id),
+    )
+    .await
+}
+
+/// What deleting the remote branch `refname`, shown at `expected_id`, would lose (issue #61).
+#[tauri::command]
+async fn remote_branch_losses(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+    expected_id: String,
+) -> Result<commit_actions::Lost, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read what would be lost",
+        move |root| commit_actions::lost_with(root, &refname, &expected_id),
     )
     .await
 }
@@ -3021,6 +3126,27 @@ async fn delete_branch(
         "Could not delete the branch",
         move |root| {
             branches::delete(root, &refname, &expected_id, &token)?;
+            repository_summary(root)
+        },
+    )
+    .await
+}
+
+/// Deletes these local branches with their commits, whose branch on a remote is gone (issue #61).
+#[tauri::command]
+async fn delete_gone_branches(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    branches: Vec<branches::Shown>,
+    token: String,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not delete the branches",
+        move |root| {
+            branches::delete_gone(root, &branches, &token)?;
             repository_summary(root)
         },
     )
@@ -3647,6 +3773,33 @@ async fn change_submodule(
     .map_err(|error| format!("Could not change the submodule: {error}"))?
 }
 
+/// Deletes on its remote the branch that `refname` follows, unless it no longer is at `expected_id` there (issue #61). Other
+/// writers wait for it, and `cancel_fetch` names it by `operation_id`, as for a push.
+#[tauri::command]
+async fn delete_remote_branch(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+    expected_id: String,
+    operation_id: String,
+) -> Result<RepositorySummary, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let running = state.0.fetches.start_push(&operation_id)?;
+        let root = state.open_root(&path)?;
+        let root = Path::new(&root);
+        push::delete(
+            root,
+            &refname,
+            &expected_id,
+            &sync_context(&state, &running),
+        )?;
+        repository_summary(root)
+    })
+    .await
+    .map_err(|error| format!("Could not delete the remote branch: {error}"))?
+}
+
 fn sync_context<'a>(state: &'a AppState, running: &'a fetch::Running) -> fetch::Context<'a> {
     fetch::Context {
         git: git_command,
@@ -3750,16 +3903,22 @@ pub fn run() {
             change_stash,
             apply_diff_selection,
             reveal_in_file_manager,
+            get_file_text,
+            get_image,
+            open_image,
             list_branches,
             checkout_branch,
             merge_branch,
             rebase_branch,
             commit_action,
             reset_losses,
+            remote_branch_losses,
             create_branch,
             create_tracking_branch,
             rename_branch,
             delete_branch,
+            delete_gone_branches,
+            delete_remote_branch,
             set_branch_upstream,
             list_remotes,
             add_remote,

@@ -92,7 +92,7 @@ pub(crate) fn file_diff(
     if output.stdout.is_empty() {
         return Err("This commit does not change this file".to_owned());
     }
-    Ok(parse_file_diff(output.stdout))
+    Ok(parse_file_diff(output.stdout, &file.entry.path_bytes))
 }
 
 /// A full commit id as a revision that can only name a commit.
