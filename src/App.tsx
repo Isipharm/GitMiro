@@ -62,6 +62,7 @@ import { TagActions } from "./TagActions";
 import type { CheckoutPreparation } from "./tag-actions";
 import {
   type FetchPrompt,
+  type FetchReport,
   type FetchRun,
   type Listen,
   type RemoteAction,
@@ -345,8 +346,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [branchesError, setBranchesError] = useState<string | null>(null);
   const [branchPrompt, setBranchPrompt] = useState<BranchPrompt | null>(null);
   const branchOpenerRef = useRef<HTMLElement | null>(null);
-  // The operation of the pull that runs, which cancel_fetch names.
-  const pullRef = useRef<unknown>(null);
+  // The operation of the pull, or of the deletion of a remote branch, that runs: cancel_fetch names it.
+  const branchNetworkRef = useRef<unknown>(null);
   const [branchGuard] = useState(createRequestGuard);
   // GM-94: the remotes shown in the sidebar (each dialog reads its own), the remote whose details are open, the open
   // remote or fetch dialog, and the running or last fetch (one at a time, kept across views until dismissed).
@@ -860,6 +861,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       rebase: false,
       autostash: true,
       reset: "mixed",
+      kept: [],
     });
   }
 
@@ -904,10 +906,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     statusRefreshRef.current++; // a status read begun before the action would show the old status
     setActivity(mutation.running);
     focusTargetRef.current = () => document.getElementById("branch-reload") ?? document.getElementById("branch-cancel");
-    pullRef.current = mutation.args.operationId ?? null;
+    branchNetworkRef.current = mutation.args.operationId ?? null;
     const result = await runBranchMutation<RepositorySummary>(invoke as Invoke, path, mutation);
-    if (pullRef.current) void loadRemotes(path);
-    pullRef.current = null;
+    if (branchNetworkRef.current) void loadRemotes(path);
+    branchNetworkRef.current = null;
     changingStatusRef.current = false;
     setChangingStatus(false);
     if (!current()) return;
@@ -943,11 +945,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       .find((element) => element?.isConnected && !element.matches(":disabled"));
   }
 
-  // A pull goes on until Rust answers: a cancel that comes too late changes nothing.
+  // They go on until Rust answers: a cancel that comes too late changes nothing.
   function cancelBranchAction() {
-    if (!pullRef.current) return closeDialog(setBranchPrompt, branchOpenerRef);
-    setActivity("Cancelling the pull, unless its fetch is already over…");
-    void invoke("cancel_fetch", { operationId: pullRef.current });
+    if (!branchNetworkRef.current) return closeDialog(setBranchPrompt, branchOpenerRef);
+    setActivity(branchPrompt?.action === "pull" ? "Cancelling the pull, unless its fetch is already over…" : "Cancelling, unless it is already deleted…");
+    void invoke("cancel_fetch", { operationId: branchNetworkRef.current });
   }
 
   // Runs a confirmed action once, like a branch action: success or error, the repository (HEAD, history, status) and the
@@ -1125,10 +1127,22 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
   }
 
+  // As in the Kotlin application: fetches every remote with prune, then offers to delete the local branches whose remote
+  // branch is gone, unless the user went on to something else meanwhile.
+  async function pruneBranches(opener: HTMLElement) {
+    if (!repository) return;
+    const snapshot = await invoke<Remotes>("list_remotes", { path: repository.path }).catch((error) => setRemotesError(String(error)));
+    if (!snapshot || repositoryPathRef.current !== repository.path) return;
+    const report = await startFetch({ ...newFetchPrompt(null), snapshot, prune: true });
+    if (report?.remotes.some((remote) => remote.outcome === "fetched") && !document.querySelector("dialog[open]")) {
+      openBranchDialog("prune", null, opener);
+    }
+  }
+
   // Starts the confirmed fetch with the read the dialog showed. Progress shows in the sidebar, where it can be
   // followed and cancelled from any view; afterwards remotes, branches and history are read again, whatever the end.
-  async function startFetch() {
-    const prompt = fetchPrompt;
+  // Returns the report, unless another action still runs.
+  async function startFetch(prompt: FetchPrompt | null) {
     if (!repository || !prompt?.snapshot || fetchingRef.current || changingStatusRef.current || committingRef.current) return;
     const path = repository.path;
     const run: FetchRun = {
@@ -1149,8 +1163,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     const update = (change: (shown: FetchRun) => FetchRun | null) =>
       setFetchRun((shown) => shown?.operationId === run.operationId ? change(shown) : shown);
     let summary = "";
+    let report: FetchReport | null = null;
     try {
-      const report = await runFetch(invoke as Invoke, listen as Listen, run, prompt.snapshot.token,
+      report = await runFetch(invoke as Invoke, listen as Listen, run, prompt.snapshot.token,
         (event) => update((shown) => applyProgress(shown, event)));
       update((shown) => ({ ...shown, report }));
       summary = fetchSummary(report).text;
@@ -1168,6 +1183,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setActivity(summary);
     focusTargetRef.current = () => document.getElementById("fetch-summary") ?? document.getElementById("fetch-retry");
     refreshAfterFetch(path);
+    return report;
   }
 
   // Pull, push and tag publication (GM-99/GM-103): the network slot blocks other writers, and the refs are read
@@ -1817,6 +1833,15 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                       onClick={(event) => openFetchDialog(null, event.currentTarget)}
                     >
                       Fetch all…
+                    </button>
+                    <button
+                      className="status-action"
+                      type="button"
+                      title={fetching ? FETCH_RUNNING : "Fetch, then delete the local branches whose remote branch is gone"}
+                      disabled={branchBusy || fetching || !remotes?.remotes.length}
+                      onClick={(event) => void pruneBranches(event.currentTarget)}
+                    >
+                      Prune…
                     </button>
                     <button
                       className="status-action"
@@ -2533,7 +2558,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
           busy={fetching || syncNetworkBusy}
           onPrune={(prune) => setFetchPrompt({ ...fetchPrompt, prune })}
           onCancel={() => closeDialog(setFetchPrompt, fetchOpenerRef)}
-          onConfirm={() => void startFetch()}
+          onConfirm={() => void startFetch(fetchPrompt)}
           onReload={() => {
             focusTargetRef.current = () => document.getElementById("fetch-dialog-cancel");
             void readFetchPrompt(newFetchPrompt(fetchPrompt.remote));
