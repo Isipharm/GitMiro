@@ -49,7 +49,7 @@ export function DiscardDialog({ request, busy, onCancel, onConfirm }: {
           This cannot be undone.
         </p>
       </div>
-      <ul className="discard-files" aria-label="Affected files" tabIndex={0}>
+      <ul className="operation-list discard-files" aria-label="Affected files" tabIndex={0}>
         {request.action === "lines" ? <li><code>{request.path}</code></li> : request.entries.map((entry) => (
           <li key={entry.path_bytes.join()}>
             <span className={`status-kind${outcome(request.action, entry) === "deleted" ? " status-removed" : ""}`}>{outcome(request.action, entry)}</span>

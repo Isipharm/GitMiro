@@ -789,27 +789,6 @@
   font-size: 12px;
 }
 
-.discard-files {
-  overflow: auto;
-  max-height: 200px;
-  margin: 0 0 14px;
-  padding: 0;
-  border-block: 1px solid var(--border);
-  list-style: none;
-}
-
-.discard-files li {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 5px 0;
-}
-
-.discard-files code {
-  overflow-wrap: anywhere;
-  font: 11px "Geist Mono", monospace;
-}
-
 .file-diff-patch {
   min-height: 0;
   flex: 1;
@@ -1662,6 +1641,12 @@
   border-radius: 6px;
   background: var(--surface-window);
   list-style: none;
+}
+
+.discard-files {
+  overflow: auto;
+  max-height: 200px;
+  margin-bottom: 14px;
 }
 
 .operation-list li {

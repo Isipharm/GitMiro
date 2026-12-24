@@ -1,6 +1,6 @@
 //! Issue #55: what a discard gives up, and above all what it leaves, on throwaway repositories.
 use super::{Discard, discard};
-use crate::conflict_blocks::tests::conflicted;
+use crate::conflict_blocks::tests::{conflicted, state};
 use crate::regression_tests::{TempRepo, git_in, listed};
 use crate::reveal::tests::link_outside;
 use crate::test_dirs::TempDir;
@@ -9,39 +9,19 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 const ALL: StatusFiles = StatusFiles::All;
 
-/// Every file under `root` but those of Git, with its content; a folder that holds none ends with a slash.
-fn files(root: &Path) -> BTreeMap<String, String> {
-    fn walk(root: &Path, dir: &Path, found: &mut BTreeMap<String, String>) {
-        for entry in fs::read_dir(dir).unwrap().map(Result::unwrap) {
-            let path = entry.path();
-            let name = path
-                .strip_prefix(root)
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .replace('\\', "/");
-            if name == ".git" {
-                continue;
-            }
-            if !entry.file_type().unwrap().is_dir() {
-                found.insert(name, fs::read_to_string(&path).unwrap_or_default());
-            } else if fs::read_dir(&path).unwrap().next().is_none() {
-                found.insert(format!("{name}/"), String::new());
-            } else {
-                walk(root, &path, found);
-            }
-        }
-    }
-    let mut found = BTreeMap::new();
-    walk(root, root, &mut found);
-    found
+/// Every file but those of Git, with its content; the name of an empty folder ends with a slash.
+fn files(repo: &TempRepo) -> BTreeMap<String, String> {
+    let files = state(repo).files.into_iter();
+    files
+        .map(|(name, bytes)| (name, String::from_utf8_lossy(&bytes).into_owned()))
+        .collect()
 }
 
 fn expect(repo: &TempRepo, expected: &[(&str, &str)]) {
     let expected = expected
         .iter()
         .map(|(name, text)| (name.to_string(), text.to_string()));
-    assert_eq!(files(&repo.path), expected.collect());
+    assert_eq!(files(repo), expected.collect());
 }
 
 /// The lists as `<kind> <path>`, staged then unstaged.
@@ -190,7 +170,7 @@ fn deleting_a_file_leaves_the_index() {
         &listed(&["both.txt", "new/folder/untracked.txt"]),
     )
     .unwrap();
-    let after = files(&repo.path);
+    let after = files(&repo);
     assert!(!after.contains_key("both.txt"));
     assert!(
         !after.keys().any(|name| name.starts_with("new/")),
@@ -397,7 +377,7 @@ fn conflicts_submodules_and_nested_repositories_are_left() {
     repo.write("base.txt", "changed\n");
     assert!(discard(&repo.path, Discard::Unstaged, &listed(&["module"])).is_err());
     discard(&repo.path, Discard::Unstaged, &ALL).unwrap();
-    let after = files(&repo.path);
+    let after = files(&repo);
     assert_eq!(
         (
             after["base.txt"].as_str(),
@@ -423,7 +403,7 @@ fn conflicts_submodules_and_nested_repositories_are_left() {
     repo.git(&["add", "module"]);
     discard(&repo.path, Discard::Staged, &ALL).unwrap();
     assert_eq!(lists(&repo), [vec![], vec!["Modified module".to_owned()]]);
-    assert_eq!(files(&repo.path)["module/inside.txt"], "precious\n");
+    assert_eq!(files(&repo)["module/inside.txt"], "precious\n");
 }
 
 /// Conflicts alone (here a stash that did not apply) are no operation: they stay, the other files are discarded.
@@ -437,14 +417,14 @@ fn an_operation_in_progress_refuses_and_a_conflict_alone_stays() {
     )]);
     repo.write("keep.txt", "changed\n");
     repo.write("new.txt", "new\n");
-    let before = files(&repo.path);
+    let before = files(&repo);
     for action in [Discard::Unstaged, Discard::Delete] {
         for files in [ALL, listed(&["keep.txt"])] {
             let error = discard(&repo.path, action, &files).err().unwrap();
             assert!(error.contains("finish or abort it before"), "{error}");
         }
     }
-    assert_eq!(files(&repo.path), before);
+    assert_eq!(files(&repo), before);
 
     let repo = TempRepo::new();
     repo.commit_file("conflict.txt", "base\n", "base");
@@ -454,7 +434,7 @@ fn an_operation_in_progress_refuses_and_a_conflict_alone_stays() {
     repo.commit_file("conflict.txt", "ours\n", "ours");
     assert!(!repo.run(&["stash", "pop"]).status.success());
     repo.write("keep.txt", "changed\n");
-    let conflict = files(&repo.path)["conflict.txt"].clone();
+    let conflict = files(&repo)["conflict.txt"].clone();
     let status = discard(&repo.path, Discard::Unstaged, &ALL).unwrap();
     assert!(
         status

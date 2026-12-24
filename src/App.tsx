@@ -2052,32 +2052,21 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     >
                       Show in file explorer
                     </button>
-                    {shownEntry && isDiscardable(selectedDiff.group, shownEntry) && (
-                      <>
-                        {(selectedDiff.group === "staged" || shownEntry.kind !== "added") && (
-                          <button
-                            className="button button-danger"
-                            type="button"
-                            disabled={changingStatus || committing || !!discardBlocked}
-                            title={discardBlocked}
-                            onClick={() => askDiscard({ action: selectedDiff.group, entries: [shownEntry], all: false })}
-                          >
-                            Discard changes…
-                          </button>
-                        )}
-                        {selectedDiff.group === "unstaged" && shownEntry.kind !== "removed" && (
-                          <button
-                            className="button button-danger"
-                            type="button"
-                            disabled={changingStatus || committing || !!discardBlocked}
-                            title={discardBlocked}
-                            onClick={() => askDiscard({ action: "delete", entries: [shownEntry], all: false })}
-                          >
-                            Delete file…
-                          </button>
-                        )}
-                      </>
-                    )}
+                    {shownEntry && isDiscardable(selectedDiff.group, shownEntry) && ([
+                      [selectedDiff.group, "Discard changes…", selectedDiff.group === "staged" || shownEntry.kind !== "added"],
+                      ["delete", "Delete file…", selectedDiff.group === "unstaged" && shownEntry.kind !== "removed"],
+                    ] as const).map(([action, label, offered]) => offered && (
+                      <button
+                        key={label}
+                        className="button button-danger"
+                        type="button"
+                        disabled={changingStatus || committing || !!discardBlocked}
+                        title={discardBlocked}
+                        onClick={() => askDiscard({ action, entries: [shownEntry], all: false })}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </header>
                   {diffLoading && <p className="muted" role="status">Loading diff…</p>}
                   {diffError && (
