@@ -17,6 +17,7 @@ use crate::{
         self, Backend, CommitRef, Conflict, Files, Notice, Operation, OperationState, RebaseStop,
     },
     optional_text,
+    stash::{RAW_DIFF, written},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -627,7 +628,7 @@ fn assess_operation(
                         out.risks.push(Risk::LaterStepsMayBeDropped);
                     }
                     let commits = resolve(root, &commits)?;
-                    writes.extend(paths_of(root, &commits)?);
+                    writes.extend(written(root, &changes_of(root, &commits)?));
                     if rebase.backend == Backend::Apply {
                         // B4: the remaining patches are not read; every commit of the rebased range is an upper bound.
                         writes.extend(range_paths(root, &rebase.onto.id, &rebase.orig_head)?);
@@ -760,7 +761,7 @@ fn assess_operation(
                         }
                     }
                     let commits = resolve(root, &ids)?;
-                    writes.extend(paths_of(root, &commits)?);
+                    writes.extend(written(root, &changes_of(root, &commits)?));
                 }
             }
         }
@@ -911,55 +912,34 @@ fn resolve(root: &Path, names: &[String]) -> Result<Vec<String>, String> {
     Ok(ids)
 }
 
-fn paths_output(
+/// A raw diff, as `written` reads it.
+fn raw_diff(
     root: &Path,
+    command: &str,
     args: &[&str],
     input: Option<&[u8]>,
-) -> Result<BTreeSet<Vec<u8>>, String> {
-    Ok(read_input(root, args, input)?
+) -> Result<Vec<Vec<u8>>, String> {
+    let args = [&[command], &RAW_DIFF[..], args].concat();
+    Ok(read_input(root, &args, input)?
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
         .map(<[u8]>::to_vec)
         .collect())
 }
 
-/// Every path the commits change against each of their parents (`-m`), renames as delete plus add.
-fn paths_of(root: &Path, commits: &[String]) -> Result<BTreeSet<Vec<u8>>, String> {
+/// Everything the commits change against each of their parents (`-m`), renames as delete plus add.
+fn changes_of(root: &Path, commits: &[String]) -> Result<Vec<Vec<u8>>, String> {
     if commits.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok(Vec::new());
     }
     let input: String = commits.iter().map(|id| format!("{id}\n")).collect();
-    paths_output(
-        root,
-        &[
-            "diff-tree",
-            "--stdin",
-            "-r",
-            "-m",
-            "--root",
-            "--no-commit-id",
-            "--name-only",
-            "-z",
-            "--no-renames",
-        ],
-        Some(input.as_bytes()),
-    )
+    let args = ["--stdin", "-r", "-m", "--root", "--no-commit-id"];
+    raw_diff(root, "diff-tree", &args, Some(input.as_bytes()))
 }
 
-fn changed_between(root: &Path, from: &str, to: &str) -> Result<BTreeSet<Vec<u8>>, String> {
-    paths_output(
-        root,
-        &[
-            "diff-tree",
-            "-r",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            from,
-            to,
-        ],
-        None,
-    )
+fn changed_between(root: &Path, from: &str, to: &str) -> Result<Vec<Vec<u8>>, String> {
+    let changes = raw_diff(root, "diff-tree", &["-r", from, to], None)?;
+    Ok(written(root, &changes))
 }
 
 pub(crate) fn range_paths(
@@ -968,19 +948,8 @@ pub(crate) fn range_paths(
     orig_head: &str,
 ) -> Result<BTreeSet<Vec<u8>>, String> {
     let range = format!("{onto}..{orig_head}");
-    paths_output(
-        root,
-        &[
-            "log",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            "--format=",
-            "--no-merges",
-            &range,
-        ],
-        None,
-    )
+    let changes = raw_diff(root, "log", &["--format=", "--no-merges", &range], None)?;
+    Ok(written(root, &changes).into_iter().collect())
 }
 
 /// The staged paths whose index version is exactly the incoming one (the merged heads, the picked commit, the
@@ -1031,7 +1000,9 @@ fn unrelated_staged(
     let Some(current) = current else {
         return Ok(());
     };
-    let own = paths_of(root, &[current.to_owned()])?;
+    // Each path follows its modes.
+    let own = changes_of(root, &[current.to_owned()])?;
+    let own = own.into_iter().skip(1).step_by(2).collect();
     for path in observed.changes.staged.difference(&own) {
         out.effect(path, EffectKind::CommittedIntoStep);
     }

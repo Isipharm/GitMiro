@@ -2,6 +2,7 @@
 //! the comments are those of `docs/gm110/probe-actions.sh` (g..) and `docs/gm108/probe-ops.sh`.
 use super::*;
 use crate::regression_tests::TempRepo;
+use crate::stash::tests::nested;
 use crate::test_dirs::TempDir;
 use std::process::Output;
 
@@ -923,6 +924,36 @@ fn a_sequence_continues_after_a_manual_commit() {
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(subject(&repo, "HEAD"), "topic: add y");
     assert_eq!(subject(&repo, "HEAD~1"), "by hand");
+}
+
+/// Git leaves the folder of a submodule on disk when it goes to a commit without it, and takes it back as it is.
+#[test]
+fn the_folder_of_a_submodule_does_not_stop_an_operation() {
+    for action in [Action::Continue, Action::Skip, Action::Abort] {
+        let repo = fx();
+        repo.git(&["switch", "--quiet", "topic"]);
+        repo.git(&["reset", "--quiet", "--hard", "HEAD~"]);
+        nested(&repo, "stopped");
+        repo.git(&["add", "stopped"]);
+        repo.git(&["commit", "--quiet", "--amend", "--no-edit"]);
+        nested(&repo, "later");
+        repo.git(&["add", "later"]);
+        repo.git(&["commit", "--quiet", "-m", "topic: with later"]);
+        stop(&repo, &[], &["rebase", "main"]);
+        resolve(&repo);
+        assert_eq!(repo.text(&["ls-files", "stopped", "later"]), "stopped");
+        // What the stopped commit does itself is not the user's.
+        let (preparation, _) = ready(&repo, action);
+        let mut effects = effects(&preparation).into_iter();
+        assert!(effects.all(|(path, _)| path == "a.txt"), "{preparation:?}");
+        let outcome = act(&repo, action);
+        assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
+        let expected = match action {
+            Action::Skip => "later",
+            _ => "later\nstopped",
+        };
+        assert_eq!(repo.text(&["ls-files", "stopped", "later"]), expected);
+    }
 }
 
 #[test]
