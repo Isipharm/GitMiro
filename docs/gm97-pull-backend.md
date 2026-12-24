@@ -1,5 +1,9 @@
 # GM-97: pull fast-forward only backend (T5.5.2)
 
+> Replaced by issue #59, kept as history. A pull is now a fetch, then the merge or the rebase of issues #57 and #58, so
+> that it does what the Kotlin app does. The preview, the report, `confirm_pull`, `pull-progress` and the owner decision
+> D4 (confirm again when the fetch brings a commit that was not shown) are gone; `pull.rs` is the reference.
+
 Task GM-97 (US5.5 / GM-84). Rust backend only: no frontend change, no push. Contract: `docs/gm96-branch-sync-audit.md`
 sections 5 and 14 (owner decisions D1 to D13, validated on 13 December 2026). Code: `src-tauri/src/pull.rs`, tests
 `src-tauri/src/pull_tests.rs`; small extensions in `fetch.rs`, `branches.rs`, `remotes.rs` and `lib.rs`.

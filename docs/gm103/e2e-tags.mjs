@@ -274,14 +274,12 @@ try {
   git(ours, "tag", "-d", "gm103-external");
   if (!await wait("[...document.querySelectorAll('.sync-group button')].some(b=>b.textContent.startsWith('Pull')&&!b.disabled)"))
     throw Error(`Pull unavailable: ${await ev("return document.querySelector('.sync-group')?.textContent + ' | dialog: ' + (document.querySelector('dialog[open]')?.textContent ?? 'none')")}`);
-  await click(byText(".sync-group button", "Pull")); await wait("document.querySelector('dialog[open] #sync-pull-title')");
-  if (!await wait("[...document.querySelectorAll('dialog[open] button')].some(b=>b.textContent==='Confirm pull'&&!b.disabled)"))
+  await click(byText(".sync-group button", "Pull")); await wait("document.querySelector('dialog[open] #branch-title')");
+  if (!await wait("[...document.querySelectorAll('dialog[open] button')].some(b=>b.textContent==='Pull branch'&&!b.disabled)"))
     throw Error(`Pull not confirmable: ${await ev("return document.querySelector('dialog[open]')?.textContent ?? 'no dialog'")}`);
-  await click(byText("dialog[open] button", "Confirm pull"));
-  const pulled = await wait("document.querySelector('dialog[open]')?.textContent.includes('Fast-forward completed')", 60000);
-  const pullText = await ev("return document.querySelector('dialog[open]')?.textContent ?? 'no dialog'");
-  if (!pulled) console.log(`pull dialog: ${pullText}`);
-  await click(byText("dialog[open] button", "Done")); await wait("!document.querySelector('dialog[open]')");
+  await click(byText("dialog[open] button", "Pull branch"));
+  const pulled = await wait("!document.querySelector('dialog[open]')", 60000);
+  if (!pulled) console.log(`pull dialog: ${await ev("return document.querySelector('dialog[open]')?.textContent ?? 'no dialog'")}`);
   check("refresh: after a pull the history shows the new commit and the tag list drops a tag deleted meanwhile",
     pulled && git(ours, "rev-parse", "HEAD") === pulledId && await wait(`!!document.getElementById('history-commit-${pulledId}')`)
       && await wait("![...document.querySelectorAll('.tag-group .reference-name')].some(e=>e.textContent==='gm103-external')")

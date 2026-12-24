@@ -2359,8 +2359,6 @@ struct AppStateInner {
     clone_cancelled: AtomicBool,
     /// One fetch, pull or push at a time, with its cancel flag.
     fetches: fetch::Fetches,
-    /// The fetched upstream id a pull waits to have confirmed (GM-97): one at a time, replaced by the next pull.
-    pending_pull: Mutex<Option<pull::Pending>>,
     pending_push: Mutex<push::Pending>,
     /// The Continue, Skip or Abort waiting for its confirmation (GM-110): one at a time, replaced by the next one.
     pending_recovery: Mutex<Option<recovery::Pending>>,
@@ -3292,15 +3290,6 @@ fn no_pull_running(state: &AppState) -> Result<(), String> {
     }
 }
 
-/// What the pull dialog shows for the current branch, from local refs only (GM-97). Writes nothing.
-#[tauri::command]
-async fn pull_preview(
-    state: tauri::State<'_, AppState>,
-    path: String,
-) -> Result<pull::Preview, String> {
-    in_open_repository(state, path, false, "Could not read the pull", pull::preview).await
-}
-
 /// Local preparation only; this does not query or change the remote.
 #[tauri::command]
 async fn push_local_preview(
@@ -3491,91 +3480,42 @@ async fn push_recheck_remote(
     .map_err(|_| push::Issue::unavailable("Could not recheck the push destination"))?
 }
 
-/// Pulls the current branch `refname` (still at `expected_id`) fast-forward only, after fetching its upstream's remote
-/// (GM-97). `upstream_id` is the upstream id the dialog showed: when the fetch brings another one, nothing is merged
-/// and the report (`needs_confirmation`) is the new preview for `confirm_pull`. `operation_id` tags the
-/// `pull-progress` events and is what `cancel_fetch` names; the fetch and pull slot is shared with fetches.
+/// Pulls the remote-tracking branch `refname` into the current one, by a merge or a rebase (issue #59), unless it no longer
+/// points to `expected_id` or the repository no longer reads as it did for `token`. Conflicts are not an error, as for a
+/// merge. `operation_id` is what `cancel_fetch` names; the slot is shared with fetches.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // one IPC argument each, as the page sends them
 async fn pull_branch(
-    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     path: String,
-    branches_token: String,
-    remotes_token: String,
-    operation_id: String,
     refname: String,
     expected_id: String,
-    upstream_id: Option<String>,
-) -> Result<pull::Report, String> {
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let running = state.0.fetches.start_pull(&operation_id)?;
-        let root = state.open_root(&path)?;
-        let (report, pending) = pull::pull(
-            Path::new(&root),
-            &pull::Request {
-                branches_token: &branches_token,
-                remotes_token: &remotes_token,
-                refname: &refname,
-                expected_id: &expected_id,
-                upstream_id: upstream_id.as_deref(),
-            },
-            &operation_id,
-            &sync_context(&state, &running),
-            &mut |progress| {
-                let _ = app.emit("pull-progress", progress);
-            },
-        );
-        *state
-            .0
-            .pending_pull
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = pending;
-        Ok(report)
-    })
-    .await
-    .map_err(|error| format!("Could not pull: {error}"))?
-}
-
-/// Fast-forwards to `upstream_id`, the id a `pull_branch` of `operation_id` fetched and returned as
-/// `needs_confirmation`, without fetching again, once the repository still reads as it did then (GM-97).
-#[tauri::command]
-async fn confirm_pull(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-    path: String,
+    token: String,
+    rebase: bool,
+    autostash: bool,
     operation_id: String,
-    upstream_id: String,
-) -> Result<pull::Report, String> {
+) -> Result<RepositorySummary, String> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let running = state.0.fetches.start_pull(&operation_id)?;
         let root = state.open_root(&path)?;
-        let pending = state
-            .0
-            .pending_pull
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-            .filter(|pending| {
-                pending.operation_id == operation_id && pending.root == Path::new(&root)
-            })
-            .ok_or(
-                "Nothing waits for this confirmation any more: pull again. Nothing was changed",
-            )?;
-        Ok(pull::confirm(
-            Path::new(&root),
-            pending,
-            &upstream_id,
+        let root = Path::new(&root);
+        let autostash_kept = pull::pull(
+            root,
+            &refname,
+            &expected_id,
+            &token,
+            rebase,
+            autostash,
             &sync_context(&state, &running),
-            &mut |progress| {
-                let _ = app.emit("pull-progress", progress);
-            },
-        ))
+        )?;
+        Ok(RepositorySummary {
+            autostash_kept,
+            ..repository_summary(root)?
+        })
     })
     .await
-    .map_err(|error| format!("Could not pull: {error}"))?
+    .map_err(|error| format!("Could not pull the branch: {error}"))?
 }
 
 fn sync_context<'a>(state: &'a AppState, running: &'a fetch::Running) -> fetch::Context<'a> {
@@ -3627,9 +3567,8 @@ async fn fetch_remotes(
 }
 
 /// Cancels the fetch `operation_id`: its running Git process tree is stopped and no other remote starts. Idempotent;
-/// another operation is never touched. `true` when that fetch was running. A pull (GM-97) is cancelled the same way
-/// during its fetch and before its fast-forward; once the fast-forward has started (`pull-progress` with
-/// `cancellable: false`) the cancel is not applied and the pull reports Git's real result.
+/// another operation is never touched. `true` when that fetch was running. A pull is cancelled the same way until its
+/// merge or its rebase starts; then it goes to its end.
 #[tauri::command]
 fn cancel_fetch(state: tauri::State<'_, AppState>, operation_id: String) -> bool {
     state.0.fetches.cancel(&operation_id)
@@ -3704,7 +3643,6 @@ pub fn run() {
             checkout_tag_confirmed,
             fetch_remotes,
             cancel_fetch,
-            pull_preview,
             push_local_preview,
             tag_publish_preview,
             push_validate_confirmation,
@@ -3712,7 +3650,6 @@ pub fn run() {
             push_confirmed,
             push_recheck_remote,
             pull_branch,
-            confirm_pull,
             prepare_operation_action,
             confirm_operation_action,
             load_settings,

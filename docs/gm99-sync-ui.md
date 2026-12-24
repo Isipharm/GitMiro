@@ -1,5 +1,8 @@
 # GM-99 · Interface de synchronisation confirmée
 
+> La partie Pull est remplacée par l'issue #59 : `Ctrl+U` ouvre le dialogue des branches, avec le choix entre merge et
+> rebase, et `pull_branch` fait le fetch puis l'intégration sans seconde confirmation. La partie Push reste valable.
+
 ## Architecture React
 
 - `src/sync.ts` reflète les DTO sérialisés par GM-97 et GM-98, les identifiants d'opération, l'écoute filtrée des progressions et les libellés de résultats. Les propriétés Rust restent en `snake_case`; les arguments de commande Tauri sont en `camelCase`.

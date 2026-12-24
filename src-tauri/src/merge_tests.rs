@@ -7,7 +7,7 @@ use crate::discard::tests::{files, lists};
 use crate::operation::{Operation, detect, unmerged};
 use crate::recovery::tests::hook;
 use crate::regression_tests::TempRepo;
-use std::fs;
+use std::{fs, path::Path};
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
@@ -39,15 +39,15 @@ fn repository(ours: Files, theirs: Files) -> TempRepo {
 }
 
 /// The refname and the commit of a branch, and the token, as the page just read them.
-fn shown(repo: &TempRepo, name: &str) -> [String; 3] {
-    let branches = list(&repo.path).unwrap();
+pub(crate) fn shown(root: &Path, name: &str) -> [String; 3] {
+    let branches = list(root).unwrap();
     let mut all = branches.local.into_iter().chain(branches.remote);
     let branch = all.find(|branch| branch.name == name).unwrap();
     [branch.refname, branch.id, branches.token]
 }
 
 fn run(repo: &TempRepo, name: &str, fast_forward: bool, autostash: bool) -> Result<bool, String> {
-    let [refname, id, token] = shown(repo, name);
+    let [refname, id, token] = shown(&repo.path, name);
     merge(&repo.path, &refname, &id, &token, fast_forward, autostash)
 }
 
@@ -56,7 +56,7 @@ fn merge_topic(repo: &TempRepo, autostash: bool) -> Result<bool, String> {
 }
 
 fn onto_topic(repo: &TempRepo, autostash: bool) -> Result<bool, String> {
-    let [refname, id, token] = shown(repo, "topic");
+    let [refname, id, token] = shown(&repo.path, "topic");
     rebase(&repo.path, &refname, &id, &token, autostash)
 }
 
@@ -84,7 +84,7 @@ fn changed(ours: Files) -> TempRepo {
 }
 
 /// The last commit: its message, then those of its parents.
-fn last(repo: &TempRepo) -> Vec<String> {
+pub(crate) fn last(repo: &TempRepo) -> Vec<String> {
     let parents = repo.text(&["log", "-1", "--format=%s%n%P"]);
     let (subject, parents) = parents.split_once('\n').unwrap_or((&parents, ""));
     let parents = parents.split_whitespace();
