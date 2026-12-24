@@ -175,7 +175,7 @@ fn run_action(
     confirm(&repo.path, action, &token, message, &mut pending, timeout)
 }
 
-fn act(repo: &TempRepo, action: Action) -> Outcome {
+pub(crate) fn act(repo: &TempRepo, action: Action) -> Outcome {
     run_action(repo, action, None, action.timeout())
 }
 

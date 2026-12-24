@@ -42,7 +42,7 @@ pub(crate) fn merge(
         &message,
         expected_id,
     ];
-    start(root, "merge", &args, writes, autostash)
+    start(root, "merge", &args, writes, autostash, None)
 }
 
 /// Rebases the current branch onto the branch `refname`, which must still point to `expected_id`: a simple rebase, that
@@ -64,13 +64,6 @@ pub(crate) fn rebase(
     {
         return Ok(false); // already on top of it: Git would write nothing
     }
-    // Git goes to that branch, then makes the commits again one by one: each step writes files, and may follow the folders
-    // that the other side renamed.
-    // ponytail: a file moved so by one commit, then removed by a later one, is not seen.
-    let mut writes = range_paths(root, expected_id, "HEAD")?;
-    writes.extend(compare(root, &["--diff-filter=A", "HEAD", expected_id])?);
-    let (tree, _) = merged(root, None, expected_id)?;
-    writes.extend(compare(root, &["HEAD", &tree])?);
     let args = [
         "--quiet",
         autostash_option(autostash),
@@ -80,11 +73,29 @@ pub(crate) fn rebase(
         "--no-update-refs",
         expected_id,
     ];
-    let writes = writes.into_iter().collect();
-    start(root, "rebase", &args, writes, autostash)
+    start(
+        root,
+        "rebase",
+        &args,
+        rebased(root, expected_id)?,
+        autostash,
+        None,
+    )
 }
 
-fn autostash_option(autostash: bool) -> &'static str {
+/// The files that a rebase of the current branch onto the commit `onto` writes.
+pub(crate) fn rebased(root: &Path, onto: &str) -> Result<Vec<Vec<u8>>, String> {
+    // Git goes to that commit, then makes the others again one by one: each step writes files, and may follow the folders
+    // that the other side renamed.
+    // ponytail: a file moved so by one commit, then removed by a later one, is not seen.
+    let mut writes = range_paths(root, onto, "HEAD")?;
+    writes.extend(compare(root, &["--diff-filter=A", "HEAD", onto])?);
+    let (tree, _) = merged(root, None, onto)?;
+    writes.extend(compare(root, &["HEAD", &tree])?);
+    Ok(writes.into_iter().collect())
+}
+
+pub(crate) fn autostash_option(autostash: bool) -> &'static str {
     if autostash {
         "--autostash"
     } else {
@@ -110,7 +121,7 @@ pub(crate) fn pick(root: &Path, id: &str, revert: bool) -> Result<(), String> {
     }
     let writes = compare(root, &["HEAD", &tree])?;
     let action = if revert { "revert" } else { "cherry-pick" };
-    start(root, action, &["--no-edit", id], writes, false).map(drop)
+    start(root, action, &["--no-edit", id], writes, false, None).map(drop)
 }
 
 /// The names of the current branch and of the branch `refname`, when both are as the page showed them.
@@ -139,17 +150,26 @@ fn checked(
 
 /// Runs an action that writes the files `writes`, unless it would overwrite something else. `autostash`: Git puts the local
 /// changes aside, then back once it is done or aborted. A stop on conflicts is not an error. Returns whether the changes put
-/// aside stay in the stash, because they no longer apply as they were.
-fn start(
+/// aside stay in the stash, because they no longer apply as they were. `todo`: what an interactive rebase does, instead of
+/// asking for it in an editor.
+pub(crate) fn start(
     root: &Path,
     action: &str,
     args: &[&str],
     writes: Vec<Vec<u8>>,
     autostash: bool,
+    todo: Option<&str>,
 ) -> Result<bool, String> {
     let status = whole_status(root)?;
-    // `rerere.autoUpdate` would stage the conflicts it resolves, and Git would stop with nothing to say why.
-    let options = ["-c", "rerere.autoUpdate=false", action];
+    // `rerere.autoUpdate` would stage the conflicts it resolves, and Git would stop with nothing to say why. A reworded commit
+    // is another one, that `rebase.missingCommitsCheck` would miss.
+    let options = [
+        "-c",
+        "rerere.autoUpdate=false",
+        "-c",
+        "rebase.missingCommitsCheck=ignore",
+        action,
+    ];
     let before = last_stash(root)?;
     let result = hidden::kept(root, |hidden| {
         if autostash {
@@ -159,7 +179,19 @@ fn start(
         if autostash {
             unmark(root)?;
         }
-        Ok(execute(git_in(root, &[&options, args].concat()), slow()))
+        let mut command = git_in(root, &[&options, args].concat());
+        if todo.is_some() {
+            // The shell of Git writes its input as the list. The messages of a squash are kept together as they are.
+            let copy = r#"while read -r line; do echo "$line"; done >"#;
+            command
+                .env("GIT_SEQUENCE_EDITOR", copy)
+                .env("GIT_EDITOR", ":");
+        }
+        let options = Collect {
+            input: todo.map(str::as_bytes),
+            ..slow()
+        };
+        Ok(execute(command, options))
     })?;
     let (after, _, files) = operation::detect_with_files(root, operation::unmerged(root)?)?;
     let error = match result {
