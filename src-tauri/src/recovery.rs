@@ -962,7 +962,11 @@ fn changed_between(root: &Path, from: &str, to: &str) -> Result<BTreeSet<Vec<u8>
     )
 }
 
-fn range_paths(root: &Path, onto: &str, orig_head: &str) -> Result<BTreeSet<Vec<u8>>, String> {
+pub(crate) fn range_paths(
+    root: &Path,
+    onto: &str,
+    orig_head: &str,
+) -> Result<BTreeSet<Vec<u8>>, String> {
     let range = format!("{onto}..{orig_head}");
     paths_output(
         root,

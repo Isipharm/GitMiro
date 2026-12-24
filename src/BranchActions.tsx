@@ -69,6 +69,7 @@ const TITLES: Record<BranchAction, (name: string) => string> = {
   create: () => "Create a branch",
   track: (name) => `Create a local branch from ${name}`,
   merge: (name) => `Merge ${name} into the current branch?`,
+  rebase: (name) => `Rebase the current branch onto ${name}?`,
   rename: (name) => `Rename ${name}`,
   delete: (name) => `Delete the local branch ${name}?`,
   upstream: (name) => `Set the upstream of ${name}`,
@@ -80,6 +81,7 @@ const CONFIRMS: Record<BranchAction, string> = {
   create: "Create and switch",
   track: "Create and switch",
   merge: "Merge branch",
+  rebase: "Rebase branch",
   rename: "Rename branch",
   delete: "Delete branch",
   upstream: "Set upstream",
@@ -122,8 +124,8 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
   const invalid = named ? !prompt.name || (action === "rename" && prompt.name === branch?.name)
     : action === "upstream" && (!prompt.target || prompt.target === branch?.upstream?.refname);
   const moved = branch && prompt.shownId && prompt.shownId !== branch.id;
-  const leavesDetached = head?.state === "detached" && action !== "merge" && action !== "rename" && action !== "delete"
-    && action !== "upstream" && action !== "unupstream" && !(action === "create" && !branch);
+  const leavesDetached = head?.state === "detached" && (action === "checkout" || action === "track" || (action === "create" && !!branch));
+  const current = head?.state === "attached" ? <code>{head.name}</code> : "the detached HEAD";
 
   return (
     <dialog className="dialog branch-dialog" aria-labelledby="branch-title" aria-describedby="branch-body" ref={showModal}>
@@ -153,9 +155,14 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
                 <p>{CARRIED}</p>
               </>}
               {action === "merge" && branch && head.state !== "unborn" && <>
-                <p><code>{branch.name}</code> (<Commit id={branch.id} />) is merged into {head.state === "attached"
-                  ? <code>{head.name}</code> : "the detached HEAD"} (<Commit id={head.id} />).</p>
+                <p><code>{branch.name}</code> (<Commit id={branch.id} />) is merged into {current} (<Commit id={head.id} />).</p>
                 <p>If they conflict, the merge stops: resolve the conflicts here, then continue it, or abort it.</p>
+              </>}
+              {action === "rebase" && branch && head.state !== "unborn" && <>
+                <p>The commits that only {current} (<Commit id={head.id} />) has are made again, one by one and without merge commits, on
+                  top of <code>{branch.name}</code> (<Commit id={branch.id} />).</p>
+                <p>If one conflicts, the rebase stops: resolve the conflicts here, then continue it, skip the commit, or abort it.</p>
+                <p>The commits get new ids: those that were already pushed then need a force push.</p>
               </>}
               {action === "rename" && branch && <>
                 <p>Current name: <code>{branch.name}</code>{branch.current && " (the current branch: HEAD follows the new name)"}.</p>
@@ -195,20 +202,21 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
             onChange={(event) => onChange({ name: event.target.value })}
           />
         </>}
-        {action === "merge" && snapshot && <>
+        {action === "merge" && snapshot && (
           <label className="amend-option">
             <input type="checkbox" checked={prompt.fastForward} disabled={busy} onChange={(event) => onChange({ fastForward: event.target.checked })} />
             Fast-forward when possible: no merge commit if the current branch has no commit of its own
           </label>
-          {snapshot.branches.local_changes && <>
-            <label className="amend-option">
-              <input type="checkbox" checked={prompt.autostash} disabled={busy} onChange={(event) => onChange({ autostash: event.target.checked })} />
-              Put the local changes aside during the merge (autostash)
-            </label>
-            <p className="muted">{prompt.autostash
-              ? "They come back when it is done or aborted, unstaged for most. If they conflict with it, they stay in the stash."
-              : "They stay in place. Git refuses the merge if it touches one of them, or if some are staged."}</p>
-          </>}
+        )}
+        {(action === "merge" || action === "rebase") && snapshot?.branches.local_changes && <>
+          <label className="amend-option">
+            <input type="checkbox" checked={prompt.autostash} disabled={busy} onChange={(event) => onChange({ autostash: event.target.checked })} />
+            Put the local changes aside during the {action} (autostash)
+          </label>
+          <p className="muted">{prompt.autostash
+            ? "They come back when it is done or aborted, unstaged for most. If they conflict with it, they stay in the stash."
+            : action === "merge" ? "They stay in place. Git refuses the merge if it touches one of them, or if some are staged."
+              : "Git refuses to rebase while there are some."}</p>
         </>}
         {action === "upstream" && <>
           <label htmlFor="branch-upstream">New upstream</label>

@@ -215,6 +215,20 @@ const content = (repo, path) => existsSync(join(repo, path)) ? readFileSync(join
 const state = (repo) => run(repo, ["-c", "core.quotePath=false", "status", "--porcelain", "-uall"]).stdout.trimEnd().split("\n").join();
 /** A click that gives the focus, as a real one does. */
 async function clickOn(expression) { await wait(expression); await ev(`${expression}.focus()`); await click(expression); }
+/** The last commit: its message, then those of its parents. */
+const last = (repo) => [git(repo, "log", "-1", "--format=%s"), ...git(repo, "log", "-1", "--format=%P").split(" ").filter(Boolean).map((id) => git(repo, "log", "-1", "--format=%s", id))].join(" < ");
+const subjects = () => ev("return [...document.querySelectorAll('.commit-list .commit-subject')].map((e)=>e.textContent).join()");
+/** A reference of the side panel, and a box of the dialog. */
+const branch = (name) => `[...document.querySelectorAll('.reference-item')].find((item)=>item.querySelector('.reference-name').textContent===${JSON.stringify(name)})`;
+const box = (label) => `[...document.querySelectorAll('${DIALOG} label')].find((e)=>e.textContent.includes(${JSON.stringify(label)}))?.querySelector('input')`;
+/** Opens the dialog of an action on a branch, once it has read the repository. */
+async function askBranch(name, action, confirm) {
+  if (!await ev(`return ${branch(name)}?.getAttribute('aria-pressed')==='true'`)) await clickOn(branch(name));
+  await clickOn(action);
+  await wait(`${button(DIALOG, confirm)}&&!${button(DIALOG, confirm)}.disabled`);
+}
+/** Why the dialog could not do it. */
+const refusal = async () => { await wait(`document.querySelector('${DIALOG} [role=alert]')`); return flat(await text(`${DIALOG} [role=alert]`)); };
 
-export { DIALOG, STAGED, UNSTAGED, act, actions, alerted, app, banner, button, cdp, changed, check, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
-  has, head, id, ipc, key, launch, listed, openDialog, openRepository, press, quit, refocus, result, run, said, shot, sleep, snapshot, state, target, text, type, wait, work, write };
+export { DIALOG, STAGED, UNSTAGED, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
+  has, head, id, ipc, key, last, launch, listed, openDialog, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, type, wait, work, write };

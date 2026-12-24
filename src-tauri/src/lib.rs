@@ -2851,6 +2851,33 @@ async fn merge_branch(
     .await
 }
 
+/// Rebases the current branch onto the branch `refname`, unless it no longer points to `expected_id` or the repository no
+/// longer reads as it did for `token` (issue #58). Conflicts leave the rebase in progress: this is not an error.
+#[tauri::command]
+async fn rebase_branch(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+    expected_id: String,
+    token: String,
+    autostash: bool,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not rebase the branch",
+        move |root| {
+            let autostash_kept = merge::rebase(root, &refname, &expected_id, &token, autostash)?;
+            Ok(RepositorySummary {
+                autostash_kept,
+                ..repository_summary(root)?
+            })
+        },
+    )
+    .await
+}
+
 /// Creates the branch `name` on the commit `start_id` and switches to it (GM-87).
 #[tauri::command]
 async fn create_branch(
@@ -3657,6 +3684,7 @@ pub fn run() {
             list_branches,
             checkout_branch,
             merge_branch,
+            rebase_branch,
             create_branch,
             create_tracking_branch,
             rename_branch,

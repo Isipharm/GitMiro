@@ -1123,11 +1123,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       return;
     }
     setActivity(mutation.done);
-    if (prompt.action === "merge" && result.summary) {
+    if ((prompt.action === "merge" || prompt.action === "rebase") && result.summary) {
       const { status, history_head } = result.summary;
       const { head } = prompt.snapshot.branches;
-      if (status.operation.kind === "merge") setActivity("The merge stopped on conflicts: resolve them, then continue or abort it");
-      else if (head.state !== "unborn" && history_head === head.id) setActivity("Nothing to merge: every commit is already there");
+      if (status.operation.kind === prompt.action) setActivity(`The ${prompt.action} stopped on conflicts: resolve them, then continue or abort it`);
+      else if (head.state !== "unborn" && history_head === head.id) setActivity(`Nothing to ${prompt.action}: every commit is already there`);
     }
     setBranchPrompt(null);
     const opener = branchOpenerRef.current;

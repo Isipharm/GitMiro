@@ -1,5 +1,6 @@
-//! Issue #57: a merge does what was asked, stops on conflicts, and never costs the user a file, on throwaway repositories.
-use super::{merge, put_back};
+//! Issues #57 and #58: a merge or a rebase does what was asked, stops on conflicts, and never costs the user a file, on
+//! throwaway repositories.
+use super::{merge, put_back, rebase};
 use crate::branches::list;
 use crate::branches::tests::refused;
 use crate::discard::tests::{files, lists};
@@ -36,13 +37,22 @@ fn repository(ours: Files, theirs: Files) -> TempRepo {
     repo
 }
 
-/// Merges the branch as the page does, with what it just read.
-fn run(repo: &TempRepo, name: &str, fast_forward: bool, autostash: bool) -> Result<bool, String> {
-    let branches = list(&repo.path)?;
-    let mut all = branches.local.iter().chain(&branches.remote);
+/// The refname and the commit of a branch, and the token, as the page just read them.
+fn shown(repo: &TempRepo, name: &str) -> [String; 3] {
+    let branches = list(&repo.path).unwrap();
+    let mut all = branches.local.into_iter().chain(branches.remote);
     let branch = all.find(|branch| branch.name == name).unwrap();
-    let (refname, id, token) = (&branch.refname, &branch.id, &branches.token);
-    merge(&repo.path, refname, id, token, fast_forward, autostash)
+    [branch.refname, branch.id, branches.token]
+}
+
+fn run(repo: &TempRepo, name: &str, fast_forward: bool, autostash: bool) -> Result<bool, String> {
+    let [refname, id, token] = shown(repo, name);
+    merge(&repo.path, &refname, &id, &token, fast_forward, autostash)
+}
+
+fn onto_topic(repo: &TempRepo, autostash: bool) -> Result<bool, String> {
+    let [refname, id, token] = shown(repo, "topic");
+    rebase(&repo.path, &refname, &id, &token, autostash)
 }
 
 /// Merges `topic`, which must be refused with nothing changed.
@@ -235,7 +245,10 @@ fn a_merge_that_git_stops_keeps_the_changes_put_aside_in_sight() {
     repo.git(&["config", "commit.gpgsign", "true"]);
     repo.git(&["config", "gpg.program", "no-such-program"]);
     let error = run(&repo, "topic", true, true).unwrap_err();
-    assert!(error.contains("\nThe merge is in progress"), "{error}");
+    assert!(
+        error.contains("\nThe merge is still in progress"),
+        "{error}"
+    );
     let state = detect(&repo.path, vec![]).unwrap();
     assert!(
         matches!(
@@ -303,4 +316,117 @@ fn only_what_the_page_showed_is_merged() {
     let token = list(&repo.path).unwrap().token;
     let error = merge(&repo.path, "refs/heads/topic", &topic, &token, true, false);
     assert!(error.unwrap_err().contains("There is no commit yet"));
+}
+
+#[test]
+fn a_rebase_replays_the_commits_of_the_branch() {
+    let repo = repository(&[("mine.txt", "ours\n")], &[("f.txt", "topic\n")]);
+    repo.git(&["branch", "other"]);
+    repo.git(&["switch", "--quiet", "-c", "side", "HEAD~"]);
+    commit(&repo, &[("side.txt", "side\n")], "side");
+    repo.git(&["switch", "--quiet", "main"]);
+    repo.git(&["merge", "--quiet", "--no-edit", "side"]);
+    // The settings of the user say otherwise.
+    for (key, value) in [
+        ("rebase.updateRefs", "true"),
+        ("rebase.rebaseMerges", "true"),
+        ("rebase.backend", "apply"),
+        ("rebase.autoStash", "true"),
+        ("rebase.stat", "true"),
+    ] {
+        repo.git(&["config", key, value]);
+    }
+    let other = repo.text(&["rev-parse", "other"]);
+    assert_eq!(onto_topic(&repo, false), Ok(false));
+    let mut subjects = repo.text(&["log", "--format=%s", "topic..HEAD"]);
+    subjects = subjects
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        ["ours side", "side ours"].contains(&subjects.as_str()),
+        "{subjects}"
+    );
+    assert_eq!(
+        repo.text(&["merge-base", "topic", "HEAD"]),
+        repo.text(&["rev-parse", "topic"])
+    );
+    assert_eq!(repo.text(&["symbolic-ref", "HEAD"]), "refs/heads/main");
+    assert_eq!(repo.text(&["rev-parse", "other"]), other);
+    assert_eq!(lists(&repo), [vec![], Vec::<String>::new()]);
+    // Nothing left to rebase.
+    let head = repo.text(&["rev-parse", "HEAD"]);
+    assert_eq!(onto_topic(&repo, false), Ok(false));
+    assert_eq!(repo.text(&["rev-parse", "HEAD"]), head);
+
+    // Only behind: the branch moves.
+    repo.git(&["switch", "--quiet", "-c", "behind", "topic~"]);
+    assert_eq!(onto_topic(&repo, false), Ok(false));
+    assert_eq!(
+        repo.text(&["rev-parse", "behind"]),
+        repo.text(&["rev-parse", "topic"])
+    );
+}
+
+/// `git rebase` overwrites an ignored file without a word when it goes to the branch, and at each commit it makes again.
+#[test]
+fn a_rebase_never_overwrites_what_stands_in_the_way() {
+    let there = repository(&[("mine.txt", "ours\n")], &[("new.log", "topic\n")]);
+    let between = repository(&[("new.log", "ours\n")], &[("f.txt", "topic\n")]);
+    between.git(&["rm", "--quiet", "new.log"]);
+    between.git(&["commit", "--quiet", "-m", "removed"]);
+    for repo in [there, between] {
+        repo.write("new.log", "precious\n");
+        for autostash in [false, true] {
+            let error = refused(&repo, || onto_topic(&repo, autostash).map(drop));
+            let expected = "The rebase would overwrite new.log. ";
+            assert!(error.starts_with(expected), "{error}");
+        }
+    }
+}
+
+#[test]
+fn a_rebase_gives_the_local_changes_back() {
+    let repo = changed(&[("kept.log", "ours\n")]);
+    let error = refused(&repo, || onto_topic(&repo, false).map(drop));
+    assert!(error.contains("cannot rebase"), "{error}");
+    assert_eq!(onto_topic(&repo, true), Ok(false));
+    assert_eq!(last(&repo), ["ours", "topic"]);
+    assert_eq!(files(&repo)["mine.txt"], "mine\n");
+    assert_eq!(lists(&repo)[0], ["Added new.txt"]);
+    assert_eq!(repo.text(&["stash", "list"]), "");
+
+    // A commit that conflicts: the changes come back when the rebase is aborted.
+    let repo = changed(&[("f.txt", "ours\n")]);
+    assert_eq!(onto_topic(&repo, true), Ok(false));
+    let state = detect(&repo.path, unmerged(&repo.path).unwrap()).unwrap();
+    assert_eq!(state.conflicts.len(), 1);
+    assert!(
+        matches!(&state.operation, Operation::Rebase(rebase) if rebase.autostash),
+        "{state:?}"
+    );
+    assert_eq!(files(&repo)["mine.txt"], "base\n");
+    repo.git(&["rebase", "--abort"]);
+    assert_eq!(files(&repo)["mine.txt"], "mine\n");
+    assert_eq!(last(&repo), ["ours", "base"]);
+
+    // Changes that conflict with the branch: the rebase is done, and they stay in the stash.
+    let repo = changed(&[("kept.log", "ours\n")]);
+    repo.write("f.txt", "mine\n");
+    assert_eq!(onto_topic(&repo, true), Ok(true));
+    assert_eq!(last(&repo), ["ours", "topic"]);
+    assert_eq!(unmerged(&repo.path).unwrap().len(), 1);
+
+    // The signature fails: the rebase waits.
+    let repo = changed(&[("kept.log", "ours\n")]);
+    repo.git(&["config", "commit.gpgsign", "true"]);
+    repo.git(&["config", "gpg.program", "no-such-program"]);
+    let error = onto_topic(&repo, true).unwrap_err();
+    assert!(
+        error.contains("\nThe rebase is still in progress"),
+        "{error}"
+    );
+    repo.git(&["rebase", "--abort"]);
+    assert_eq!(files(&repo)["mine.txt"], "mine\n");
 }

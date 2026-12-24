@@ -1,5 +1,6 @@
-//! Issue #57: merging a local or remote-tracking branch into the current one, with `git merge`. Its conflicts are those
-//! of any merge: the page resolves them, then continues or aborts it (GM-110).
+//! Merging a local or remote-tracking branch into the current one, with `git merge` (issue #57), and rebasing the current
+//! branch onto one, with `git rebase` (issue #58). They stop as any merge or rebase: the page resolves the conflicts, then
+//! continues, skips or aborts (GM-110).
 
 use crate::{
     Collect, MAX_HISTORY_REFS_BYTES, RepositoryStatus,
@@ -7,15 +8,14 @@ use crate::{
     execute, execute_ok, git_in, git_output,
     operation::{self, Operation},
     optional_text,
-    stash::{self, compare, nothing_lost, nothing_replaced, slow, taken, unmark},
+    recovery::range_paths,
+    stash::{self, compare, names, nothing_lost, nothing_replaced, slow, taken, unmark},
     stderr_text, stdout_text, whole_status,
 };
 use std::{collections::BTreeSet, path::Path};
 
 /// Merges the branch `refname`, which must still point to `expected_id`. `fast_forward`: without a merge commit when the
-/// current branch has no commit of its own. `autostash`: Git puts the local changes aside, then back once the merge is
-/// done or aborted. A merge that stops on conflicts is not an error. Returns whether the changes put aside stay in the
-/// stash, because they no longer apply as they were.
+/// current branch has no commit of its own. The rest is said by `start`.
 pub(crate) fn merge(
     root: &Path,
     refname: &str,
@@ -24,54 +24,103 @@ pub(crate) fn merge(
     fast_forward: bool,
     autostash: bool,
 ) -> Result<bool, String> {
-    let state = branches::checked(root, token)?;
-    let into = match &state.branches.head {
-        Head::Attached { name, .. } => name.as_str(),
-        Head::Detached { .. } => "HEAD",
-        Head::Unborn { .. } => {
-            return Err("There is no commit yet. Nothing was changed".to_owned());
-        }
-    };
-    let listed = if refname.starts_with("refs/heads/") {
-        &state.branches.local
-    } else {
-        &state.branches.remote
-    };
-    let branch = branches::find(listed, refname, expected_id)?;
-    let status = whole_status(root)?;
-    if autostash {
-        comes_back(root, &status)?;
-    }
+    let (current, name) = checked(root, refname, expected_id, token)?;
     let tree = merged_tree(root, expected_id)?;
-    nothing_lost("merge", &in_the_way(root, &tree, &status)?)?;
-    if autostash {
-        unmark(root)?;
-    }
-
+    let writes = compare(root, &["--diff-filter=A", "HEAD", &tree])?;
     // As the Kotlin application names it.
-    let message = format!("--message=Merge branch '{}' into {into}", branch.name);
-    // `rerere.autoUpdate` would stage the conflicts it resolves, and the merge would wait with nothing to say why.
+    let message = format!("--message=Merge branch '{name}' into {current}");
     // `--no-squash`, `--commit`: `branch.<name>.mergeOptions` may say otherwise.
     let args = [
-        "-c",
-        "rerere.autoUpdate=false",
-        "merge",
-        "--quiet",
         "--no-squash",
         "--commit",
         "--no-edit",
         "--no-overwrite-ignore",
         if fast_forward { "--ff" } else { "--no-ff" },
+        &message,
+        expected_id,
+    ];
+    start(root, "merge", &args, writes, autostash)
+}
+
+/// Rebases the current branch onto the branch `refname`, which must still point to `expected_id`: a simple rebase, that
+/// keeps no merge commit and moves no other branch, whatever the settings say. The rest is said by `start`.
+pub(crate) fn rebase(
+    root: &Path,
+    refname: &str,
+    expected_id: &str,
+    token: &str,
+    autostash: bool,
+) -> Result<bool, String> {
+    checked(root, refname, expected_id, token)?;
+    // Git goes to that branch, then makes the commits again one by one: each step writes files.
+    let mut writes = compare(root, &["--diff-filter=A", "HEAD", expected_id])?;
+    writes.extend(range_paths(root, expected_id, "HEAD")?);
+    let args = [
+        "--merge",
+        "--no-stat",
+        "--no-rebase-merges",
+        "--no-update-refs",
+        expected_id,
+    ];
+    start(root, "rebase", &args, writes, autostash)
+}
+
+/// The names of the current branch and of the branch `refname`, when both are as the page showed them.
+fn checked(
+    root: &Path,
+    refname: &str,
+    expected_id: &str,
+    token: &str,
+) -> Result<(String, String), String> {
+    let branches = branches::checked(root, token)?.branches;
+    let current = match branches.head {
+        Head::Attached { name, .. } => name,
+        Head::Detached { .. } => "HEAD".to_owned(),
+        Head::Unborn { .. } => {
+            return Err("There is no commit yet. Nothing was changed".to_owned());
+        }
+    };
+    let listed = if refname.starts_with("refs/heads/") {
+        &branches.local
+    } else {
+        &branches.remote
+    };
+    let branch = branches::find(listed, refname, expected_id)?;
+    Ok((current, branch.name.clone()))
+}
+
+/// Runs a merge or a rebase that writes the files `writes`, unless it would overwrite something else. `autostash`: Git puts
+/// the local changes aside, then back once it is done or aborted. A stop on conflicts is not an error. Returns whether the
+/// changes put aside stay in the stash, because they no longer apply as they were.
+fn start(
+    root: &Path,
+    action: &str,
+    args: &[&str],
+    writes: Vec<Vec<u8>>,
+    autostash: bool,
+) -> Result<bool, String> {
+    let status = whole_status(root)?;
+    if autostash {
+        comes_back(root, &status)?;
+    }
+    nothing_lost(action, &in_the_way(root, writes, &status)?)?;
+    if autostash {
+        unmark(root)?;
+    }
+    // `rerere.autoUpdate` would stage the conflicts it resolves, and Git would stop with nothing to say why.
+    let options = [
+        "-c",
+        "rerere.autoUpdate=false",
+        action,
+        "--quiet",
         if autostash {
             "--autostash"
         } else {
             "--no-autostash"
         },
-        &message,
-        expected_id,
     ];
     let before = last_stash(root)?;
-    let result = execute(git_in(root, &args), slow());
+    let result = execute(git_in(root, &[&options, args].concat()), slow());
     let after = operation::detect(root, operation::unmerged(root)?)?;
     let error = match result {
         Ok((output, _)) if output.status.success() || !after.conflicts.is_empty() => {
@@ -80,12 +129,15 @@ pub(crate) fn merge(
         Ok((output, _)) => [stderr_text(&output), stdout_text(&output)]
             .into_iter()
             .find(|text| !text.is_empty())
-            .unwrap_or_else(|| format!("Git merge failed with {}", output.status)),
+            .unwrap_or_else(|| format!("Git {action} failed with {}", output.status)),
         Err(error) => error,
     };
-    if matches!(after.operation, Operation::Merge { .. }) {
+    if matches!(
+        after.operation,
+        Operation::Merge { .. } | Operation::Rebase(_)
+    ) {
         return Err(format!(
-            "{error}\nThe merge is in progress, without its commit: continue or abort it"
+            "{error}\nThe {action} is still in progress: continue or abort it"
         ));
     }
     if after.markers.contains(&"MERGE_AUTOSTASH")
@@ -105,7 +157,7 @@ fn last_stash(root: &Path) -> Result<Option<String>, String> {
 }
 
 /// Git may stop between the changes it puts aside and the merge, for want of an identity for example, and leave them out
-/// of the stash, where nobody would find them.
+/// of the stash, where nobody would find them. A rebase is in progress by then.
 fn put_back(root: &Path) -> Result<(), String> {
     execute_ok(git_in(root, &["merge", "--quit"]), Collect::default())?;
     let id = last_stash(root)?.ok_or("they are not in the list")?;
@@ -160,19 +212,21 @@ fn merged_tree(root: &Path, id: &str) -> Result<String, String> {
     }
 }
 
-/// What stands where the merge would add a file. Git overwrites an ignored one without a word, but for a fast-forward,
-/// whatever `--no-overwrite-ignore` says.
-fn in_the_way(root: &Path, tree: &str, status: &RepositoryStatus) -> Result<Vec<Vec<u8>>, String> {
-    // A file that the merge removes makes room for what it adds, unless it has local changes.
-    let mut expected: BTreeSet<_> = compare(root, &["--diff-filter=D", "HEAD", tree])?
-        .into_iter()
-        .collect();
+/// Which of these files to write would take the place of something else than a file of the last commit. Git overwrites an
+/// ignored file without a word, but for the fast-forward of a merge, whatever `--no-overwrite-ignore` says.
+fn in_the_way(
+    root: &Path,
+    mut writes: Vec<Vec<u8>>,
+    status: &RepositoryStatus,
+) -> Result<Vec<Vec<u8>>, String> {
+    let head = names(root, &["ls-tree", "-r", "-z", "--name-only", "HEAD"])?;
+    let mut expected: BTreeSet<_> = head.into_iter().collect();
+    writes.retain(|path| !expected.contains(path));
     for entry in status.staged.iter().chain(&status.unstaged) {
         expected.remove(&entry.path_bytes);
     }
-    let mut lost = compare(root, &["--diff-filter=A", "HEAD", tree])?;
-    lost.retain(|path| taken(root, path, &expected));
-    Ok(lost)
+    writes.retain(|path| taken(root, path, &expected));
+    Ok(writes)
 }
 
 #[cfg(test)]
