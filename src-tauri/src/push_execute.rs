@@ -4,8 +4,8 @@ use super::{
     Transport, UnknownReason, observe_ref, remote_refs, source, tag_name,
 };
 use crate::{
-    Collect, MAX_HISTORY_REFS_BYTES, Stop, branches, collect_output, execute, execute_ok, fetch,
-    git_in, git_output, is_object_id, network_error, remotes,
+    Collect, MAX_HISTORY_REFS_BYTES, Stop, branches, collect_output, credentials::Session, execute,
+    execute_ok, fetch, git_in, git_output, is_object_id, network_error, remotes,
 };
 use serde::Serialize;
 use std::{
@@ -184,7 +184,7 @@ fn run(
     pending: &Mutex<Pending>,
     progress: &mut impl FnMut(Phase),
 ) -> Result<PushReport, Issue> {
-    let (intent, scratch, mut child, hook_refusal, tracking_before, mut report) = {
+    let (intent, scratch, prompts, mut child, hook_refusal, tracking_before, mut report) = {
         let _mutation = context
             .mutation
             .lock()
@@ -238,12 +238,14 @@ fn run(
         if context.cancel.load(Ordering::Relaxed) {
             return Ok(report);
         }
+        let prompts = Session::open(&mut command, true);
         let child = command
             .spawn()
             .map_err(|_| Issue::unavailable("Could not start Git push"))?;
         (
             intent,
             scratch,
+            prompts,
             child,
             hook_refusal,
             tracking_before,
@@ -257,6 +259,7 @@ fn run(
         Collect {
             stop: Stop::WhenSet(context.cancel),
             stdout_limit: MAX_HISTORY_REFS_BYTES,
+            prompts,
             ..Collect::default()
         },
     );

@@ -12,7 +12,9 @@
 use crate::{
     Collect, GIT_COMMIT_TIMEOUT, GIT_TIMEOUT, MAX_HISTORY_REFS_BYTES, Stop,
     branches::{fingerprint, os_path},
-    collect_output, display_git_path, execute_ok, git_in, hidden, history_head, is_object_id,
+    collect_output,
+    credentials::Session,
+    display_git_path, execute_ok, git_in, hidden, history_head, is_object_id,
     operation::{
         self, Backend, CommitRef, Conflict, Files, Notice, Operation, OperationState, RebaseStop,
     },
@@ -1512,6 +1514,7 @@ fn run(root: &Path, kind: &str, action: Action, timeout: Duration) -> Result<Run
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_TRACE2_EVENT", &trace_path)
         .stdin(Stdio::null());
+    let prompts = Session::open(&mut command, false);
     let mut child = command
         .spawn()
         .map_err(|error| format!("Could not start Git: {error}"))?;
@@ -1519,6 +1522,7 @@ fn run(root: &Path, kind: &str, action: Action, timeout: Duration) -> Result<Run
         &mut child,
         Collect {
             stop: Stop::After(timeout),
+            prompts,
             ..Collect::default()
         },
     );

@@ -7,7 +7,7 @@ pub(crate) use execution::{Progress, PushReport, RemoteCheck, confirmed_push, de
 use crate::{
     Collect, MAX_HISTORY_REFS_BYTES, Stop,
     branches::UpstreamConfig,
-    execute, fetch, git_in, git_output, is_object_id, network_error,
+    execute, execute_asking, fetch, git_in, git_output, is_object_id, network_error,
     push_transport::{Config, Scratch, Transport, unsupported_repo_env},
     remotes, tags,
 };
@@ -818,7 +818,7 @@ fn remote_refs(
         );
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let (output, _) = execute(
+    let (output, _) = execute_asking(
         command,
         Collect {
             stop: Stop::WhenSet(context.cancel),

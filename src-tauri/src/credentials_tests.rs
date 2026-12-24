@@ -1,0 +1,689 @@
+//! Issue #67, with the real Git and OpenSSH, a server on 127.0.0.1 and keys made for the test: never an account, an agent, a
+//! credential helper or a key of the user.
+use super::*;
+use crate::{
+    Collect, Stop, execute_asking, git_command, regression_tests::TempRepo, stderr_text,
+    stdout_text, test_dirs::TempDir,
+};
+use serde_json::{Value, json};
+use std::{
+    cell::Cell,
+    fs,
+    io::{BufRead, BufReader},
+    path::Path,
+    process::{Output, Stdio},
+    sync::{Arc, atomic::AtomicBool},
+    thread::{self, JoinHandle},
+};
+
+thread_local! {
+    /// Whether the commands of this test may ask.
+    pub(super) static ASKING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Git starts the executable that runs, here the one of the tests: it does what GitMiro's `main` does, before the test
+/// harness reads its arguments.
+#[used]
+#[cfg_attr(windows, unsafe(link_section = ".CRT$XCU"))]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+static MAIN: extern "C" fn() = {
+    extern "C" fn main() {
+        if let Some(code) = crate::askpass() {
+            std::process::exit(code);
+        }
+    }
+    main
+};
+
+/// What the page received.
+static PAGE: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+
+pub(super) fn see(event: &str, payload: &impl Serialize) {
+    lock(&PAGE).push((event.to_owned(), serde_json::to_value(payload).unwrap()));
+}
+
+/// The questions shown about `about`, which no other test names.
+fn shown(about: &str) -> Vec<Value> {
+    lock(&PAGE)
+        .iter()
+        .filter(|(event, question)| {
+            event == "credential-question" && question["target"].as_str().unwrap().contains(about)
+        })
+        .map(|(_, question)| question.clone())
+        .collect()
+}
+
+fn until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(value) = ready() {
+            return value;
+        }
+        assert!(Instant::now() < end, "never came: {what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The user: answers the next questions about `about` in turn, or cancels one with `None`. Returns them.
+fn user(about: &str, answers: &[Option<&'static str>]) -> JoinHandle<Vec<Value>> {
+    let (about, answers, before) = (about.to_owned(), answers.to_vec(), shown(about).len());
+    thread::spawn(move || {
+        let answered = answers.into_iter().enumerate().map(|(index, secret)| {
+            let question = until(&about, || shown(&about).get(before + index).cloned());
+            let username = (question["kind"] == "http").then(|| "tester".to_owned());
+            let given = secret.map(|secret| Answer {
+                username,
+                secret: secret.to_owned(),
+            });
+            answer(question["id"].as_u64().unwrap(), given).unwrap();
+            question
+        });
+        answered.collect()
+    })
+}
+
+/// Git with nothing of the user or of the machine, allowed to ask.
+fn git(home: &Path) -> Command {
+    ASKING.set(true);
+    let config = home.join("gitconfig");
+    if !config.exists() {
+        fs::write(&config, "[user]\n\tname = T\n\temail = t@example.invalid\n").unwrap();
+    }
+    let mut command = git_command();
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", config)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("LC_ALL", "C")
+        .env_remove("GIT_ASKPASS")
+        .env_remove("SSH_ASKPASS")
+        .env_remove("SSH_AUTH_SOCK")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+/// A command that reaches a server.
+fn remote(mut command: Command, args: &[&str], cancel: &AtomicBool) -> Result<Output, String> {
+    let options = Collect {
+        stop: Stop::WhenSet(cancel),
+        ..Collect::default()
+    };
+    command.args(args);
+    Ok(execute_asking(command, options)?.0)
+}
+
+/// A command that works on the repository.
+fn local(mut command: Command, args: &[&str]) -> Output {
+    command.args(args);
+    execute_asking(command, Collect::default()).unwrap().0
+}
+
+/// A Git server that only lets in what `allowed` holds, an `Authorization` header.
+fn server(allowed: &Arc<Mutex<&'static str>>) -> u16 {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let allowed = Arc::clone(allowed);
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let lines = BufReader::new(&stream).lines().map_while(Result::ok);
+            let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+            let (status, body) = if !request.iter().any(|line| line == *lock(&allowed)) {
+                (
+                    "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"T\"",
+                    String::new(),
+                )
+            } else if request[0].contains("/info/refs") {
+                ("200 OK", format!("{}\trefs/heads/main\n", "1".repeat(40)))
+            } else {
+                ("404 Not Found", String::new())
+            };
+            let length = body.len();
+            let _ = write!(
+                &stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+            );
+        }
+    });
+    port
+}
+const RIGHT: &str = "Authorization: Basic dGVzdGVyOnJpZ2h0";
+const NEWER: &str = "Authorization: Basic dGVzdGVyOm5ld2Vy";
+
+#[test]
+fn a_password_is_asked_for_kept_and_forgotten_once_refused() {
+    let home = TempDir::new("gh67-http");
+    let allowed = Arc::new(Mutex::new(RIGHT));
+    let url = format!("http://127.0.0.1:{}", server(&allowed));
+    let cancel = AtomicBool::new(false);
+    let list = || {
+        remote(
+            git(&home.0),
+            &["ls-remote", &format!("{url}/r.git")],
+            &cancel,
+        )
+    };
+
+    // A wrong one can be typed again within the same command.
+    let typed = user(&url, &[Some("wrong"), Some("right")]);
+    let listed = list().unwrap();
+    assert!(listed.status.success(), "{}", stderr_text(&listed));
+    let asked = typed.join().unwrap();
+    assert_eq!(asked[0]["kind"], "http");
+    assert_eq!(asked[0]["target"], url);
+    assert_eq!(asked[0]["username"], Value::Null);
+    assert_eq!(asked[0]["again"], false);
+    assert_eq!(asked[1]["username"], "tester");
+    assert_eq!(asked[1]["again"], true);
+
+    // The next commands use it, until the server wants another.
+    assert!(list().unwrap().status.success());
+    assert_eq!(shown(&url).len(), 2);
+    *lock(&allowed) = NEWER;
+    let typed = user(&url, &[Some("newer")]);
+    assert!(list().unwrap().status.success());
+    assert_eq!(typed.join().unwrap()[0]["again"], true);
+
+    // Refused twice, Git ends as it does without GitMiro, and nothing is kept.
+    *lock(&allowed) = RIGHT;
+    let typed = user(&url, &[Some("wrong")]);
+    let refused = list().unwrap();
+    typed.join().unwrap();
+    assert!(stderr_text(&refused).contains("Authentication failed for"));
+    assert!(!stderr_text(&refused).contains("wrong"));
+
+    // Cancelled, the command stops as from its own Cancel button.
+    let typed = user(&url, &[None]);
+    assert!(list().is_err());
+    assert_eq!(typed.join().unwrap()[0]["again"], false);
+    assert!(cancel.load(Ordering::Relaxed));
+    assert_eq!(shown(&url).len(), 5);
+}
+
+#[test]
+fn the_askpass_of_the_user_comes_first() {
+    let home = TempDir::new("gh67-own");
+    let url = format!("http://127.0.0.1:{}", server(&Arc::new(Mutex::new(RIGHT))));
+    let own = home.0.join("own.sh");
+    script(
+        &own,
+        "case \"$1\" in Username*) echo tester ;; *) echo right ;; esac",
+    );
+    let mut command = git(&home.0);
+    command.args(["-c", &format!("core.askPass={}", slashed(&own))]);
+    let listed = remote(
+        command,
+        &["ls-remote", &format!("{url}/r.git")],
+        &AtomicBool::new(false),
+    );
+    let listed = listed.unwrap();
+    assert!(listed.status.success(), "{}", stderr_text(&listed));
+
+    // For OpenSSH, the environment stays as the user set it.
+    let mut command = git(&home.0);
+    command.env("SSH_ASKPASS", "own");
+    let _session = Session::open(&mut command, true).unwrap();
+    assert_eq!(variable(&command, "SSH_ASKPASS").unwrap(), "own");
+    assert_eq!(variable(&command, "GIT_CONFIG_COUNT").unwrap(), "2");
+    assert_eq!(shown(&url).len(), 0);
+}
+
+/// `GIT_CONFIG_*` settings that are there already stay, before those of GitMiro.
+#[test]
+fn the_settings_of_the_environment_stay() {
+    let home = TempDir::new("gh67-settings");
+    let mut command = git(&home.0);
+    command
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "gitmiro.test")
+        .env("GIT_CONFIG_VALUE_0", "kept");
+    let _session = Session::open(&mut command, true).unwrap();
+    let listed = command
+        .args([
+            "config",
+            "--get-regexp",
+            "^(gitmiro.test|credential.helper)$",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout_text(&listed),
+        format!("gitmiro.test kept\ncredential.helper {GET}")
+    );
+}
+
+fn slashed(path: &Path) -> String {
+    path.to_str().unwrap().replace('\\', "/")
+}
+
+fn script(path: &Path, body: &str) {
+    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn the_passphrase_of_an_ssh_key_is_kept_until_openssh_refuses_it() {
+    let repo = TempRepo::new();
+    repo.commit_file("f", "f\n", "one");
+    let home = TempDir::new("gh67-ssh");
+    let key = slashed(&home.0.join("id_test"));
+    let accepted = home.0.join("accepted");
+    fs::write(&accepted, "right").unwrap();
+    // Asks as OpenSSH does, three times at most, then connects.
+    let ssh = home.0.join("ssh.sh");
+    script(
+        &ssh,
+        &format!(
+            "for attempt in 1 2 3; do\n\
+             if [ \"$(\"$SSH_ASKPASS\" \"Enter passphrase for key '{key}': \")\" = \"$(cat '{}')\" ]; then\n\
+             exec git-upload-pack '{}'\nfi\ndone\n\
+             echo 'git@host: Permission denied (publickey).' >&2\nexit 255",
+            slashed(&accepted),
+            slashed(&repo.path)
+        ),
+    );
+    let cancel = AtomicBool::new(false);
+    let run = |args: &[&str]| {
+        let mut command = git(&home.0);
+        command
+            .env("GIT_SSH_COMMAND", format!("sh '{}'", slashed(&ssh)))
+            .env("GIT_SSH_VARIANT", "ssh");
+        remote(command, args, &cancel)
+    };
+    let list = || run(&["ls-remote", "ssh://git@host/r.git"]);
+
+    // Two connections, as with Git LFS: the second one is not a refusal.
+    let twice = "alias.twice=!git ls-remote ssh://git@host/a && git ls-remote ssh://git@host/b";
+    let typed = user(&key, &[Some("wrong"), Some("right")]);
+    let listed = run(&["-c", twice, "twice"]).unwrap();
+    assert!(listed.status.success(), "{}", stderr_text(&listed));
+    let asked = typed.join().unwrap();
+    assert_eq!(asked[0]["kind"], "key");
+    assert_eq!(asked[0]["target"], key);
+    assert_eq!(
+        [&asked[0]["again"], &asked[1]["again"]],
+        [&json!(false), &json!(true)]
+    );
+    assert!(list().unwrap().status.success());
+    assert_eq!(shown(&key).len(), 2);
+
+    // The key has another passphrase now.
+    fs::write(&accepted, "newer").unwrap();
+    let typed = user(&key, &[Some("wrong"), Some("wrong")]);
+    assert!(!list().unwrap().status.success());
+    assert_eq!(typed.join().unwrap()[0]["again"], true);
+    let typed = user(&key, &[None]);
+    assert!(list().is_err());
+    assert_eq!(typed.join().unwrap()[0]["again"], false);
+    assert!(cancel.load(Ordering::Relaxed));
+}
+
+/// Its words come from the key files, or from the server for the last ones.
+#[test]
+fn the_questions_of_openssh_are_told_apart() {
+    let host = "The authenticity of host 'h (192.0.2.1)' can't be established.\n\
+                ED25519 key fingerprint is: SHA256:abc\n\
+                Are you sure you want to continue connecting (yes/no/[fingerprint])? ";
+    assert_eq!(
+        read_ssh(host),
+        (Kind::Host, &host[..host.rfind('\n').unwrap()])
+    );
+    assert_eq!(
+        read_ssh("Enter passphrase for key 'C:/a b/id_rsa': "),
+        (Kind::Key, "C:/a b/id_rsa")
+    );
+    for other in [
+        "git@h's password: ",
+        "(git@h) Enter passphrase for key '/home/me/.ssh/id_rsa': ",
+        "(git@h) The authenticity of host 'github.com' ",
+        "Enter PIN for ED25519-SK key /home/me/.ssh/id_sk: ",
+    ] {
+        assert_eq!(read_ssh(other), (Kind::Other, other));
+    }
+    assert_eq!(plain("a\u{202e}b\u{200b}\u{1b}[31mc\r\nd"), "ab[31mc\nd");
+}
+
+/// The log of `repo`: each subject, and whether the commit is signed.
+fn signed(repo: &TempRepo) -> Vec<(String, bool)> {
+    repo.text(&["log", "--format=%H %s"])
+        .lines()
+        .map(|line| {
+            let (id, subject) = line.split_once(' ').unwrap();
+            let commit = repo.text(&["cat-file", "commit", id]);
+            (subject.to_owned(), commit.contains("\ngpgsig "))
+        })
+        .collect()
+}
+
+#[test]
+fn a_commit_is_signed_with_an_ssh_key() {
+    let repo = TempRepo::new();
+    repo.commit_file("f", "f\n", "one");
+    repo.commit_file("f", "g\n", "two");
+    repo.commit_file("f", "h\n", "three");
+    let home = TempDir::new("gh67-sign");
+    let key = slashed(&home.0.join("id_sign"));
+    let made = local(
+        git(&home.0),
+        &[
+            "-c",
+            &format!("alias.key=!ssh-keygen -q -t ed25519 -N right -f '{key}'"),
+            "key",
+        ],
+    );
+    assert!(made.status.success(), "{}", stderr_text(&made));
+    for (name, value) in [
+        ("gpg.format", "ssh"),
+        ("user.signingKey", key.as_str()),
+        ("commit.gpgsign", "true"),
+    ] {
+        repo.git(&["config", name, value]);
+    }
+    let run = |args: &[&str]| {
+        let mut command = git(&home.0);
+        command.current_dir(&repo.path);
+        local(command, args)
+    };
+
+    // Several commits to sign, and one question.
+    let typed = user(&key, &[Some("wrong"), Some("right")]);
+    let rebased = run(&["rebase", "--quiet", "--force-rebase", "HEAD~2"]);
+    assert!(rebased.status.success(), "{}", stderr_text(&rebased));
+    let asked = typed.join().unwrap();
+    assert_eq!(asked[0]["kind"], "sign");
+    assert_eq!(asked[0]["target"], key);
+    assert_eq!(
+        [&asked[0]["again"], &asked[1]["again"]],
+        [&json!(false), &json!(true)]
+    );
+    let log = [("three", true), ("two", true), ("one", false)];
+    assert_eq!(signed(&repo), log.map(|(name, is)| (name.to_owned(), is)));
+
+    // Another command asks again, and makes nothing once cancelled.
+    let typed = user(&key, &[None]);
+    let refused = run(&["commit", "--quiet", "--allow-empty", "-m", "four"]);
+    typed.join().unwrap();
+    assert!(!refused.status.success());
+    let errors = stderr_text(&refused);
+    assert!(
+        errors.contains("Cancelled: no passphrase was given"),
+        "{errors}"
+    );
+    assert!(!errors.contains("incorrect passphrase"), "{errors}");
+    assert_eq!(signed(&repo).len(), 3);
+    assert_eq!(shown(&key).len(), 3);
+}
+
+/// The answers of gpg are those of GnuPG 2.4, `docs/issue-67/e2e-credentials.mjs` runs the real one.
+#[test]
+fn a_commit_is_signed_with_a_gpg_key() {
+    let repo = TempRepo::new();
+    let home = TempDir::new("gh67-gpg");
+    let gpg = home.0.join("gpg.sh");
+    script(
+        &gpg,
+        r#"case "$*" in
+*"UNKNOWN") cat > /dev/null; echo "[GNUPG:] FAILURE sign 17" >&2; exit 2 ;;
+*"--passphrase-fd 0"*)
+    read -r passphrase
+    cat > "$0.signed"
+    if [ "$passphrase" = right ]; then
+        echo "[GNUPG:] SIG_CREATED D" >&2
+        echo "-----BEGIN PGP SIGNATURE-----"
+        exit 0
+    fi
+    echo "[GNUPG:] FAILURE sign 67108875" >&2 ;;
+*"--pinentry-mode error"*) cat > /dev/null; echo "[GNUPG:] FAILURE sign 67108949" >&2 ;;
+*) cat > /dev/null; echo "[GNUPG:] FAILURE sign 83918950" >&2 ;;
+esac
+exit 2"#,
+    );
+    let key = format!("KEY-{}", home.0.display());
+    for (name, value) in [
+        ("gpg.program", slashed(&gpg).as_str()),
+        ("user.signingKey", &key),
+        ("commit.gpgsign", "true"),
+    ] {
+        repo.git(&["config", name, value]);
+    }
+    let commit = |message: &str| {
+        let mut command = git(&home.0);
+        command.current_dir(&repo.path);
+        local(
+            command,
+            &["commit", "--quiet", "--allow-empty", "-m", message],
+        )
+    };
+
+    let typed = user(&key, &[Some("wrong"), Some("right")]);
+    let done = commit("one");
+    assert!(done.status.success(), "{}", stderr_text(&done));
+    let asked = typed.join().unwrap();
+    assert_eq!(asked[0]["kind"], "sign");
+    assert_eq!(asked[0]["target"], key);
+    assert_eq!(asked[1]["again"], true);
+    assert_eq!(signed(&repo), [("one".to_owned(), true)]);
+    // What it signs is the commit, without the passphrase.
+    let payload = fs::read_to_string(home.0.join("gpg.sh.signed")).unwrap();
+    assert!(payload.starts_with("tree ") && payload.ends_with("\n\none\n"));
+
+    let typed = user(&key, &[None]);
+    let refused = commit("two");
+    typed.join().unwrap();
+    assert!(stderr_text(&refused).contains("Cancelled: no passphrase was given"));
+
+    // Another failure is told as gpg tells it, without a question.
+    repo.git(&["config", "user.signingKey", "UNKNOWN"]);
+    assert!(stderr_text(&commit("two")).contains("FAILURE sign 17"));
+    assert_eq!(signed(&repo).len(), 1);
+    assert_eq!(shown(&key).len(), 3);
+}
+
+/// Runs the shell command `body` as Git runs a hook, and stops it after `time`.
+fn shell(home: &Path, body: &str, time: u64) -> Result<Output, String> {
+    let mut command = git(home);
+    command.args(["-c", &format!("alias.shell=!{body}"), "shell"]);
+    let options = Collect {
+        stop: Stop::After(Duration::from_secs(time)),
+        ..Collect::default()
+    };
+    Ok(execute_asking(command, options)?.0)
+}
+
+#[test]
+fn the_time_of_the_user_is_not_the_time_of_git() {
+    let home = TempDir::new("gh67-time");
+    let name = slashed(&home.0);
+    let (about, start) = (name.clone(), Instant::now());
+    let typed = thread::spawn(move || {
+        let question = until(&about, || shown(&about).first().cloned());
+        thread::sleep(Duration::from_secs(6));
+        let secret = "right".to_owned();
+        let username = None;
+        answer(
+            question["id"].as_u64().unwrap(),
+            Some(Answer { username, secret }),
+        )
+        .unwrap();
+    });
+    let ask = format!("test \"$(\"$SSH_ASKPASS\" 'PIN of {name}: ')\" = right");
+    let done = shell(&home.0, &ask, 5).unwrap();
+    typed.join().unwrap();
+    assert!(done.status.success(), "{}", stderr_text(&done));
+    assert!(start.elapsed() > Duration::from_secs(6));
+}
+
+/// Whether the page was told to take `question` away.
+fn closed(question: &Value) -> bool {
+    let closed = ("credential-closed".to_owned(), question["id"].clone());
+    lock(&PAGE).contains(&closed)
+}
+
+#[test]
+fn a_question_goes_away_with_what_asked_it() {
+    let home = TempDir::new("gh67-gone");
+    let name = slashed(&home.0);
+
+    // Git ends, and leaves behind it a process that still asks.
+    let start = Instant::now();
+    let left =
+        format!("(\"$SSH_ASKPASS\" 'left in {name}: ' && touch '{name}/answered') & sleep 3");
+    shell(&home.0, &left, 60).unwrap();
+    assert!(start.elapsed() < Duration::from_secs(30));
+    assert!(closed(&shown(&format!("left in {name}"))[0]));
+
+    // The user stops the command.
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (about, stop) = (format!("stopped in {name}"), Arc::clone(&cancel));
+    let ask = format!("alias.ask=!\"$SSH_ASKPASS\" '{about}: ' && touch '{name}/answered'");
+    let asked = thread::spawn(move || {
+        let question = until(&about, || shown(&about).first().cloned());
+        stop.store(true, Ordering::Relaxed);
+        question
+    });
+    assert!(remote(git(&home.0), &["-c", &ask, "ask"], &cancel).is_err());
+    assert!(closed(&asked.join().unwrap()));
+
+    // Only what asked is stopped.
+    let gone = format!(
+        "\"$SSH_ASKPASS\" 'gone in {name}: ' & asked=$!; sleep 3; kill $asked; sleep 2; echo on"
+    );
+    let done = shell(&home.0, &gone, 60).unwrap();
+    assert_eq!(stdout_text(&done), "on");
+    assert!(closed(&shown(&format!("gone in {name}"))[0]));
+
+    // The page was loaded again: the same as Cancel.
+    let about = format!("reloaded in {name}");
+    let ask = format!("\"$SSH_ASKPASS\" '{about}: ' || echo refused");
+    let reloaded = thread::spawn(move || {
+        let question = until(&about, || shown(&about).first().cloned());
+        lock(&ASKED).remove(&question["id"].as_u64().unwrap()); // as `refuse_all`, for this test alone
+    });
+    assert_eq!(stdout_text(&shell(&home.0, &ask, 60).unwrap()), "refused");
+    reloaded.join().unwrap();
+    assert!(!home.0.join("answered").exists());
+}
+
+#[test]
+fn two_commands_can_ask_at_the_same_time() {
+    let home = TempDir::new("gh67-two");
+    let name = slashed(&home.0);
+    let ask = |who: &str| {
+        let (path, body) = (
+            home.0.clone(),
+            format!("\"$SSH_ASKPASS\" '{who} in {name}: '"),
+        );
+        thread::spawn(move || stdout_text(&shell(&path, &body, 60).unwrap()))
+    };
+    let (first, second) = (ask("first"), ask("second"));
+    let asked = ["second", "first"].map(|who| {
+        let about = format!("{who} in {name}");
+        let question = until(who, || shown(&about).first().cloned());
+        (question["id"].as_u64().unwrap(), who.to_owned())
+    });
+    for (id, secret) in asked {
+        let username = None;
+        answer(id, Some(Answer { username, secret })).unwrap();
+    }
+    assert_eq!(first.join().unwrap(), "first");
+    assert_eq!(second.join().unwrap(), "second");
+}
+
+/// What a process that found the port gets for `line`, while `session` serves.
+fn send(session: &mut Session, command: &Command, line: &str) -> Vec<u8> {
+    let address = variable(command, ADDRESS).unwrap().into_string().unwrap();
+    let (port, token) = address.split_once(':').unwrap();
+    let (port, line) = (port.parse().unwrap(), line.replace("TOKEN", token));
+    let stranger = thread::spawn(move || {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        stream.write_all(line.as_bytes()).unwrap();
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer);
+        answer
+    });
+    until("the end of the connection", || {
+        session.serve();
+        stranger.is_finished().then_some(())
+    });
+    stranger.join().unwrap()
+}
+
+#[test]
+fn only_the_command_can_ask() {
+    let home = TempDir::new("gh67-stranger");
+    let name = slashed(&home.0);
+    let mut command = git(&home.0);
+    let mut session = Session::open(&mut command, true).unwrap();
+    let question = |text: &str| {
+        let text = format!("{text} {name}");
+        format!("{}\n", json!({ "Ssh": { "text": text, "asker": 1 } }))
+    };
+    for line in [
+        question("no token"),
+        format!("{}{}", "0".repeat(32), question("wrong token")),
+        format!("TOKEN {}", "not a question\n"),
+        "TOKEN and no end of line".to_owned(),
+    ] {
+        assert_eq!(send(&mut session, &command, &line), b"");
+    }
+    // Too long to be shown whole, it could hide who asks.
+    let long = format!("TOKEN{}", question(&"a".repeat(3000)));
+    assert_eq!(send(&mut session, &command, &long), b"null");
+    assert_eq!(shown(&name).len(), 0);
+
+    let typed = user(&name, &[Some("right")]);
+    let answer = send(&mut session, &command, &format!("TOKEN{}", question("PIN")));
+    typed.join().unwrap();
+    assert_eq!(answer, br#"{"username":null,"secret":"right"}"#);
+}
+
+/// A hook comes with the repository: it must not read what the user typed for a server.
+#[test]
+fn a_local_command_does_not_get_the_answers_that_are_kept() {
+    let home = TempDir::new("gh67-hook");
+    let url = format!(
+        "https://{}.example",
+        home.0.file_name().unwrap().to_str().unwrap()
+    );
+    let kept = Answer {
+        username: Some("tester".to_owned()),
+        secret: "kept".to_owned(),
+    };
+    lock(&KEPT).insert(url.clone(), kept);
+    let fill = format!(
+        "printf 'protocol=https\\nhost={}\\n' | git credential fill",
+        &url["https://".len()..]
+    );
+    let cancel = AtomicBool::new(false);
+    let ask = format!("alias.fill=!{fill}");
+    let done = remote(git(&home.0), &["-c", &ask, "fill"], &cancel).unwrap();
+    assert!(stdout_text(&done).ends_with("username=tester\npassword=kept"));
+    assert_eq!(shown(&url).len(), 0);
+
+    let typed = user(&url, &[None]);
+    let done = shell(&home.0, &fill, 60).unwrap();
+    assert_eq!(typed.join().unwrap().len(), 1);
+    assert!(!stdout_text(&done).contains("kept"));
+    assert!(stderr_text(&done).contains("told us to quit"));
+}
+
+#[test]
+fn an_answer_is_one_line() {
+    for secret in ["a\nhost=other", "a\r", "a\0"] {
+        let answered = answer(
+            u64::MAX,
+            Some(Answer {
+                username: None,
+                secret: secret.to_owned(),
+            }),
+        );
+        assert!(answered.is_err());
+    }
+    assert!(answer(u64::MAX, None).is_ok());
+}

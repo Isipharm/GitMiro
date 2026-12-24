@@ -12,7 +12,7 @@
 //! is claimed when they cannot be read.
 
 use crate::{
-    CLONE_PROTOCOLS, Collect, MAX_HISTORY_REFS_BYTES, Stop, execute, execute_ok, git_in,
+    CLONE_PROTOCOLS, Collect, MAX_HISTORY_REFS_BYTES, Stop, execute_asking, execute_ok, git_in,
     looks_like_option, network_error,
     remotes::{self, REF_FORMAT, RemoteRef, State},
 };
@@ -490,7 +490,7 @@ pub(crate) fn fetch_one(
     // Its own process group, so a cancel also stops its transport, index-pack and credential helper.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let ran = execute(
+    let ran = execute_asking(
         command,
         Collect {
             allow_truncated_stdout: true,

@@ -5,7 +5,7 @@
 use crate::{
     Collect, MAX_HISTORY_REFS_BYTES, RepositoryStatus,
     branches::{self, Head},
-    execute, execute_ok, git_in, git_output, git_text,
+    execute, execute_asking, execute_ok, git_in, git_output, git_text,
     hidden::{self, Hidden},
     operation::{self, Operation},
     optional_text,
@@ -159,7 +159,10 @@ fn start(
         if autostash {
             unmark(root)?;
         }
-        Ok(execute(git_in(root, &[&options, args].concat()), slow()))
+        Ok(execute_asking(
+            git_in(root, &[&options, args].concat()),
+            slow(),
+        ))
     })?;
     let (after, _, files) = operation::detect_with_files(root, operation::unmerged(root)?)?;
     let error = match result {
