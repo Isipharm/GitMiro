@@ -271,10 +271,31 @@ pub(crate) fn nothing_lost(action: &str, lost: &[Vec<u8>]) -> Result<(), String>
     ))
 }
 
-/// The paths that differ between two commits, the last two arguments.
+/// What going from one commit to another, the last two arguments, writes or deletes.
 pub(crate) fn compare(root: &Path, args: &[&str]) -> Result<Vec<Vec<u8>>, String> {
-    let command = ["diff-tree", "-r", "-z", "--name-only", "--no-renames"];
-    names(root, &[&command, args].concat())
+    let args = [&["diff-tree", "-r"], &RAW_DIFF[..], args].concat();
+    Ok(written(root, &names(root, &args)?))
+}
+
+/// The diff that `written` reads: short ids, as the output is limited, and every submodule, whatever `.gitmodules` says.
+pub(crate) const RAW_DIFF: [&str; 5] = [
+    "-z",
+    "--raw",
+    "--abbrev=4",
+    "--no-renames",
+    "--ignore-submodules=none",
+];
+
+/// The paths of a raw diff, where each one follows its modes (`:<old> <new> ...`), but for the submodules whose folder is
+/// there: Git leaves it as it is, and takes it back.
+pub(crate) fn written(root: &Path, raw: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let kept = |modes: &[u8], path: &[u8]| {
+        (modes.get(8..14) == Some(b"160000") || modes.starts_with(b":160000 000000"))
+            && matches!(standing(root, path), Ok(Some(item)) if item.is_dir() && !item.is_symlink())
+    };
+    let entries = raw.as_chunks::<2>().0.iter();
+    let entries = entries.filter(|[modes, path]| !kept(modes, path));
+    entries.map(|[_, path]| path.clone()).collect()
 }
 
 /// A file staged in a version that is not the one it had on disk: only the index of the stash holds it.
@@ -282,8 +303,10 @@ fn staged_apart(root: &Path, stash: &Stash) -> Result<Option<String>, String> {
     let [base, index, ..] = stash.parents.as_slice() else {
         return Ok(None);
     };
-    let staged: BTreeSet<_> = compare(root, &[base, index])?.into_iter().collect();
-    let apart = compare(root, &[index, &stash.id])?;
+    let command = ["diff-tree", "-r", "-z", "--name-only", "--no-renames"];
+    let paths = |from, to| names(root, &[&command[..], &[from, to]].concat());
+    let staged: BTreeSet<_> = paths(base, index)?.into_iter().collect();
+    let apart = paths(index, &stash.id)?;
     let found = apart.iter().find(|path| staged.contains(*path));
     Ok(found.map(|path| String::from_utf8_lossy(path).into_owned()))
 }
@@ -373,4 +396,4 @@ fn delete(root: &Path, id: &str) -> Result<(), String> {
 
 #[cfg(test)]
 #[path = "stash_tests.rs"]
-mod tests;
+pub(crate) mod tests;

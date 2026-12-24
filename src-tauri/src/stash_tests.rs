@@ -158,7 +158,7 @@ fn exclude(repo: &TempRepo, name: &str) {
 }
 
 /// A repository of its own in a new folder.
-fn nested(repo: &TempRepo, name: &str) {
+pub(crate) fn nested(repo: &TempRepo, name: &str) {
     let path = repo.path.join(name);
     fs::create_dir(&path).unwrap();
     git_in(&path, &["init", "--quiet"]);
@@ -413,6 +413,12 @@ fn nothing_to_stash_is_an_error() {
     restore(&repo, true).unwrap();
     assert_eq!(files(&repo)["new.txt"], "changed\n");
     assert!(stashes(&repo).is_empty());
+    // A new one, once stashed, leaves its folder: it is not in the way of the stash.
+    nested(&repo, "other");
+    repo.git(&["-c", "advice.addEmbeddedRepo=false", "add", "other"]);
+    push(&repo, "").unwrap();
+    restore(&repo, true).unwrap();
+    assert_eq!(lists(&repo)[0], ["Added other"]);
 }
 
 #[test]

@@ -7,6 +7,7 @@ use crate::discard::tests::{files, lists};
 use crate::operation::{Operation, detect, unmerged};
 use crate::recovery::tests::hook;
 use crate::regression_tests::TempRepo;
+use crate::stash::tests::nested;
 use std::{fs, path::Path};
 
 type Files<'a> = &'a [(&'a str, &'a str)];
@@ -437,6 +438,38 @@ fn a_rebase_never_overwrites_what_stands_in_the_way() {
     between.git(&["branch", "--force", "topic", "main~2"]);
     assert_eq!(onto_topic(&between, false), Ok(false));
     assert_eq!(files(&between)["new.log"], "precious\n");
+}
+
+/// Git leaves the folder of a submodule on disk when it goes to a commit without it, and takes it back as it is.
+#[test]
+fn only_a_file_is_in_the_way_of_a_submodule() {
+    for action in [merge_topic, onto_topic] {
+        let repo = repository(&[], &[]);
+        let hidden = "[submodule \"s\"]\n\tpath = sub.log\n\tignore = all\n";
+        nested(&repo, "gone");
+        commit(&repo, &[(".gitmodules", hidden)], "added");
+        repo.git(&["rm", "--quiet", "--cached", "gone"]);
+        repo.git(&["commit", "--quiet", "-m", "removed"]);
+        repo.git(&["switch", "--quiet", "topic"]);
+        nested(&repo, "sub.log");
+        repo.git(&["add", "--force", "sub.log"]);
+        repo.git(&["commit", "--quiet", "-m", "with a submodule"]);
+        repo.git(&["switch", "--quiet", "main"]);
+
+        let (folder, aside) = (repo.path.join("sub.log"), repo.path.join(".git/aside"));
+        fs::rename(&folder, &aside).unwrap();
+        repo.write("sub.log", "precious\n");
+        let error = refusal(&repo, action, false);
+        assert!(error.contains(" would overwrite sub.log. "), "{error}");
+
+        fs::remove_file(&folder).unwrap();
+        fs::rename(&aside, &folder).unwrap();
+        repo.write("sub.log/in.txt", "mine\n");
+        action(&repo, false).unwrap();
+        assert_eq!(repo.text(&["ls-files", "sub.log"]), "sub.log");
+        let kept = fs::read_to_string(folder.join("in.txt")).unwrap();
+        assert_eq!(kept, "mine\n");
+    }
 }
 
 #[test]
