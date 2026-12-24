@@ -277,6 +277,8 @@ struct StatusEntry {
 #[serde(rename_all = "lowercase")]
 enum StatusFiles {
     All,
+    /// Every change under this folder, named without a final slash (issue #65).
+    Folder(Vec<u8>),
     /// Git paths, as the page read them in a status.
     Listed(BTreeSet<Vec<u8>>),
 }
@@ -289,14 +291,18 @@ impl StatusFiles {
         list: &'a [StatusEntry],
         group: &str,
     ) -> Result<Vec<&'a StatusEntry>, String> {
-        let Self::Listed(files) = self else {
-            return Ok(list.iter().collect());
-        };
         let entries: Vec<_> = list
             .iter()
-            .filter(|entry| files.contains(&entry.path_bytes))
+            .filter(|entry| match self {
+                Self::All => true,
+                Self::Folder(folder) => entry
+                    .path_bytes
+                    .strip_prefix(&folder[..])
+                    .is_some_and(|rest| rest.starts_with(b"/")),
+                Self::Listed(files) => files.contains(&entry.path_bytes),
+            })
             .collect();
-        if entries.is_empty() {
+        if entries.is_empty() && !matches!(self, Self::All) {
             return Err(format!("The selected changes are no longer {group}"));
         }
         Ok(entries)
@@ -1511,14 +1517,14 @@ fn change_index(path: &Path, args: &[&str], paths: &[Vec<u8>]) -> Result<(), Str
     Ok(())
 }
 
-/// Stages the files listed, or every change but the conflicts and the nested repositories.
+/// Stages the files listed, or every change, in a folder or not, but the conflicts and the nested repositories.
 fn stage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStatus, String> {
     let status = whole_status(path)?;
-    let all = matches!(files, StatusFiles::All);
+    let listed = matches!(files, StatusFiles::Listed(_));
     let mut paths = Vec::new();
     for entry in files.among(&status.unstaged, "unstaged")? {
         // `add` would mark it as resolved, markers included.
-        if all && entry.kind == StatusKind::Conflicting {
+        if !listed && entry.kind == StatusKind::Conflicting {
             continue;
         }
         // shortcut: Git CLI cannot atomically stage from a checked worktree path; use index plumbing if concurrent writers must be supported.
@@ -1530,7 +1536,7 @@ fn stage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStat
         // with a final slash) would become a submodule without an address.
         if !is_directory || is_gitlink(path, &entry.path_bytes)? {
             paths.push(entry.path_bytes.clone());
-        } else if !all {
+        } else if listed {
             return Err(format!("{} is a directory, not a file", entry.path));
         }
     }
@@ -1549,7 +1555,8 @@ fn stage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStat
     repository_status(path)
 }
 
-/// Unstages the files listed, or every staged change. A conflict is never in the staged list, and keeps its sides.
+/// Unstages the files listed, or every staged change, in a folder or not. A conflict is never in the staged list, and
+/// keeps its sides.
 fn unstage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStatus, String> {
     let status = whole_status(path)?;
     let paths: Vec<_> = files
