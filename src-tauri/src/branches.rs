@@ -92,7 +92,12 @@ pub(crate) struct Branch {
     pub(crate) config: UpstreamConfig,
     /// Another worktree has this branch checked out: it cannot be checked out here.
     pub(crate) worktree: Option<String>,
+    /// A prune offers to delete it (issue #61): its branch on a remote is gone.
+    pub(crate) prunable: bool,
 }
+
+/// Never pruned, even without their branch on a remote, as in the Kotlin application.
+const NEVER_PRUNED: [&str; 4] = ["main", "master", "develop", "dev"];
 
 #[derive(Debug, PartialEq, Serialize)]
 pub(crate) struct Branches {
@@ -521,13 +526,19 @@ fn refs(
         .then(|| (*worktree).to_owned());
         let is_local = refname.starts_with("refs/heads/");
         let name = short_name(refname);
+        let upstream = (!upstream.is_empty()).then(|| tracking(upstream, track));
+        let gone = upstream
+            .as_ref()
+            .is_some_and(|upstream| upstream.gone && upstream.refname.starts_with("refs/remotes/"));
+        let spared =
+            current || worktree.is_some() || !symref.is_empty() || NEVER_PRUNED.contains(&name);
         let branch = Branch {
             refname: refname.to_owned(),
             name: name.to_owned(),
             id: (*id).to_owned(),
             symbolic_target: (!symref.is_empty()).then(|| (*symref).to_owned()),
             current,
-            upstream: (!upstream.is_empty()).then(|| tracking(upstream, track)),
+            upstream,
             config: config
                 .get(name)
                 .filter(|_| is_local)
@@ -535,6 +546,7 @@ fn refs(
                     upstream_config(settings)
                 }),
             worktree,
+            prunable: gone && !spared,
         };
         if is_local {
             local.push(branch);
@@ -1178,6 +1190,41 @@ pub(crate) fn delete(
     let what = format!("'{}' was deleted", branch.name);
     let now = read_after(root, &what, error.as_deref())?;
     deleted(&state, &now, branch, error)
+}
+
+/// A branch as the page showed it.
+#[derive(Deserialize)]
+pub(crate) struct Shown {
+    refname: String,
+    id: String,
+}
+
+/// Deletes local branches whose branch on a remote is gone (issue #61), even with commits that nothing else holds: a squash
+/// merge leaves them so. Refused before any is deleted when one is not as shown, or not to be pruned.
+pub(crate) fn delete_gone(root: &Path, shown: &[Shown], token: &str) -> Result<(), String> {
+    let state = checked(root, token)?;
+    let mut names = Vec::new();
+    for Shown { refname, id } in shown {
+        let branch = local_branch(&state, refname, id)?;
+        if !branch.prunable {
+            return Err(format!(
+                "A prune does not delete '{}'. Nothing was changed",
+                branch.name
+            ));
+        }
+        names.push(branch.name.as_str());
+    }
+    let args = [&["branch", "--delete", "--force", "--"], &names[..]].concat();
+    let error = run(root, &args, "delete-output");
+    let now = read_after(root, "the branches were deleted", error.as_deref())?;
+    names.retain(|name| now.branches.local.iter().any(|branch| branch.name == *name));
+    match error {
+        Some(error) if names.is_empty() => Err(format!(
+            "The branches are deleted, but Git reported an error: {error}"
+        )),
+        Some(error) => Err(format!("Could not delete {}: {error}", names.join(", "))),
+        None => Ok(()),
+    }
 }
 
 fn deleted(

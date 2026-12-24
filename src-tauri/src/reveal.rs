@@ -102,7 +102,7 @@ pub(crate) fn resolve(
 }
 
 /// One path component, refused when it could name anything but an entry of its parent folder.
-fn component(name: &[u8]) -> Result<OsString, String> {
+pub(crate) fn component(name: &[u8]) -> Result<OsString, String> {
     if name.is_empty() || name == b"." || name == b".." {
         return Err("Path is outside the repository".to_owned());
     }
@@ -168,6 +168,12 @@ fn open_command(folder: &Path) -> Command {
     explorer("", folder)
 }
 
+/// Opens a file with the application associated with its extension: the caller decides which ones are safe.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn open_file_command(file: &Path) -> Command {
+    open_command(file)
+}
+
 /// Explorer parses its own command line and splits an unquoted path at commas, so the path is always quoted (Windows
 /// paths cannot contain `"`). Git reports the root with `/` separators, which Explorer does not accept. Explorer is a
 /// GUI program: no console window opens.
@@ -195,6 +201,13 @@ fn select_command(item: &Path) -> Command {
 #[cfg(target_os = "macos")]
 fn open_command(folder: &Path) -> Command {
     select_command(folder)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn open_file_command(file: &Path) -> Command {
+    let mut command = Command::new("/usr/bin/open");
+    command.arg(file);
+    command
 }
 
 /// `org.freedesktop.FileManager1.ShowItems`, implemented by Nautilus, Dolphin, Nemo, Caja, Thunar and others.

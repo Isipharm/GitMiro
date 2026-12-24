@@ -31,5 +31,5 @@ test("sync presentation preserves unknowns",()=>{
 });
 
 test("the push preview names the exact ref",()=>{
-  assert.deepEqual(pushLocalPreviewArgs("/repo","origin","feature/x","force_with_lease",false),{path:"/repo",request:{remote:"origin",destination:"refs/heads/feature/x",mode:"force_with_lease",set_upstream:false}});
+  assert.deepEqual(pushLocalPreviewArgs("/repo","origin","feature/x","force_with_lease",false,true),{path:"/repo",request:{remote:"origin",destination:"refs/heads/feature/x",mode:"force_with_lease",set_upstream:false,tags:true}});
 });
