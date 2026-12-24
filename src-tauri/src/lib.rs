@@ -34,6 +34,7 @@ mod remotes;
 mod reveal;
 mod settings;
 mod stash;
+mod submodules;
 mod tags;
 
 const MAX_GIT_STDOUT_BYTES: usize = 512 * 1024;
@@ -271,6 +272,9 @@ struct StatusEntry {
     kind: StatusKind,
     /// A submodule, before or after the change: nothing that discards it touches its folder.
     submodule: bool,
+    /// The submodule is at another commit than the recorded one, or its own files changed (issue #69).
+    other_commit: bool,
+    changed_inside: bool,
 }
 
 /// The files to stage, unstage or discard. Everything has to be asked for by name: a missing or empty list never means it.
@@ -721,6 +725,8 @@ fn parse_status(output: &[u8], truncated: bool) -> Result<RepositoryStatus, Stri
             add_status_entry(entries, code, fields[field_count - 1], original_path)?;
             for entry in &mut entries[start..] {
                 entry.submodule = fields[2].starts_with(b"S");
+                entry.other_commit = fields[2].starts_with(b"SC");
+                entry.changed_inside = fields[2].iter().any(|flag| b"MU".contains(flag));
             }
         }
     }
@@ -761,6 +767,8 @@ fn status_entry(path: &[u8], kind: StatusKind) -> StatusEntry {
         path_bytes: path.to_vec(),
         kind,
         submodule: false,
+        other_commit: false,
+        changed_inside: false,
     }
 }
 
@@ -3323,6 +3331,8 @@ fn no_repository_switch_running(state: &AppState) -> Result<(), String> {
         Err("A push is running: wait for it to finish or cancel it".to_owned())
     } else if state.0.fetches.pull_running() {
         Err("A pull is running: wait for it to finish".to_owned())
+    } else if state.0.fetches.submodule_running() {
+        Err("A submodule is being changed: wait for it to finish or cancel it".to_owned())
     } else {
         Ok(())
     }
@@ -3335,6 +3345,11 @@ fn no_pull_running(state: &AppState) -> Result<(), String> {
         Err("A push is running: wait for it to finish or cancel it. Nothing was changed".to_owned())
     } else if state.0.fetches.pull_running() {
         Err("A pull is running: wait for it to finish. Nothing was changed".to_owned())
+    } else if state.0.fetches.submodule_running() {
+        Err(
+            "A submodule is being changed: wait for it to finish or cancel it. Nothing was changed"
+                .to_owned(),
+        )
     } else {
         Ok(())
     }
@@ -3568,6 +3583,70 @@ async fn pull_branch(
     .map_err(|error| format!("Could not pull the branch: {error}"))?
 }
 
+/// The submodules of the index (issue #69).
+#[tauri::command]
+async fn list_submodules(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<Vec<submodules::Submodule>, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read the submodules",
+        submodules::list,
+    )
+    .await
+}
+
+/// The repository that the open one is a submodule of.
+#[tauri::command]
+async fn parent_repository(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<Option<String>, String> {
+    in_open_repository(state, path, false, "Could not read the parent", |root| {
+        submodules::parent(root)
+    })
+    .await
+}
+
+/// What deleting the submodule at `submodule` would lose. Changes nothing.
+#[tauri::command]
+async fn submodule_losses(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    submodule: Vec<u8>,
+) -> Result<submodules::Losses, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read the submodule",
+        move |root| submodules::losses(root, &submodule),
+    )
+    .await
+}
+
+/// Adds, updates, synchronizes or deletes a submodule (issue #69). `operation_id` is what `cancel_fetch` names, while Git
+/// downloads; the slot is shared with fetches.
+#[tauri::command]
+async fn change_submodule(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    action: submodules::Action,
+    operation_id: String,
+) -> Result<(), String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let running = state.0.fetches.start_submodule(&operation_id)?;
+        let root = state.open_root(&path)?;
+        submodules::change(Path::new(&root), &action, &sync_context(&state, &running))
+    })
+    .await
+    .map_err(|error| format!("Could not change the submodule: {error}"))?
+}
+
 fn sync_context<'a>(state: &'a AppState, running: &'a fetch::Running) -> fetch::Context<'a> {
     fetch::Context {
         git: git_command,
@@ -3702,6 +3781,10 @@ pub fn run() {
             push_confirmed,
             push_recheck_remote,
             pull_branch,
+            list_submodules,
+            parent_repository,
+            submodule_losses,
+            change_submodule,
             prepare_operation_action,
             confirm_operation_action,
             load_settings,
