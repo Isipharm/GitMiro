@@ -91,15 +91,12 @@ test("progress is only what Git recorded", () => {
 test("the instruction follows the detected facts, in one sentence", () => {
   assert.equal(stopText(merge({ conflicts: [conflict("a")] })), "Resolve and stage the remaining conflict to continue.");
   assert.equal(stopText(rebase({ conflicts: [conflict("a"), conflict("b")] })), "Resolve and stage the remaining conflicts to continue.");
-  assert.equal(stopText(revert({ conflicts: [conflict("a")] })), "Resolve and stage the remaining conflict.", "a single revert cannot be continued (C2)");
   assert.match(stopText(merge()), /No conflict left\. Continue to create the merge commit/);
   assert.match(stopText(rebase({ stop: "edit", head_moved: false })), /Amend it if needed/);
   assert.match(stopText(rebase({ stop: "edit", head_moved: true })), /HEAD has moved/);
   assert.match(stopText(rebase({ stop: "other", current: null })), /between two steps/);
   assert.match(stopText(rebase({ stop: "other", markers: ["REBASE_HEAD"] })), /No conflict left at this step/);
-  assert.equal(stopText(revert()), "GitMiro cannot determine whether this revert should create a commit. Finish it in a terminal or abort the operation.");
-  assert.doesNotMatch(stopText(revert()), /--no-commit/, "Git's terms go to the details");
-  assert.match(stopText(revert({ sequence: true, remaining: 2 })), /Continue when ready/);
+  assert.match(stopText(revert()), /Continue when ready/);
 });
 
 test("contradictory or unreadable markers are explained simply, their names left to the details", () => {
@@ -118,7 +115,7 @@ test("actions follow what Rust offers, whatever the state looks like", () => {
   assert.deepEqual(states(rebase({ backend: "apply" }), all), { continue: "available", skip: "available", abort: "available" });
   assert.deepEqual(states(pick({ sequence: true, remaining: 3 }), all), { continue: "available", skip: "available", abort: "available" });
   assert.deepEqual(states(pick({ stopped_after_commit: true }), ["continue"]), { continue: "available", skip: "inapplicable", abort: "refused" });
-  assert.deepEqual(states(revert(), ["skip", "abort"]), { continue: "refused", skip: "available", abort: "available" });
+  assert.deepEqual(states(revert(), all), { continue: "available", skip: "available", abort: "available" });
   assert.deepEqual(states(rebase(), []), { continue: "refused", skip: "refused", abort: "refused" }, "nothing offered, no button");
   for (const { state, reason } of availability(revert(), ["abort"])) assert.equal(state === "available", reason === null, "an absence is explained");
 });
@@ -146,7 +143,6 @@ test("the commit panel cannot bypass an operation", () => {
     assert.ok(composer(state, []).note, state.kind);
   }
   assert.match(composer(merge(), ["continue", "abort"]).note, /reviewed when you continue the merge/);
-  assert.match(composer(revert(), ["skip", "abort"]).note, /^Commit unavailable: GitMiro cannot finish this revert\. Abort it, or finish it in a terminal/);
   assert.equal(composer(rebase(), ["continue"]).note, "Commit unavailable during rebase.");
   assert.match(composer(pick({ no_commit: true, notice_only: "no_commit" }), []).note, /Finish it in a terminal/);
   assert.equal(composer(rebase({ stop: "edit", head_moved: false }), []).mode, "amend");

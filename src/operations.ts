@@ -68,7 +68,7 @@ export type Risk =
 export type RefusalCode =
   | "no_operation" | "ambiguous" | "unknown" | "conflicts_only" | "am" | "bisect" | "rebase_merge_step"
   | "no_commit_sequence" | "not_offered" | "index_locked" | "unresolved_conflicts" | "nothing_to_continue"
-  | "revert_intent_unknown" | "manual_commit_in_sequence" | "head_moved_since_sequence" | "exec_pending"
+  | "manual_commit_in_sequence" | "head_moved_since_sequence" | "exec_pending"
   | "todo_not_analyzable" | "unstaged_changes" | "staged_changes_at_stop" | "edit_head_moved_with_staged_changes"
   | "staged_and_modified" | "directory_collision" | "unverifiable" | "stale" | "token_unknown" | "action_mismatch"
   | "invalid_message" | "git_not_started";
@@ -166,16 +166,12 @@ const NOTICES: Record<Notice, string> = {
 const stoppedOnConflicts = (state: OperationState) =>
   state.kind === "rebase" && (state.stop === "conflict" || (state.stop === "other" && state.current !== null && state.markers.includes("REBASE_HEAD")));
 
-/** C2: a single revert cannot be continued, whatever its conflicts. */
-const REVERT_UNKNOWN = "GitMiro cannot determine whether this revert should create a commit.";
-export const singleRevert = (state: OperationState) => state.kind === "revert" && !state.sequence && !state.stopped_after_commit;
-
 /** What the user has to do now, from the facts Rust detected. */
 export function stopText(state: OperationState): string {
   if (state.notice_only) return NOTICES[state.notice_only] ?? "GitMiro offers no action for this state.";
   if (state.conflicts.length) {
     const remaining = `Resolve and stage the remaining ${state.conflicts.length === 1 ? "conflict" : "conflicts"}`;
-    return state.kind === "conflicts_only" || singleRevert(state) ? `${remaining}.` : `${remaining} to continue.`;
+    return state.kind === "conflicts_only" ? `${remaining}.` : `${remaining} to continue.`;
   }
   switch (state.kind) {
     case "merge": return "No conflict left. Continue to create the merge commit.";
@@ -189,7 +185,7 @@ export function stopText(state: OperationState): string {
     case "cherry_pick":
     case "revert":
       if (state.stopped_after_commit) return "This step was committed by hand. The sequence waits for its next step.";
-      return singleRevert(state) ? `${REVERT_UNKNOWN} Finish it in a terminal or abort the operation.` : "No conflict left at this commit. Continue when ready.";
+      return "No conflict left at this commit. Continue when ready.";
     default: return "";
   }
 }
@@ -214,7 +210,6 @@ export function availability(state: OperationState, offered: Action[]): Availabi
         ? { action, state: "inapplicable", reason: "this step was committed by hand, so Git has nothing to skip." }
         : { action, state: "refused", reason: "a commit was made by hand inside the sequence, so Git would not move HEAD back." }];
     }
-    if (state.kind === "revert" && action === "continue") return [{ action, state: "refused", reason: REVERT_UNKNOWN }];
     return [{ action, state: "refused", reason: "its effect at this stop is not established. Use a terminal." }];
   });
 }
@@ -243,7 +238,7 @@ export function composer(state: OperationState, offered: Action[]): Composer {
     case "revert":
       return offered.includes("continue")
         ? { mode: "operation", note: `The commit message is reviewed when you continue the ${operationName(state)}.` }
-        : { mode: "operation", note: `Commit unavailable: GitMiro cannot finish this ${operationName(state)}. ${offered.length ? "Abort it, or finish it" : "Finish it"} in a terminal.` };
+        : { mode: "operation", note: `Commit unavailable: GitMiro cannot finish this ${operationName(state)}. Finish it in a terminal.` };
     default:
       return { mode: "operation", note: "Commit unavailable until this operation is finished in a terminal." };
   }

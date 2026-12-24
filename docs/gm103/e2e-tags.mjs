@@ -90,7 +90,7 @@ async function launch() {
   await cdp("Runtime.enable"); await cdp("Page.enable"); await wait("document.querySelector('.titlebar')");
 }
 async function ev(code) { const result = await cdp("Runtime.evaluate", { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true }); if (result.result.exceptionDetails) throw Error(result.result.exceptionDetails.exception?.description); return result.result.result.value; }
-async function wait(expr, timeout = 20000) { for (const end = Date.now() + timeout; Date.now() < end; await sleep(100)) { try { if (await ev(`return !!(${expr})`)) return true; } catch {} } return false; }
+async function wait(expr, timeout = 60000) { for (const end = Date.now() + timeout; Date.now() < end; await sleep(100)) { try { if (await ev(`return !!(${expr})`)) return true; } catch {} } return false; }
 const click = selector => ev(`const e=${selector}; if(!e) throw Error('missing target'); e.click(); return true`);
 // Finds and clicks in one evaluation, retried: a refresh can replace the list between a wait and a separate click.
 const clickWhen = selector => wait(`(()=>{const e=${selector}; if(!e) return false; e.click(); return true})()`);

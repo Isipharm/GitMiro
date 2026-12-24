@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  COMMIT_ACTIONS,
   actionBlocker,
   branchActions,
   branchBadges,
   branchMutation,
+  commitBlocker,
   createRequestGuard,
   defaultUpstream,
   headMoved,
@@ -225,6 +227,36 @@ test("a pull takes a remote-tracking branch, and by itself the upstream or the b
   assert.match(pullSource({ ...list(), local: [topic] }), /No branch is checked out/);
   const fork = { ...originFeature, refname: "refs/remotes/fork/feature/x", name: "fork/feature/x" };
   assert.equal(pullSource({ ...list(), local: [{ ...local("feature/x"), current: true }], remote: [fork, originFeature] }), originFeature);
+});
+
+test("a commit offers what applies to it, and a reset says what it loses as read after the branches", async () => {
+  const commit = { id: B, subject: "Topic", parents: [A] };
+  const merge = { ...commit, parents: [A, C] };
+  const { head } = list();
+  const blocked = (commit, head) => COMMIT_ACTIONS.filter((action) => commitBlocker(action, commit, head));
+  assert.deepEqual(blocked(commit, head), []);
+  for (const other of [merge, { ...commit, parents: [] }]) assert.deepEqual(blocked(other, head), ["cherry-pick", "revert"]);
+  assert.deepEqual(blocked(commit, { state: "unborn", refname: "refs/heads/new", name: "new" }), ["cherry-pick", "revert", "reset"]);
+
+  const lost = { commit_count: 1, commits: [{ id: A, subject: "Main" }], staged: [], files: ["f.txt"] };
+  const { invoke, calls } = fakeInvoke({ list_branches: list(), reset_losses: lost });
+  const read = (action, on = commit) => readSnapshot(invoke, "/repo", { action, refname: null, shownId: null, commit: on });
+  const snapshot = await read("reset");
+  assert.deepEqual(calls, [["list_branches", { path: "/repo" }], ["reset_losses", { path: "/repo", commitId: B }]]);
+  assert.deepEqual(snapshot, { branches: list(), branch: null, commit, lost });
+  await assert.rejects(read("revert", merge), /Only a commit with one parent/);
+  assert.equal((await read("detach")).lost, undefined);
+
+  const mutation = (action) => branchMutation(action, snapshot, { name: "new", target: "", reset: "hard" });
+  for (const [action, sent, running, done] of [
+    ["detach", "detach", "Checking out bbbbbbb…", "Checked out bbbbbbb"],
+    ["cherry-pick", "cherry-pick", "Cherry-picking bbbbbbb…", "Cherry-picked bbbbbbb"],
+    ["revert", "revert", "Reverting bbbbbbb…", "Reverted bbbbbbb"],
+    ["reset", "hard", "Resetting to bbbbbbb…", "Reset to bbbbbbb"],
+  ]) {
+    assert.deepEqual(mutation(action), { command: "commit_action", args: { commitId: B, token: TOKEN, action: sent, lostCommits: 1 }, running, done });
+  }
+  assert.deepEqual(mutation("create").args, { name: "new", startId: B, token: TOKEN });
 });
 
 test("set and remove upstream send the shown settings, upstream and target; removal sends null targets", () => {
