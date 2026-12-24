@@ -73,16 +73,19 @@ import {
 } from "./remotes";
 import { type Revealed, revealMessage } from "./reveal";
 import {
+  type FileSelection,
   type Hunk,
   type HunkSelection,
   type LineSelection,
   type StatusGroup,
   diffGroupAfterChange,
+  fileKey,
   hunkRange,
   keepsShownDiff,
   lineKey,
   numberLines,
   samePathBytes,
+  selectFile,
   selectedKeys,
   selectionBlocker,
   toggleLine,
@@ -433,6 +436,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [loadingMore, setLoadingMore] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
   const [selectedDiff, setSelectedDiff] = useState<{ path: string; pathBytes: number[]; group: StatusGroup } | null>(null);
+  // Opening a diff selects its file alone; Ctrl and Shift clicks select more files to stage or unstage together.
+  const [fileSelection, setFileSelection] = useState<FileSelection | null>(null);
   const [fileDiff, setFileDiff] = useState<FileDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
@@ -542,6 +547,20 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     else setCommitMessage(""); // not saved: that would delete a draft the user never saw here
   }, [amendKey]);
 
+  // A file that leaves its list leaves the selection too: it must not come back selected. Once none is left, the file of
+  // the open diff is selected, in the list it is now shown from.
+  useEffect(() => {
+    setFileSelection((current) => {
+      if (!current || !repository) return null;
+      const listed = new Set(repository.status[current.group].map((entry) => fileKey(entry.path_bytes)));
+      const keys = [...current.keys].filter((key) => listed.has(key));
+      const shown = selectedDiffRef.current;
+      return keys.length || !shown
+        ? { ...current, keys: new Set(keys) }
+        : { group: shown.group, keys: new Set([fileKey(shown.pathBytes)]) };
+    });
+  }, [repository?.status]);
+
   // Choices and edits made on a conflict never apply to another step or repository, even for the same path.
   useEffect(() => conflictDraftsRef.current.clear(), [repository?.path, operationKey(operation)]);
 
@@ -596,7 +615,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       } else if (event.key === "Escape") {
         // Closes the open diff, else the commit details: their Back button, first in the document, does it.
         const back = document.querySelector<HTMLElement>("#diff-back, #commit-back");
-        if (!back) return;
+        if (!back) return setFileSelection(null);
         event.preventDefault();
         back.click();
       } else if (event.key === "F6" && !dialog) {
@@ -1410,6 +1429,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     const selection = { path: entry.path, pathBytes: entry.path_bytes, group };
     selectedDiffRef.current = selection;
     setSelectedDiff(selection);
+    // This also runs when a diff reloads or follows its file: several files selected meanwhile stay selected.
+    setFileSelection((current) => current && current.keys.size > 1 ? current : { group, keys: new Set([fileKey(entry.path_bytes)]) });
     setFileDiff(null);
     setDiffError(null);
     setConflictBlocks(null);
@@ -1451,6 +1472,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   // Shows a commit in place of the local changes, or the local changes again.
   function selectCommit(id: string | null) {
     closeFileDiff();
+    setFileSelection(null);
     setCommitFile(null);
     setHistoryTargetCommit(id);
   }
@@ -1458,9 +1480,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   function backToHistory() {
     const selection = selectedDiffRef.current;
     closeFileDiff();
-    // Falls back to the message box when that Diff button is gone (see the focus effect).
+    setFileSelection(null);
+    // Falls back to the message box when that file is gone (see the focus effect).
     focusTargetRef.current = () =>
-      selection && document.getElementById(`diff-${selection.group}-${selection.pathBytes.join("-")}`);
+      selection && document.getElementById(`diff-${selection.group}-${fileKey(selection.pathBytes)}`);
   }
 
   // After a line action or a reload: a file can be listed in both groups, so the diff stays on its group while that
@@ -1589,12 +1612,12 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
   }
 
-  // Runs a stage, unstage or resolve command on `pathBytes`, then shows the new status; a diff open on that file
+  // Runs a stage, unstage or resolve command on `files`, then shows the new status; a diff open on one of them
   // follows it into `nextGroup`. `onError` replaces the status pane error.
   async function changeStatus(
     command: string,
     args: Record<string, unknown>,
-    pathBytes: number[],
+    files: number[][],
     nextGroup: StatusGroup,
     [running, done]: [string, string],
     focusTarget: () => HTMLElement | null | undefined,
@@ -1609,14 +1632,14 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setActivity(running);
     focusTargetRef.current = focusTarget;
     try {
-      const status = await invoke<RepositoryStatus>(command, { path: targetPath, pathBytes, ...args });
+      const status = await invoke<RepositoryStatus>(command, { path: targetPath, ...args });
       if (requestId === statusRefreshRef.current) {
         onDone?.();
         setActivity(done);
         setRepository((current) => current?.path === targetPath ? { ...current, status } : current);
-        const currentSelection = selectedDiffRef.current;
-        if (currentSelection && samePathBytes(currentSelection.pathBytes, pathBytes)) {
-          const updatedEntry = status[nextGroup].find((candidate) => samePathBytes(candidate.path_bytes, pathBytes));
+        const shown = selectedDiffRef.current?.pathBytes;
+        if (shown && files.some((file) => samePathBytes(file, shown))) {
+          const updatedEntry = status[nextGroup].find((candidate) => samePathBytes(candidate.path_bytes, shown));
           if (updatedEntry) void viewFileDiff(updatedEntry, nextGroup);
           else closeFileDiff();
         }
@@ -1632,12 +1655,18 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
   }
 
-  function changeStatusEntry(entry: StatusEntry, action: "stage" | "unstage") {
-    // The entry leaves its list: keep the focus on the same row of that list, which now holds the next entry.
+  // Stages or unstages the file of a row, the files selected in a list or, with `all`, every change: also the ones that a
+  // truncated list leaves out.
+  function changeFiles(action: "stage" | "unstage", entries: StatusEntry[], all = false) {
     const [group, nextGroup] = action === "stage" ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const;
-    const index = repository?.status[group].indexOf(entry) ?? 0;
     const [running, done] = action === "stage" ? ["Staging", "Staged"] : ["Unstaging", "Unstaged"];
-    void changeStatus(`${action}_status_entry`, {}, entry.path_bytes, nextGroup, [`${running} ${entry.path}…`, `${done} ${entry.path}`], () => {
+    const what = all && repository?.status.truncated ? "all files" : entries.length === 1 ? entries[0].path : `${entries.length} files`;
+    const files = entries.map((entry) => entry.path_bytes);
+    const index = repository?.status[group].indexOf(entries[0]) ?? 0;
+    void changeStatus(`${action}_status_entries`, { files: all ? "all" : { listed: files } }, files, nextGroup, [`${running} ${what}…`, `${done} ${what}`], () => {
+      // The entry leaves its list: keep the focus on the same row of that list, which now holds the next entry. After
+      // several, the message box takes it: a second Enter must not act on the files that are left.
+      if (all || entries.length > 1) return null;
       const buttons = document.querySelectorAll<HTMLElement>(`button[data-group="${group}"]`);
       return buttons[Math.min(index, buttons.length - 1)];
     });
@@ -1667,8 +1696,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setKeepSide(null);
     void changeStatus(
       "resolve_conflict_file",
-      { side, token },
-      pathBytes,
+      { pathBytes, side, token },
+      [pathBytes],
       "staged",
       [
         `Keeping the ${side} side of ${path}…`,
@@ -1693,8 +1722,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setConflictError(null);
     void changeStatus(
       "apply_conflict_blocks",
-      { token: conflictBlocks.token, resolution, stage },
-      pathBytes,
+      { pathBytes, token: conflictBlocks.token, resolution, stage },
+      [pathBytes],
       stage ? "staged" : "unstaged",
       [
         `Writing the resolution of ${path}…`,
@@ -2197,25 +2226,50 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 {(["staged", "unstaged"] as const).map((group) => {
                   const entries = repository.status[group];
                   const title = group === "staged" ? "Staged changes" : "Unstaged changes";
+                  const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
+                  // A conflict is staged on its own, once resolved; a nested repository (final slash) cannot be.
+                  const selectable = entries.filter((entry) => entry.kind !== "conflicting" && !entry.path.endsWith("/"));
+                  const isSelected = (entry: StatusEntry) => fileSelection?.group === group && fileSelection.keys.has(fileKey(entry.path_bytes));
+                  const selected = selectable.filter(isSelected);
+                  const several = selected.length > 1;
                   return (
                     <section className="status-pane" aria-label={title} key={group}>
-                      <h2>{title} <span className="status-count">{entries.length}</span></h2>
+                      <div className="status-heading">
+                        <h2>{title} <span className="status-count">{entries.length}</span></h2>
+                        <button
+                          className="status-action"
+                          type="button"
+                          onClick={() => changeFiles(action, several ? selected : selectable, !several)}
+                          disabled={changingStatus || committing || !(selectable.length || repository.status.truncated)}
+                        >
+                          {several ? `${verb} selected (${selected.length})` : `${verb} all`}
+                        </button>
+                      </div>
                       {entries.length ? (
                         <ul>
                           {entries.map((entry) => (
-                            <li key={`${entry.kind}-${entry.path_bytes.join(",")}`}>
+                            <li key={`${entry.kind}-${fileKey(entry.path_bytes)}`}>
                               <span className={`status-kind status-${entry.kind}`}>{entry.kind}</span>
-                              <code title={entry.path}>{entry.path}</code>
+                              <button
+                                id={`diff-${group}-${fileKey(entry.path_bytes)}`}
+                                className="commit-target-button status-file"
+                                type="button"
+                                aria-label={`View diff for ${entry.path}`}
+                                aria-pressed={isSelected(entry)}
+                                title={entry.path}
+                                onClick={({ ctrlKey, metaKey, shiftKey }) => {
+                                  if (ctrlKey || metaKey || shiftKey) {
+                                    const keys = selectable.map(({ path_bytes }) => fileKey(path_bytes));
+                                    setFileSelection((current) => selectFile(current, group, keys, fileKey(entry.path_bytes), shiftKey));
+                                  } else {
+                                    setFileSelection(null);
+                                    void viewFileDiff(entry, group);
+                                  }
+                                }}
+                              >
+                                <code>{entry.path}</code>
+                              </button>
                               <span className="status-actions">
-                                <button
-                                  id={`diff-${group}-${entry.path_bytes.join("-")}`}
-                                  className="status-action"
-                                  type="button"
-                                  aria-label={`View diff for ${entry.path}`}
-                                  onClick={() => void viewFileDiff(entry, group)}
-                                >
-                                  Diff
-                                </button>
                                 <button
                                   className="status-action"
                                   type="button"
@@ -2234,7 +2288,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                     className="status-action"
                                     type="button"
                                     aria-label={`Unstage ${entry.path}`}
-                                    onClick={() => void changeStatusEntry(entry, "unstage")}
+                                    onClick={() => changeFiles("unstage", [entry])}
                                     disabled={changingStatus || committing}
                                   >
                                     Unstage
@@ -2245,7 +2299,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                     className="status-action"
                                     type="button"
                                     aria-label={`${entry.kind === "conflicting" ? "Stage resolution for" : "Stage"} ${entry.path}`}
-                                    onClick={() => void changeStatusEntry(entry, "stage")}
+                                    onClick={() => changeFiles("stage", [entry])}
                                     disabled={changingStatus || committing}
                                   >
                                     {entry.kind === "conflicting" ? "Stage resolution" : "Stage"}

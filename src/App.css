@@ -954,6 +954,12 @@
   margin-bottom: 8px;
 }
 
+.status-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
 .status-count {
   color: var(--ink-muted);
   font-size: 11px;
@@ -985,17 +991,26 @@
   border-top: 1px solid var(--border);
 }
 
-.status-pane code {
+.status-pane li:has([aria-pressed="true"]) {
+  background: var(--surface-hover);
+}
+
+.status-file {
   flex: 1 1 48px;
   min-width: 0;
-  overflow: hidden;
   color: var(--ink);
+}
+
+.status-pane code {
+  display: block;
+  overflow: hidden;
   font: 11px "Geist Mono", monospace;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .status-actions {
+  position: relative; /* above the .commit-target-button that covers the row */
   display: flex;
   flex: none;
   gap: 8px;
