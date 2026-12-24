@@ -12,7 +12,9 @@
 use crate::{
     Collect, GIT_COMMIT_TIMEOUT, GIT_TIMEOUT, MAX_HISTORY_REFS_BYTES, Stop,
     branches::{fingerprint, os_path},
-    collect_output, display_git_path, execute_ok, git_in, history_head, is_object_id,
+    collect_output, display_git_path, execute_ok, git_in,
+    hidden::sheltered,
+    history_head, is_object_id,
     operation::{
         self, Backend, CommitRef, Conflict, Files, Notice, Operation, OperationState, RebaseStop,
     },
@@ -1854,7 +1856,7 @@ pub(crate) fn confirm(
         }
         details.push(Detail::MessageWritten);
     }
-    let run = match run(root, kind, action, timeout) {
+    let run = match sheltered(root, || run(root, kind, action, timeout)) {
         Ok(run) => run,
         Err(error) => {
             return message_not_used(action, written, refusal(C::GitNotStarted, error), &before);

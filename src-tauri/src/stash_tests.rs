@@ -56,6 +56,24 @@ fn every_change_comes_back_as_it_was() {
     assert_eq!(messages(&repo), ["On main: my é \"message\""]);
 }
 
+/// Issue #84: Git alone puts the version of the last commit over it, and its changes are not in the stash.
+#[test]
+fn a_file_marked_assume_unchanged_stays_as_it_is() {
+    let repo = TempRepo::new();
+    repo.commit_file("settings é.json", "base\n", "base");
+    repo.git(&["update-index", "--assume-unchanged", "settings é.json"]);
+    repo.write("settings é.json", "mine\n");
+    repo.write("new.txt", "new\n");
+    let before = (files(&repo), lists(&repo));
+    push(&repo, "").unwrap();
+    assert_eq!(files(&repo)["settings é.json"], "mine\n");
+    assert_eq!(lists(&repo), [vec![], Vec::<String>::new()]);
+    restore(&repo, true).unwrap();
+    assert_eq!((files(&repo), lists(&repo)), before);
+    let marks = repo.text(&["-c", "core.quotePath=false", "ls-files", "-v"]);
+    assert!(marks.contains("h settings é.json"), "{marks}");
+}
+
 /// As `ApplyStashGitActionTest` of the Kotlin application.
 #[test]
 fn a_conflict_keeps_the_stash_and_its_new_files() {

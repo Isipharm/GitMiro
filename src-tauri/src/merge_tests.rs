@@ -306,6 +306,28 @@ fn what_the_autostash_would_lose_is_refused() {
     assert!(error.contains("in the place of f.txt"), "{error}");
 }
 
+/// Issue #84: Git refuses a merge that changes it, but puts the version of the last commit over it all the same.
+#[test]
+fn the_changes_of_a_file_marked_assume_unchanged_are_kept() {
+    let theirs = [("f.txt", "topic\n"), ("mine.txt", "topic\n")];
+    let repo = repository(&[("kept.log", "ours\n")], &theirs);
+    repo.git(&["update-index", "--assume-unchanged", "f.txt", "mine.txt"]);
+    repo.write("mine.txt", "mine\n");
+    for action in [merge_topic, onto_topic] {
+        for autostash in [false, true] {
+            let error = refusal(&repo, action, autostash);
+            assert!(error.contains("mine.txt"), "{error}");
+            assert_eq!(files(&repo)["mine.txt"], "mine\n");
+        }
+    }
+    assert_eq!(repo.text(&["ls-files", "-v", "mine.txt"]), "h mine.txt");
+    // Marked but not changed, they are updated as any file.
+    repo.write("mine.txt", "base\n");
+    repo.git(&["update-index", "--really-refresh"]);
+    merge_topic(&repo, false).unwrap();
+    assert_eq!(files(&repo)["f.txt"], "topic\n");
+}
+
 #[test]
 fn only_what_the_page_showed_is_merged() {
     let repo = repository(&[], &[("f.txt", "topic\n")]);

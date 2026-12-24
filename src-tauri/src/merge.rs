@@ -6,6 +6,7 @@ use crate::{
     Collect, MAX_HISTORY_REFS_BYTES, RepositoryStatus,
     branches::{self, Head},
     execute, execute_ok, git_in, git_output, git_text,
+    hidden::sheltered,
     operation::{self, Operation},
     optional_text,
     recovery::range_paths,
@@ -132,7 +133,9 @@ fn start(
         },
     ];
     let before = last_stash(root)?;
-    let result = execute(git_in(root, &[&options, args].concat()), slow());
+    let result = sheltered(root, || {
+        execute(git_in(root, &[&options, args].concat()), slow())
+    });
     let (after, _, files) = operation::detect_with_files(root, operation::unmerged(root)?)?;
     let error = match result {
         Ok((output, _)) if output.status.success() || !after.conflicts.is_empty() => {

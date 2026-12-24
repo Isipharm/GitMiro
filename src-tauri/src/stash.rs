@@ -6,6 +6,7 @@ use crate::{
     change_index,
     discard::{delete as delete_file, standing},
     execute, execute_ok, git_in,
+    hidden::sheltered,
     operation::{self, Operation},
     stderr_text, whole_status,
 };
@@ -143,7 +144,7 @@ fn push(root: &Path, message: &str) -> Result<(), String> {
     if message != "--message=" {
         args.push(&message);
     }
-    execute_ok(git_in(root, &args), slow()).map(drop)
+    sheltered(root, || execute_ok(git_in(root, &args), slow()).map(drop))
 }
 
 /// Git cannot stash a file marked with `git add --intent-to-add`. Without its mark, it is a new file like the others.

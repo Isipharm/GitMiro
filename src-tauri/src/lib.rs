@@ -22,6 +22,7 @@ mod conflict_blocks;
 mod conflict_side;
 mod discard;
 mod fetch;
+mod hidden;
 mod merge;
 mod operation;
 mod pull;
