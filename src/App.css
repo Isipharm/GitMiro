@@ -467,6 +467,156 @@
   flex-direction: column;
 }
 
+/* Issue #64: the blame takes the place of the history or of the diff, and the versions of a file that of the whole repository.
+   What is under them stays on the page: it comes back with its selection, its scroll position and the control to focus. */
+.history-panel:has(> .blame-view:not(.minimized)) > :not(.blame-view),
+.history-panel:has(> .file-history) > :not(.file-history),
+.repository-layout:has(.file-history) > :not(.history-panel) {
+  display: none;
+}
+
+.repository-layout:has(.file-history) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.blame-view.minimized {
+  flex: none;
+}
+
+.blame-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.blame-bar p {
+  overflow: hidden;
+  flex: 1;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.blame-bar code,
+.blame-commit code {
+  font: 11px "Geist Mono", monospace;
+}
+
+/* The commit of some lines, then the lines: it stays in view while they scroll, both ways. */
+.blame-block {
+  display: grid;
+  grid-template-columns: 230px auto;
+}
+
+.blame-block > * {
+  box-shadow: inset 0 1px var(--border);
+}
+
+.blame-cell {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface-window);
+}
+
+.blame-commit {
+  position: sticky;
+  top: 0;
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0 8px;
+  padding: 0 10px;
+  border: 0;
+  color: var(--ink-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.7; /* as the lines */
+  text-align: left;
+}
+
+button.blame-commit {
+  cursor: pointer;
+}
+
+button.blame-commit:hover {
+  background: var(--surface-hover);
+}
+
+button.blame-commit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.blame-commit > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.blame-commit > :first-child,
+.blame-commit .blame-subject {
+  color: var(--ink);
+}
+
+.blame-commit .blame-subject {
+  grid-column: 1 / -1;
+}
+
+.blame-line {
+  display: grid;
+  grid-template-columns: calc(6ch + 8px) auto;
+  gap: 8px;
+  color: var(--ink);
+  font: 11px/1.7 "Geist Mono", monospace;
+}
+
+.file-versions {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+}
+
+.version-list {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  list-style: none;
+}
+
+.version-list li {
+  position: relative; /* a .commit-target-button covers its whole row */
+  display: grid;
+  gap: 4px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+.version-list .commit-selected {
+  background: var(--surface-hover);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.version-list .muted {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.blame-view,
+.file-history,
 .file-diff-view {
   display: flex;
   min-width: 0;
@@ -1400,6 +1550,60 @@
   color: var(--accent);
 }
 
+/* Issue #64: the results of the search, and the one shown. */
+.commit-list li.commit-found {
+  box-shadow: inset 4px 0 var(--accent);
+}
+
+.commit-list li.commit-found-shown {
+  background: var(--accent-soft);
+}
+
+.commit-history-heading .history-search {
+  flex: 1 1 320px;
+  gap: 4px;
+  margin: 0;
+}
+
+.history-search .status-count {
+  min-width: 64px;
+  margin-inline: 4px;
+}
+
+.history-search .error-message {
+  font-size: 11px;
+}
+
+/* The blame and the history of a file. In a row that has more actions, they only show, over the end of the name, when the
+   row is pointed at or has the focus: the column has no room for them. */
+.file-history-buttons {
+  position: relative; /* above the .commit-target-button that covers the row */
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
+}
+
+@media (hover: hover) {
+  .status-actions > .file-history-buttons {
+    position: absolute;
+    right: 100%;
+    padding-inline: 8px 4px;
+    background: var(--surface);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  li:is(:hover, :focus-within) > .status-actions > .file-history-buttons {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  li:has([aria-pressed="true"]) > .status-actions > .file-history-buttons {
+    background: var(--surface-hover);
+  }
+}
+
 .commit-dimmed .commit-subject {
   color: var(--ink-muted);
 }
@@ -1417,6 +1621,7 @@
 
 .commit-history-heading {
   display: flex;
+  flex-wrap: wrap; /* the search goes under the title rather than hiding it */
   min-height: 44px;
   align-items: center;
   gap: 8px;

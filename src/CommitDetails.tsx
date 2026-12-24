@@ -6,7 +6,7 @@ import type { Stash } from "./StashActions";
 
 type GitPath = { path: string; path_bytes: number[] };
 /** A file the commit changed; `original` is the path a rename took away, `commit` the one that holds a new file of a stash. */
-export type ChangedFile = GitPath & { kind: "added" | "modified" | "removed" | "renamed"; original: GitPath | null; commit?: string };
+export type ChangedFile = GitPath & { kind: "added" | "modified" | "removed" | "renamed"; submodule: boolean; original: GitPath | null; commit?: string };
 
 type Details = {
   id: string;
@@ -25,7 +25,7 @@ type Details = {
 export const changedFileId = (file: ChangedFile) => `diff-commit-${file.commit ?? ""}${file.path_bytes.join("-")}`;
 
 /** Mounted with the commit as its `key`: it reads that commit once, and an answer that comes late goes nowhere. */
-export function CommitDetails({ path, commitId, stash, actions, lists, openFile, onOpen, onClose }: {
+export function CommitDetails({ path, commitId, stash, actions, fileActions, lists, openFile, onOpen, onClose }: {
   path: string;
   commitId: string;
   lists: FileLists;
@@ -33,6 +33,7 @@ export function CommitDetails({ path, commitId, stash, actions, lists, openFile,
   stash?: Stash;
   /** The buttons, given the commit once it is read. */
   actions: (commit: Details | null) => ReactNode;
+  fileActions: (file: ChangedFile) => ReactNode;
   /** The file whose diff is shown. */
   openFile: ChangedFile | null;
   onOpen: (file: ChangedFile) => void;
@@ -115,6 +116,7 @@ export function CommitDetails({ path, commitId, stash, actions, lists, openFile,
                   >
                     {name}
                   </button>
+                  {fileActions(file)}
                 </>
               )}
             </ChangedFiles>
