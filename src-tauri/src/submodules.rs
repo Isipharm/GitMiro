@@ -59,10 +59,9 @@ pub(crate) enum Action {
         url: String,
         folder: String,
     },
-    /// Goes to the recorded commit. A submodule that is not here is downloaded first, with those inside it if `recursive`.
+    /// Goes to the recorded commit. A submodule that is not here is downloaded first, with those inside it.
     Update {
         path: Vec<u8>,
-        recursive: bool,
     },
     /// Takes the address of `.gitmodules` again.
     Sync {
@@ -79,7 +78,7 @@ pub(crate) enum Action {
 pub(crate) fn change(root: &Path, action: &Action, context: &Context) -> Result<(), String> {
     match action {
         Action::Add { url, folder } => add(root, url.trim(), folder.trim(), context),
-        Action::Update { path, recursive } => update(root, path, *recursive, context)
+        Action::Update { path } => update(root, path, context)
             .map_err(|error| format!("{}: {error}", display_git_path(path))),
         Action::Sync { path } => {
             let _mutation = lock(context);
@@ -293,7 +292,7 @@ fn network(context: &Context, folder: &Path, args: &[&str], more: &[&OsStr]) -> 
     Err(format!("{meaning}{error}"))
 }
 
-fn update(root: &Path, path: &[u8], recursive: bool, context: &Context) -> Result<(), String> {
+fn update(root: &Path, path: &[u8], context: &Context) -> Result<(), String> {
     let mutation = lock(context);
     let submodule = find(root, path)?;
     let commit = submodule
@@ -301,7 +300,7 @@ fn update(root: &Path, path: &[u8], recursive: bool, context: &Context) -> Resul
         .as_deref()
         .ok_or("it is in conflict: resolve it first. Nothing was changed")?;
     if !submodule.initialized {
-        return download(root, &submodule, commit, recursive, context, mutation);
+        return download(root, &submodule, commit, context, mutation);
     }
 
     // Always the recorded commit, whatever `submodule.<name>.update` asks for.
@@ -353,7 +352,6 @@ fn download(
     root: &Path,
     submodule: &Submodule,
     commit: &str,
-    recursive: bool,
     context: &Context,
     mutation: MutexGuard<()>,
 ) -> Result<(), String> {
@@ -381,13 +379,8 @@ fn download(
 
     let path = git_path_os_string(&submodule.path_bytes)?;
     let args = ["--literal-pathspecs", "submodule", "--quiet", "update"];
-    let args = [&args[..], &["--init", "--checkout"]].concat();
-    let recursive = if recursive {
-        &["--recursive", "--"][..]
-    } else {
-        &["--"]
-    };
-    let Err(error) = network(context, root, &[&args, recursive].concat(), &[&path]) else {
+    let args = [&args[..], &["--init", "--checkout", "--recursive", "--"]].concat();
+    let Err(error) = network(context, root, &args, &[&path]) else {
         return Ok(());
     };
     let cancelled = context.cancel.load(Ordering::Relaxed);

@@ -1137,6 +1137,7 @@ fn diff_command(path: &Path, args: &[&str]) -> Command {
         "--no-relative",
         "--no-renames",
         "--submodule=short",
+        "--ignore-submodules=none", // as the status, which lists one whose only change is a new file
         "--full-index",
         "--unified=3",
         "--inter-hunk-context=0",
@@ -1194,7 +1195,9 @@ fn parse_file_diff(stdout: Vec<u8>, path_bytes: &[u8]) -> FileDiff {
     // patch is scanned, since a type change prints a second file header after the first one's hunks; hunk lines
     // start with ' ', '+' or '-', so they never look like a mode line. A symlink stays `Text` (its target is
     // readable) but gets no hunks: it can only be staged as a whole file.
-    let (kind, hunks) = if header_modes(&patch).any(|mode| mode == "160000") {
+    // A submodule still at its commit, whose own files changed, has no mode there: only the ids of a file would be missing.
+    let same_commit = snapshot.len() < patch.len() && !snapshot.contains("\nindex ");
+    let (kind, hunks) = if same_commit || header_modes(&patch).any(|mode| mode == "160000") {
         (FileDiffKind::Submodule, Vec::new())
     } else if header_modes(&patch).any(|mode| mode == "120000") {
         (FileDiffKind::Text, Vec::new())

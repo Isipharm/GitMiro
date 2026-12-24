@@ -58,13 +58,13 @@ fn add(repo: &TempRepo, url: &str, folder: &str) -> Result<(), String> {
     run(repo, Action::Add { url, folder })
 }
 
-fn update_to(path: &str, recursive: bool) -> Action {
+fn update_of(path: &str) -> Action {
     let path = path.as_bytes().to_vec();
-    Action::Update { path, recursive }
+    Action::Update { path }
 }
 
 fn update(repo: &TempRepo) -> Result<(), String> {
-    run(repo, update_to(PATH, false))
+    run(repo, update_of(PATH))
 }
 
 /// Deletes the submodule at `path`, once what it loses was shown.
@@ -208,10 +208,21 @@ fn the_status_tells_another_commit_from_changes_inside() {
         let entry = &status.unstaged[0];
         (entry.submodule, entry.other_commit, entry.changed_inside)
     };
+    // The diff tells as much, and never offers its line to stage.
+    let added = || {
+        let group = crate::StatusGroup::Unstaged;
+        let diff = crate::file_diff(&fx.parent.path, PATH.as_bytes(), group).unwrap();
+        assert!(matches!(diff.kind, crate::FileDiffKind::Submodule) && diff.hunks.is_empty());
+        let patch = diff.patch.unwrap();
+        patch.lines().last().unwrap().to_owned()
+    };
     fx.parent.write(&format!("{PATH}/new.txt"), "new\n");
     assert_eq!(flags(), (true, false, true));
-    commit(&fx.folder(), "three");
+    let two = text(&fx.folder(), &["rev-parse", "HEAD"]);
+    assert_eq!(added(), format!("+Subproject commit {two}-dirty"));
+    let three = commit(&fx.folder(), "three");
     assert_eq!(flags(), (true, true, true));
+    assert_eq!(added(), format!("+Subproject commit {three}-dirty"));
     fs::remove_file(fx.folder().join("new.txt")).unwrap();
     assert_eq!(flags(), (true, true, false));
 }
@@ -229,20 +240,17 @@ fn the_parent_of_a_submodule_is_known() {
 }
 
 #[test]
-fn a_submodule_is_downloaded_with_those_inside_it_only_if_asked() {
+fn a_submodule_is_downloaded_with_those_inside_it() {
     let (fx, middle) = (Fx::new(), TempRepo::new());
     middle.commit_file("m.txt", "m\n", "middle");
     nest(&middle, &fx.lib, "deep", "deep");
     nest(&fx.parent, &middle, "middle", "middle");
     let clone = fx.clone();
-    for (recursive, deep) in [(false, false), (true, true)] {
-        let clone = fx.clone();
-        run(&clone, update_to("middle", recursive)).unwrap();
-        assert!(clone.path.join("middle/m.txt").exists());
-        assert_eq!(clone.path.join("middle/deep/a.txt").exists(), deep);
-        assert!(!clone.path.join(PATH).join("a.txt").exists());
-        assert_eq!(lists(&clone), [Vec::<String>::new(), vec![]]);
-    }
+    run(&clone, update_of("middle")).unwrap();
+    assert!(clone.path.join("middle/m.txt").exists());
+    assert!(clone.path.join("middle/deep/a.txt").exists());
+    assert!(!clone.path.join(PATH).join("a.txt").exists());
+    assert_eq!(lists(&clone), [Vec::<String>::new(), vec![]]);
 
     // One inside it cannot be downloaded: the submodule itself stays.
     middle.git(&[
@@ -256,8 +264,8 @@ fn a_submodule_is_downloaded_with_those_inside_it_only_if_asked() {
     git_in(&fx.parent.path.join("middle"), &["pull", "--quiet"]);
     fx.parent
         .git(&["commit", "--quiet", "--all", "-m", "newer"]);
-    clone.git(&["pull", "--quiet", &url(&fx.parent), "main"]);
-    let error = run(&clone, update_to("middle", true)).unwrap_err();
+    let clone = fx.clone();
+    let error = run(&clone, update_of("middle")).unwrap_err();
     assert!(error.starts_with("middle: its files are here"), "{error}");
     assert!(clone.path.join("middle/m.txt").exists());
     assert_eq!(lists(&clone), [Vec::<String>::new(), vec![]]);
@@ -269,7 +277,7 @@ fn a_download_that_fails_leaves_nothing() {
     let clone = fx.clone();
     // Without the settings of these tests.
     let never = AtomicBool::new(false);
-    let action = || update_to(PATH, false);
+    let action = || update_of(PATH);
     let error = refused(&clone, || {
         run_with(&clone, action(), git_without_credential_helpers, &never)
     });
@@ -361,7 +369,7 @@ fn what_stands_in_place_of_a_submodule_stays() {
     clone.git(&["mv", PATH, "link"]);
     fs::remove_dir_all(clone.path.join("link")).unwrap();
     link_outside(&clone, &outside.0);
-    let error = run(&clone, update_to("link", false)).unwrap_err();
+    let error = run(&clone, update_of("link")).unwrap_err();
     assert!(error.contains("already holds other files"), "{error}");
     assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 0);
 }
