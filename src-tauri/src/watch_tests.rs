@@ -437,9 +437,14 @@ fn what_the_app_does_is_covered_by_the_status_it_reads(by_folder: bool) {
 #[test]
 fn a_long_command_is_told_once_done_and_a_burst_few_times() {
     let repo = repository();
-    let page = Page::open(&repo.path, false);
     let index = repo.path.join(".git/index");
     let lock = repo.path.join(".git/index.lock");
+    fs::copy(&index, &lock).unwrap();
+    let page = Page::open(&repo.path, false);
+    page.hears("the end of a lock that the page may show", || {
+        fs::remove_file(&lock).unwrap();
+    });
+
     fs::copy(&index, &lock).unwrap();
     page.hears_nothing("the files of a checkout", || {
         for number in 0..200 {

@@ -95,7 +95,10 @@ impl Watch {
             watched.begin()?;
             Ok(watched)
         });
-        let watched = started.map_err(|error| error.to_string())?;
+        let watched = started.map_err(|mut error| {
+            error.paths.clear(); // the user knows which repository it is
+            error.to_string()
+        })?;
         tell(Some(next_event()));
         thread::spawn(move || watched.follow(&messages, tell));
         Ok(Self(sender))
@@ -250,6 +253,7 @@ impl Watched {
                         return tell(None);
                     }
                     if let Some(number) = self.repository.last_that_counts(batch) {
+                        self.repository.was_locked = self.repository.locked();
                         tell(Some(number));
                     }
                     spent = spent.max(Instant::now()) + PACE;
@@ -349,6 +353,8 @@ struct Repository {
     root: PathBuf,
     git_dir: PathBuf,
     common_dir: PathBuf,
+    /// The index was locked when the page was last told: it may show it, so the end of the lock counts.
+    was_locked: bool,
     /// What Git said: whether it ignores this path. An ignored folder answers for all that it holds. Forgotten when the
     /// rules or the index change.
     // ponytail: a file that takes the name of an ignored folder (`foo/`) is taken for ignored until then, or until the user
@@ -368,12 +374,15 @@ impl Repository {
             real.map_err(|error| error.to_string())
         };
         let (git_dir, common_dir) = git_folders(root)?;
-        Ok(Self {
+        let mut repository = Self {
             root: real(root)?,
             git_dir: real(&git_dir)?,
             common_dir: real(&common_dir)?,
+            was_locked: false,
             ignored: HashMap::new(),
-        })
+        };
+        repository.was_locked = repository.locked();
+        Ok(repository)
     }
 
     fn folders(&self) -> [&PathBuf; 3] {
@@ -420,7 +429,8 @@ impl Repository {
             .collect();
         let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
         if folder != self.root {
-            let counts = folder == self.git_dir && counts_here(&names)
+            let counts = folder == self.git_dir
+                && (counts_here(&names) || self.was_locked && names == ["index.lock"])
                 || folder == self.common_dir && counts_everywhere(&names);
             let rules = matches!(
                 names[..],

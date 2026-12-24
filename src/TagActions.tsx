@@ -52,11 +52,12 @@ export function TagActions({ path, target, refreshKey, selectedCommit, busy, onN
     catch (e) { if (request === listRequest.current) setError(String(e)); }
   }
   useEffect(() => {
-    setList(null); setSelected(null); setCreateOpen(false); setConfirmDelete(false); setDeletePreparation(null); setCheckoutPreparation(null); setPublishOpen(false); setError(null); setNotice("");
+    setSelected(null); setCreateOpen(false); setConfirmDelete(false); setDeletePreparation(null); setCheckoutPreparation(null); setPublishOpen(false); setError(null); setNotice("");
     void reload();
     return () => { listRequest.current++; };
   }, [path, refreshKey]);
-  useEffect(() => setCheckoutFailure(null), [path]);
+  // Only for another repository: a list that a terminal changed is replaced at once, without flashing.
+  useEffect(() => { setList(null); setCheckoutFailure(null); }, [path]);
   useEffect(() => { createOpen ? createDialog.current?.showModal() : createDialog.current?.close(); }, [createOpen]);
   useEffect(() => { selected ? actionDialog.current?.showModal() : actionDialog.current?.close(); }, [selected]);
   useLayoutEffect(() => { if ((confirmDelete || checkoutPreparation) && !working) cancelButton.current?.focus(); }, [confirmDelete, checkoutPreparation, working]);
