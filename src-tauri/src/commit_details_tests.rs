@@ -3,7 +3,7 @@ use crate::{FileDiff, FileDiffKind, StatusKind, regression_tests::TempRepo, stat
 use std::fs;
 
 /// Settings that would change what `git show` prints, or run a program.
-const HOSTILE_CONFIG: [(&str, &str); 11] = [
+pub(crate) const HOSTILE_CONFIG: [(&str, &str); 11] = [
     ("color.ui", "always"),
     ("diff.context", "0"),
     ("diff.external", "gitmiro-must-not-run-this"),

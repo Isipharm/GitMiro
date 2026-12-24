@@ -36,9 +36,9 @@ pub(crate) struct CommitDetails {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct ChangedFile {
     #[serde(flatten)]
-    entry: StatusEntry,
+    pub(crate) entry: StatusEntry,
     /// The path a rename took away.
-    original: Option<StatusEntry>,
+    pub(crate) original: Option<StatusEntry>,
 }
 
 // ponytail: one Git call for everything, so the message waits for the lines to be counted; count them in a second call if
@@ -96,12 +96,37 @@ pub(crate) fn file_diff(
 }
 
 /// A full commit id as a revision that can only name a commit.
-fn revision(commit_id: &str) -> Result<String, String> {
+pub(crate) fn revision(commit_id: &str) -> Result<String, String> {
     if is_object_id(commit_id) {
         Ok(format!("{commit_id}^{{commit}}"))
     } else {
         Err("Invalid commit ID".to_owned())
     }
+}
+
+/// What happened to a file, first letter of the last field of its `--raw` record: `:<modes> <blob ids> <status>`.
+pub(crate) fn raw_status(record: &[u8]) -> Option<u8> {
+    record.rsplit(|byte| *byte == b' ').next()?.first().copied()
+}
+
+/// The file of a `--raw` record; `original` is the path a rename (`R<similarity>`) took away.
+pub(crate) fn changed_file(
+    record: &[u8],
+    path: &[u8],
+    original: Option<&[u8]>,
+) -> Option<ChangedFile> {
+    let kind = match raw_status(record)? {
+        b'A' => StatusKind::Added,
+        b'D' => StatusKind::Removed,
+        b'R' => StatusKind::Renamed,
+        _ => StatusKind::Modified,
+    };
+    let mut entry = status_entry(path, kind);
+    entry.submodule = record.windows(6).any(|mode| mode == b"160000");
+    Some(ChangedFile {
+        entry,
+        original: original.map(|path| status_entry(path, StatusKind::Removed)),
+    })
 }
 
 /// `None` when the output is not what `commit_details` asked for.
@@ -127,22 +152,16 @@ fn parse_details(output: &[u8], truncated: bool) -> Option<CommitDetails> {
         // A newline separates the description from the first record.
         let token = token.strip_prefix(b"\n").unwrap_or(token);
         if token.starts_with(b":") {
-            // `:<modes> <blob ids> <status>`, then the path; a rename (`R<similarity>`) has its old path first.
-            let status = *token.rsplit(|byte| *byte == b' ').next()?.first()?;
-            let original = if status == b'R' { tokens.next() } else { None };
+            // The path; a rename has its old path first.
+            let original = if raw_status(token)? == b'R' {
+                tokens.next()
+            } else {
+                None
+            };
             let Some(path) = tokens.next() else {
                 return truncated.then_some(details);
             };
-            let kind = match status {
-                b'A' => StatusKind::Added,
-                b'D' => StatusKind::Removed,
-                b'R' => StatusKind::Renamed,
-                _ => StatusKind::Modified,
-            };
-            details.files.push(ChangedFile {
-                entry: status_entry(path, kind),
-                original: original.map(|path| status_entry(path, StatusKind::Removed)),
-            });
+            details.files.push(changed_file(token, path, original)?);
         } else if !token.is_empty() {
             // `<added>\t<removed>\t<path>`, with `-` for a binary file; a rename leaves the path empty and adds both.
             let mut fields = token.splitn(3, |byte| *byte == b'\t');
@@ -162,4 +181,4 @@ fn parse_details(output: &[u8], truncated: bool) -> Option<CommitDetails> {
 
 #[cfg(test)]
 #[path = "commit_details_tests.rs"]
-mod tests;
+pub(crate) mod tests;
