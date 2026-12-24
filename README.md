@@ -7,8 +7,9 @@ for short-sighted), hence the name.
 The rewrite is in progress. The current app opens an existing repository, shows a merge-aware commit graph across local
 branches, remote branches and tags (500 commits per page, more on scroll), filters history by local branch, shows the
 message, changed files and diffs of a commit, shows staged and unstaged changes, stages and unstages one, several or all
-files, previews diffs, resolves a conflict by keeping a whole side, and commits or amends staged changes. It is not
-released yet.
+files, shows a diff in one column or side by side, with the whole file if asked and its syntax colors, shows an image
+before and after, resolves a conflict by keeping a whole side, and commits or amends staged changes. It is not released
+yet.
 
 ## Repositories
 

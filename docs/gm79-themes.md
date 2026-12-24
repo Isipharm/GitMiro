@@ -68,10 +68,11 @@ but have no visual effect. This is not pixel parity with Compose.
 | `modifiedFile` | `--status-modified` | "modified" status (Graphite keeps it muted) |
 | `conflictingFile` | `--status-conflicting` | "conflicting" status |
 | `diffLineAdded`, `diffLineRemoved` | `--diff-added`, `--diff-removed` | added and removed diff lines |
+| `diffKeyword`, `diffAnnotation`, `diffComment` | `--diff-keyword`, `--diff-annotation`, `--diff-comment` | syntax colors of a diff (#63) |
 | `dialogOverlay` | `--backdrop` | modal backdrop |
 | `isLight` | `data-theme`, `color-scheme` | base palette and native controls |
 | `graphColors` | graph lanes | absent or empty: `defaultGraphColors` (as Kotlin) |
-| `primaryVariant`, `secondary`, `onSecondary`, `onError`, `secondarySurface`, `tertiarySurface`, `normalScrollbar`, `hoverScrollbar`, `diffContentAdded`, `diffContentRemoved`, `diffKeyword`, `diffAnnotation`, `diffComment` | none | no matching element: no intra-line diff, no syntax highlighting, native scrollbars, no secondary/tertiary surfaces or filled error buttons |
+| `primaryVariant`, `secondary`, `onSecondary`, `onError`, `secondarySurface`, `tertiarySurface`, `normalScrollbar`, `hoverScrollbar`, `diffContentAdded`, `diffContentRemoved` | none | no matching element: no intra-line diff, native scrollbars, no secondary/tertiary surfaces or filled error buttons |
 
 ## Validation (strict, both sides)
 
@@ -92,13 +93,15 @@ Conversion: `AARRGGBB` becomes `#RRGGBB` (opaque) or `#RRGGBBAA`. Only validated
 
 Custom and Dark Blue colors are checked with the WCAG contrast ratio, alpha composited over the window:
 text tokens (`--ink`, `--ink-muted`, `--error`, `--success`, the status colors) need 4.5:1 on both `background` and
-`surface`, the accent 3:1, button labels 4.5:1 on the accent, text 4.5:1 on selected and diff line backgrounds.
+`surface`, the accent 3:1, button labels 4.5:1 on the accent, text and syntax colors 4.5:1 on selected and diff line
+backgrounds.
 A failing color is moved in 10% steps toward black or white (or the background toward the panel) until it passes; the
 hue is kept and the dialog lists each change. The saved JSON keeps the original values.
 
-Dark Blue gets four such changes (Kotlin values are below the WCAG minimum on its `#1d2630` panels):
+Dark Blue gets six such changes (Kotlin values are below the WCAG minimum on its `#1d2630` panels):
 `error` and `deletedFile` `#c93838` to `#d97474` (3.0:1), `modifiedFile` `#0070d8` to `#4d9be4` (3.1:1), `primary`
-`#0169cb` to `#1a78d0` (2.8:1). Every other Dark Blue color is the Kotlin value.
+`#0169cb` to `#1a78d0` (2.8:1), and for its added and removed lines `diffAnnotation` `#b3ae5f` to `#d1ce9f` (3.4:1) and
+`diffComment` `#70c290` to `#9bd4b1` (3.6:1). Every other Dark Blue color is the Kotlin value.
 
 ## Compatibility decisions (to confirm at review)
 
