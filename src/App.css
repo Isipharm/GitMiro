@@ -275,11 +275,46 @@
   background: var(--surface);
 }
 
-.commit-composer {
+.commit-composer,
+.commit-details {
   display: grid;
   gap: 8px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--border);
+}
+
+.commit-details p,
+.commit-body {
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.repository-view .commit-details h2 {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.commit-details > .button {
+  justify-self: start;
+}
+
+.commit-hash {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.commit-hash code {
+  font: 12px "Geist Mono", monospace;
+}
+
+.commit-body {
+  max-height: 180px;
+  overflow-y: auto;
+  font-family: inherit;
+  white-space: pre-wrap;
 }
 
 .commit-composer > label:first-child,
@@ -1013,6 +1048,7 @@
 .status-modified { color: var(--status-modified); }
 .status-removed { color: var(--status-removed); }
 .status-conflicting { color: var(--status-conflicting); }
+.status-renamed { color: var(--accent); }
 
 .status-pane .muted {
   margin: 0;
@@ -1037,6 +1073,11 @@
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.commit-list li,
+.status-pane li {
+  position: relative; /* a .commit-target-button covers its whole row */
 }
 
 .commit-list li {
@@ -1117,6 +1158,21 @@
   cursor: pointer;
 }
 
+.commit-target-button::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+/* A long path wraps: the end of it is what tells files apart. */
+.commit-file {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  font: 11px/1.4 "Geist Mono", monospace;
+  overflow-wrap: anywhere;
+}
+
 .commit-target-button:hover,
 .commit-target-button[aria-pressed="true"] {
   color: var(--accent);
@@ -1168,7 +1224,8 @@
     flex-direction: row;
   }
 
-  .status-pane {
+  .status-pane,
+  .commit-details {
     flex: 1;
   }
 }

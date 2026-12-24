@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type CheckoutPreparation, checkoutConfirmable, checkoutHeadLabel, creationTarget, deleteSnapshotMatches } from "./tag-actions";
+import { type CheckoutPreparation, checkoutConfirmable, checkoutHeadLabel, deleteSnapshotMatches } from "./tag-actions";
 import { TagPublish } from "./TagPublish";
 
 type TagMode = "lightweight" | "annotated";
@@ -13,19 +13,20 @@ type TagList = { tags: Tag[]; token: string };
 type CreateRequest = { name: string; commit_id: string; mode: TagMode; message: string | null; sign: boolean };
 type CreatePreparation = { signature_required: boolean; token: string };
 type DeletePreparation = { refname: string; ref_object_id: string; commit_id: string | null; token: string };
-type Props = { path: string; head: string | null; refreshKey: string; selectedCommit: { id: string; subject: string; author: string; date: string } | null; busy: boolean; onNavigate: (refname: string, commitId: string) => void; onChanged: () => void;
+/** `target`: the commit a new tag starts from. */
+type Props = { path: string; target: string; refreshKey: string; selectedCommit: { id: string; subject: string; author: string; date: string } | null; busy: boolean; onNavigate: (refname: string, commitId: string) => void; onChanged: () => void;
   /** Runs the confirmed detached checkout and refreshes the repository; resolves to the error, if any. */
   onCheckout: (preparation: CheckoutPreparation) => Promise<string | null>;
   /** GM-103 publication: remote names and the token of the remote list they come from; the sync network callbacks. */
   remotes: string[]; remotesToken: string; onNetwork: (busy: boolean) => void; onFinished: (path: string, message: string) => void };
 
-export function TagActions({ path, head, refreshKey, selectedCommit, busy, onNavigate, onChanged, onCheckout, remotes, remotesToken, onNetwork, onFinished }: Props) {
+export function TagActions({ path, target, refreshKey, selectedCommit, busy, onNavigate, onChanged, onCheckout, remotes, remotesToken, onNetwork, onFinished }: Props) {
   const [list, setList] = useState<TagList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<Tag | null>(null);
   const [name, setName] = useState("");
-  const [commitId, setCommitId] = useState(head ?? "");
+  const [commitId, setCommitId] = useState(target);
   const [mode, setMode] = useState<TagMode>("lightweight");
   const [message, setMessage] = useState("");
   const [sign, setSign] = useState(false);
@@ -136,7 +137,7 @@ export function TagActions({ path, head, refreshKey, selectedCommit, busy, onNav
   return <section className="reference-group tag-group" aria-label="Tags">
     <h2>Tags</h2>
     <div className="branch-actions">
-      <button className="status-action" type="button" disabled={busy || working} onClick={(e) => { opener.current = e.currentTarget; setName(""); setCommitId(creationTarget(selectedCommit?.id ?? null, head)); setMode("lightweight"); setMessage(""); setSign(false); setCreatePreparation(null); setError(null); setCreateOpen(true); }}>New tag…</button>
+      <button className="status-action" type="button" disabled={busy || working} onClick={(e) => { opener.current = e.currentTarget; setName(""); setCommitId(target); setMode("lightweight"); setMessage(""); setSign(false); setCreatePreparation(null); setError(null); setCreateOpen(true); }}>New tag…</button>
       <button className="status-action" type="button" disabled={working} onClick={() => void reload()}>Reload</button>
     </div>
     {notice && <p className="muted" role="status">{notice}</p>}
