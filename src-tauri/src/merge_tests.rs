@@ -306,6 +306,41 @@ fn what_the_autostash_would_lose_is_refused() {
     assert!(error.contains("in the place of f.txt"), "{error}");
 }
 
+/// Issue #84: Git refuses a merge that changes it, but puts the version of the last commit over it all the same.
+#[test]
+fn the_changes_of_a_file_marked_assume_unchanged_are_kept() {
+    let theirs = [("f.txt", "topic\n"), ("mine.txt", "topic\n")];
+    let repo = repository(&[("kept.log", "ours\n")], &theirs);
+    repo.git(&["update-index", "--assume-unchanged", "f.txt", "mine.txt"]);
+    // Of another size: Git may take a file of the same size, written in the same second, for unchanged.
+    repo.write("mine.txt", "my own\n");
+    for action in [merge_topic, onto_topic] {
+        let error = refusal(&repo, action, true);
+        assert!(error.contains("would overwrite mine.txt"), "{error}");
+    }
+    // Refused because of another file, Git resets them all.
+    let other = repository(&[("mine.txt", "ours\n")], &theirs[..1]);
+    other.git(&["update-index", "--assume-unchanged", "mine.txt"]);
+    other.write("mine.txt", "my own\n");
+    other.write("f.txt", "my own\n");
+    merge_topic(&other, false).unwrap_err();
+    assert_eq!(files(&other)["mine.txt"], "my own\n");
+    // Staged in another version, it would stop the autostash halfway.
+    repo.git(&["update-index", "--no-assume-unchanged", "mine.txt"]);
+    repo.git(&["add", "mine.txt"]);
+    repo.git(&["update-index", "--assume-unchanged", "mine.txt"]);
+    repo.write("mine.txt", "again\n");
+    let error = refusal(&repo, merge_topic, true);
+    assert!(error.contains("mine.txt is staged in another"), "{error}");
+    // Marked but not changed, they are updated as any file.
+    repo.git(&["reset", "--quiet"]);
+    repo.git(&["update-index", "--assume-unchanged", "mine.txt"]);
+    repo.write("mine.txt", "base\n");
+    repo.git(&["update-index", "--really-refresh"]);
+    merge_topic(&repo, false).unwrap();
+    assert_eq!(files(&repo)["f.txt"], "topic\n");
+}
+
 #[test]
 fn only_what_the_page_showed_is_merged() {
     let repo = repository(&[], &[("f.txt", "topic\n")]);

@@ -692,6 +692,25 @@ fn rebase_skip_and_abort() {
     assert_eq!(repo.text(&["symbolic-ref", "HEAD"]), "refs/heads/topic");
 }
 
+/// Issue #84: Git alone puts the version of the last commit over them.
+#[test]
+fn files_marked_assume_unchanged_stay_as_they_are() {
+    for (start, action) in [
+        (start_rebase_m as fn() -> TempRepo, Action::Skip),
+        (start_rebase_m, Action::Abort),
+        (start_pick_seq, Action::Abort),
+    ] {
+        let repo = start();
+        repo.git(&["update-index", "--assume-unchanged", "b.txt"]);
+        repo.write("b.txt", "mine\n");
+        let outcome = act(&repo, action);
+        assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
+        assert_eq!(fs::read(repo.path.join("b.txt")).unwrap(), b"mine\n");
+        let marks = repo.text(&["ls-files", "-v"]);
+        assert!(marks.contains("h b.txt"), "{marks}");
+    }
+}
+
 #[test]
 fn apply_backend_continue_and_abort() {
     let repo = fx();

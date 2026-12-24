@@ -5,7 +5,7 @@ use crate::{
     branches::Head,
     change_index,
     discard::{delete as delete_file, standing},
-    execute, execute_ok, git_in,
+    execute, execute_ok, git_in, hidden,
     operation::{self, Operation},
     stderr_text, whole_status,
 };
@@ -136,14 +136,25 @@ fn push(root: &Path, message: &str) -> Result<(), String> {
         return Err("There is nothing to stash".to_owned());
     }
     nothing_replaced(root, &status)?;
-    unmark(root)?;
 
     let message = format!("--message={message}");
     let mut args = vec!["stash", "push", "--quiet", "--include-untracked"];
     if message != "--message=" {
         args.push(&message);
     }
-    execute_ok(git_in(root, &args), slow()).map(drop)
+    hidden::kept(root, |hidden| {
+        // Git would stop halfway.
+        let mut staged = status.staged.iter();
+        if let Some(entry) = staged.find(|entry| hidden.contains_key(&entry.path_bytes)) {
+            return Err(format!(
+                "{} is marked assume-unchanged, and staged in another version than the one on disk: commit or unstage it \
+                 first. Nothing was changed",
+                entry.path
+            ));
+        }
+        unmark(root)?;
+        execute_ok(git_in(root, &args), slow()).map(drop)
+    })
 }
 
 /// Git cannot stash a file marked with `git add --intent-to-add`. Without its mark, it is a new file like the others.

@@ -1,5 +1,6 @@
 //! Issue #56: a stash gives back what it took, and never costs the user a file, on throwaway repositories.
 use super::{Action, Stash, change, list};
+use crate::branches::tests::refused;
 use crate::conflict_blocks::tests::{conflicted, state};
 use crate::discard::tests::{changed, files, lists};
 use crate::regression_tests::{TempRepo, git_in};
@@ -54,6 +55,33 @@ fn every_change_comes_back_as_it_was() {
     restore(&repo, true).unwrap();
     assert_eq!((files(&repo), lists(&repo)), before);
     assert_eq!(messages(&repo), ["On main: my é \"message\""]);
+}
+
+/// Issue #84: Git alone puts the version of the last commit over it, and its changes are not in the stash.
+#[test]
+fn a_file_marked_assume_unchanged_stays_as_it_is() {
+    let repo = TempRepo::new();
+    repo.commit_file("settings é.json", "base\n", "base");
+    repo.git(&["update-index", "--assume-unchanged", "settings é.json"]);
+    // Of another size: Git may take a file of the same size, written in the same second, for unchanged.
+    repo.write("settings é.json", "my own\n");
+    repo.write("new.txt", "new\n");
+    let before = (files(&repo), lists(&repo));
+    push(&repo, "").unwrap();
+    assert_eq!(files(&repo)["settings é.json"], "my own\n");
+    assert_eq!(lists(&repo), [vec![], Vec::<String>::new()]);
+    restore(&repo, true).unwrap();
+    assert_eq!((files(&repo), lists(&repo)), before);
+    let marks = repo.text(&["-c", "core.quotePath=false", "ls-files", "-v"]);
+    assert!(marks.contains("h settings é.json"), "{marks}");
+
+    // Git makes the stash, deletes the new files, then stops.
+    repo.git(&["update-index", "--no-assume-unchanged", "settings é.json"]);
+    repo.git(&["add", "."]);
+    repo.git(&["update-index", "--assume-unchanged", "settings é.json"]);
+    repo.write("settings é.json", "again\n");
+    let error = refused(&repo, || push(&repo, ""));
+    assert!(error.contains("settings é.json is marked"), "{error}");
 }
 
 /// As `ApplyStashGitActionTest` of the Kotlin application.
