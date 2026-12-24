@@ -46,6 +46,12 @@ export function fileRows<T extends { path: string }>(files: T[], kept: T[], tree
   return rows.filter((row) => "file" in row || row.shown);
 }
 
+/** What a folder says of its files: how many there are and the filter keeps, then how many selected ones it hides folded. */
+export function folderCount<T>({ files, shown, folded }: FolderRow<T>, isSelected: (file: T) => boolean = () => false) {
+  const selected = folded ? files.filter(isSelected).length : 0;
+  return `${shown < files.length ? `${shown} of ` : ""}${files.length}${selected ? `, ${selected} selected` : ""}`;
+}
+
 /** What a key does on the row `at`: the row to go to, which may not exist, or the folder to fold or unfold. */
 export function arrowKey<T>(rows: Row<T>[], at: number, key: string): number | string | null {
   const row = rows[at];

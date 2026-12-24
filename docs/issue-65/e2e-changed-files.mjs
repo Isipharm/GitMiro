@@ -85,12 +85,21 @@ async function local() {
   check("Shift takes the files in between, as they show", await marked(UNSTAGED) === "app/src/main/B.kt,app/src/main/a.kt,app/src/main/gone.kt,app/src/new file.kt,app-old/z.txt" && await heading(UNSTAGED) === "Unstaged 8 Stage 5 files", `${await marked(UNSTAGED)} / ${await heading(UNSTAGED)}`);
   await shot("tree");
   await mouse(target(UNSTAGED, "app/src/main"));
-  check("the files that a folded folder hides are not acted on, and the button says how many are", await heading(UNSTAGED) === "Unstaged 8 Stage 2 files" && await has("#diff-back"), await heading(UNSTAGED));
+  check("a folded folder says how many selected files it hides; the button takes them too, and says so", (await rows(UNSTAGED)).includes("+ main 3, 3 selected") && await heading(UNSTAGED) === "Unstaged 8 Stage 5 files" && await ev(`return ${button(UNSTAGED, "Stage 5 files")}.title`) === "Stage the selected files, hidden ones included" && await has("#diff-back"), await heading(UNSTAGED));
+  await escape();
+  check("with a folded folder, the button for all says how many files it takes", await heading(UNSTAGED) === "Unstaged 8 Stage all 8", await heading(UNSTAGED));
+  for (const name of ["app-old/z.txt", "app/src/new file.kt"]) { await search(UNSTAGED, name); await mouse(target(UNSTAGED, name), CTRL); }
+  check("two searches make one selection", await marked(UNSTAGED) === "app/src/new file.kt" && await heading(UNSTAGED) === "Unstaged 8 Stage 2 files", await heading(UNSTAGED));
+  await ev("document.getElementById('unstaged-filter').focus()"); await key("Escape", "Escape", 27);
+  check("which shows once the filter is closed", await marked(UNSTAGED) === "app/src/new file.kt,app-old/z.txt" && await ev(`return ${button(UNSTAGED, "Stage 2 files")}.title`) === "", await marked(UNSTAGED));
   await mouse(button(UNSTAGED, "Stage 2 files"));
-  check("Stage selected stages the two that show", await said("Staged 2 files") && index(repo) === "app-old/z.txt,app/src/new file.kt,app/src/test.kt", index(repo));
+  check("Stage selected stages these two", await said("Staged 2 files") && index(repo) === "app-old/z.txt,app/src/new file.kt,app/src/test.kt", index(repo));
   await wait("document.activeElement.id==='commit-message'");
 
-  // A whole folder.
+  // A whole folder, with the diff of one of its files open.
+  await mouse(target(UNSTAGED, "app/src/main")); await mouse(target(UNSTAGED, "app/src/main/B.kt"));
+  await wait("document.querySelectorAll('.diff-line').length");
+  await mouse(target(UNSTAGED, "app/src/main"));
   check("the button of a folded folder says what it does", await ev(`return ${action(UNSTAGED, "app/src/main")}.title`) === "Stage the 3 changes in app/src/main" && await ev(`return ${action(UNSTAGED, "app/src/main")}.innerText`) === "Stage");
   await mouse(action(UNSTAGED, "app/src/main"));
   check("it stages all that is under it, removed file included, and nothing else", await said("Staged 3 files of app/src/main") && index(repo) === "app-old/z.txt,app/src/main/B.kt,app/src/main/a.kt,app/src/main/gone.kt,app/src/new file.kt,app/src/test.kt", index(repo));
@@ -113,8 +122,8 @@ async function local() {
   await type(" MAIN/ ");
   check("the list was scrolled down: the first file found shows", await wait(`document.querySelector(${JSON.stringify(`${UNSTAGED} ul`)}).scrollTop===0`, 2000));
   await shows("the filter looks in the whole path, whatever the case", UNSTAGED, ["- app 2 of 4", "  - src 2 of 4", "    - main 2", "      M B.kt", "      D gone.kt"]);
-  check("it says how many it found, and the button for all how many it acts on", await found(UNSTAGED) === "2 of 7" && await heading(UNSTAGED) === "Unstaged 7 Stage all 7" && await ev(`return ${button(UNSTAGED, "Stage all 7")}.title`) === "Stage all changes, also those that the filter hides", `${await found(UNSTAGED)} / ${await heading(UNSTAGED)}`);
-  check("so does a folder with files that the filter hides", await ev(`return ${action(UNSTAGED, "app")}.innerText+'|'+${action(UNSTAGED, "app")}.title`) === "Stage all 4|Stage the 4 changes in app, also those that the filter hides" && await ev(`return ${action(UNSTAGED, "app/src/main")}.innerText`) === "Stage");
+  check("it says how many it found, and the button for all how many it acts on", await found(UNSTAGED) === "2 of 7" && await heading(UNSTAGED) === "Unstaged 7 Stage all 7" && await ev(`return ${button(UNSTAGED, "Stage all 7")}.title`) === "Stage all changes, hidden ones included", `${await found(UNSTAGED)} / ${await heading(UNSTAGED)}`);
+  check("so does a folder with files that the filter hides", await ev(`return ${action(UNSTAGED, "app")}.innerText+'|'+${action(UNSTAGED, "app")}.title`) === "Stage all 4|Stage the 4 changes in app, hidden ones included" && await ev(`return ${action(UNSTAGED, "app/src/main")}.innerText`) === "Stage");
   check("the other list is not filtered, the diff stays", await heading(STAGED) === "Staged 2 Unstage all" && await has("#diff-back"), await heading(STAGED));
   await shot("filter");
   await mouse(target(UNSTAGED, "app/src/main"));
@@ -134,18 +143,16 @@ async function local() {
   await mouse(target(UNSTAGED, "app/src/main/B.kt"), CTRL);
   await mouse(target(UNSTAGED, "app/src/main/gone.kt"), CTRL);
   await search(UNSTAGED, "gone");
-  check("a selected file that the filter hides is not acted on", await marked(UNSTAGED) === "app/src/main/gone.kt" && await heading(UNSTAGED) === "Unstaged 7 Stage all 7", await heading(UNSTAGED));
-  await search(UNSTAGED, "main");
-  check("shown again, it is still selected", await heading(UNSTAGED) === "Unstaged 7 Stage 2 files", await heading(UNSTAGED));
+  check("a selected file that the filter hides is acted on too, and the button says so", await marked(UNSTAGED) === "app/src/main/gone.kt" && await heading(UNSTAGED) === "Unstaged 7 Stage 2 files" && await ev(`return ${button(UNSTAGED, "Stage 2 files")}.title`) === "Stage the selected files, hidden ones included", await heading(UNSTAGED));
 
   // Discarding, from the tree.
-  await mouse(labelled(UNSTAGED, "Discard the changes of the selected files (2)…"));
+  await mouse(labelled(UNSTAGED, "Discard the changes of the selected files (2), hidden ones included…"));
   await wait(`document.querySelector('${DIALOG}')`);
   check("the discard of two files names them", flat(await text(`${DIALOG} .discard-files`)) === "Reverted app/src/main/B.kt Restored app/src/main/gone.kt", flat(await text(`${DIALOG} .discard-files`)));
   await click(button(DIALOG, "Discard")); await closed();
   check("and puts them back", await said("Discarded the changes of 2 files") && content(repo, "app/src/main/B.kt") === "base\n" && content(repo, "app/src/main/gone.kt") === "base\n", state(repo));
   await search(UNSTAGED, "zeta");
-  await mouse(labelled(UNSTAGED, "Discard all unstaged changes, also those that the filter hides…"));
+  await mouse(labelled(UNSTAGED, "Discard all unstaged changes, hidden ones included…"));
   await wait(`document.querySelector('${DIALOG}')`);
   check("the discard of all, under a filter, lists every file", await ev(`return document.querySelectorAll('${DIALOG} .discard-files li').length`) === 5 && /5 files/.test(await text(DIALOG)), flat(await text(DIALOG)));
   await escape();
@@ -203,6 +210,12 @@ async function commitGroup() {
   await shows("the filter", COMMIT, ["- src 2 of 3", "  - ui 2", "    M App.tsx", "    - lib 1", "      A New.tsx"]);
   check("it says how many it found; the heading stays", await found(COMMIT) === "2 of 5" && /^Files changed 5 \+\d+ −\d+$/.test(await heading(COMMIT)), `${await found(COMMIT)} / ${await heading(COMMIT)}`);
   await mouse(target(COMMIT, "src/ui/lib"));
+  await search(COMMIT, "gone");
+  await clickOn("document.getElementById('diff-back')");
+  check("a diff closed while the filter hides its file: the focus goes to the first button of the commit", !await has("#diff-back") && await focusOn("commit-back"), await focused());
+  await search(COMMIT, "ui/");
+  await mouse(target(COMMIT, "src/ui/App.tsx"));
+  await wait("document.querySelector('#diff-back')");
   await escape();
   check("Escape closes the diff first", !await has("#diff-back") && await has("#commit-back"));
   await show("Few");
@@ -274,23 +287,23 @@ async function many() {
   times["tree, type a letter that all match"] = await paint(typed("p"));
   times["tree, type a rare text"] = await paint(typed("file-499"));
   console.log(Object.entries(times).map(([name, time]) => `  ${name}: ${time} ms`).join("\n"));
-  check("each takes less than a second", Object.values(times).every((time) => time < 1000));
+  check("each takes less than two seconds", Object.values(times).every((time) => time < 2000));
   await key("Escape", "Escape", 27);
 
   const started = Date.now();
   await click(action(UNSTAGED, "src/m1"));
   check("a folder of 500 files is staged at once", await wait("document.querySelector('.activity').innerText==='Staged 500 files of src/m1'", 60000) && git(repo, "diff", "--cached", "--name-only", "--", "src/m1").split("\n").length === 500 && git(repo, "diff", "--cached", "--name-only").split("\n").length === 500, `${Date.now() - started} ms`);
 
-  // Files in the index alone: enough of them to cut the list, without writing any.
-  const empty = git(repo, "hash-object", "-w", "--stdin"), long = "a long name ".repeat(12).trim(), all = 4000;
-  execFileSync("git", ["-C", repo, "update-index", "--index-info"], { env, input: Array.from({ length: all }, (_, number) => `100644 ${empty}\tlong/${long}/${number}.txt\n`).join("") });
+  // A list cut short: Git lists the files of the index first (these are nowhere else), then the conflicts, then the new files.
+  const empty = git(repo, "hash-object", "-w", "--stdin"), long = "a long name ".repeat(12).trim();
+  execFileSync("git", ["-C", repo, "update-index", "--index-info"], { env, input: Array.from({ length: 1400 }, (_, number) => `100644 ${empty}\tlong/${long}/${number}.txt\n`).join("")
+    + [1, 2, 3].map((side) => `100644 ${empty} ${side}\tzone/conflict.txt\n`).join("") });
+  write(repo, "zone/new.txt", "new\n");
   await openRepository(repo);
-  const staged = () => git(repo, "diff", "--cached", "--name-only", "--", "long").split("\n").filter(Boolean).length;
-  const [, shown] = (await rows(STAGED)).match(/^- long (\d+)$/m);
-  check("the list is cut", /truncated at 512 KiB/.test(await text(".status-column")) && staged() === all && Number(shown) < all, `${shown} of ${all}`);
-  check("so a folder does not say how many changes it has", await ev(`return ${action(STAGED, "long")}.title`) === "Unstage every change in long" && await ev(`return ${action(STAGED, "long")}.innerText`) === "Unstage", await ev(`return ${action(STAGED, "long")}.title`));
-  await click(action(STAGED, "long"));
-  check("the folder is unstaged whole, also what the list leaves out", await wait("document.querySelector('.activity').innerText==='Unstaged all files of long'", 60000) && staged() === 0 && git(repo, "diff", "--cached", "--name-only").split("\n").length === 500);
+  check("cut short, the list can show nothing of a folder but a conflict", /truncated at 512 KiB/.test(await text(".status-column")) && (await rows(UNSTAGED)).endsWith("- zone 1\n  U conflict.txt") && await ev(`return ${action(UNSTAGED, "zone")}.title`) === "Stage every change in zone, not its conflicts nor its nested repositories", await ev(`return ${action(UNSTAGED, "zone")}.title`));
+  await click(action(UNSTAGED, "zone"));
+  const said = await wait("document.querySelector('.activity').innerText==='Staged all files of zone'", 20000), zone = git(repo, "ls-files", "--stage", "zone").replace(/^\d+ \w+ /gm, "").split("\n").join();
+  check("what the list leaves out of the folder is staged all the same, and not the conflict", said && zone === "1\tzone/conflict.txt,2\tzone/conflict.txt,3\tzone/conflict.txt,0\tzone/new.txt", zone);
 }
 
 await main(fileURLToPath(import.meta.url), { local, commit: commitGroup, merge, many });

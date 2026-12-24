@@ -5,7 +5,7 @@
 // explorer), which a `treeitem` hides from a screen reader. So both views have the same rows, keys and actions.
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import { type FolderRow, arrowKey, fileRows, matching } from "./changed-files";
+import { type FolderRow, arrowKey, fileRows, folderCount, matching } from "./changed-files";
 
 const TREE_KEY = "gitmiro.changedFilesAsTree";
 
@@ -149,7 +149,7 @@ export function FolderButtons<T>({ folder, files, verb, truncated, busy, onChang
   const filtered = folder.shown < folder.files.length;
   const label = [
     `${verb} ${truncated ? "every change" : files.length === 1 ? "the change" : `the ${files.length} changes`} in ${folder.folder}`,
-    filtered && "also those that the filter hides",
+    filtered && "hidden ones included",
     files.length < folder.files.length && "not its conflicts nor its nested repositories",
   ].filter(Boolean).join(", ");
   return (
@@ -163,8 +163,10 @@ export function FolderButtons<T>({ folder, files, verb, truncated, busy, onChang
 }
 
 /** The filter, when it is open, and the rows: what is in the one of a file comes from `children`, with the name to show. */
-export function ChangedFiles<T extends { path: string; kind: string; commit?: string }>({ list, folderActions, children }: {
+export function ChangedFiles<T extends { path: string; kind: string; commit?: string }>({ list, isSelected, folderActions, children }: {
   list: FileListContent<T>;
+  /** A folded folder says how many of its files are. */
+  isSelected?: (file: T) => boolean;
   folderActions?: (folder: FolderRow<T>) => ReactNode;
   children: (file: T, name: string) => ReactNode;
 }) {
@@ -219,7 +221,7 @@ export function ChangedFiles<T extends { path: string; kind: string; commit?: st
                       <path d={row.folded ? "M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" : "M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z"} />
                     </svg>
                     <code>{row.name}</code>
-                    <span className="status-count">{row.shown < row.files.length ? `${row.shown} of ${row.files.length}` : row.files.length}</span>
+                    <span className="status-count">{folderCount(row, isSelected)}</span>
                   </button>
                   {folderActions?.(row)}
                 </>

@@ -121,6 +121,17 @@ test("Ctrl adds or removes a file, Shift adds the files from the last one select
   assert.equal(click(two, "z"), two);
 });
 
+test("a selected file that loses its row stays selected, and a range goes along the rows", () => {
+  // The rows of a tree, in their order: the filter or a folded folder hides "b" and "d".
+  const click = (selection, key, range = false) => selectFile(selection, "unstaged", ["a", "b", "c", "d", "e"], key, range, ["e", "c", "a"]);
+  const keys = (selection) => [...selection.keys].sort().join("");
+  const selection = { group: "unstaged", keys: new Set(["c", "d"]) };
+  assert.equal(keys(click(selection, "a")), "acd");
+  assert.equal(keys(click(selection, "e", true)), "cde"); // from "c", the last one with a row
+  assert.equal(keys(click({ group: "unstaged", keys: new Set(["d"]) }, "a", true)), "ad"); // none has one
+  assert.equal(click(selection, "b"), selection);
+});
+
 test("a re-read diff keeps the shown one only with the same snapshot and hunk count", () => {
   const hunk = { old_start: 1, new_start: 1, lines: [] };
   const shown = { snapshot: "diff --git a/f b/f\n", hunks: [hunk] };

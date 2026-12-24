@@ -1812,7 +1812,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     const what = entries.length === 1 && !truncated ? entries[0].path
       : `${truncated ? "all" : entries.length} files${folder ? ` of ${folder.folder}` : ""}`;
     const files = entries.map((entry) => entry.path_bytes);
-    const index = localFiles[group].visible.findIndex((entry) => samePathBytes(entry.path_bytes, files[0]));
+    const index = all ? 0 : localFiles[group].visible.findIndex((entry) => samePathBytes(entry.path_bytes, files[0]));
     const targetPath = repository?.path;
     let failure = null as string | null;
     await changeStatus(command, { action, files: folder ? { folder: folderBytes(folder) } : all ? "all" : { listed: files } }, files, next, [`${running} ${what}…`, `${done} ${what}`], () => {
@@ -2136,7 +2136,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   source={selectedStash ? "Stash" : "Commit"}
                   file={commitFile}
                   onBack={() => {
-                    focusTargetRef.current = () => document.getElementById(changedFileId(commitFile));
+                    focusTargetRef.current = () => document.getElementById(changedFileId(commitFile)) ?? document.getElementById("commit-back");
                     setCommitFile(null);
                   }}
                 />
@@ -2441,15 +2441,16 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
                   const selectable = entries.filter(isPlainChange);
                   const isSelected = (entry: StatusEntry) => fileSelection?.group === group && fileSelection.keys.has(fileKey(entry.path_bytes));
-                  // What the filter or a folded folder hides is not acted on as selected.
-                  const list = localFiles[group];
-                  const visible = list.visible.filter(isPlainChange);
-                  const selected = visible.filter(isSelected);
+                  const selected = selectable.filter(isSelected);
                   const several = selected.length > 1;
-                  const filtered = list.matches < list.total;
-                  const alsoHidden = filtered ? ", also those that the filter hides" : "";
                   const discardable = (several ? selected : selectable).filter((entry) => isDiscardable(group, entry));
-                  const discardLabel = several ? `Discard the changes of the selected files (${discardable.length})` : `Discard all ${group} changes${alsoHidden}`;
+                  // Files that the filter or a folded folder hides are acted on with the others: the labels say so.
+                  const list = localFiles[group];
+                  const rows = new Set(list.visible);
+                  const hidden = (several ? selected : selectable).some((entry) => !rows.has(entry));
+                  const included = hidden ? ", hidden ones included" : "";
+                  const nothingFound = list.total > 0 && !list.matches;
+                  const discardLabel = (several ? `Discard the changes of the selected files (${discardable.length})` : `Discard all ${group} changes`) + included;
                   const { truncated } = repository.status;
                   return (
                     <section className="status-pane" aria-label={`${title} changes`} key={group}>
@@ -2477,7 +2478,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                             aria-label={`${discardLabel}…`}
                             title={discardBlocked ?? `${discardLabel}…`}
                             onClick={() => askDiscard({ action: group, entries: discardable, all: !several && truncated })}
-                            disabled={changingStatus || committing || !!discardBlocked || !(discardable.length || (truncated && !several)) || (filtered && !list.matches)}
+                            disabled={changingStatus || committing || !!discardBlocked || !(discardable.length || (truncated && !several)) || nothingFound}
                           >
                             <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
                               <path d="M6 2.5 2.5 6 6 9.5M2.5 6H10a3.75 3.75 0 0 1 0 7.5H6.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
@@ -2486,17 +2487,18 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                           <button
                             className="status-action"
                             type="button"
-                            title={filtered && !several ? `${verb} all changes${alsoHidden}` : undefined}
+                            title={hidden ? `${verb} ${several ? "the selected files" : "all changes"}${included}` : undefined}
                             onClick={() => void changeFiles(action, several ? selected : selectable, !several)}
-                            disabled={changingStatus || committing || !(selectable.length || truncated) || (filtered && !list.matches)}
+                            disabled={changingStatus || committing || !(selectable.length || truncated) || nothingFound}
                           >
-                            {several ? `${verb} ${selected.length} files` : `${verb} all${filtered && !truncated ? ` ${selectable.length}` : ""}`}
+                            {several ? `${verb} ${selected.length} files` : `${verb} all${hidden && !truncated ? ` ${selectable.length}` : ""}`}
                           </button>
                         </span>
                       </div>
                       {entries.length ? (
                         <ChangedFiles
                           list={list}
+                          isSelected={isSelected}
                           folderActions={(folder) => (
                             <FolderButtons
                               folder={folder}
@@ -2521,8 +2523,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                 title={entry.path}
                                 onClick={({ ctrlKey, metaKey, shiftKey }) => {
                                   if (ctrlKey || metaKey || shiftKey) {
-                                    const keys = visible.map(({ path_bytes }) => fileKey(path_bytes));
-                                    setFileSelection((current) => selectFile(current, group, keys, fileKey(entry.path_bytes), shiftKey));
+                                    const keys = (files: StatusEntry[]) => files.map(({ path_bytes }) => fileKey(path_bytes));
+                                    const shown = keys(list.visible.filter(isPlainChange));
+                                    setFileSelection((current) => selectFile(current, group, keys(selectable), fileKey(entry.path_bytes), shiftKey, shown));
                                   } else {
                                     setFileSelection(null);
                                     void viewFileDiff(entry, group);

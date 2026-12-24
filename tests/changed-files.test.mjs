@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { arrowKey, fileRows, folderBytes, matching } from "../src/changed-files.ts";
+import { arrowKey, fileRows, folderBytes, folderCount, matching } from "../src/changed-files.ts";
 
 const files = (...paths) => paths.map((path) => ({ path, path_bytes: [...Buffer.from(path)] }));
-/** The rows as they show: two spaces a level, `/` after a folder, then how many of its files the filter keeps, `…` when folded. */
-const drawn = (rows) => rows.map((row) => "  ".repeat(row.depth)
-  + ("file" in row ? row.name : `${row.name}/ ${row.shown} of ${row.files.length}${row.folded ? " …" : ""}`));
+/** The rows as they show: two spaces a level, `/` after a folder, then what it says of its files, `…` when folded. */
+const drawn = (rows) => rows.map((row) => "  ".repeat(row.depth) + ("file" in row ? row.name : `${row.name}/ ${folderCount(row)}${row.folded ? " …" : ""}`));
 const rowsOf = (list, folded = [], filter) => fileRows(list, matching(list, filter), true, new Set(folded));
 const tree = (list, { folded, filter } = {}) => drawn(rowsOf(list, folded, filter));
 
@@ -13,16 +12,16 @@ test("the tree has a row for each level of folders, and sorts files and folders 
   // In the order of a status, by bytes: "-" and "." come before "/".
   const list = files("app-old/z.txt", "app.txt", "app/src/main/B.kt", "app/src/main/a.kt", "app/src/test.kt", "lib/x.kt");
   assert.deepEqual(tree(list), [
-    "app/ 3 of 3",
-    "  src/ 3 of 3",
-    "    main/ 2 of 2",
+    "app/ 3",
+    "  src/ 3",
+    "    main/ 2",
     "      B.kt",
     "      a.kt",
     "    test.kt",
-    "app-old/ 1 of 1",
+    "app-old/ 1",
     "  z.txt",
     "app.txt",
-    "lib/ 1 of 1",
+    "lib/ 1",
     "  x.kt",
   ]);
   assert.deepEqual(drawn(fileRows(list, list, false, new Set())), list.map(({ path }) => path)); // a list keeps the order and the paths
@@ -31,12 +30,12 @@ test("the tree has a row for each level of folders, and sorts files and folders 
 test("a nested repository is one row, a file and the folder that took its place are two, any name is kept", () => {
   assert.deepEqual(tree(files("libs/nested/", "nested/", "a", "a/a", "dossier é/caf\\xE9 & co/[1].txt")), [
     "a",
-    "a/ 1 of 1",
+    "a/ 1",
     "  a",
-    "dossier é/ 1 of 1",
-    "  caf\\xE9 & co/ 1 of 1",
+    "dossier é/ 1",
+    "  caf\\xE9 & co/ 1",
     "    [1].txt",
-    "libs/ 1 of 1",
+    "libs/ 1",
     "  nested/",
     "nested/",
   ]);
@@ -44,11 +43,14 @@ test("a nested repository is one row, a file and the folder that took its place 
 
 test("a folded folder hides all that is under it and says how many files that is", () => {
   const list = files("a/b/c/1.txt", "a/b/2.txt", "a/3.txt", "ab/4.txt");
-  assert.deepEqual(tree(list, { folded: ["a/b"] }), ["a/ 3 of 3", "  3.txt", "  b/ 2 of 2 …", "ab/ 1 of 1", "  4.txt"]);
+  assert.deepEqual(tree(list, { folded: ["a/b"] }), ["a/ 3", "  3.txt", "  b/ 2 …", "ab/ 1", "  4.txt"]);
   // Unfolding the outer one shows the inner one as it was left.
-  assert.deepEqual(tree(list, { folded: ["a", "a/b"] }), ["a/ 3 of 3 …", "ab/ 1 of 1", "  4.txt"]);
+  assert.deepEqual(tree(list, { folded: ["a", "a/b"] }), ["a/ 3 …", "ab/ 1", "  4.txt"]);
   const [folder] = rowsOf(list, ["a"]);
   assert.deepEqual(folder.files.map(({ path }) => path), ["a/3.txt", "a/b/2.txt", "a/b/c/1.txt"]);
+  const isSelected = ({ path }) => path !== "a/b/2.txt";
+  assert.equal(folderCount(folder, isSelected), "3, 2 selected");
+  assert.equal(folderCount(rowsOf(list)[0], isSelected), "3"); // unfolded, its files show which are
 });
 
 test("the filter looks for a part of the path, whatever the case, the spaces around it and how an accent is encoded", () => {
