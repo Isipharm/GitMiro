@@ -53,6 +53,9 @@ test("unchanged lines are cut in parts that keep their numbers", () => {
   const [before] = unchangedLines([hunk(6, 6, "-6", "+six")], "1\n2\n3\n4\n5\n6\n");
   assert.deepEqual(parts(before, 2).map(({ old_start, new_start, lines }) => [old_start, new_start, lines.map(({ text }) => text).join()]), [[1, 1, "1,2"], [3, 3, "3,4"], [5, 5, "5"]]);
   assert.deepEqual(parts({ old_start: 7, new_start: 7, lines: [] }, 2), []);
+  // Always at the same lines of the old version, whatever changes before them: 5 and 6 stay together.
+  const [, after] = unchangedLines([hunk(1, 1, "-1", "+one", "+and", " 2", " 3")], "1\n2\n3\n4\n5\n6\n7\n");
+  assert.deepEqual(parts(after, 2).map(({ old_start, new_start, lines }) => [old_start, new_start, lines.map(({ text }) => text).join()]), [[4, 5, "4"], [5, 6, "5,6"], [7, 8, "7"]]);
 });
 
 test("the two versions come from the header of the diff", () => {

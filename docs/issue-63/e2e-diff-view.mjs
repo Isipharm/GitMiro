@@ -2,7 +2,7 @@
 // Tauri executable and real Git repositories (harness of GM-112). The clicks and keys are events inside the page. No image is
 // really opened in another application, which would take the user's screen: the call of the page is caught.
 // Usage: node docs/issue-63/e2e-diff-view.mjs <exe> <out-dir> [layouts|large|images]
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
@@ -155,7 +155,10 @@ async function layoutsGroup() {
 async function largeGroup() {
   const long = Array.from({ length: 12000 }, (_, index) => `const value${index + 1} = "for ${index + 1}";`);
   const huge = `${"y".repeat(99)}\n`.repeat(6000);
-  const repo = create("project", { "long.ts": `${long.join("\n")}\n`, "huge.txt": huge, "wide.js": `a\n${"var x=1;".repeat(40000)}\nb\n1\n2\n3\n4\n5\n6\n`, "empty.txt": `${"\n".repeat(500000)}end\n` });
+  // Changes far apart, between lines that wrap side by side.
+  const far = Array.from({ length: 5000 }, (_, index) => `line ${index + 1}${index % 3 ? "" : ", long enough to wrap when the other version stands next to it"}`);
+  const edited = far.flatMap((line, index) => (index % 1000 === 500 ? [`changed ${index + 1}`, "added", "more"] : [line]));
+  const repo = create("project", { "Unified.txt": `${far.join("\n")}\n`, "Split.txt": `${far.join("\n")}\n`, "long.ts": `${long.join("\n")}\n`, "huge.txt": huge, "wide.js": `a\n${"var x=1;".repeat(40000)}\nb\n1\n2\n3\n4\n5\n6\n`, "empty.txt": `${"\n".repeat(500000)}end\n` });
   write(repo, "long.ts", `${long.with(5999, "changed").join("\n")}\n`); write(repo, "huge.txt", `${huge}more\n`);
   write(repo, "wide.js", content(repo, "wide.js").replace("6\n", "six\n")); write(repo, "empty.txt", `${"\n".repeat(500000)}END\n`);
   await openRepository(repo);
@@ -174,6 +177,24 @@ async function largeGroup() {
     await ev("const v=document.querySelector('.diff-hunks');v.scrollTop=v.scrollHeight"); await sleep(200);
     const last = await ev("return [...document.querySelectorAll('.diff-line')].at(-1).innerText.replace(/\\s+/g,' ').trim()");
     check(`${layout}: its last line is there`, last.startsWith('12000 ') && last.includes("const value12000") && await longest() < 1000, last);
+  }
+  // What is in the middle of the view: a line, without its numbers, and where it stands.
+  const middle = () => ev("const v=document.querySelector('.diff-hunks').getBoundingClientRect(),y=v.top+v.height/2,e=[...document.querySelectorAll('.diff-line')].find((e)=>e.getBoundingClientRect().bottom>y);return [e.querySelector('.diff-text').textContent,Math.round(e.getBoundingClientRect().top-v.top)]");
+  const hunks = (count) => wait(`document.querySelectorAll('.diff-hunk').length===${count}&&!/Loading/.test(document.querySelector('.file-diff-view').innerText)`);
+  for (const layout of ["Unified", "Split"]) {
+    const path = `${layout}.txt`, fourth = "document.querySelectorAll('.diff-hunk')[3]";
+    write(repo, path, `${edited.join("\n")}\n`); await gainFocus(); await wait(file(UNSTAGED, path));
+    await open(UNSTAGED, path); await choose(layout); await choose("Whole file");
+    await ev(`${fourth}.scrollIntoView({block:'center'})`); await sleep(300);
+    await click(`${fourth}.querySelector('.diff-added input')`); await click(button(".diff-toolbar", "Stage selected lines (1)"));
+    await said(`Staged 1 line of ${path}`); await loaded(path); await hunks(5); await sleep(300);
+    check(`${layout}: a line staged in the middle of a long file leaves its hunk in view`, await inView(fourth), (await middle()).join());
+    // Two lines more at the start of the file, saved in an editor.
+    await ev(`${fourth}.scrollIntoView({block:'center'})`); await sleep(300);
+    const [line, at] = await middle();
+    write(repo, path, `${["new", "lines", ...edited].join("\n")}\n`); await gainFocus(); await hunks(6); await sleep(300);
+    const [after, now] = await middle();
+    check(`${layout}: a change saved elsewhere in the file does not move what is read`, after === line && Math.abs(now - at) < 3, `${line} at ${at}, then ${after} at ${now}`);
   }
   for (const path of ["wide.js", "empty.txt"]) {
     await open(UNSTAGED, path);
@@ -252,8 +273,15 @@ async function imagesGroup() {
   await clickOn(named("View diff for lfs.png")); await loaded("lfs.png");
   check("Git LFS: what is on this computer shows, the rest can be downloaded", await shown("Old  Git LFS has not downloaded this version., New 200"), await versions());
   await shot("image-lfs");
+  // The server does not answer the first time.
+  renameSync(join(server, "lfs"), join(server, "away"));
+  await clickOn(named("Download the old version"));
+  check("a download that fails can be asked for again", await wait(`document.activeElement===${named("Download the old version")}`, 60000) && !/has not downloaded|Loading/.test(await text(".diff-images")), flat(await text(".diff-images")));
+  await shot("image-lfs-failed");
+  rmSync(join(server, "lfs"), { recursive: true, force: true }); renameSync(join(server, "away"), join(server, "lfs"));
   await clickOn(named("Download the old version"));
   check("the download shows the image", await wait("document.querySelectorAll('.diff-images img').length===2", 60000) && await shown("Old 120, New 200"), await versions());
+  check("its button takes the focus of the one that went", await focusOn("Open the old version in another application"));
 }
 
 await main(fileURLToPath(import.meta.url), { layouts: layoutsGroup, large: largeGroup, images: imagesGroup });

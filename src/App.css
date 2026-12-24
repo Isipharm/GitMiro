@@ -1050,8 +1050,11 @@
   font-weight: 600;
 }
 
+/* The words of Git LFS: several lines, with long ids. */
 .diff-images p {
   margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 /* A checkerboard shows what is transparent, whatever the theme. */

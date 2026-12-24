@@ -1,6 +1,6 @@
 // Syntax colors of the diff (issue #63): the three classes and the languages of the Kotlin app, from one table and one
 // tokenizer. Strings are only recognized so that nothing is colored inside them.
-import type { DiffLine } from "./diff-selection";
+import type { Hunk } from "./diff-selection";
 
 export type Token = { text: string; kind: "keyword" | "annotation" | "comment" | null };
 /** What can span several lines, and the text that ends it. */
@@ -198,16 +198,28 @@ function tokenize(text: string, { pattern, keywords, blocks, ignoreCase }: Langu
   return [tokens, block];
 }
 
-/** The tokens of each line of a hunk of the file `path`. A hunk can start inside a comment: it does when a comment ends
- * there that did not start there. */
-export function highlight(lines: DiffLine[], path: string): Token[][] {
+/** What a string follows, with the letters that may be stuck to its mark. */
+const BEFORE_STRING = /(?:[=([{,:+%?&|]|=>|\breturn)\s*[$@rbfu]{0,2}$/i;
+
+/** Whether `text`, a part of a file, starts inside a block: the end of one comes there before any start. The mark of a
+ * string is both: one that is left alone ends a string when it ends a line, or goes on with a member, after something that
+ * no string follows. */
+function startsInside(text: string, open: string, close: string): boolean {
+  if (open !== close) {
+    const end = text.search(new RegExp(`${literal(close)}\\s*$`, "m"));
+    return end >= 0 && !text.slice(0, end).includes(open);
+  }
+  const [before, after] = text.split(open, 2);
+  return text.split(open).length % 2 === 0 && /^(?:[;,)\]} \t\r]*(?:\n|$)|\.\w)/.test(after)
+    && !BEFORE_STRING.test(before) && !(open === "`" && /\w$/.test(before)); // html`…`
+}
+
+/** The tokens of each line of a hunk of the file `path`. */
+export function highlight({ old_start, lines }: Pick<Hunk, "old_start" | "lines">, path: string): Token[][] {
   const language = languageOf(path);
   if (!language) return lines.map(({ text }) => [{ text, kind: null }]);
   const shown = lines.filter(({ kind }) => kind !== "removed").map(({ text }) => text).join("\n");
-  const start = [...language.blocks].find(([open, { close, kind }]) => {
-    const end = kind === "comment" ? shown.search(new RegExp(`${literal(close)}\\s*$`, "m")) : -1;
-    return end >= 0 && !shown.slice(0, end).includes(open);
-  });
+  const start = old_start > 1 ? [...language.blocks].find(([open, { close }]) => startsInside(shown, open, close)) : undefined;
   // The removed lines are read apart, each version of the file being a text of its own.
   let removed = start?.[1] ?? null;
   let current = removed;

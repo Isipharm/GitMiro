@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{
-        Arc, Mutex, Once, PoisonError,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -1153,8 +1153,15 @@ fn parse_file_diff(stdout: Vec<u8>, path_bytes: &[u8]) -> FileDiff {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         line.starts_with(b"Binary files ") && line.ends_with(b" differ")
     });
-    let is_image = file_version::is_image(path_bytes);
-    let patch = match String::from_utf8_lossy(&stdout) {
+    let patch = String::from_utf8_lossy(&stdout);
+    // A link replaced by an image, or the reverse, prints two files: they are not two versions of one.
+    let is_image = file_version::is_image(path_bytes)
+        && patch
+            .lines()
+            .filter(|line| line.starts_with("diff --git "))
+            .count()
+            == 1;
+    let patch = match patch {
         Cow::Borrowed(patch)
             if !is_binary && !(is_image && file_version::shows_lfs_pointer(patch)) =>
         {
@@ -2847,7 +2854,6 @@ async fn open_image(
     path_bytes: Vec<u8>,
     id: Option<String>,
 ) -> Result<(), String> {
-    static EMPTIED: Once = Once::new();
     let copies = app
         .path()
         .app_cache_dir()
@@ -2859,8 +2865,6 @@ async fn open_image(
         false,
         "Could not open the image",
         move |root| {
-            // The copies of the last run. Those of this one may still be open.
-            EMPTIED.call_once(|| drop(fs::remove_dir_all(&copies)));
             file_version::open_image(root, &path_bytes, id.as_deref(), &copies, reveal::launch)
         },
     )

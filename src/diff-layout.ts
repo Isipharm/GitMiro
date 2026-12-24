@@ -78,11 +78,13 @@ export function unchangedLines(hunks: Hunk[], text: string): Hunk[] {
   return [...between, upTo(texts.length + 1)];
 }
 
-/** Cuts unchanged lines in parts of `size` lines at most. */
+/** Cuts unchanged lines in parts of `size` lines at most, always at the same lines of the old version: a change elsewhere
+ * in the file leaves the other parts as they are. */
 export function parts({ old_start, new_start, lines }: Hunk, size: number): Hunk[] {
-  return Array.from({ length: Math.ceil(lines.length / size) }, (_, part) => ({
-    old_start: old_start + part * size,
-    new_start: new_start + part * size,
-    lines: lines.slice(part * size, (part + 1) * size),
-  }));
+  const cut: Hunk[] = [];
+  for (let from = 0, to; from < lines.length; from = to) {
+    to = from + size - ((old_start + from - 1) % size);
+    cut.push({ old_start: old_start + from, new_start: new_start + from, lines: lines.slice(from, to) });
+  }
+  return cut;
 }

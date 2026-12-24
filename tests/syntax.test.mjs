@@ -5,7 +5,9 @@ import { highlight } from "../src/syntax.ts";
 /** Lines written as in a patch, with their colored parts between marks: [keyword], {annotation}, <comment>. */
 function colored(path, ...lines) {
   const kinds = { " ": "context", "+": "added", "-": "removed" };
-  const tokens = highlight(lines.map((line) => ({ kind: kinds[line[0]], text: line.slice(1), no_newline: false })), path);
+  const first = lines[0] === "^"; // the hunk starts with the file, not in the middle of it
+  if (first) lines.shift();
+  const tokens = highlight({ old_start: first ? 1 : 40, lines: lines.map((line) => ({ kind: kinds[line[0]], text: line.slice(1), no_newline: false })) }, path);
   tokens.forEach((line, index) => assert.equal(line.map(({ text }) => text).join(""), lines[index].slice(1), "no text is lost"));
   const marks = { keyword: "[]", annotation: "{}", comment: "<>" };
   return tokens.map((line) => line.map(({ text, kind }) => (kind ? marks[kind][0] + text + marks[kind][1] : text)).join(""));
@@ -71,10 +73,34 @@ test("a comment of several lines is colored to its end, on each side of the chan
   assert.deepEqual(colored("a.lua", " --[[ if", " end ]] end"), ["<--[[ if>", "<end ]]> [end]"]);
 });
 
+test("a hunk can start inside a string: its end is not the start of another one", () => {
+  const last = (path, ...lines) => colored(path, ...lines).at(-1);
+  for (const [path, ...lines] of [
+    ["a.py", ' the end if any."""'],
+    ["a.py", " the end if any", ' """'],
+    ["a.py", ' """'],
+    ["a.py", ' for all""")', ' """Another string."""'],
+    ["a.kt", ' for all""".trimIndent()'],
+    ["a.js", " </div>`;"],
+  ]) assert.equal(last(path, ...lines, " return"), "[return]", lines.join("\n"));
+  // These start in the hunk, and go on after it.
+  for (const [path, ...lines] of [
+    ["a.py", " def run():", ' """'],
+    ["a.py", ' """Return'],
+    ["a.py", ' query = f"""'],
+    ["a.py", "^", ' """'],
+    ["a.py", " # the end", ' """Text', " ", " more"],
+    ["a.js", " const Box = styled.div`"],
+    ["a.js", " run(() => `"],
+  ]) assert.equal(last(path, ...lines, " return"), "return", lines.join("\n"));
+  // The first line of a file is inside nothing.
+  assert.deepEqual(colored("a.js", "^", " if (a) b = c **/", " if"), ["[if] (a) b = c **/", "[if]"]);
+});
+
 test("a very long line and a large hunk stay cheap", () => {
   assert.deepEqual(colored("a.js", ` ${"if ".repeat(1000)}`), ["if ".repeat(1000)]);
   const lines = Array.from({ length: 20_000 }, () => ({ kind: "context", text: "if (a) return b; // c", no_newline: false }));
   const start = performance.now();
-  assert.equal(highlight(lines, "a.js").length, 20_000);
+  assert.equal(highlight({ old_start: 40, lines }, "a.js").length, 20_000);
   assert.ok(performance.now() - start < 2000);
 });

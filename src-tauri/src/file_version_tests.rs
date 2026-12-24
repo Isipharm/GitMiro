@@ -13,6 +13,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    time::{Duration, SystemTime},
 };
 
 const OLD: &[u8] = b"\x89PNG\r\n\x1a\n\0old";
@@ -116,6 +117,22 @@ fn gives_an_image_before_and_after() {
     put(&repo, "drawing.svg", b"<svg/>\n");
     let drawing = file_diff(&repo.path, b"drawing.svg", Unstaged).unwrap();
     assert!(matches!(drawing.kind, FileDiffKind::Text) && drawing.hunks.len() == 1);
+}
+
+#[test]
+fn a_link_replaced_by_an_image_is_no_earlier_version_of_it() {
+    let repo = TempRepo::new();
+    put(&repo, "target", b"other.png");
+    put(&repo, "image", NEW);
+    let stage = |mode: &str, name: &str| {
+        let entry = format!("{mode},{},x.png", repo.text(&["hash-object", "-w", name]));
+        repo.git(&["update-index", "--add", "--cacheinfo", &entry]);
+    };
+    stage("120000", "target");
+    repo.git(&["commit", "--quiet", "-m", "Link"]);
+    stage("100644", "image");
+    let (kind, ..) = versions(&repo, "x.png", Staged);
+    assert!(matches!(kind, FileDiffKind::Binary));
 }
 
 #[test]
@@ -229,11 +246,39 @@ fn git_lfs_downloads_a_missing_image_on_demand() {
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join(&object), NEW).unwrap();
 
+    // Left out of what a pull downloads, and kept in a folder of the user's choice.
+    put(&repo, ".lfsconfig", b"[lfs]\n\tfetchexclude = *\n");
+    repo.git(&["config", "lfs.fetchinclude", "other/**"]);
+    repo.git(&["config", "lfs.storage", "kept"]);
     put(&repo, "x.png", format!("{pointer}\n").as_bytes());
     let read = |download| image(&repo.path, b"x.png", None, download);
     assert_eq!(read(false).unwrap(), None);
     assert_eq!(read(true).unwrap().as_deref(), Some(NEW));
     assert_eq!(read(false).unwrap().as_deref(), Some(NEW), "it is kept");
+    assert!(repo.path.join(".git/kept/objects").exists());
+
+    // What the server does not have either is an error, even when Git LFS is told to hide it.
+    repo.git(&["config", "lfs.skipdownloaderrors", "true"]);
+    put(&repo, "x.png", self::pointer(&"0c".repeat(32)).as_bytes());
+    assert_eq!(
+        read(true).unwrap_err(),
+        "Git LFS could not download this version"
+    );
+}
+
+/// Makes a folder two days old.
+fn age(folder: &Path) {
+    let mut options = fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_WRITE_ATTRIBUTES, and FILE_FLAG_BACKUP_SEMANTICS, without which no folder opens.
+        options.access_mode(0x100).custom_flags(0x0200_0000);
+    }
+    #[cfg(not(windows))]
+    options.read(true);
+    let time = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+    options.open(folder).unwrap().set_modified(time).unwrap();
 }
 
 #[test]
@@ -284,6 +329,11 @@ fn opens_a_copy_of_an_image_and_nothing_else() {
         assert!(open(path, id).is_err(), "{path}");
     }
     assert_eq!(started.borrow().len(), 2, "nothing else was started");
+
+    // An old copy goes, a recent one stays.
+    age(old.parent().unwrap());
     let failed = open_image(&repo.path, path.as_bytes(), None, &copies.0, |_| Ok(false));
     assert_eq!(failed.unwrap_err(), "No application could open the image");
+    assert!(!old.exists());
+    assert_eq!(copied(&copies.0).len(), 2);
 }

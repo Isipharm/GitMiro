@@ -116,7 +116,7 @@ function Choice({ label, options, second, onChange }: { label: string; options: 
  * native checkbox, and the whole line is its label. */
 function Lines({ hunk, hunkIndex = 0, path, split, controls }: { hunk: Hunk; hunkIndex?: number; path: string; split: boolean; controls?: LineControls }) {
   const numbers = useMemo(() => numberLines(hunk), [hunk]);
-  const tokens = useMemo(() => highlight(hunk.lines, path), [hunk, path]);
+  const tokens = useMemo(() => highlight(hunk, path), [hunk, path]);
 
   function line(index: number | null, side?: "old" | "new") {
     if (index === null) return <div className="diff-line diff-blank" />;
@@ -189,10 +189,11 @@ const UnchangedLines = memo(function UnchangedLines({ hunk, path, split }: { hun
 });
 
 /** Runs `update`, which changes what stands above the hunk being read, and leaves that hunk where it was, or at the top of
- * the view when it was further down. */
+ * the view when it was further down. Of the hunks in the view, it is the one with the focus, else the first one. */
 function keepInPlace(view: HTMLElement | null, update: () => void) {
   const { top = 0, bottom = 0 } = view?.getBoundingClientRect() ?? {};
-  const hunk = [...(view?.querySelectorAll(".diff-hunk") ?? [])].find((candidate) => candidate.getBoundingClientRect().bottom > top);
+  const hunks = [...(view?.querySelectorAll(".diff-hunk") ?? [])].filter((hunk) => hunk.getBoundingClientRect().bottom > top);
+  const hunk = hunks.find((hunk) => hunk.matches(":focus-within") && hunk.getBoundingClientRect().top < bottom) ?? hunks[0];
   const before = hunk?.getBoundingClientRect().top ?? 0;
   flushSync(update);
   if (hunk) view!.scrollTop += hunk.getBoundingClientRect().top - (before < bottom ? before : top);
@@ -219,13 +220,15 @@ function DiffHunks({ file, hunks, header, controls }: { file: DiffFile; hunks: H
     invoke<string>("get_file_text", { path: file.repository, id: wholeId }).then((text) => show({ text }), (error) => show({ error: String(error) }));
     return () => { gone = true; };
   }, [wholeId]);
-  const whole = wholeId && old?.id === wholeId ? old : null;
+  // Until the version it wants is there, the one before holds its place.
+  const whole = wholeId ? old : null;
   const unchanged = useMemo(
     () => (whole?.text === undefined ? [] : unchangedLines(hunks, whole.text).map((lines) => parts(lines, PART))),
     [hunks, whole?.text],
   );
-  const around = (index: number) => unchanged[index]?.map((part) => (
-    <UnchangedLines hunk={part} path={file.path} split={split} key={`${part.old_start}-${index}`} />
+  // Known by their place in the old version, what did not change stays as it is on the page, and in view.
+  const around = (index: number) => (unchanged[index] ?? []).map((part) => (
+    <UnchangedLines hunk={part} path={file.path} split={split} key={part.old_start} />
   ));
 
   function change(choice: Partial<DiffLayout>) {
@@ -241,7 +244,7 @@ function DiffHunks({ file, hunks, header, controls }: { file: DiffFile; hunks: H
           {controls && <DiffToolbar hunks={hunks} {...controls} />}
           {!single && (
             <div className="diff-layout">
-              {wholeId && !whole && <span className="muted" role="status">Loading the whole file…</span>}
+              {wholeId && old?.id !== wholeId && <span className="muted" role="status">Loading the whole file…</span>}
               <Choice label="Layout" options={["Unified", "Split"]} second={layout.split} onChange={(split) => change({ split })} />
               <Choice label="Lines shown" options={["Changes only", "Whole file"]} second={layout.whole} onChange={(whole) => change({ whole })} />
             </div>
@@ -259,45 +262,42 @@ function DiffHunks({ file, hunks, header, controls }: { file: DiffFile; hunks: H
         }}
       >
         <div className="diff-hunks-content">
-          {hunks.map((hunk, hunkIndex) => {
+          {[...hunks.flatMap((hunk, hunkIndex) => {
             const range = hunkRange(hunk);
             const position = `${hunkIndex + 1} of ${hunks.length}`;
-            return (
-              <Fragment key={hunkIndex}>
-                {around(hunkIndex)}
-                <section className="diff-hunk" aria-label={`Hunk ${position}, ${range}`}>
-                  <header className="diff-hunk-header">
-                    <code>{range}</code>
-                    {controls && (
-                      <button
-                        className="status-action diff-hunk-action"
-                        type="button"
-                        aria-label={`${verb} hunk ${position}`}
-                        disabled={controls.busy || controls.unstagesAll(wholeHunk(hunks, hunkIndex))}
-                        onClick={() => controls.onApply(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
-                      >
-                        {verb} hunk
-                      </button>
-                    )}
-                    {controls?.onDiscard && (
-                      <button
-                        className="status-action"
-                        type="button"
-                        aria-label={`Discard hunk ${position}`}
-                        title={controls.discardBlocked}
-                        disabled={controls.busy || !!controls.discardBlocked}
-                        onClick={() => controls.onDiscard?.(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
-                      >
-                        Discard hunk…
-                      </button>
-                    )}
-                  </header>
-                  <Lines hunk={hunk} hunkIndex={hunkIndex} path={file.path} split={split} controls={controls} />
-                </section>
-              </Fragment>
-            );
-          })}
-          {around(hunks.length)}
+            return [
+              ...around(hunkIndex),
+              <section className="diff-hunk" aria-label={`Hunk ${position}, ${range}`} key={`hunk ${hunk.old_start}`}>
+                <header className="diff-hunk-header">
+                  <code>{range}</code>
+                  {controls && (
+                    <button
+                      className="status-action diff-hunk-action"
+                      type="button"
+                      aria-label={`${verb} hunk ${position}`}
+                      disabled={controls.busy || controls.unstagesAll(wholeHunk(hunks, hunkIndex))}
+                      onClick={() => controls.onApply(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
+                    >
+                      {verb} hunk
+                    </button>
+                  )}
+                  {controls?.onDiscard && (
+                    <button
+                      className="status-action"
+                      type="button"
+                      aria-label={`Discard hunk ${position}`}
+                      title={controls.discardBlocked}
+                      disabled={controls.busy || !!controls.discardBlocked}
+                      onClick={() => controls.onDiscard?.(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
+                    >
+                      Discard hunk…
+                    </button>
+                  )}
+                </header>
+                <Lines hunk={hunk} hunkIndex={hunkIndex} path={file.path} split={split} controls={controls} />
+              </section>,
+            ];
+          }), ...around(hunks.length)]}
         </div>
       </div>
     </>
@@ -307,23 +307,28 @@ function DiffHunks({ file, hunks, header, controls }: { file: DiffFile; hunks: H
 /** A version of an image: `id`, or the file on disk without it. Mounted with the version as its `key`: it reads it once. */
 function ImageVersion({ file, title, id }: { file: DiffFile; title: "Old" | "New"; id: string | null }) {
   const [image, setImage] = useState<{ url?: string; error?: string; elsewhere?: boolean } | null>(null);
-  const [download, setDownload] = useState(false);
+  const [downloads, setDownloads] = useState(0); // how many times the download was asked for
   const [opened, setOpened] = useState("");
+  const figure = useRef<HTMLElement>(null);
   const version = { path: file.repository, pathBytes: file.pathBytes, id };
   useEffect(() => {
     let gone = false;
     let url = "";
     setImage(null);
-    invoke<ArrayBuffer | null>("get_image", { ...version, download }).then((bytes) => {
+    invoke<ArrayBuffer | null>("get_image", { ...version, download: downloads > 0 }).then((bytes) => {
       if (gone) return;
       if (bytes) url = URL.createObjectURL(new Blob([bytes])); // without a type, never read as SVG
       setImage(bytes ? { url } : { elsewhere: true });
-    }, (error) => { if (!gone) setImage({ error: String(error) }); });
+    }, (error) => { if (!gone) setImage({ error: String(error), elsewhere: downloads > 0 }); });
     return () => {
       gone = true;
       URL.revokeObjectURL(url);
     };
-  }, [download]);
+  }, [downloads]);
+  // The Download button goes while it runs: the one that comes next takes its focus, unless the user went elsewhere.
+  useEffect(() => {
+    if (downloads && image && document.activeElement === document.body) figure.current?.querySelector("button")?.focus();
+  }, [image]);
 
   async function open() {
     try {
@@ -335,14 +340,14 @@ function ImageVersion({ file, title, id }: { file: DiffFile; title: "Old" | "New
   }
 
   return (
-    <figure>
+    <figure ref={figure}>
       <figcaption>{title}</figcaption>
-      {!image && <p className="muted" role="status">{download ? "Downloading the image…" : "Loading the image…"}</p>}
+      {!image && <p className="muted" role="status">{downloads ? "Downloading the image…" : "Loading the image…"}</p>}
       {image?.error && <p className="muted" role="status">{image.error}</p>}
       {image?.elsewhere && (
         <>
-          <p className="muted" role="status">Git LFS has not downloaded this version.</p>
-          <button className="button button-secondary" type="button" aria-label={`Download the ${title.toLowerCase()} version`} onClick={() => setDownload(true)}>Download</button>
+          {!image.error && <p className="muted" role="status">Git LFS has not downloaded this version.</p>}
+          <button className="button button-secondary" type="button" aria-label={`Download the ${title.toLowerCase()} version`} onClick={() => setDownloads(downloads + 1)}>Download</button>
         </>
       )}
       {image?.url && (

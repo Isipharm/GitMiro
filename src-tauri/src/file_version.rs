@@ -10,10 +10,14 @@ use std::{
     io::{self, Read},
     path::Path,
     process::Command,
+    time::Duration,
 };
 
 /// The largest image that is read.
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+/// How long the copy of an image that was opened is kept, at least.
+const COPY_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The first line of the text that Git holds in place of a file kept by Git LFS.
 const LFS_POINTER: &str = "version https://git-lfs.github.com/spec/v1";
@@ -75,10 +79,18 @@ pub(crate) fn image(
     let Some(object) = lfs_object(&bytes) else {
         return Ok(Some(bytes));
     };
-    // ponytail: the default store; with `lfs.storage`, the object reads as missing and Git LFS gives it on demand.
+    // Where Git LFS keeps what it has: `lfs.storage`, from the Git folder that the worktrees share.
+    let storage = [
+        "config",
+        "--type=path",
+        "--default=lfs",
+        "--get",
+        "lfs.storage",
+    ];
     let file = root
         .join(git_text(root, &["rev-parse", "--git-common-dir"])?)
-        .join("lfs/objects")
+        .join(git_text(root, &storage)?)
+        .join("objects")
         .join(&object[..2])
         .join(&object[2..4])
         .join(object);
@@ -88,9 +100,25 @@ pub(crate) fn image(
     if !download {
         return Ok(None);
     }
-    let mut command = git_in(root, &["lfs", "smudge"]);
+    // The user asked for this one, whatever is left out of the other downloads.
+    let mut command = git_in(
+        root,
+        &[
+            "-c",
+            "lfs.fetchinclude=",
+            "-c",
+            "lfs.fetchexclude=",
+            "lfs",
+            "smudge",
+        ],
+    );
     command.env_remove("GIT_LFS_SKIP_SMUDGE");
-    from_git(command, Some(&bytes)).map(Some)
+    let downloaded = from_git(command, Some(&bytes))?;
+    // It gives the pointer back when `lfs.skipdownloaderrors` hides a failure.
+    if lfs_object(&downloaded).is_some() {
+        return Err("Git LFS could not download this version".to_owned());
+    }
+    Ok(Some(downloaded))
 }
 
 fn from_git(command: Command, input: Option<&[u8]>) -> Result<Vec<u8>, String> {
@@ -151,6 +179,13 @@ pub(crate) fn open_image(
     let name = reveal::component(name.unwrap_or_default())?;
     let bytes = image(root, path_bytes, id, false)?
         .ok_or("Git LFS has not downloaded this version of the image")?;
+    // A recent copy may still be open, from another window too.
+    for old in fs::read_dir(copies).into_iter().flatten().flatten() {
+        let written = old.metadata().and_then(|folder| folder.modified());
+        if written.is_ok_and(|time| time.elapsed().is_ok_and(|age| age > COPY_AGE)) {
+            let _ = fs::remove_dir_all(old.path());
+        }
+    }
     // In a folder of its own: another version may be open under the same name.
     let folder = copies.join(uuid::Uuid::new_v4().to_string());
     let copy = folder.join(name);
