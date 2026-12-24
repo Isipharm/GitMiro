@@ -177,7 +177,7 @@ Static (from the state; `operation_actions` lists what passes):
 | `rebase -r` stopped on a merge | refused (notice) | refused | refused |
 | Cherry-pick (single or sequence) | yes | yes | yes |
 | Revert sequence | yes | yes | yes |
-| Single revert | refused (B1) | yes | yes |
+| Single revert | yes (refused by B1 until issue #60) | yes | yes |
 | Sequence after a manual commit | yes | not offered | refused (A12) |
 | `--no-commit` sequence | refused (B2) | refused | refused |
 
@@ -369,7 +369,6 @@ clippy, full `cargo test`), Debian 12 Git 2.39.5 in Docker (`docs/gm110/run-debi
 
 - `rebase -r` merge stops stay notice-only although g20 to g22 succeed: the collisions of a merge step are not
   computed. Enabling them needs an owner decision (and the paths of the merge commit's parents).
-- Continue of a single revert stays refused (B1). A UI that asks the user whether a commit is wanted could lift it.
 - Skip is not offered after a manual commit inside a sequence (Git has nothing to skip); Abort is refused there.
 - The apply backend's collision bound is the whole rebased range (may over-list).
 - Unresolved conflicts are listed as `discarded` for Skip and Abort even when untouched (over-listing, safe side).
@@ -418,7 +417,7 @@ before GM-111:
 | # | Validated decision |
 | --- | --- |
 | C1 | A `rebase -r` stopped on a merge stays notice only, without any action: the protection against file collisions is not established well enough. Extended support moves to GM-121. |
-| C2 | Continue of a single revert stays refused; no UI confirmation works around it. The improvement moves to GM-118. |
+| C2 | Continue of a single revert stays refused; no UI confirmation works around it. The improvement moves to GM-118. Lifted by issue #60: GitMiro starts reverts itself, and the confirmation shows the message and lists what else is staged. |
 | C3 | The GM-110 reviews are done and kept. No new review during GM-111; the final validation of the Story stays in GM-112. |
 | C4 | The conservative over-listing of affected files is accepted. The messages tell certain losses from potential ones. |
 | C5 | The concurrency limits of section 11 are kept; no further atomicity is announced. |

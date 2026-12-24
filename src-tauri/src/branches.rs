@@ -752,28 +752,33 @@ pub(crate) fn checkout(
     let branch = local_branch(&state, refname, expected_id)?;
     not_in_other_worktree(branch)?;
     check_leaving(root, &state.branches.head, expected_id)?;
-    switch(root, &state, &branch.name, expected_id, false)
+    switch(root, &state, Some(&branch.name), expected_id, false)
 }
 
 /// Creates the local branch `name` on the commit `start_id` (HEAD's id to branch from HEAD) and switches to it.
 pub(crate) fn create(root: &Path, name: &str, start_id: &str, token: &str) -> Result<(), String> {
     let state = checked(root, token)?;
     check_new_name(root, name, &state)?;
-    let commit = format!("{start_id}^{{commit}}");
-    if !is_object_id(start_id)
-        || optional_text(git_output(
-            root,
-            &["rev-parse", "--verify", "--quiet", &commit],
-        )?)?
-        .as_deref()
-            != Some(start_id)
-    {
-        return Err(
-            "The starting commit does not exist in this repository. Nothing was changed".to_owned(),
-        );
-    }
+    known_commit(root, start_id)?;
     check_leaving(root, &state.branches.head, start_id)?;
     create_and_switch(root, &state, name, start_id, None)
+}
+
+/// Refuses what is not the id of a commit of this repository.
+pub(crate) fn known_commit(root: &Path, id: &str) -> Result<(), String> {
+    let commit = format!("{id}^{{commit}}");
+    let args = ["rev-parse", "--verify", "--quiet", &commit];
+    if is_object_id(id) && optional_text(git_output(root, &args)?)?.as_deref() == Some(id) {
+        Ok(())
+    } else {
+        Err("This commit does not exist in this repository. Nothing was changed".to_owned())
+    }
+}
+
+/// Goes to the commit `id`, on no branch. `state`: the repository, `checked`.
+pub(crate) fn detach(root: &Path, state: &State, id: &str) -> Result<(), String> {
+    check_leaving(root, &state.branches.head, id)?;
+    switch(root, state, None, id, false)
 }
 
 /// Creates the local branch `name` on the remote-tracking branch `remote_refname` (which must still point to
@@ -809,7 +814,7 @@ fn create_and_switch(
         Collect::default(),
     )
     .map_err(|error| format!("Could not create '{name}': {error}. Nothing was changed"))?;
-    let switched = switch(root, state, name, id, true);
+    let switched = switch(root, state, Some(name), id, true);
     let Some(upstream) = upstream else {
         return switched;
     };
@@ -844,9 +849,20 @@ fn create_and_switch(
     }
 }
 
-/// `git switch` to the local branch `name`, expected to end on `id`. `created`: this action just created the branch,
-/// which is removed again only when HEAD, read after Git stopped, shows the switch did not happen.
-fn switch(root: &Path, before: &State, name: &str, id: &str, created: bool) -> Result<(), String> {
+/// `git switch` to the local branch `branch`, expected to end on `id`, or to that commit alone. `created`: this action just
+/// created the branch, which is removed again only when HEAD, read after Git stopped, shows the switch did not happen.
+fn switch(
+    root: &Path,
+    before: &State,
+    branch: Option<&str>,
+    id: &str,
+    created: bool,
+) -> Result<(), String> {
+    let name = branch.unwrap_or(id);
+    let target = match branch {
+        Some(name) => vec!["--no-guess", "--", name],
+        None => vec!["--detach", id],
+    };
     // Fault points: `switch` before Git runs; `switch-output` after it ran, its outcome lost (timeout, broken pipe).
     // `--`: a listed name may start with `-` (`refs/heads/--orphan=x` is a valid ref).
     let error = fault("switch")
@@ -855,7 +871,7 @@ fn switch(root: &Path, before: &State, name: &str, id: &str, created: bool) -> R
         .or_else(|| {
             run(
                 root,
-                &["switch", "--no-overwrite-ignore", "--no-guess", "--", name],
+                &[vec!["switch", "--no-overwrite-ignore"], target].concat(),
                 "switch-output",
             )
         });
@@ -879,7 +895,11 @@ fn switch(root: &Path, before: &State, name: &str, id: &str, created: bool) -> R
         }
     };
     let refname = format!("refs/heads/{name}");
-    let switched = matches!(&after, Head::Attached { refname: now, .. } if *now == refname);
+    let switched = match &after {
+        Head::Attached { refname: now, .. } => branch.is_some() && *now == refname,
+        Head::Detached { id: now } => branch.is_none() && now == id,
+        Head::Unborn { .. } => false,
+    };
     if let Some(error) = error {
         return Err(if switched {
             // A post-checkout hook's exit status is git switch's own.
@@ -889,18 +909,10 @@ fn switch(root: &Path, before: &State, name: &str, id: &str, created: bool) -> R
         });
     }
     match after {
-        Head::Attached {
-            refname: now,
-            id: now_id,
-            ..
-        } if now == refname && now_id == id => Ok(()),
-        Head::Attached {
-            refname: now,
-            id: now_id,
-            ..
-        } if now == refname => Err(format!(
-            "Switched to '{name}', but it moved to {now_id} while switching (another program changed it)"
+        Head::Attached { id: now, .. } if switched && now != id => Err(format!(
+            "Switched to '{name}', but it moved to {now} while switching (another program changed it)"
         )),
+        _ if switched => Ok(()),
         after => Err(format!(
             "Git reported success but HEAD is not on '{name}' ({}); reload the repository",
             after.token()

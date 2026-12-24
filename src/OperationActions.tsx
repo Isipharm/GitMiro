@@ -27,7 +27,6 @@ import {
   progressText,
   promptTitle,
   riskText,
-  singleRevert,
   stopText,
   stoppedCommits,
 } from "./operations";
@@ -127,9 +126,6 @@ export function OperationBanner({ state, offered, branch, busy, busyReason, onAc
           )}
           <dl className="operation-facts">
             {(state.kind === "ambiguous" || state.kind === "unknown") && <div><dt>What Git shows</dt><dd>{state.reason}</dd></div>}
-            {singleRevert(state) && (
-              <div><dt>Why no Continue</dt><dd>A revert and a <code>revert --no-commit</code> leave the same state, so GitMiro cannot tell whether Git should create a commit.</dd></div>
-            )}
             {commits.map((commit) => <div key={commit.id}><dt>Commit</dt><dd><Commit commit={commit} full /></dd></div>)}
             {rebase && <>
               <div><dt>Onto</dt><dd><Commit commit={rebase.onto} full /></dd></div>

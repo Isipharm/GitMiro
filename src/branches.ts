@@ -21,11 +21,24 @@ export type Branch = {
 /** `local_changes`: staged or unstaged changes of tracked files. */
 export type Branches = { head: Head; local: Branch[]; remote: Branch[]; local_changes: boolean; token: string };
 
-export type BranchAction = "checkout" | "create" | "track" | "pull" | "merge" | "rebase" | "rename" | "delete" | "upstream" | "unupstream";
-/** What a dialog was opened on: a branch (`refname`, as the list showed it at `shownId`), or HEAD (`null`, create). */
-export type BranchRequest = { action: BranchAction; refname: string | null; shownId: string | null };
-/** The fresh read a confirmation shows and sends back: `branch` null means HEAD. */
-export type Snapshot = { branches: Branches; branch: Branch | null };
+/** What only a commit of the history offers (issue #60): the words while it runs, then once it is done. */
+const COMMIT_WORDS = {
+  detach: ["Checking out", "Checked out"],
+  "cherry-pick": ["Cherry-picking", "Cherry-picked"],
+  revert: ["Reverting", "Reverted"],
+  reset: ["Resetting to", "Reset to"],
+};
+type CommitAction = keyof typeof COMMIT_WORDS;
+export type BranchAction = "checkout" | "create" | "track" | "pull" | "merge" | "rebase" | "rename" | "delete" | "upstream" | "unupstream" | CommitAction;
+export type Commit = { id: string; subject: string; parents: string[] };
+/** What a dialog was opened on: a branch (`refname`, as the list showed it at `shownId`), a commit of the history, or HEAD
+ * (neither, create). */
+export type BranchRequest = { action: BranchAction; refname: string | null; shownId: string | null; commit?: Commit };
+/** What a reset loses (`commit_actions.rs`): the commits that nothing else holds, `commits` being the last ones, and, for a
+ * hard one, the local changes of `files`. */
+export type Lost = { commit_count: number; commits: { id: string; subject: string }[]; files: string[] };
+/** The fresh read a confirmation shows and sends back: neither `branch` nor `commit` means HEAD. */
+export type Snapshot = { branches: Branches; branch: Branch | null; commit?: Commit; lost?: Lost };
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
 export const ACTION_LABELS: Record<BranchAction, string> = {
@@ -39,6 +52,10 @@ export const ACTION_LABELS: Record<BranchAction, string> = {
   delete: "Delete",
   upstream: "Set upstream",
   unupstream: "Remove upstream",
+  detach: "Check out",
+  "cherry-pick": "Cherry-pick",
+  revert: "Revert",
+  reset: "Reset to it",
 };
 
 export const shortId = (id: string) => id.slice(0, 7);
@@ -129,6 +146,17 @@ export function actionBlocker(action: BranchAction, branch: Branch | null, head:
   }
 }
 
+/** The actions that a commit of the history offers, shown like those of a branch. */
+export const COMMIT_ACTIONS: BranchAction[] = ["detach", "create", "cherry-pick", "revert", "reset"];
+
+/** Why `action` cannot apply to `commit`, or null, as for a branch. */
+export function commitBlocker(action: BranchAction, commit: Commit, head: Head): string | null {
+  if (action === "detach" || action === "create") return null;
+  if (head.state === "unborn") return "HEAD has no commit yet.";
+  return action === "reset" || commit.parents.length === 1 ? null
+    : "Only a commit with one parent has changes of its own: not a merge, nor the first commit.";
+}
+
 /** Upstream candidates: remote-tracking branches (never a symbolic one or `*\/HEAD`) and the other local branches. */
 export function upstreamTargets(branches: Branches, branch: Branch): Branch[] {
   return [
@@ -165,7 +193,15 @@ export function trackingName(remote: Branch) {
 /** Reads the branches again when a confirmation opens, and finds what it was opened on in that read. Throws the
  * reason when it no longer exists or no longer accepts the action. */
 export async function readSnapshot(invoke: Invoke, path: string, request: BranchRequest): Promise<Snapshot> {
+  const { action, commit } = request;
   const branches = await invoke<Branches>("list_branches", { path });
+  if (commit) {
+    const blocker = commitBlocker(action, commit, branches.head);
+    if (blocker) throw blocker;
+    // After the branches: their token then refuses a reset that would lose anything else.
+    const lost = action === "reset" ? await invoke<Lost>("reset_losses", { path, commitId: commit.id }) : undefined;
+    return { branches, branch: null, commit, lost };
+  }
   if (request.refname === null) {
     const blocker = actionBlocker(request.action, null, branches.head);
     if (blocker) throw blocker;
@@ -181,20 +217,32 @@ export async function readSnapshot(invoke: Invoke, path: string, request: Branch
 export type Mutation = { command: string; args: Record<string, unknown>; running: string; done: string };
 
 /** What the user typed or chose in a dialog. `rebase`: how to pull. */
-export type BranchInput = { name: string; target: string; fastForward: boolean; rebase: boolean; autostash: boolean };
+export type BranchInput = {
+  name: string; target: string; fastForward: boolean; rebase: boolean; autostash: boolean; reset: "soft" | "mixed" | "hard";
+};
 
 /** The command for a confirmed dialog, built only from the snapshot it showed and what the user typed or chose. */
-export function branchMutation(action: BranchAction, { branches, branch }: Snapshot, input: BranchInput): Mutation {
+export function branchMutation(action: BranchAction, { branches, branch, commit }: Snapshot, input: BranchInput): Mutation {
   const { token } = branches;
   if (action === "create") {
     const head = branches.head;
-    const startId = branch?.id ?? (head.state === "unborn" ? null : head.id);
+    const startId = branch?.id ?? commit?.id ?? (head.state === "unborn" ? null : head.id);
     if (!startId) throw "HEAD has no commit yet. Nothing was changed.";
     return {
       command: "create_branch",
       args: { name: input.name, startId, token },
       running: `Creating ${input.name}…`,
       done: `Created ${input.name} and switched to it`,
+    };
+  }
+  if (action === "detach" || action === "cherry-pick" || action === "revert" || action === "reset") {
+    if (!commit) throw "No commit was chosen. Nothing was changed.";
+    const [running, done] = COMMIT_WORDS[action];
+    return {
+      command: "commit_action",
+      args: { commitId: commit.id, token, action: action === "reset" ? input.reset : action },
+      running: `${running} ${shortId(commit.id)}…`,
+      done: `${done} ${shortId(commit.id)}`,
     };
   }
   if (!branch) throw "No branch was chosen. Nothing was changed.";

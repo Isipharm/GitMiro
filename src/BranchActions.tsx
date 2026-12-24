@@ -5,11 +5,15 @@ import {
   type BranchAction,
   type BranchInput,
   type BranchRequest,
+  COMMIT_ACTIONS,
+  type Commit as HistoryCommit,
   type Head,
+  type Lost,
   type Snapshot,
   actionBlocker,
   aheadBehindText,
   branchActions,
+  commitBlocker,
   configText,
   hasConfig,
   shortId,
@@ -17,6 +21,7 @@ import {
   upstreamTargets,
 } from "./branches";
 import { showModal } from "./dialog";
+import { Commit as NamedCommit } from "./OperationActions";
 import { FETCH_RUNNING } from "./RemoteActions";
 
 /** A confirmation: what it was opened on, its fresh read (null while reading), and what the user typed or chose. */
@@ -28,13 +33,45 @@ export type BranchPrompt = BranchRequest & BranchInput & {
   error: string | null;
 };
 
-/** Shown under the selected branch of the sidebar: its state and every action, each disabled with its reason. */
+type OnAction = (action: BranchAction, event: MouseEvent<HTMLButtonElement>) => void;
+
+/** Each action, disabled with its reason when there is one. */
+function ActionButtons({ actions, blocker, busy, onAction }: {
+  actions: BranchAction[];
+  blocker: (action: BranchAction) => string | null;
+  busy: boolean;
+  onAction: OnAction;
+}) {
+  return (
+    <div className="branch-actions">
+      {actions.map((action) => (
+        <button
+          key={action}
+          className="status-action"
+          type="button"
+          title={blocker(action) ?? undefined}
+          disabled={busy || blocker(action) !== null}
+          onClick={(event) => onAction(action, event)}
+        >
+          {ACTION_LABELS[action]}…
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** What the commit shown in place of the local changes offers (issue #60). */
+export function CommitButtons({ commit, head, busy, onAction }: { commit: HistoryCommit; head: Head; busy: boolean; onAction: OnAction }) {
+  return <ActionButtons actions={COMMIT_ACTIONS} blocker={(action) => commitBlocker(action, commit, head)} busy={busy} onAction={onAction} />;
+}
+
+/** Shown under the selected branch of the sidebar: its state and every action. */
 export function BranchDetails({ branch, head, busy, fetching, onAction }: {
   branch: Branch;
   head: Head;
   busy: boolean;
   fetching: boolean;
-  onAction: (action: BranchAction, event: MouseEvent<HTMLButtonElement>) => void;
+  onAction: OnAction;
 }) {
   const tracking = trackingText(branch);
   const actions = branchActions(branch);
@@ -44,23 +81,12 @@ export function BranchDetails({ branch, head, busy, fetching, onAction }: {
       {tracking && <p>{tracking}</p>}
       {branch.worktree && <p>Checked out in another worktree: <code>{branch.worktree}</code></p>}
       {actions.length > 0 && (
-        <div className="branch-actions">
-          {actions.map((action) => {
-            const blocker = actionBlocker(action, branch, head) ?? (action === "pull" && fetching ? FETCH_RUNNING : null);
-            return (
-              <button
-                key={action}
-                className="status-action"
-                type="button"
-                title={blocker ?? undefined}
-                disabled={busy || blocker !== null}
-                onClick={(event) => onAction(action, event)}
-              >
-                {ACTION_LABELS[action]}…
-              </button>
-            );
-          })}
-        </div>
+        <ActionButtons
+          actions={actions}
+          blocker={(action) => actionBlocker(action, branch, head) ?? (action === "pull" && fetching ? FETCH_RUNNING : null)}
+          busy={busy}
+          onAction={onAction}
+        />
       )}
     </div>
   );
@@ -77,6 +103,10 @@ const TITLES: Record<BranchAction, (name: string) => string> = {
   delete: (name) => `Delete the local branch ${name}?`,
   upstream: (name) => `Set the upstream of ${name}`,
   unupstream: (name) => `Remove the upstream of ${name}?`,
+  detach: (name) => `Check out ${name}?`,
+  "cherry-pick": (name) => `Cherry-pick ${name}?`,
+  revert: (name) => `Revert ${name}?`,
+  reset: (name) => `Reset to ${name}?`,
 };
 
 const CONFIRMS: Record<BranchAction, string> = {
@@ -90,7 +120,17 @@ const CONFIRMS: Record<BranchAction, string> = {
   delete: "Delete branch",
   upstream: "Set upstream",
   unupstream: "Remove upstream",
+  detach: "Check out commit",
+  "cherry-pick": "Cherry-pick commit",
+  revert: "Revert commit",
+  reset: "Reset",
 };
+
+const RESETS = [
+  ["soft", "Soft: keep the changes in the index (staged)"],
+  ["mixed", "Mixed: keep the changes (unstaged)"],
+  ["hard", "Hard: discard all the changes"],
+] as const;
 
 const CARRIED = "Local changes (staged and unstaged) that do not collide are carried to it. Git refuses the switch, "
   + "changing nothing, if a change or an untracked or ignored file would be overwritten.";
@@ -108,6 +148,26 @@ function upstreamText(branch: Branch) {
   return hasConfig(branch) ? `not mappable: ${configText(branch)}` : "none";
 }
 
+/** What the reset loses, as Rust read it for this dialog. */
+function Losses({ lost: { commit_count, commits, files }, hard }: { lost: Lost; hard: boolean }) {
+  return <>
+    {commit_count > 0 && <>
+      <p>{commit_count === 1 ? "This commit is on no other branch nor tag: Git only keeps it for a while"
+        : `These ${commit_count} commits are on no other branch nor tag: Git only keeps them for a while`} (reflog).</p>
+      <ul className="operation-list discard-files" aria-label="Commits left behind" tabIndex={0}>
+        {commits.map((commit) => <li key={commit.id}><span><NamedCommit commit={commit} /></span></li>)}
+        {commit_count > commits.length && <li>and {commit_count - commits.length} more</li>}
+      </ul>
+    </>}
+    {hard && (files.length ? <>
+      <p className="error-message">The local changes of {files.length === 1 ? "this file" : `these ${files.length} files`} are lost. This cannot be undone.</p>
+      <ul className="operation-list discard-files" aria-label="Files whose changes are lost" tabIndex={0}>
+        {files.map((file) => <li key={file}><code>{file}</code></li>)}
+      </ul>
+    </> : <p>There are no local changes to lose.</p>)}
+  </>;
+}
+
 /** Every branch confirmation. Nothing runs before the confirm button; Cancel has the focus first and Escape presses
  * it, except while the action runs (it cannot be stopped then, unless it is a pull). */
 export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onConfirm, onReload }: {
@@ -121,14 +181,16 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
 }) {
   const { action, snapshot } = prompt;
   const branch = snapshot?.branch ?? null;
+  const commit = snapshot?.commit;
   const head = snapshot?.branches.head;
-  const name = branch?.name ?? prompt.refname?.replace(/^refs\/(heads|remotes)\//, "") ?? "HEAD";
+  const name = prompt.commit ? shortId(prompt.commit.id) : branch?.name ?? prompt.refname?.replace(/^refs\/(heads|remotes)\//, "") ?? "HEAD";
   const named = action === "create" || action === "track" || action === "rename";
   const targets = snapshot && branch && action === "upstream" ? upstreamTargets(snapshot.branches, branch) : [];
   const invalid = named ? !prompt.name || (action === "rename" && prompt.name === branch?.name)
     : action === "upstream" && (!prompt.target || prompt.target === branch?.upstream?.refname);
   const moved = branch && prompt.shownId && prompt.shownId !== branch.id;
-  const leavesDetached = head?.state === "detached" && (action === "checkout" || action === "track" || (action === "create" && !!branch));
+  const leavesDetached = head?.state === "detached"
+    && (action === "checkout" || action === "track" || action === "detach" || (action === "create" && !!(branch || commit)));
   const current = head?.state === "attached" ? <code>{head.name}</code> : "the detached HEAD";
   // A pull ends as one of them.
   const way = action !== "pull" ? action : prompt.rebase ? "rebase" : "merge";
@@ -151,6 +213,7 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
               {action === "create" && <>
                 <p>The new branch starts at {branch
                   ? <><code>{branch.name}</code> (<Commit id={branch.id} />)</>
+                  : commit ? <>“<NamedCommit commit={commit} />”</>
                   : head.state !== "unborn" && <>HEAD{head.state === "attached" && <> (<code>{head.name}</code>)</>} at <Commit id={head.id} /></>}
                   {" "}and becomes the current branch.</p>
                 <p>{CARRIED}</p>
@@ -172,6 +235,19 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
                 <p>If one conflicts, the rebase stops: resolve the conflicts here, then continue it, skip the commit, or abort it.</p>
                 <p>The commits get new ids: those that were already pushed then need a force push.</p>
               </>}
+              {action === "detach" && commit && <>
+                <p>HEAD moves to “<NamedCommit commit={commit} />”, on no branch: create one there before committing.</p>
+                <p>{CARRIED}</p>
+              </>}
+              {(action === "cherry-pick" || action === "revert") && commit && head.state !== "unborn" && <>
+                <p>The changes of “<NamedCommit commit={commit} />” are {action === "revert" ? "undone" : "made again"} on {current} (<Commit
+                  id={head.id} />), by a new commit.</p>
+                <p>If they conflict, the {action} stops: resolve the conflicts here, then continue it, or abort it.</p>
+                {snapshot.branches.local_changes && <p>The local changes stay in place. Git refuses the {action} if it touches one of
+                  them, or if some are staged.</p>}
+              </>}
+              {action === "reset" && commit && head.state !== "unborn" && <p>{current} {head.id === commit.id ? "stays at"
+                : <>moves from <Commit id={head.id} /> to</>} “<NamedCommit commit={commit} />”.</p>}
               {action === "rename" && branch && <>
                 <p>Current name: <code>{branch.name}</code>{branch.current && " (the current branch: HEAD follows the new name)"}.</p>
                 <p>Its commit, upstream and settings move to the new name. Refused if another branch, or settings left
@@ -226,6 +302,17 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
             Pull with rebase: no merge commit, the current branch goes on top of the other
           </label>
         </div>}
+        {snapshot?.lost && <>
+          <div role="radiogroup" aria-label="What becomes of the changes">
+            {RESETS.map(([reset, label]) => (
+              <label className="amend-option" key={reset}>
+                <input type="radio" name="reset" checked={prompt.reset === reset} disabled={busy} onChange={() => onChange({ reset })} />
+                {label}
+              </label>
+            ))}
+          </div>
+          <div className="conflict-confirm" role="status"><Losses lost={snapshot.lost} hard={prompt.reset === "hard"} /></div>
+        </>}
         {(way === "merge" || way === "rebase") && snapshot?.branches.local_changes && <>
           <label className="amend-option">
             <input type="checkbox" checked={prompt.autostash} disabled={busy} onChange={(event) => onChange({ autostash: event.target.checked })} />
@@ -266,7 +353,11 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
           <button id="branch-cancel" className="button button-secondary" type="button" data-cancel autoFocus disabled={busy && action !== "pull"} onClick={onCancel}>
             Cancel
           </button>
-          <button className="button button-primary" type="submit" disabled={busy || !snapshot || invalid}>
+          <button
+            className={`button ${action === "reset" && prompt.reset === "hard" ? "button-danger" : "button-primary"}`}
+            type="submit"
+            disabled={busy || !snapshot || invalid}
+          >
             {CONFIRMS[action]}
           </button>
         </footer>

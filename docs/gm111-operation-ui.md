@@ -17,7 +17,7 @@ The banner sits between the toolbar and the panes, so it stays visible over the 
 resolver. Since the UX pass (section 12) it takes two lines: the operation, the branch, the step Git recorded, the
 conflict count and the actions; then the stopped commit (short id, full id in the tooltip and in Details), the one
 instruction to follow, and a Details button. Details holds the conflicted files, the full ids, the base, the todo
-command, Git's marker files, what Git shows for an ambiguous or unknown state, and why a single revert has no Continue.
+command, Git's marker files, and what Git shows for an ambiguous or unknown state.
 
 A fact Git does not record is left out: a merge or a single pick has no progress, and a stop between two rebase steps
 has no commit. During a rebase the branch is the one being rebased, not the detached HEAD.
@@ -51,7 +51,7 @@ The existing tokens, buttons and dialogs are reused. New visuals: `.button-dange
 | Rebase, other stop, merge backend | yes | refused | yes | off |
 | Rebase, other stop, apply backend | refused | refused | yes | off |
 | Cherry-pick, revert sequence | yes | yes | yes | off, "Continue…" |
-| Single revert | refused (C2) | yes | yes | off |
+| Single revert | yes (refused by C2 until issue #60) | yes | yes | off |
 | Sequence after a manual commit | yes | nothing to skip | refused | off, "Continue…" |
 | `rebase -r` on a merge (C1), `--no-commit` sequence, am, ambiguous, unknown | none | none | none | off |
 | Conflicts only, bisect | none | none | none | normal |
@@ -63,8 +63,7 @@ the button's description (tooltip and screen reader). The other absences read di
 sentence, never a button.
 
 The page is stricter than Rust in one place: Rust still accepts an ordinary commit during a merge, a pick or a revert
-(and at an edit stop). The page offers none, so that every commit of an operation goes through a preparation and a
-single revert cannot be concluded around C2.
+(and at an edit stop). The page offers none, so that every commit of an operation goes through a preparation.
 
 ## 4. Conflicts
 

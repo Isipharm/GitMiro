@@ -231,12 +231,6 @@ fn the_status_lists_the_actions_the_matrix_offers() {
         [Action::Continue, Action::Skip, Action::Abort]
     );
 
-    // B1 (g01, g02, g05): a single revert may be a revert -n; Continue could commit what was not meant to be.
-    let revert = fx();
-    stop(&revert, &[], &["revert", "--no-edit", "main~3"]);
-    assert_eq!(actions(&revert), [Action::Skip, Action::Abort]);
-    refused_with(&revert, Action::Continue, RefusalCode::RevertIntentUnknown);
-
     // B2 (g10, g13): a --no-commit sequence is a notice only.
     let no_commit = fx();
     stop(&no_commit, &[], &["cherry-pick", "-n", "main..topic"]);
@@ -968,14 +962,27 @@ fn an_empty_pick_is_skipped_not_continued() {
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
 }
 
+/// Issue #60. A `revert --no-commit` leaves the same files as a revert (g01, g02): Continue says what else it commits (g05).
 #[test]
-fn single_revert_can_be_skipped_or_aborted() {
+fn a_single_revert_is_continued_or_aborted() {
     let repo = fx();
     let before = head(&repo);
     stop(&repo, &[], &["revert", "--no-edit", "main~3"]);
     let outcome = act(&repo, Action::Abort);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(head(&repo), before);
+
+    repo.write("staged.txt", "staged\n");
+    repo.git(&["add", "staged.txt"]);
+    stop(&repo, &[], &["revert", "--no-commit", "main~3"]);
+    resolve(&repo);
+    let (preparation, _) = ready(&repo, Action::Continue);
+    let staged = [("staged.txt", EffectKind::CommittedIntoStep)];
+    assert_eq!(effects(&preparation), staged);
+    let outcome = act(&repo, Action::Continue);
+    assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
+    assert_eq!(subject(&repo, "HEAD"), "Revert \"main: a3\"");
+    assert_eq!(repo.text(&["rev-parse", "HEAD~"]), before);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
