@@ -2049,6 +2049,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     </div>
                   ) : fileDiff && (
                     <FileDiffContent
+                      file={{ repository: repository.path, path: selectedDiff.path, pathBytes: selectedDiff.pathBytes, onDisk: selectedDiff.group === "unstaged" }}
                       diff={fileDiff}
                       blocker={selectionBlocker(fileDiff)}
                       controls={{

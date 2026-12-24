@@ -1,0 +1,88 @@
+// What the diff view lays out (issue #63): the two versions side by side, the lines between the hunks, and the choices that
+// are kept from one file to the next.
+import { type DiffLine, type Hunk, numberLines } from "./diff-selection.ts";
+
+export type DiffLayout = { split: boolean; whole: boolean };
+const LAYOUT_KEY = "gitmiro.diffLayout";
+
+export function readLayout(): DiffLayout {
+  try {
+    const kept = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}") as Partial<DiffLayout> | null;
+    return { split: kept?.split === true, whole: kept?.whole === true };
+  } catch {
+    return { split: false, whole: false };
+  }
+}
+
+export function keepLayout(layout: DiffLayout) {
+  try {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+  } catch {
+    // Storage is full or refused: the choice lasts as long as the view.
+  }
+}
+
+/** The blobs of the two versions, from the header of the diff; `null` for a version that does not exist. */
+export function versionIds(header: string | null): { old: string | null; new: string | null } {
+  const [, ...ids] = /^index ([0-9a-f]+)\.\.([0-9a-f]+)/m.exec(header ?? "") ?? [];
+  const [before = null, after = null] = ids.map((id) => (/^0+$/.test(id) ? null : id));
+  return { old: before, new: after };
+}
+
+/** The lines of a hunk side by side, by index: a context line is on both sides; in a run of changes the removed lines are
+ * on the left, the added ones on the right, and the shorter side ends with blanks. */
+export function sideBySide(lines: DiffLine[]): Array<[number | null, number | null]> {
+  const rows: Array<[number | null, number | null]> = [];
+  let removed: number[] = [];
+  let added: number[] = [];
+  const endRun = () => {
+    for (let row = 0; row < Math.max(removed.length, added.length); row++) rows.push([removed[row] ?? null, added[row] ?? null]);
+    removed = [];
+    added = [];
+  };
+  lines.forEach(({ kind }, index) => {
+    if (kind === "removed") removed.push(index);
+    else if (kind === "added") added.push(index);
+    else {
+      endRun();
+      rows.push([index, index]);
+    }
+  });
+  endRun();
+  return rows;
+}
+
+/** The lines of the file that the hunks leave out: those before each hunk, then those after the last one, as hunks without
+ * a change. `text` is the old version: outside the hunks, both are the same. */
+export function unchangedLines(hunks: Hunk[], text: string): Hunk[] {
+  const texts = text.split("\n");
+  const unfinished = texts[texts.length - 1] !== "";
+  if (!unfinished) texts.pop();
+  let old = 1; // the next line of each version
+  let current = 1;
+  const upTo = (end: number): Hunk => {
+    const lines = texts.slice(old - 1, end - 1).map((text, index): DiffLine =>
+      ({ kind: "context", text, no_newline: unfinished && old + index === texts.length }));
+    return { old_start: old, new_start: current, lines };
+  };
+  const between = hunks.map((hunk) => {
+    const numbers = numberLines(hunk);
+    const first = numbers.find((line) => line.old !== null)?.old;
+    // A hunk without a line of the old version names the line it comes after.
+    const lines = upTo(first ?? hunk.old_start + 1);
+    const count = (side: "old" | "new") => numbers.filter((line) => line[side] !== null).length;
+    old += lines.lines.length + count("old");
+    current += lines.lines.length + count("new");
+    return lines;
+  });
+  return [...between, upTo(texts.length + 1)];
+}
+
+/** Cuts unchanged lines in parts of `size` lines at most. */
+export function parts({ old_start, new_start, lines }: Hunk, size: number): Hunk[] {
+  return Array.from({ length: Math.ceil(lines.length / size) }, (_, part) => ({
+    old_start: old_start + part * size,
+    new_start: new_start + part * size,
+    lines: lines.slice(part * size, (part + 1) * size),
+  }));
+}

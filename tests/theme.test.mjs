@@ -155,6 +155,30 @@ test("unreadable custom colors are nudged until text reaches 4.5:1, and the chan
   assert.ok(adjustments.some((line) => line.startsWith("Text is hard to read on diffLineAdded")));
 });
 
+test("syntax colors are readable on every line of a diff, in every built-in theme", () => {
+  const rgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).concat(hex.length > 7 ? parseInt(hex.slice(7), 16) / 255 : 1);
+  const over = ([r, g, b, a], under) => [r, g, b].map((value, index) => value * a + under[index] * (1 - a)).concat(1);
+  const graphite = readFileSync(new URL("../src/index.css", import.meta.url), "utf8").split(':root[data-theme="light"]');
+  const palettes = graphite.map((block) => {
+    const palette = Object.fromEntries([...block.matchAll(/(--[a-z-]+): (#[0-9a-f]{6});/g)].map(([, name, value]) => [name, value]));
+    // index.css mixes 14 % of these two into the lines.
+    return { ...palette, "--diff-added": `${palette["--success"]}24`, "--diff-removed": `${palette["--error"]}24` };
+  });
+  const custom = JSON.parse(README_FIXED);
+  Object.assign(custom, { diffKeyword: "FFE7F2D3", diffComment: "80FFFFFF" });
+  const adjusted = kotlinTokens(custom);
+  assert.equal(adjusted.adjustments.filter((line) => /^diff(Keyword|Comment) is hard to read on the lines of a diff/.test(line)).length, 2);
+  for (const palette of [...palettes, kotlinTokens(DARK_BLUE).tokens, adjusted.tokens]) {
+    const panel = rgb(palette["--surface"]);
+    for (const color of ["--diff-keyword", "--diff-annotation", "--diff-comment"]) {
+      for (const line of ["--surface", "--diff-added", "--diff-removed", "--accent-soft"]) {
+        const ratio = contrast(rgb(palette[color]), over(rgb(palette[line]), panel));
+        assert.ok(ratio >= 4.5, `${color} ${palette[color]} on ${line} ${palette[line]}: ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+});
+
 test("applying a theme sets the base and replaces the previous theme's tokens", () => {
   const properties = new Map();
   const root = {

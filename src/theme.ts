@@ -179,7 +179,7 @@ const TEXT_TOKENS: Array<[string, ColorKey, number]> = [
 
 /** Maps a Kotlin scheme onto the CSS tokens, nudging colors that would make text unreadable. Kotlin keys without a
  * token (primaryVariant, secondary, onSecondary, onError, secondarySurface, tertiarySurface, scrollbars,
- * diffContent*, diffKeyword, diffAnnotation, diffComment) have no matching element in GitMiro Rust. */
+ * diffContent*) have no matching element in GitMiro Rust. */
 export function kotlinTokens(theme: KotlinTheme): ResolvedTheme {
   const color = (key: ColorKey) => rgba(theme[key]);
   const canvas = theme.isLight ? WHITE : BLACK;
@@ -229,6 +229,7 @@ export function kotlinTokens(theme: KotlinTheme): ResolvedTheme {
   tokens["--accent-hover"] = css(mix(accent, awayFrom(onAccent), 0.15));
 
   // Backgrounds under ordinary text: selected rows and diff lines. Faded toward the panel until the text reads.
+  const diffLines = [panel];
   for (const [token, key] of [["--accent-soft", "backgroundSelected"], ["--diff-added", "diffLineAdded"], ["--diff-removed", "diffLineRemoved"]] as const) {
     const background = over(color(key), panel);
     const ratio = contrast(ink, background);
@@ -236,9 +237,21 @@ export function kotlinTokens(theme: KotlinTheme): ResolvedTheme {
       const shown = nudge(background, panel, (candidate) => contrast(ink, candidate) >= 4.5);
       adjustments.push(`Text is hard to read on ${key} (${ratio.toFixed(1)}:1); GitMiro shows ${css(shown)} instead.`);
       tokens[token] = css(shown);
+      diffLines.push(shown);
     } else {
       tokens[token] = css(color(key));
+      diffLines.push(background);
     }
+  }
+
+  // Syntax colors, on every kind of line of a diff.
+  const worstOnLines = (candidate: Rgba) => Math.min(...diffLines.map((line) => contrast(candidate, line)));
+  const target = worstOnLines(BLACK) > worstOnLines(WHITE) ? BLACK : WHITE;
+  for (const [token, key] of [["--diff-keyword", "diffKeyword"], ["--diff-annotation", "diffAnnotation"], ["--diff-comment", "diffComment"]] as const) {
+    const asked = over(color(key), panel);
+    const shown = nudge(asked, target, (candidate) => worstOnLines(candidate) >= 4.5);
+    if (worstOnLines(asked) < 4.5) report(key, worstOnLines(asked), shown, "the lines of a diff");
+    tokens[token] = css(shown);
   }
 
   const graph = theme.graphColors?.length ? theme.graphColors.map((c) => css(rgba(c))) : DEFAULT_GRAPH_COLORS;
