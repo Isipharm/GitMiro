@@ -17,6 +17,7 @@ import {
   upstreamTargets,
 } from "./branches";
 import { showModal } from "./dialog";
+import { FETCH_RUNNING } from "./RemoteActions";
 
 /** A confirmation: what it was opened on, its fresh read (null while reading), and what the user typed or chose. */
 export type BranchPrompt = BranchRequest & BranchInput & {
@@ -28,10 +29,11 @@ export type BranchPrompt = BranchRequest & BranchInput & {
 };
 
 /** Shown under the selected branch of the sidebar: its state and every action, each disabled with its reason. */
-export function BranchDetails({ branch, head, busy, onAction }: {
+export function BranchDetails({ branch, head, busy, fetching, onAction }: {
   branch: Branch;
   head: Head;
   busy: boolean;
+  fetching: boolean;
   onAction: (action: BranchAction, event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const tracking = trackingText(branch);
@@ -44,7 +46,7 @@ export function BranchDetails({ branch, head, busy, onAction }: {
       {actions.length > 0 && (
         <div className="branch-actions">
           {actions.map((action) => {
-            const blocker = actionBlocker(action, branch, head);
+            const blocker = actionBlocker(action, branch, head) ?? (action === "pull" && fetching ? FETCH_RUNNING : null);
             return (
               <button
                 key={action}
@@ -68,6 +70,7 @@ const TITLES: Record<BranchAction, (name: string) => string> = {
   checkout: (name) => `Switch to ${name}?`,
   create: () => "Create a branch",
   track: (name) => `Create a local branch from ${name}`,
+  pull: (name) => `Pull ${name} into the current branch?`,
   merge: (name) => `Merge ${name} into the current branch?`,
   rebase: (name) => `Rebase the current branch onto ${name}?`,
   rename: (name) => `Rename ${name}`,
@@ -80,6 +83,7 @@ const CONFIRMS: Record<BranchAction, string> = {
   checkout: "Switch branch",
   create: "Create and switch",
   track: "Create and switch",
+  pull: "Pull branch",
   merge: "Merge branch",
   rebase: "Rebase branch",
   rename: "Rename branch",
@@ -105,7 +109,7 @@ function upstreamText(branch: Branch) {
 }
 
 /** Every branch confirmation. Nothing runs before the confirm button; Cancel has the focus first and Escape presses
- * it, except while the action runs (it cannot be stopped then). */
+ * it, except while the action runs (it cannot be stopped then, unless it is a pull). */
 export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onConfirm, onReload }: {
   prompt: BranchPrompt;
   busy: boolean;
@@ -126,6 +130,8 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
   const moved = branch && prompt.shownId && prompt.shownId !== branch.id;
   const leavesDetached = head?.state === "detached" && (action === "checkout" || action === "track" || (action === "create" && !!branch));
   const current = head?.state === "attached" ? <code>{head.name}</code> : "the detached HEAD";
+  // A pull ends as one of them.
+  const way = action !== "pull" ? action : prompt.rebase ? "rebase" : "merge";
 
   return (
     <dialog className="dialog branch-dialog" aria-labelledby="branch-title" aria-describedby="branch-body" ref={showModal}>
@@ -154,11 +160,13 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
                   upstream and becomes the current branch. The remote branch is not changed.</p>
                 <p>{CARRIED}</p>
               </>}
-              {action === "merge" && branch && head.state !== "unborn" && <>
+              {action === "pull" && branch && <p>First, <code>{branch.name}</code> is fetched from its remote: it may then be on
+                another commit than below.</p>}
+              {way === "merge" && branch && head.state !== "unborn" && <>
                 <p><code>{branch.name}</code> (<Commit id={branch.id} />) is merged into {current} (<Commit id={head.id} />).</p>
                 <p>If they conflict, the merge stops: resolve the conflicts here, then continue it, or abort it.</p>
               </>}
-              {action === "rebase" && branch && head.state !== "unborn" && <>
+              {way === "rebase" && branch && head.state !== "unborn" && <>
                 <p>The commits that only {current} (<Commit id={head.id} />) has are made again, one by one and without merge commits, on
                   top of <code>{branch.name}</code> (<Commit id={branch.id} />).</p>
                 <p>If one conflicts, the rebase stops: resolve the conflicts here, then continue it, skip the commit, or abort it.</p>
@@ -208,14 +216,24 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
             Fast-forward when possible: no merge commit if the current branch has no commit of its own
           </label>
         )}
-        {(action === "merge" || action === "rebase") && snapshot?.branches.local_changes && <>
+        {action === "pull" && snapshot && <div role="radiogroup" aria-label="How to pull">
+          <label className="amend-option">
+            <input type="radio" name="pull" checked={!prompt.rebase} disabled={busy} onChange={() => onChange({ rebase: false })} />
+            Pull with merge: a merge commit if both branches have commits of their own
+          </label>
+          <label className="amend-option">
+            <input type="radio" name="pull" checked={prompt.rebase} disabled={busy} onChange={() => onChange({ rebase: true })} />
+            Pull with rebase: no merge commit, the current branch goes on top of the other
+          </label>
+        </div>}
+        {(way === "merge" || way === "rebase") && snapshot?.branches.local_changes && <>
           <label className="amend-option">
             <input type="checkbox" checked={prompt.autostash} disabled={busy} onChange={(event) => onChange({ autostash: event.target.checked })} />
             Put the local changes aside during the {action} (autostash)
           </label>
           <p className="muted">{prompt.autostash
             ? "They come back when it is done or aborted, unstaged for most. If they conflict with it, they stay in the stash."
-            : action === "merge" ? "They stay in place. Git refuses the merge if it touches one of them, or if some are staged."
+            : way === "merge" ? "They stay in place. Git refuses the merge if it touches one of them, or if some are staged."
               : "Git refuses to rebase while there are some."}</p>
         </>}
         {action === "upstream" && <>
@@ -245,7 +263,7 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
         )}
         <footer>
           <p className="clone-progress" role="status">{busy ? progress : ""}</p>
-          <button id="branch-cancel" className="button button-secondary" type="button" data-cancel autoFocus disabled={busy} onClick={onCancel}>
+          <button id="branch-cancel" className="button button-secondary" type="button" data-cancel autoFocus disabled={busy && action !== "pull"} onClick={onCancel}>
             Cancel
           </button>
           <button className="button button-primary" type="submit" disabled={busy || !snapshot || invalid}>

@@ -9,6 +9,7 @@ import {
   defaultUpstream,
   headMoved,
   headText,
+  pullSource,
   readSnapshot,
   runBranchMutation,
   trackingName,
@@ -111,7 +112,7 @@ test("a symbolic reference and a branch of another worktree are no action target
   assert.equal(actionBlocker("unupstream", unmapped, head), null);
   assert.match(actionBlocker("checkout", originMain, head), /does not apply/);
   assert.match(actionBlocker("track", topic, head), /does not apply/);
-  assert.deepEqual(branchActions(originMain), ["track", "merge", "rebase"]);
+  assert.deepEqual(branchActions(originMain), ["track", "pull", "merge", "rebase"]);
 });
 
 test("upstream targets: remote-tracking and other local branches, never origin/HEAD nor the branch itself", () => {
@@ -196,6 +197,34 @@ test("merge and rebase take a local or remote-tracking branch, and put aside onl
     running: "Rebasing onto origin/main…",
     done: "Rebased main onto origin/main",
   });
+});
+
+test("a pull takes a remote-tracking branch, and by itself the upstream or the branch of the same name", () => {
+  const head = list().head;
+  assert.match(actionBlocker("pull", topic, head), /does not apply/);
+  assert.match(actionBlocker("pull", originMain, { state: "unborn", refname: "refs/heads/new", name: "new" }), /nothing to pull/);
+  assert.equal(actionBlocker("pull", originFeature, head), null);
+  const pull = () => branchMutation("pull", { branches: list(), branch: originFeature }, { name: "", target: "", fastForward: true, rebase: true, autostash: true });
+  const { args: { operationId, ...args }, ...mutation } = pull();
+  assert.deepEqual({ ...mutation, args }, {
+    command: "pull_branch",
+    args: { refname: "refs/remotes/origin/feature/x", expectedId: C, token: TOKEN, rebase: true, autostash: true },
+    running: "Pulling origin/feature/x…",
+    done: "Pulled origin/feature/x into main",
+  });
+  assert.match(operationId, /^[\w-]{1,64}$/);
+  assert.notEqual(pull().args.operationId, operationId, "a cancel never reaches another pull");
+
+  const on = (branch) => pullSource({ ...list(), local: [{ ...branch, current: true }] });
+  assert.equal(on(main), originMain);
+  assert.equal(on(local("feature/x")), originFeature);
+  assert.match(on(topic), /^topic has no upstream on a remote/);
+  assert.match(on(local("x", { upstream: { ...upstream("main"), refname: "refs/heads/main" } })), /has no upstream on a remote/);
+  assert.match(on(gone), /origin\/gone, which no longer exists.* Fetch first/);
+  assert.match(on(unmapped), /cannot map/);
+  assert.match(pullSource({ ...list(), local: [topic] }), /No branch is checked out/);
+  const fork = { ...originFeature, refname: "refs/remotes/fork/feature/x", name: "fork/feature/x" };
+  assert.equal(pullSource({ ...list(), local: [{ ...local("feature/x"), current: true }], remote: [fork, originFeature] }), originFeature);
 });
 
 test("set and remove upstream send the shown settings, upstream and target; removal sends null targets", () => {

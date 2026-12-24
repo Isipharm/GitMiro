@@ -583,7 +583,7 @@ pub(crate) fn checked(root: &Path, token: &str) -> Result<State, String> {
     Ok(state)
 }
 
-/// Why a branch action, or a pull (GM-97), must not run on `state`: unverifiable local changes, an operation in
+/// Why a branch action must not run on `state`: unverifiable local changes, an operation in
 /// progress, unresolved conflicts.
 pub(crate) fn refusal(root: &Path, state: &State) -> Result<(), String> {
     if let Some(error) = &state.unverifiable {

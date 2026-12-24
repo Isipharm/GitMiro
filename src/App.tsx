@@ -552,6 +552,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [branchesError, setBranchesError] = useState<string | null>(null);
   const [branchPrompt, setBranchPrompt] = useState<BranchPrompt | null>(null);
   const branchOpenerRef = useRef<HTMLElement | null>(null);
+  // The operation of the pull that runs, which cancel_fetch names.
+  const pullRef = useRef<unknown>(null);
   const [branchGuard] = useState(createRequestGuard);
   // GM-94: the remotes shown in the sidebar (each dialog reads its own), the remote whose details are open, the open
   // remote or fetch dialog, and the running or last fetch (one at a time, kept across views until dismissed).
@@ -1060,6 +1062,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       name: action === "rename" && branch ? branch.name : action === "track" && branch ? trackingName(branch) : "",
       target: "",
       fastForward: true,
+      rebase: false,
       autostash: true,
     });
   }
@@ -1105,7 +1108,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     statusRefreshRef.current++; // a status read begun before the action would show the old status
     setActivity(mutation.running);
     focusTargetRef.current = () => document.getElementById("branch-reload") ?? document.getElementById("branch-cancel");
+    pullRef.current = mutation.args.operationId ?? null;
     const result = await runBranchMutation<RepositorySummary>(invoke as Invoke, path, mutation);
+    if (pullRef.current) void loadRemotes(path);
+    pullRef.current = null;
     changingStatusRef.current = false;
     setChangingStatus(false);
     if (!current()) return;
@@ -1123,16 +1129,24 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       return;
     }
     setActivity(mutation.done);
-    if ((prompt.action === "merge" || prompt.action === "rebase") && result.summary) {
+    const way = prompt.action !== "pull" ? prompt.action : prompt.rebase ? "rebase" : "merge";
+    if ((way === "merge" || way === "rebase") && result.summary) {
       const { status, history_head } = result.summary;
       const { head } = prompt.snapshot.branches;
-      if (status.operation.kind === prompt.action) setActivity(`The ${prompt.action} stopped on conflicts: resolve them, then continue or abort it`);
+      if (status.operation.kind === way) setActivity(`The ${prompt.action} stopped on conflicts: resolve them, then continue or abort it`);
       else if (head.state !== "unborn" && history_head === head.id) setActivity(`Nothing to ${prompt.action}: every commit is already there`);
     }
     setBranchPrompt(null);
     const opener = branchOpenerRef.current;
     focusTargetRef.current = () => [opener, document.querySelector<HTMLElement>(".reference-item-selected"), document.querySelector<HTMLElement>(".reference-item")]
       .find((element) => element?.isConnected && !element.matches(":disabled"));
+  }
+
+  // A pull goes on until Rust answers: a cancel that comes too late changes nothing.
+  function cancelBranchAction() {
+    if (!pullRef.current) return closeDialog(setBranchPrompt, branchOpenerRef);
+    setActivity("Cancelling the pull, unless its fetch is already over…");
+    void invoke("cancel_fetch", { operationId: pullRef.current });
   }
 
   // Runs a confirmed action once, like a branch action: success or error, the repository (HEAD, history, status) and the
@@ -1451,6 +1465,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
             branch={branch}
             head={branches.head}
             busy={branchBusy}
+            fetching={fetching}
             onAction={(action, event) => openBranchDialog(action, branch, event.currentTarget)}
           />
         )}
@@ -1974,6 +1989,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 locked={opening || changingStatus || committing}
                 onNetwork={syncNetwork}
                 onFinished={syncFinished}
+                onPull={(branch, opener) => openBranchDialog("pull", branch, opener)}
               />
               {REFERENCE_GROUPS.map(({ kind, label }) => kind === "remote" ? (
                 <section className="reference-group remotes-group" aria-label={label} key={kind}>
@@ -2650,7 +2666,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
           busy={changingStatus || committing}
           progress={activity}
           onChange={(change) => setBranchPrompt({ ...branchPrompt, ...change })}
-          onCancel={() => closeDialog(setBranchPrompt, branchOpenerRef)}
+          onCancel={cancelBranchAction}
           onConfirm={() => void confirmBranchAction()}
           onReload={() => {
             focusTargetRef.current = () => document.getElementById("branch-cancel");

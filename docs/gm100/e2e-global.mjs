@@ -1,4 +1,4 @@
-// GM-100 release E2E: rerun the 14 stable GM-99 checks, then verify signed and unsigned pull policy in the real app.
+// GM-100 release E2E: rerun the GM-99 checks, then verify signed and unsigned pull policy in the real app.
 // Every repository, signing key and WebView2 profile is disposable. Git transport stays on HTTP loopback.
 // Usage: node docs/gm100/e2e-global.mjs <release-exe> <shotsDir>
 import { spawn, execFile, execFileSync, spawnSync } from "node:child_process";
@@ -129,35 +129,19 @@ try {
   check("sync actions load for signed-pull fixture", await wait("document.querySelector('.sync-group button')"), await text(".sync-group"));
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "u", code: "KeyU", windowsVirtualKeyCode: 85, modifiers: 2 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "u", code: "KeyU", windowsVirtualKeyCode: 85, modifiers: 2 });
-  check("pull dialog opens from Ctrl+U", await wait("document.querySelector('dialog[open] #sync-pull-title')"), await text("dialog[open]"));
-  await wait("[...document.querySelectorAll('dialog[open] button')].some(b=>b.textContent.trim().startsWith('Confirm pull')&&!b.disabled)");
-  await click(button("dialog[open]", "Confirm pull"));
-  check("Pull requests reconfirmation for newer signed OID", await wait("document.querySelector('dialog[open]')?.textContent.includes('Remote branch advanced since the preview')"), await text("dialog[open]"));
-  const readsBeforeConfirm = uploadPackRequests;
-  check("D4 preview required one upload-pack observation", readsBeforeConfirm > 0);
-  await wait("[...document.querySelectorAll('dialog[open] button')].some(b=>b.textContent.trim().startsWith('Confirm updated upstream')&&!b.disabled)");
-  if (!(await text("dialog[open]")).includes("Confirm updated upstream")) throw Error(`Updated upstream button absent; dialog: ${await text("dialog[open]")}`);
-  await click(button("dialog[open]", "Confirm updated upstream"));
-  check("reconfirmed pull accepts real SSH signature and reaches exact OID", await wait("document.querySelector('dialog[open]')?.textContent.includes('Fast-forward completed')") && repoId(ours) === signedId && bareId() === signedId, `local=${repoId(ours)} remote=${bareId()} expected=${signedId}`);
-  check("D4 confirmation performs no second fetch", uploadPackRequests === readsBeforeConfirm, `upload-pack requests=${readsBeforeConfirm}->${uploadPackRequests}`);
+  check("pull dialog opens from Ctrl+U", await wait("document.querySelector('dialog[open] #branch-title')"), await text("dialog[open]"));
+  check("opening it reads nothing from the remote", uploadPackRequests === 0);
+  await click(button("dialog[open]", "Pull branch"));
+  check("pull accepts real SSH signature and reaches exact OID", await wait("!document.querySelector('dialog[open]')") && uploadPackRequests > 0 && repoId(ours) === signedId && bareId() === signedId, `local=${repoId(ours)} remote=${bareId()} expected=${signedId}`);
 
   run(other, "config", "commit.gpgsign", "false");
   writeFileSync(join(other, "unsigned.txt"), "unsigned upstream\n"); run(other, "add", "."); run(other, "commit", "-q", "-m", "Unsigned upstream");
   const unsignedId = repoId(other); await runNetwork(other, "push", "-q", "origin", "main");
-  if (await evaluate("return !!document.querySelector('dialog[open]')")) {
-    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-    await wait("!document.querySelector('dialog[open]')");
-  }
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "u", code: "KeyU", windowsVirtualKeyCode: 85, modifiers: 2 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "u", code: "KeyU", windowsVirtualKeyCode: 85, modifiers: 2 });
-  await wait("document.querySelector('dialog[open] #sync-pull-title')");
-  await wait("[...document.querySelectorAll('dialog[open] button')].some(b=>b.textContent.trim().startsWith('Confirm pull')&&!b.disabled)");
-  await click(button("dialog[open]", "Confirm pull"));
-  await wait("document.querySelector('dialog[open]')?.textContent.includes('Remote branch advanced since the preview')");
-  await wait("[...document.querySelectorAll('dialog[open] button')].some(b=>b.textContent.trim().startsWith('Confirm updated upstream')&&!b.disabled)");
-  await click(button("dialog[open]", "Confirm updated upstream"));
-  check("active signature policy still refuses unsigned upstream", await wait("document.querySelector('dialog[open]')?.textContent.includes('Pull refused by a safety check')") && repoId(ours) === signedId && bareId() === unsignedId, `local=${repoId(ours)} remote=${bareId()} dialog=${await text("dialog[open]")}`);
+  await wait("document.querySelector('dialog[open] #branch-title')");
+  await click(button("dialog[open]", "Pull branch"));
+  check("active signature policy still refuses unsigned upstream", await wait("/^Fetched, but not pulled: .*GPG signature/.test(document.querySelector('dialog[open] [role=alert]')?.textContent)") && repoId(ours) === signedId && bareId() === unsignedId, `local=${repoId(ours)} remote=${bareId()} dialog=${await text("dialog[open]")}`);
 
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });

@@ -383,6 +383,29 @@ fn capture<'a>(pattern: &str, name: &'a str) -> Option<&'a str> {
     }
 }
 
+/// Whether a negative refspec keeps the ref `source` of the remote out of a fetch.
+fn excluded(refspecs: &[String], source: &str) -> bool {
+    refspecs
+        .iter()
+        .filter_map(|spec| spec.strip_prefix('^'))
+        .any(|pattern| capture(pattern, source).is_some())
+}
+
+/// Where a fetch may bring the remote-tracking ref `refname` from: a remote, and its ref. Several when refspecs overlap, as
+/// `refs/heads/*` and `refs/pull/*/head` do under `refs/remotes/origin/`: only the remote knows which one it has.
+pub(crate) fn sources(state: &State, refname: &str) -> Vec<(String, String)> {
+    let of = |remote: &Raw| {
+        positive(&remote.refspecs)
+            .filter_map(|(source, destination)| {
+                capture(destination, refname).map(|matched| source.replacen('*', matched, 1))
+            })
+            .filter(|source| !excluded(&remote.refspecs, source))
+            .map(|source| (remote.name.clone(), source))
+            .collect::<Vec<_>>()
+    };
+    state.raw.iter().flat_map(of).collect()
+}
+
 /// Whether `git remote remove` deletes `refname`: a positive refspec maps a source to it, and no negative refspec
 /// excludes that source.
 fn tracked(refspecs: &[String], refname: &str) -> bool {
@@ -391,21 +414,14 @@ fn tracked(refspecs: &[String], refname: &str) -> bool {
     }) else {
         return false;
     };
-    !refspecs
-        .iter()
-        .filter_map(|spec| spec.strip_prefix('^'))
-        .any(|excluded| capture(excluded, &source).is_some())
+    !excluded(refspecs, &source)
 }
 
-/// The remote-tracking ref a fetch with `refspecs` writes for the remote ref `source` (GM-97): `Ok(None)` when no
+/// The remote-tracking ref a fetch with `refspecs` writes for the remote ref `source`: `Ok(None)` when no
 /// positive refspec maps it or a negative one excludes it, `Err` when several map it to different refs. Computed here
 /// because Git's `%(upstream)` ignores negative refspecs (measured on 2.51).
-pub(crate) fn tracking_ref(refspecs: &[String], source: &str) -> Result<Option<String>, String> {
-    if refspecs
-        .iter()
-        .filter_map(|spec| spec.strip_prefix('^'))
-        .any(|excluded| capture(excluded, source).is_some())
-    {
+fn tracking_ref(refspecs: &[String], source: &str) -> Result<Option<String>, String> {
+    if excluded(refspecs, source) {
         return Ok(None);
     }
     let mut destinations: Vec<String> = positive(refspecs)

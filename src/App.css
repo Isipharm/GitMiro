@@ -328,7 +328,7 @@
 
 .commit-composer textarea,
 .operation-dialog textarea,
-.dialog input:not([type="checkbox"]) {
+.dialog input:not([type="checkbox"], [type="radio"]) {
   width: 100%;
   min-height: 36px;
   padding: 8px 10px;
@@ -373,7 +373,8 @@
   background: var(--backdrop, rgb(0 0 0 / 36%)); /* older WebViews: ::backdrop inherits no custom property */
 }
 
-.dialog form {
+.dialog form,
+.dialog [role="radiogroup"] {
   display: grid;
   gap: 10px;
 }

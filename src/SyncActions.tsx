@@ -1,71 +1,46 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
-import { headText, type Branches, type Invoke } from "./branches";
+import { pullSource, type Branch, type Branches, type Invoke } from "./branches";
 import type { Listen, Remotes } from "./remotes";
-import { confirmPullArgs, errorMessage, newSyncOperationId, phaseText, pullBranchArgs, pullOutcomeText, pushLocalPreviewArgs, refChangeText, runPull, runPush, shortOid, type PullPreview, type PullProgress, type PullReport, type PushConfirmation, type PushGraph, type PushMode, type PushObservation, type PushPreview, type PushProgress, type PushReport, type RemoteCheck } from "./sync";
+import { errorMessage, newSyncOperationId, phaseText, pushLocalPreviewArgs, runPush, shortOid, type PushConfirmation, type PushGraph, type PushMode, type PushObservation, type PushPreview, type PushProgress, type PushReport, type RemoteCheck } from "./sync";
 
-type Props = { path: string; branches: Branches | null; remotes: Remotes | null; networkBusy: boolean; locked: boolean; onNetwork: (busy: boolean) => void; onFinished: (path: string, message: string) => void };
-type PullDialog = { preview: PullPreview | null; error: string | null; report: PullReport | null; operationId: string | null; progress: PullProgress | null; cancelling: boolean; confirmingNew: boolean };
+type Props = { path: string; branches: Branches | null; remotes: Remotes | null; networkBusy: boolean; locked: boolean; onNetwork: (busy: boolean) => void; onFinished: (path: string, message: string) => void; onPull: (branch: Branch, opener: HTMLElement | null) => void };
 type PushDialog = { mode: PushMode; remote: string; destination: string; setUpstream: boolean; upstreamBlocked: string | null; local: PushPreview | null; observation: PushObservation | null; confirmation: PushConfirmation | null; typed: string; report: PushReport | null; check: RemoteCheck | null; error: string | null; operationId: string | null; progress: PushProgress | null; cancelling: boolean };
-const shortRef = (ref: string | null | undefined) => ref?.replace(/^refs\/(heads|remotes)\//, "") ?? "(none)";
 const branchOf = (b: Branches | null) => b?.local.find(x => x.current) ?? null;
 function Id({ id }: { id: string | null | undefined }) { return <code className="sync-id" title={id ?? "unknown"}>{shortOid(id)}</code>; }
 
-/** Pull and push use only the Rust snapshots and confirmation tokens returned by their IPC commands. */
-export function SyncActions({ path, branches, remotes, networkBusy, locked, onNetwork, onFinished }: Props) {
-  const [pull, setPull] = useState<PullDialog | null>(null);
+/** Push uses only the Rust snapshots and confirmation tokens returned by its IPC commands; Pull opens the dialog of the branches. */
+export function SyncActions({ path, branches, remotes, networkBusy, locked, onNetwork, onFinished, onPull }: Props) {
   const [push, setPush] = useState<PushDialog | null>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const pullRef = useRef<HTMLDialogElement>(null);
   const pushRef = useRef<HTMLDialogElement>(null);
   const branch = branchOf(branches);
+  const source = branches && pullSource(branches);
+  const noSource = typeof source === "string" ? source : null;
   const remoteNames = useMemo(() => remotes?.remotes.map(r => r.name) ?? [], [remotes]);
   const context = `${path}:${branches?.token ?? ""}:${remotes?.token ?? ""}`;
-  const contextRef = useRef(context); contextRef.current = context;
   const pushContextRef = useRef(context);
-  const operationBusy = networkBusy || !!pull?.operationId || !!push?.operationId;
+  const operationBusy = networkBusy || !!push?.operationId;
   useEffect(() => {
     function keys(e: KeyboardEvent) {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
       if (document.querySelector("dialog[open]")) return;
       const target = e.target;
       if (target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable)) return;
-      if (e.key.toLowerCase() === "u" && !operationBusy && !locked && branch) { e.preventDefault(); openPull(document.activeElement as HTMLElement); }
+      if (e.key.toLowerCase() === "u" && !operationBusy && !locked && source && typeof source !== "string") { e.preventDefault(); onPull(source, document.activeElement as HTMLElement); }
       if (e.key.toLowerCase() === "p" && !operationBusy && !locked && branch) { e.preventDefault(); openPush(document.activeElement as HTMLElement); }
     }
     document.addEventListener("keydown", keys); return () => document.removeEventListener("keydown", keys);
   });
   useEffect(() => {
-    if (!pull?.preview) return;
-    if (pull.report?.outcome === "needs_confirmation") return;
-    if (pull.preview.branches_token !== branches?.token || pull.preview.remotes_token !== remotes?.token) {
-      setPull({ ...pull, preview: null, error: "Repository context changed. Reload the preview before confirming.", report: null });
-    }
-  }, [branches?.token, remotes?.token]);
-  useEffect(() => {
     if (!push || push.report || push.operationId || pushContextRef.current === context) return;
     pushContextRef.current = context;
     if (push.local || push.observation || push.confirmation) setPush({ ...push, local: null, observation: null, confirmation: null, typed: "", error: "Repository context changed. Prepare and observe the destination again.", upstreamBlocked: null });
   }, [context]);
-  function close(which: "pull" | "push") {
-    which === "pull" ? setPull(null) : setPush(null);
+  function close() {
+    setPush(null);
     queueMicrotask(() => { if (opener.current?.isConnected) opener.current.focus(); });
-  }
-  async function openPull(from: HTMLElement | null) {
-    if (!branch || locked || operationBusy) return;
-    opener.current = from;
-    const snapshot = contextRef.current;
-    setPull({ preview: null, error: null, report: null, operationId: null, progress: null, cancelling: false, confirmingNew: false });
-    try { const preview = await invoke<PullPreview>("pull_preview", { path }); if (contextRef.current !== snapshot) return; setPull(p => p ? { ...p, preview } : p); }
-    catch (error) { setPull(p => p ? { ...p, error: errorMessage(error) } : p); }
-  }
-  async function reloadPullPreview() {
-    if (!pull || operationBusy) return;
-    const snapshot = contextRef.current;
-    setPull({ ...pull, preview: null, error: null, report: null, operationId: null, progress: null, confirmingNew: false });
-    try { const preview = await invoke<PullPreview>("pull_preview", { path }); if (contextRef.current === snapshot) setPull(p => p ? { ...p, preview, error: null } : p); }
-    catch (error) { setPull(p => p ? { ...p, error: errorMessage(error) } : p); }
   }
   function openPush(from: HTMLElement | null) {
     if (!branch || locked || operationBusy) return;
@@ -73,26 +48,10 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
     pushContextRef.current = context;
     setPush({ mode: "normal", remote: branch?.config.remote ?? "", destination: branch?.config.merge?.replace(/^refs\/heads\//, "") ?? branch?.name ?? "", setUpstream: false, upstreamBlocked: null, local: null, observation: null, confirmation: null, typed: "", report: null, check: null, error: null, operationId: null, progress: null, cancelling: false });
   }
-  async function observePull(confirmingNew = false) {
-    const p = pull; if (!p?.preview || p.preview.blocked || operationBusy) return;
-    const id = confirmingNew && p.report ? p.report.operation_id : newSyncOperationId(); const preview = p.preview;
-    setPull({ ...p, operationId: id, progress: null, cancelling: false, confirmingNew }); onNetwork(true);
-    try {
-      const report = await runPull(invoke as Invoke, listen as Listen, confirmingNew ? "confirm_pull" : "pull_branch", confirmingNew
-        ? confirmPullArgs(path, p.report!, preview.tracking_id!)
-        : pullBranchArgs(path, preview, id), id,
-      progress => setPull(s => s?.operationId === id ? { ...s, progress } : s));
-      setPull(s => s?.operationId === id ? { ...s, operationId: null, report, progress: null, confirmingNew: false, preview: report.outcome === "needs_confirmation" ? { ...preview, tracking_id: report.fetched_id, ahead: report.ahead, behind: report.behind, incoming: report.incoming, incoming_count: report.incoming_count } : s.preview } : s);
-      onFinished(path, pullOutcomeText(report));
-    } catch (error) { setPull(s => s?.operationId === id ? { ...s, operationId: null, preview: null, report: null, error: errorMessage(error) } : s); onFinished(path, "Pull finished with an error; repository state refreshed."); }
-    finally { onNetwork(false); }
-  }
   function cancelNetwork() {
-    const id = pull?.operationId ?? push?.operationId; if (!id) return;
-    setPull(s => s?.operationId === id ? { ...s, cancelling: true } : s);
+    const id = push?.operationId; if (!id) return;
     setPush(s => s?.operationId === id ? { ...s, cancelling: true } : s);
     void invoke("cancel_fetch", { operationId: id }).catch(error => {
-      setPull(s => s?.operationId === id ? { ...s, cancelling: false, error: `Could not request cancellation: ${error}` } : s);
       setPush(s => s?.operationId === id ? { ...s, cancelling: false, error: `Could not request cancellation: ${error}` } : s);
     });
   }
@@ -136,7 +95,7 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
     catch(error){setPush(p=>p?.operationId===id?{...p,operationId:null,error:errorMessage(error)}:p);}
     finally{onNetwork(false);onFinished(path,"Remote verification finished; repository state refreshed.");}
   }
-  const onEscape = (event: SyntheticEvent<HTMLDialogElement>) => { if(operationBusy){event.preventDefault();return;} event.preventDefault(); if(pull) close("pull"); else close("push"); };
+  const onEscape = (event: SyntheticEvent<HTMLDialogElement>) => { event.preventDefault(); if(!operationBusy) close(); };
   return <section className="reference-group sync-group" aria-label="Branch synchronization">
     <h2>Sync</h2>
     {branches?.head.state === "detached" && <p className="muted">Detached HEAD: pull and push require a current local branch.</p>}
@@ -145,36 +104,10 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
       {branch.upstream ? <p>Upstream <code>{branch.upstream.name}</code> · {branch.upstream.gone ? "missing" : `${branch.upstream.ahead ?? "?"} ahead / ${branch.upstream.behind ?? "?"} behind`} <span className="muted">(last fetched refs)</span></p> : <p>No upstream is configured.</p>}
       {branch.upstream?.gone && <p className="sync-warning">The tracked remote branch is missing locally. Last fetched refs do not prove current server state.</p>}
       <div className="branch-actions">
-        <button className="status-action" type="button" title="Ctrl+U" disabled={locked||operationBusy} onClick={e=>void openPull(e.currentTarget)}>Pull… <kbd>Ctrl+U</kbd></button>
+        <button className="status-action" type="button" title={noSource??"Ctrl+U"} disabled={locked||operationBusy||noSource!==null} onClick={e=>onPull(source as Branch,e.currentTarget)}>Pull… <kbd>Ctrl+U</kbd></button>
         <button className="status-action" type="button" title="Ctrl+P" disabled={locked||operationBusy} onClick={e=>openPush(e.currentTarget)}>Push… <kbd>Ctrl+P</kbd></button>
       </div>
     </>}
-    {pull && <dialog className="dialog branch-dialog sync-dialog" aria-labelledby="sync-pull-title" ref={node=>{pullRef.current=node;if(node&&!node.open)node.showModal();}} onCancel={onEscape}>
-      <form onSubmit={e=>{e.preventDefault();if(pull.report?.outcome==="needs_confirmation") void observePull(true); else void observePull(false);}}>
-        <h2 id="sync-pull-title">Pull · fast-forward only</h2>
-        {!pull.preview&&!pull.error&&<p role="status">Reading local branch and upstream state…</p>}
-        {pull.preview && <>
-          <dl><dt>Local branch</dt><dd><code>{pull.preview.head.state==="attached"?pull.preview.head.name:pull.preview.head.state}</code> · <Id id={pull.preview.head.state==="attached"?pull.preview.head.id:pull.preview.head.state==="detached"?pull.preview.head.id:null}/></dd>
-          <dt>Remote / upstream</dt><dd><code>{pull.preview.remote??"none"}</code> / <code>{pull.preview.merge??"none"}</code></dd>
-          <dt>Effective fetch URL</dt><dd><code>{pull.preview.url??"unavailable"}</code></dd>
-          <dt>Tracking ref (last fetch)</dt><dd><code>{pull.preview.upstream??"none"}</code> · <Id id={pull.preview.tracking_id}/></dd>
-          <dt>Local relation (last fetch)</dt><dd>{pull.preview.ahead??"?"} ahead / {pull.preview.behind??"?"} behind</dd>
-          <dt>Incoming commits</dt><dd>{pull.preview.incoming_count??"unknown"} total{pull.preview.incoming.length>0&&<ul>{pull.preview.incoming.map(c=><li key={c.id}><Id id={c.id}/> {c.subject}</li>)}</ul>}</dd>
-          <dt>Untracked files</dt><dd>{pull.preview.untracked}</dd></dl>
-          <p className="muted">Ahead/behind and incoming commits reflect the last fetch. Pull will fetch the current upstream after you confirm.</p>
-          {pull.preview.blocked&&<p className="error-message" role="alert">Pull refused: {pull.preview.blocked}</p>}
-        </>}
-        {pull.report && <div className={pull.report.outcome==="fast_forwarded"?"":"sync-warning"} role="status"><p>{pullOutcomeText(pull.report)}</p><p>Fetch: {pull.report.fetch?.outcome??"not run"}{pull.report.fetch?.message&&`: ${pull.report.fetch.message}`}</p>{pull.report.fetch?.changes?.length ? <ul aria-label="Fetch reference changes">{pull.report.fetch.changes.map(c=><li key={c.refname}><code>{refChangeText(c)}</code></li>)}</ul> : pull.report.fetch?.changes?.length===0 ? <p>Fetch reports no remote-tracking ref changes.</p> : pull.report.fetch&&<p>Fetch reference changes are unknown.</p>}{!!pull.report.fetch?.other_changes?.length&&<><p>Other refs changed while Git ran (not necessarily due to this fetch):</p><ul>{pull.report.fetch.other_changes.map(c=><li key={c.refname}><code>{refChangeText(c)}</code></li>)}</ul></>}<p>Local integration: <code>{pull.report.outcome}</code>; branch {shortRef(pull.report.refname)} <Id id={pull.report.old_id}/> → <Id id={pull.report.new_id}/></p>{pull.report.head&&<p>HEAD after integration: {headText(pull.report.head)}</p>}{pull.report.incoming_count!==null&&pull.report.incoming_count>0&&<><p>Incoming at fetched OID: {pull.report.incoming_count} total</p><ul>{pull.report.incoming.map(c=><li key={c.id}><Id id={c.id}/> {c.subject}</li>)}</ul></>}{pull.report.ref_changes?.length ? <ul aria-label="Local integration ref changes">{pull.report.ref_changes.map(c=><li key={c.refname}><code>{refChangeText(c)}</code></li>)}</ul> : pull.report.ref_changes?.length===0 ? <p>Integration reports no local ref changes.</p> : pull.report.outcome==="unknown"&&<p>Local ref changes are unknown.</p>}{pull.report.message&&<p>{pull.report.message}</p>}{pull.report.orig_head&&<p>ORIG_HEAD: <Id id={pull.report.orig_head}/></p>}{pull.report.clean===false&&<p>Local state is not clean (a submodule or file change may remain).</p>}{pull.report.clean===null&&pull.report.outcome==="unknown"&&<p>Local worktree state is unknown.</p>}</div>}
-        {pull.error&&<p role="alert" className="error-message">{pull.error}</p>}
-        {pull.operationId&&<div aria-busy="true"><p role="status">{pull.cancelling?"Cancelling…":pull.progress?phaseText(pull.progress):"Starting pull…"}</p>{pull.progress?.cancellable===false&&<p className="muted">Fast-forward has started and cannot be interrupted.</p>}<progress aria-label="Pull in progress"/><button type="button" className="status-action" disabled={pull.cancelling||pull.progress?.cancellable===false} onClick={cancelNetwork}>Cancel pull</button></div>}
-        <footer><button type="button" data-cancel autoFocus className="button button-secondary" disabled={!!pull.operationId} onClick={()=>close("pull")}>Cancel</button>
-          {pull.report?.outcome==="needs_confirmation"&&<><p className="sync-warning">The remote branch changed after the first preview. Review the new OID and incoming commits, then confirm this exact fetched commit. GitMiro will not fetch again.</p><button className="button button-primary" type="submit" disabled={!!pull.operationId}>Confirm updated upstream</button></>}
-          {(!pull.preview||pull.error)&&<button type="button" className="button button-secondary" disabled={!!pull.operationId} onClick={()=>void reloadPullPreview()}>Reload preview</button>}
-          {!pull.report&&<button className="button button-primary" type="submit" disabled={!pull.preview||!!pull.preview.blocked||!!pull.error||!!pull.operationId}>Confirm pull</button>}
-          {pull.report&&pull.report.outcome!=="needs_confirmation"&&<button type="button" className="button button-primary" onClick={()=>close("pull")}>Done</button>}
-        </footer>
-      </form>
-    </dialog>}
     {push&&<dialog className="dialog branch-dialog sync-dialog" aria-labelledby="sync-push-title" ref={node=>{pushRef.current=node;if(node&&!node.open){node.showModal();node.querySelector<HTMLElement>("[data-cancel]")?.focus();}}} onCancel={onEscape}>
       <form onSubmit={e=>{e.preventDefault();if(push.report?.outcome==="remote_unknown")void verifyRemote();else if(push.confirmation)void executePush();else if(push.observation)void confirmPush();else if(push.local)void observeRemote();else void prepareLocal();}}>
         <h2 id="sync-push-title">{push.mode==="force_with_lease"?"Force push with lease":"Push branch"}</h2>
@@ -195,12 +128,12 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
         {push.check&&<p role="status">Remote state observed now: <strong>{push.check.comparison}</strong>. This read cannot prove which operation caused the state.</p>}
         {push.error&&<p role="alert" className="error-message">{push.error}</p>}
         {push.operationId&&<div aria-busy="true"><p role="status">{push.cancelling?"Cancellation requested; waiting for Git…":push.progress?phaseText(push.progress):"Checking remote…"}</p>{push.progress?.cancellable===false&&<p className="muted">This phase cannot be interrupted.</p>}<progress aria-label="Push operation in progress"/><button type="button" className="status-action" disabled={push.cancelling||push.progress?.cancellable===false} onClick={cancelNetwork}>Cancel network operation</button></div>}
-        <footer><button data-cancel autoFocus type="button" className="button button-secondary" disabled={!!push.operationId} onClick={()=>close("push")}>Cancel</button>
+        <footer><button data-cancel autoFocus type="button" className="button button-secondary" disabled={!!push.operationId} onClick={close}>Cancel</button>
           {!push.observation&&!push.report&&<button className="button button-primary" type="button" disabled={!push.remote||!push.destination||!!push.operationId} onClick={()=>push.local?void observeRemote():void prepareLocal()}>{push.local?"Observe remote…":"Prepare preview"}</button>}
           {push.observation?.preparation.state==="confirmable"&&!push.confirmation&&!push.report&&<button className="button button-primary" type="button" disabled={push.mode==="force_with_lease"&&push.typed!==push.observation.destination.replace(/^refs\/heads\//,"")} onClick={()=>void confirmPush()}>Validate confirmation</button>}
           {push.confirmation&&!push.report&&<button className={push.mode==="force_with_lease"?"button button-danger":"button button-primary"} type="submit" disabled={!!push.operationId||push.mode==="force_with_lease"&&push.typed!==push.confirmation.destination.replace(/^refs\/heads\//,"")}>{push.mode==="force_with_lease"?"Rewrite remote branch":"Confirm push"}</button>}
           {push.report?.outcome==="remote_unknown"&&push.report.verification_token&&<button type="button" className="button button-primary" disabled={!!push.operationId||!!push.check} onClick={()=>void verifyRemote()}>Verify remote</button>}
-          {(push.report||push.check)&&<button type="button" className="button button-primary" onClick={()=>close("push")}>Done</button>}
+          {(push.report||push.check)&&<button type="button" className="button button-primary" onClick={close}>Done</button>}
         </footer>
       </form>
     </dialog>}

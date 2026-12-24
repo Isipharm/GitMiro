@@ -77,14 +77,11 @@ async function finish(){ws?.close();if(app?.pid){try{execFileSync("taskkill",["/
 try{
   await launch();check("release app opens isolated fixture",await openRepo());
   check("sync panel shows branch and last-fetch caveat",(await text(".sync-group")).includes("last fetched refs"));
-  await pressShortcut("u");await wait("document.querySelector('dialog[open] #sync-pull-title')");
+  await pressShortcut("u");await wait("document.querySelector('dialog[open] #branch-title')");
   check("opening Pull performs no fetch or local mutation",localId()===run(ours,"rev-parse","refs/remotes/origin/main").trim());
-  await shot("pull-preview");await click(button("dialog[open]","Confirm pull"));
-  check("D4 requires reconfirmation after remote advances",await wait("document.querySelector('dialog[open]')?.textContent.includes('Remote branch advanced since the preview')"),await text("dialog[open]"));
-  const expected=bareId();check("new upstream OID is shown",(await text("dialog[open]")).includes(expected.slice(0,12)));
-  await shot("pull-reconfirmation");await click(button("dialog[open]","Confirm updated upstream"));
-  check("reconfirmed pull fast-forwards to the observed remote OID",await wait("document.querySelector('dialog[open]')?.textContent.includes('Fast-forward completed')")&&localId()===expected,`local=${localId()} remote=${expected}`);
-  await click(button("dialog[open]","Done"));
+  // Issue #59: a pull takes what the remote has now, without a second confirmation.
+  await shot("pull-preview");const expected=bareId();await click(button("dialog[open]","Pull branch"));
+  check("the pull fast-forwards to what the remote has now",await wait("!document.querySelector('dialog[open]')")&&localId()===expected,`local=${localId()} remote=${expected}`);
   writeFileSync(join(ours,"local.txt"),"local push\n");git("add",".");git("commit","-q","-m","Local push");
   await click(button(".remotes-group","Reload"));await wait("document.querySelector('.sync-group')?.textContent.includes('1 ahead')");
   await pressShortcut("p");await wait("document.querySelector('dialog[open] #sync-push-title')");await click(button("dialog[open]","Prepare preview"));await wait("document.querySelector('dialog[open]')?.textContent.includes('Local source')||document.querySelector('dialog[open] [role=alert]')");await shot("push-preview");check("push preview is local and destination not yet observed",(await text("dialog[open]")).includes("Observe remote…"),await text("dialog[open]"));

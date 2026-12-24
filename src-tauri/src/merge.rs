@@ -253,4 +253,4 @@ fn in_the_way(
 
 #[cfg(test)]
 #[path = "merge_tests.rs"]
-mod tests;
+pub(crate) mod tests;
