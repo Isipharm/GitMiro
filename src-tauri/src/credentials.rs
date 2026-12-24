@@ -198,11 +198,11 @@ pub(crate) type Answers = BTreeMap<String, Given>;
 /// A command ended with `errors`: keeps the answers it was given for the next ones, or forgets them if they were refused.
 pub(crate) fn settle(answers: Answers, errors: &[u8]) {
     let errors = String::from_utf8_lossy(errors);
-    // Not found: a server hides a repository from an account that has no right on it.
-    let refused = errors.contains("' not found")
-        || crate::CLONE_AUTH_ERRORS
-            .iter()
-            .any(|error| errors.contains(error));
+    // Not found: a server hides a repository from an account that has no right on it. The last two are of Git LFS.
+    let refused = ["' not found", "object not found", "Authorization error"]
+        .iter()
+        .chain(&crate::CLONE_AUTH_ERRORS)
+        .any(|error| errors.contains(error));
     let mut kept = lock(&KEPT);
     for (name, given) in answers.into_iter().filter(|(_, given)| given.lasts) {
         if refused || given.refused {
@@ -325,9 +325,10 @@ impl Session {
         self.given.insert(pending.name, given);
     }
 
-    /// The user cancelled a question.
+    /// The user cancelled a question: a command that reaches a server stops there. A local one fails by itself, and leaves the
+    /// repository in order.
     pub(crate) fn cancelled(&self) -> bool {
-        self.cancelled
+        self.remote && self.cancelled
     }
 
     /// How long the user was asked something: time that Git did not have.

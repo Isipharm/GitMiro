@@ -2,14 +2,15 @@
 //! credential helper or a key of the user.
 use super::*;
 use crate::{
-    Collect, Stop, branches, execute_asking, fetch, git_command, regression_tests::TempRepo,
-    remotes, stderr_text, stdout_text, test_dirs::TempDir,
+    Collect, Stop, branches, execute_asking, fetch, file_version, git_command, push,
+    regression_tests::TempRepo, remotes, stderr_text, stdout_text, test_dirs::TempDir,
 };
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
     fs,
     io::{BufRead, BufReader},
+    net::Shutdown,
     path::Path,
     process::{Output, Stdio},
     sync::{Arc, atomic::AtomicBool},
@@ -145,6 +146,9 @@ fn server(allowed: &Arc<Mutex<&'static str>>) -> u16 {
                 &stream,
                 "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
             );
+            // Closed before it is all read, the client could lose the answer.
+            let _ = stream.shutdown(Shutdown::Write);
+            let _ = std::io::copy(&mut &stream, &mut std::io::sink());
         }
     });
     port
@@ -738,6 +742,49 @@ fn a_cancelled_question_stops_its_remote_only() {
     let report = serde_json::to_value(report.unwrap()).unwrap();
     assert_eq!(report["remotes"][0]["outcome"], "cancelled");
     assert_eq!(report["remotes"][1]["outcome"], "fetched");
+
+    // The deletion of a remote branch asks before the server does anything.
+    let (branch, id) = (
+        "refs/remotes/private/old",
+        repo.text(&["rev-parse", "HEAD"]),
+    );
+    repo.git(&["update-ref", branch, &id]);
+    let typed = user(&url, &[None]);
+    let deleted = push::delete(&repo.path, branch, &id, &context);
+    typed.join().unwrap();
+    assert_eq!(deleted.unwrap_err(), "Cancelled. Nothing was deleted");
+}
+
+/// Git LFS signs in to its own server, with a time limit here.
+#[test]
+fn the_download_of_an_image_can_ask() {
+    let repo = TempRepo::new();
+    let url = format!("http://127.0.0.1:{}", server(&Arc::new(Mutex::new(RIGHT))));
+    for (name, value) in [
+        ("lfs.url", format!("{url}/lfs").as_str()),
+        ("lfs.locksverify", "false"),
+        // Nothing of the machine answers.
+        ("credential.helper", ""),
+        ("core.askPass", ""),
+    ] {
+        repo.git(&["config", name, value]);
+    }
+    let object = "0c".repeat(32);
+    let pointer =
+        format!("version https://git-lfs.github.com/spec/v1\noid sha256:{object}\nsize 12\n");
+    fs::write(repo.path.join("x.png"), pointer).unwrap();
+    ASKING.set(true);
+    let download = || file_version::image(&repo.path, b"x.png", None, true).unwrap_err();
+
+    let typed = user(&url, &[None]);
+    assert_eq!(download(), "The download was cancelled");
+    typed.join().unwrap();
+    // Not found, maybe for this account only: the user can give another one.
+    let typed = user(&url, &[Some("right"), Some("right")]);
+    for _ in 0..2 {
+        assert!(download().contains("object not found"));
+    }
+    assert_eq!(typed.join().unwrap()[1]["again"], false);
 }
 
 /// Git LFS may have files to download when the branch changes. Here, their content is the answer.

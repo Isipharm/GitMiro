@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     CANCELLED, Collect, MAX_HISTORY_REFS_BYTES, Stop, branches, collect_output,
-    credentials::Session, execute, execute_ok, fetch, git_in, git_output, is_object_id,
+    credentials::Session, execute_asking, execute_ok, fetch, git_in, git_output, is_object_id,
     network_error, remotes,
 };
 use serde::Serialize;
@@ -440,7 +440,7 @@ pub(crate) fn delete(
         &[],
         context,
     )?;
-    let ran = execute(
+    let ran = execute_asking(
         command,
         Collect {
             stop: Stop::WhenSet(context.cancel),
@@ -452,6 +452,9 @@ pub(crate) fn delete(
     let (output, _) = ran.map_err(|error| {
         if context.cancel.load(Ordering::Relaxed) {
             format!("Cancelled, but '{remote}' may have deleted it already: fetch to know")
+        } else if error == CANCELLED {
+            // A question: the server waited for its answer.
+            "Cancelled. Nothing was deleted".to_owned()
         } else {
             error
         }

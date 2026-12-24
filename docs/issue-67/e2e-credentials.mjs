@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGitServer } from "../gm112/git-server.mjs";
-import { DIALOG, askBranch, button, cdp, check, clickOn as click, commit, content, create, env, ev, flat, focusOn, git, gitConfig, head, id, key, main, openDialog, openRepository, press, quit, run, shot, sleep, state, text, type, wait, work, write } from "../gm112/harness.mjs";
+import { DIALOG, askBranch, button, cdp, check, clickOn as click, commit, content, create, env, ev, flat, focusOn, git, gitConfig, head, id, key, main, openDialog, openRepository, press, quit, refusal, run, said, shot, sleep, state, text, type, wait, work, write } from "../gm112/harness.mjs";
 
 const WRONG = "wrong-7c2e", RIGHT = "right-4b1d é", NEWER = "newer-9f3a";
 const slashed = (path) => path.replaceAll("\\", "/");
@@ -125,16 +125,21 @@ async function httpGroup() {
 
 /** The large files are on another server, with another password. */
 async function lfsGroup() {
-  const { url, push, host } = await served(), repo = join(work, "cloned"), large = "what a pointer stands for\n", oid = digest(large);
-  const server = createServer((request, response) => {
-    if (request.headers.authorization !== basic(NEWER)) return response.writeHead(401, { "WWW-Authenticate": 'Basic realm="LFS"' }).end();
-    if (request.method === "GET") return response.end(large);
-    const download = { href: `http://${request.headers.host}/${oid}` };
-    request.resume().once("end", () => response.writeHead(200, { "Content-Type": "application/vnd.git-lfs+json" }).end(JSON.stringify({ objects: [{ oid, size: large.length, actions: { download } }] })));
+  const { url, push, host } = await served(), repo = join(work, "cloned"), large = "what a pointer stands for\n", objects = new Map();
+  const pointer = (bytes) => { objects.set(`/${digest(bytes)}`, bytes); return `version https://git-lfs.github.com/spec/v1\noid sha256:${digest(bytes)}\nsize ${bytes.length}\n`; };
+  let password = NEWER;
+  const server = createServer(async (request, response) => {
+    if (request.headers.authorization !== basic(password)) return response.writeHead(401, { "WWW-Authenticate": 'Basic realm="LFS"' }).end();
+    if (request.method === "GET") return response.end(objects.get(request.url));
+    const asked = JSON.parse(Buffer.concat(await request.toArray())).objects;
+    response.writeHead(200, { "Content-Type": "application/vnd.git-lfs+json" }).end(JSON.stringify({ objects: asked.map((object) => ({ ...object, actions: { download: { href: `${store}/${object.oid}` } } })) }));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve)); server.unref();
   const store = `http://127.0.0.1:${server.address().port}`;
-  push("Large", { ".lfsconfig": `[lfs]\n\turl = ${store}\n`, ".gitattributes": "*.bin filter=lfs -text\n", "a.bin": `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${large.length}\n` });
+  // Two GIF images of one point, that differ by its color.
+  const [before, after] = ["000000", "0000ff"].map((color) => pointer(Buffer.from(`47494638396101000100800000${color}ffffff21f90401000000002c000000000100010000020144003b`, "hex")));
+  push("Small", { ".lfsconfig": `[lfs]\n\turl = ${store}\n`, ".gitattributes": "*.bin filter=lfs -text\n*.gif filter=lfs -text\n", "a.gif": before });
+  push("Large", { "a.gif": after, "a.bin": pointer(large) });
   appendFileSync(gitConfig, '[filter "lfs"]\n\tprocess = git-lfs filter-process\n\tsmudge = git-lfs smudge -- %f\n\tclean = git-lfs clean -- %f\n\trequired = true\n');
   await click(button("main", "Clone"));
   await type("clone-source", url); await type("clone-parent", work); await type("clone-folder", "cloned");
@@ -146,6 +151,17 @@ async function lfsGroup() {
   check("again when it is refused", again === asks(store, REFUSED), again);
   check("with the same user name", await ev(`return ${NAME}.value`) === "tester" && await focusOn("credential-secret")); await say(NEWER);
   check("and the clone has the large file", await wait("document.querySelector('.repository-heading h1')?.innerText==='cloned'") && content(repo, "a.bin") === large, content(repo, "a.bin"));
+
+  const DOWNLOAD = `document.querySelector('[aria-label="Download the old version"]')`, images = "[...document.querySelectorAll('.diff-images img')].filter((image)=>image.naturalWidth===1).length";
+  await click(`document.querySelector('#history-commit-${head(repo)} button')`); await click(`document.querySelector('[aria-label="View diff for a.gif"]')`);
+  password = RIGHT; await click(DOWNLOAD);
+  const older = await question();
+  check("so does the older version of an image, downloaded on demand", older === asks(store, REFUSED), older);
+  await key("Escape", "Escape", 27); await wait(DOWNLOAD);
+  const refusal = flat(await text(".diff-images"));
+  check("Escape stops it, and it can be asked for again", await none() && refusal.includes("The download was cancelled") && await ev(`return ${images}`) === 1, refusal);
+  await shot("lfs-cancelled"); await click(DOWNLOAD); await question(); await say("tester", RIGHT);
+  check("then it shows", await wait(`${images}===2`), flat(await text(".diff-images")));
   await leaves();
 }
 
@@ -177,6 +193,16 @@ async function pushGroup() {
   check("the publication of a tag asks", await question() === asks(host, REFUSED));
   await say(RIGHT); await click(id("tag-publish-validate")); await click(id("tag-publish-confirm"));
   check("and is done", await wait("/Close/.test(document.getElementById('tag-publish-cancel')?.textContent)") && git(bare, "rev-parse", "v1") === head(repo), flat(await text(".tag-publish-review")));
+
+  git(bare, "branch", "old", "main"); git(repo, "update-ref", "refs/remotes/origin/old", "HEAD"); await openRepository(repo); door.password = NEWER;
+  const erase = async () => { await click(`document.querySelector('${DIALOG} footer [type=submit]')`); return question(); };
+  await askBranch("origin/old", button(".branch-details", "Delete remote branch…"), "Delete remote branch");
+  const erased = await erase();
+  check("the deletion of a remote branch asks", erased === asks(host, REFUSED), erased); await key("Escape", "Escape", 27);
+  const kept = await refusal();
+  check("Escape: it says that nothing was deleted", kept === "Cancelled. Nothing was deleted" && git(bare, "rev-parse", "old") === head(repo), kept);
+  await shot("delete-cancelled"); await click(id("branch-reload")); await erase(); await say("tester", NEWER);
+  check("and is done", await said("Deleted origin/old on its remote") && git(bare, "branch", "--list", "old") === "");
   await leaves();
 }
 

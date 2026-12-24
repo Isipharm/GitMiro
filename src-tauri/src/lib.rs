@@ -480,15 +480,14 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
             cancelled = prompts.cancelled();
         }
         let stopped = match stop {
+            _ if cancelled => Some(CANCELLED.to_owned()),
             Stop::After(timeout) if started.elapsed().saturating_sub(waited) >= timeout => {
                 Some(format!(
                     "Git did not finish within {} seconds and was stopped",
                     timeout.as_secs()
                 ))
             }
-            Stop::WhenSet(flag) if cancelled || flag.load(Ordering::Relaxed) => {
-                Some(CANCELLED.to_owned())
-            }
+            Stop::WhenSet(flag) if flag.load(Ordering::Relaxed) => Some(CANCELLED.to_owned()),
             _ => None,
         };
         match child.try_wait() {
