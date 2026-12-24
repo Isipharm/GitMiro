@@ -1,8 +1,8 @@
 // The lists of changed files (issue #65): the local changes, those of a commit or of a stash. All show as a list or as the
 // tree of their folders, and each has a filter. What they show is worked out in changed-files.ts.
 //
-// The tree is a list of buttons that fold and unfold, not an ARIA `tree`: its rows hold buttons (Stage, Show in file
-// explorer), which a `treeitem` hides from a screen reader. So both views have the same rows, keys and actions.
+// The tree is a list of buttons that fold and unfold, not an ARIA `tree`: that pattern has no key to reach the buttons of a
+// row (Stage, Show in file explorer). So both views have the same rows, keys and actions.
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { type FolderRow, arrowKey, fileRows, folderCount, matching } from "./changed-files";
