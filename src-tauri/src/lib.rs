@@ -22,6 +22,7 @@ mod conflict_blocks;
 mod conflict_side;
 mod discard;
 mod fetch;
+mod merge;
 mod operation;
 mod pull;
 mod push;
@@ -2812,6 +2813,38 @@ async fn checkout_branch(
     .await
 }
 
+/// Merges the branch `refname` into the current one, unless it no longer points to `expected_id` or the repository no
+/// longer reads as it did for `token` (issue #57). Conflicts leave the merge in progress: this is not an error.
+#[tauri::command]
+async fn merge_branch(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+    expected_id: String,
+    token: String,
+    fast_forward: bool,
+    autostash: bool,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not merge the branch",
+        move |root| {
+            merge::merge(
+                root,
+                &refname,
+                &expected_id,
+                &token,
+                fast_forward,
+                autostash,
+            )?;
+            repository_summary(root)
+        },
+    )
+    .await
+}
+
 /// Creates the branch `name` on the commit `start_id` and switches to it (GM-87).
 #[tauri::command]
 async fn create_branch(
@@ -3617,6 +3650,7 @@ pub fn run() {
             reveal_in_file_manager,
             list_branches,
             checkout_branch,
+            merge_branch,
             create_branch,
             create_tracking_branch,
             rename_branch,

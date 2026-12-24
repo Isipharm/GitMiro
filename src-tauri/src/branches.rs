@@ -99,6 +99,8 @@ pub(crate) struct Branches {
     pub(crate) head: Head,
     pub(crate) local: Vec<Branch>,
     pub(crate) remote: Vec<Branch>,
+    /// Staged or unstaged changes of tracked files: a merge offers to put them aside (issue #57).
+    pub(crate) local_changes: bool,
     /// HEAD, index and working tree as read now; every mutation requires it unchanged.
     pub(crate) token: String,
 }
@@ -230,6 +232,7 @@ pub(crate) fn read(root: &Path) -> Result<State, String> {
             head,
             local,
             remote,
+            local_changes: tracked_changes > 0,
             token,
         },
         conflicts,
@@ -709,7 +712,7 @@ fn check_new_name(root: &Path, name: &str, state: &State) -> Result<(), String> 
     Ok(())
 }
 
-fn find<'a>(
+pub(crate) fn find<'a>(
     branches: &'a [Branch],
     refname: &str,
     expected_id: &str,

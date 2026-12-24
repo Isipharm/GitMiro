@@ -1055,6 +1055,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       error: null,
       name: action === "rename" && branch ? branch.name : action === "track" && branch ? trackingName(branch) : "",
       target: "",
+      fastForward: true,
+      autostash: true,
     });
   }
 
@@ -1117,6 +1119,14 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       return;
     }
     setActivity(mutation.done);
+    if (prompt.action === "merge" && result.summary) {
+      const { status, history_head, history_refs } = result.summary;
+      if (status.operation.kind === "merge") setActivity("The merge stopped on conflicts: resolve them, then continue or abort it");
+      else if (history_head === repository.history_head) setActivity("Nothing to merge: every commit is already there");
+      if (history_refs.stashes.length > repository.history_refs.stashes.length) {
+        setStatusError(`The merge is done, but your local changes could not be put back as they were: they stay in the stash.${status.operation.conflicts.length ? " Resolve and stage the conflicts." : ""}`);
+      }
+    }
     setBranchPrompt(null);
     const opener = branchOpenerRef.current;
     focusTargetRef.current = () => [opener, document.querySelector<HTMLElement>(".reference-item-selected"), document.querySelector<HTMLElement>(".reference-item")]

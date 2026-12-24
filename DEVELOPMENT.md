@@ -5,8 +5,9 @@ and package are listed in [AGENTS.md](AGENTS.md#build-and-checks).
 
 ## Requirements
 
-- **Git** on `PATH`: the backend runs the Git CLI for every operation. Install **Git LFS** before cloning, the fonts
-  in `assets/fonts` are stored in LFS (`git lfs pull` fixes a clone made without it).
+- **Git** on `PATH`, 2.38 or later to merge: the backend runs the Git CLI for every operation. Install
+  **Git LFS** before cloning, the fonts in `assets/fonts` are stored in LFS (`git lfs pull` fixes a clone made without
+  it).
 - **Node.js 22.6 or later** and npm (the frontend tests use `node --experimental-strip-types`).
 - **Rust** stable toolchain with `rustfmt` and `clippy` (`rustup component add rustfmt clippy`).
 - **Tauri v2 platform prerequisites** (see the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)):
