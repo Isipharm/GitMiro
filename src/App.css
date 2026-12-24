@@ -1206,6 +1206,7 @@
 }
 
 .status-action:focus-visible,
+.rebase-handle:focus-visible,
 .file-diff-header summary:focus-visible,
 .diff-line input:focus-visible {
   outline: 2px solid var(--accent);
@@ -1649,11 +1650,6 @@
 
 .rebase-dragged .rebase-handle {
   cursor: grabbing;
-}
-
-.rebase-handle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 .branch-error p {

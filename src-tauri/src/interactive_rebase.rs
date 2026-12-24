@@ -3,16 +3,12 @@
 //! commit, is continued, skipped or aborted like any other (GM-110).
 
 use crate::{
-    Collect, branches, execute_ok, git_in, git_output, merge, operation, optional_text,
+    Collect, branches, execute_ok, git_in, git_output, git_text, merge, operation, optional_text,
     stash::{names, slow},
     stdout_text,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::Path,
-};
+use std::{collections::BTreeSet, fs, path::Path};
 
 /// More would freeze the page, and says that the commit chosen is not the right one.
 const MAX_COMMITS: usize = 1000;
@@ -41,18 +37,9 @@ pub(crate) struct Step {
     message: String,
 }
 
-/// A commit to make again.
-struct Commit {
-    id: String,
-    parent: String,
-    /// The name, the email address and the date.
-    author: [String; 3],
-    message: String,
-}
-
-/// The commits that a rebase of the current branch onto the commit `id` makes again, as Git lists them: the oldest first,
-/// without the merges, nor those whose changes are on the other side already.
-fn commits(root: &Path, id: &str) -> Result<Vec<Commit>, String> {
+/// The commits that a rebase of the current branch onto the commit `id` makes again, all picked, as Git lists them: the oldest
+/// first, without the merges, nor those whose changes are on the other side already.
+pub(crate) fn steps(root: &Path, id: &str) -> Result<Vec<Step>, String> {
     branches::known_commit(root, id)?;
     let args = [
         "log",
@@ -64,37 +51,20 @@ fn commits(root: &Path, id: &str) -> Result<Vec<Commit>, String> {
         "--cherry-pick",
         "--right-only",
         &format!("--max-count={}", MAX_COMMITS + 1),
-        "--date=raw",
-        "--format=%H%x00%P%x00%an%x00%ae%x00%ad%x00%B",
+        "--format=%H%x00%B",
         &format!("{id}...HEAD"),
     ];
     let listed = names(root, &args)?;
-    let listed = listed.as_chunks::<6>().0;
+    let listed = listed.as_chunks::<2>().0;
     if listed.len() > MAX_COMMITS {
         return Err(format!(
             "More than {MAX_COMMITS} commits come after this one: choose a more recent one"
         ));
     }
-    let commits = listed.iter().map(|fields| {
-        let [id, parent, name, email, date, message] = fields
-            .each_ref()
-            .map(|field| String::from_utf8_lossy(field).into_owned());
-        Commit {
-            id,
-            parent,
-            author: [name, email, date],
-            message,
-        }
-    });
-    Ok(commits.collect())
-}
-
-/// These commits, all picked.
-pub(crate) fn steps(root: &Path, id: &str) -> Result<Vec<Step>, String> {
-    let steps = commits(root, id)?.into_iter().map(|commit| Step {
-        id: commit.id,
+    let steps = listed.iter().map(|[id, message]| Step {
+        id: String::from_utf8_lossy(id).into_owned(),
         action: Action::Pick,
-        message: commit.message,
+        message: String::from_utf8_lossy(message).into_owned(),
     });
     Ok(steps.collect())
 }
@@ -109,10 +79,10 @@ pub(crate) fn run(
     autostash: bool,
 ) -> Result<bool, String> {
     branches::checked(root, token)?;
-    let listed = commits(root, id)?;
-    let commits: BTreeMap<_, _> = listed.iter().map(|commit| (&commit.id, commit)).collect();
+    let listed = self::steps(root, id)?;
     let shown: BTreeSet<_> = steps.iter().map(|step| &step.id).collect();
-    if steps.is_empty() || steps.len() != listed.len() || !shown.iter().eq(commits.keys()) {
+    let same = shown == listed.iter().map(|step| &step.id).collect();
+    if steps.is_empty() || steps.len() != listed.len() || !same {
         return Err(
             "The commits to make again are not those shown. Nothing was changed".to_owned(),
         );
@@ -137,7 +107,13 @@ pub(crate) fn run(
             Action::Pick => format!("pick {id}\n"),
             Action::Edit => format!("edit {id}\n"),
             // Git would ask for the message in an editor when it gets there, maybe after a stop continued in a terminal.
-            Action::Reword => format!("pick {}\n", copy(root, commits[id], message, signed)?),
+            Action::Reword => {
+                let copy = copy(root, id, message, signed).map_err(|error| {
+                    let id = &id[..7];
+                    format!("{id} could not get its new message. Nothing was changed\n{error}")
+                })?;
+                format!("pick {copy}\n")
+            }
             Action::Squash if !message.trim().is_empty() => format!("squash {id}\n"),
             // Git would refuse the message of a squash that stays empty.
             Action::Squash | Action::Fixup => format!("fixup {id}\n"),
@@ -164,45 +140,38 @@ pub(crate) fn run(
 }
 
 /// Makes a copy of a commit, by the same author, with another message.
-fn copy(root: &Path, commit: &Commit, message: &str, signed: bool) -> Result<String, String> {
-    let id = &commit.id[..7];
-    let message = accepted(root, message).map_err(|error| {
-        format!(
-            "The commit-msg hook did not accept the new message of {id}. Nothing was changed\n{error}"
-        )
-    })?;
-    let message = format!("{}\n", message.trim());
+fn copy(root: &Path, id: &str, message: &str, signed: bool) -> Result<String, String> {
+    let message = format!("{}\n", accepted(root, message)?.trim());
     if message == "\n" {
-        return Err(format!(
-            "The new message of {id} is empty. Nothing was changed"
-        ));
+        return Err("It is empty".to_owned());
     }
-    let tree = format!("{}^{{tree}}", commit.id);
+    let format = "--format=%P%x00%an%x00%ae%x00@%ad";
+    let about = ["log", "-1", "--date=raw", "--encoding=UTF-8", format, id];
+    let about = git_text(root, &about)?;
+    let about: Vec<_> = about.split('\0').collect();
+    let [parent, name, email, date] = about[..] else {
+        return Err("Unexpected Git output".to_owned());
+    };
+    let tree = format!("{id}^{{tree}}");
     let mut args = vec!["-c", "i18n.commitEncoding=UTF-8", "commit-tree", "-F", "-"];
-    if !commit.parent.is_empty() {
-        args.extend(["-p", &commit.parent]);
+    if !parent.is_empty() {
+        args.extend(["-p", parent]);
     }
     // Git keeps this copy as it is when nothing changes before it, and only signs what it commits itself.
     if signed {
         args.push("-S");
     }
     args.push(&tree);
-    let [name, email, date] = &commit.author;
     let mut command = git_in(root, &args);
     command
         .env("GIT_AUTHOR_NAME", name)
         .env("GIT_AUTHOR_EMAIL", email)
-        .env("GIT_AUTHOR_DATE", format!("@{date}"));
+        .env("GIT_AUTHOR_DATE", date);
     let options = Collect {
         input: Some(message.as_bytes()),
         ..slow()
     };
-    match execute_ok(command, options) {
-        Ok(output) => Ok(stdout_text(&output)),
-        Err(error) => Err(format!(
-            "Git could not make {id} again. Nothing was changed\n{error}"
-        )),
-    }
+    execute_ok(command, options).map(|output| stdout_text(&output))
 }
 
 /// The message as the `commit-msg` hook leaves it, unless it refuses it: Git runs it for a commit whose message changes.
@@ -216,7 +185,9 @@ fn accepted(root: &Path, message: &str) -> Result<String, String> {
     let hook = ["hook", "run", "--ignore-missing", "commit-msg", "--"];
     let mut command = git_in(root, &hook);
     command.arg(file);
-    let left = execute_ok(command, slow()).and_then(|_| fs::read_to_string(file).map_err(text));
+    let left = execute_ok(command, slow())
+        .map_err(|error| format!("The commit-msg hook refused it:\n{error}"))
+        .and_then(|_| fs::read_to_string(file).map_err(text));
     match draft {
         Ok(draft) => fs::write(file, draft),
         Err(_) => fs::remove_file(file),

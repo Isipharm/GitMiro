@@ -350,7 +350,7 @@ fn a_refusal_changes_nothing() {
     empty[1].action = super::Action::Reword;
     empty[1].message = " \n".to_owned();
     let error = refusal(&empty);
-    assert!(error.contains("is empty"), "{error}");
+    assert!(error.contains("It is empty"), "{error}");
 
     // The commits it would make again need a signature.
     repo.git(&["config", "commit.gpgsign", "yes"]);
