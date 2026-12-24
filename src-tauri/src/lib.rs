@@ -35,6 +35,7 @@ mod reveal;
 mod settings;
 mod stash;
 mod tags;
+mod watch;
 
 const MAX_GIT_STDOUT_BYTES: usize = 512 * 1024;
 const MAX_GIT_STDERR_BYTES: usize = 16 * 1024;
@@ -161,6 +162,11 @@ struct RepositoryStatus {
     operation: operation::OperationState,
     /// The actions the matrix allows for that operation (GM-110); their preparation may still refuse them.
     operation_actions: Vec<recovery::Action>,
+    /// The last file event before this read (`watch::last_event`).
+    seen: u64,
+    /// The state of the references then, and that of the remotes alone (`watch::refs_marks`).
+    refs: String,
+    remotes: String,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -862,6 +868,7 @@ fn whole_status(path: &Path) -> Result<RepositoryStatus, String> {
 }
 
 fn read_status(path: &Path, options: Collect) -> Result<RepositoryStatus, String> {
+    let (seen, (refs, remotes)) = (watch::last_event(), watch::refs_marks(path));
     let (output, truncated) = execute(
         git_in(
             path,
@@ -892,6 +899,7 @@ fn read_status(path: &Path, options: Collect) -> Result<RepositoryStatus, String
     };
     status.operation = operation::detect(path, conflicts)?;
     status.operation_actions = recovery::offers(&status.operation);
+    (status.seen, status.refs, status.remotes) = (seen, refs, remotes);
     Ok(status)
 }
 
@@ -2370,6 +2378,8 @@ struct AppStateInner {
     pending_push: Mutex<push::Pending>,
     /// The Continue, Skip or Abort waiting for its confirmation (GM-110): one at a time, replaced by the next one.
     pending_recovery: Mutex<Option<recovery::Pending>>,
+    /// On the open repository, until the page asks for another one.
+    watch: Mutex<Option<watch::Watch>>,
 }
 
 impl AppState {
@@ -2556,6 +2566,33 @@ async fn refresh_repository_status(
         false,
         "Could not refresh repository status",
         repository_status,
+    )
+    .await
+}
+
+/// Tells the page from now on, through `on_change`, that the repository changed on disk (issue #66): the number of the last
+/// change, which a status covers when its `seen` is not lower, or null once the watch has ended by itself.
+#[tauri::command]
+async fn watch_repository(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    on_change: tauri::ipc::Channel<Option<u64>>,
+) -> Result<(), String> {
+    let app = state.inner().clone();
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not watch the repository",
+        move |root| {
+            let mut watch = app.0.watch.lock().unwrap_or_else(PoisonError::into_inner);
+            *watch = None; // that of the repository open before
+            let tell = move |number| {
+                let _ = on_change.send(number);
+            };
+            *watch = Some(watch::Watch::start(root, cfg!(target_os = "linux"), tell)?);
+            Ok(())
+        },
     )
     .await
 }
@@ -3657,6 +3694,7 @@ pub fn run() {
             cancel_clone,
             load_more_commits,
             refresh_repository_status,
+            watch_repository,
             persist_commit_message,
             commit_repository,
             get_file_diff,
