@@ -1,30 +1,24 @@
 // Issue #55, Windows E2E: discard the changes of files, hunks and lines, and delete a file, each after a confirmation, on a
 // real Tauri executable and real Git repositories (harness of GM-112). The clicks are real mouse events inside the page.
 // Usage: node docs/issue-55/e2e-discard.mjs <exe> <out-dir> [files|lines|operations]
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { button, cdp, check, click as clickOnly, closed, commit, create, escape, ev, gainFocus, git, has, key, main, openRepository, run, shot, text, wait, write } from "../gm112/harness.mjs";
+import { STAGED, UNSTAGED, button, cdp, check, clickOn as click, closed, commit, content, create, escape, ev, flat, gainFocus, git, has, key, main, openRepository, run, said, shot, state, text, wait, write } from "../gm112/harness.mjs";
 
 const CTRL = 2;
-const STAGED = "[aria-label='Staged changes']", UNSTAGED = "[aria-label='Unstaged changes']";
 const row = (list, path) => `[...document.querySelectorAll(${JSON.stringify(`${list} li`)})].find((li)=>li.querySelector('code').textContent===${JSON.stringify(path)})`;
 const file = (list, path) => `${row(list, path)}.querySelector('.status-file')`;
 const listed = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>li.querySelector('code').textContent).join()`);
-const said = (activity) => wait(`document.querySelector('.activity').innerText===${JSON.stringify(activity)}`);
 /** The icon that discards the files selected in a list, or all of them. */
 const icon = (list) => `document.querySelector(${JSON.stringify(`${list} .status-heading [aria-label^="Discard"]`)})`;
 const named = (label) => `document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)})`;
 const asked = () => wait("document.querySelector('dialog[open] #discard-title')");
-const dialog = async () => { await asked(); return (await text("dialog[open]")).replace(/\s+/g, " ").trim(); };
+const dialog = async () => { await asked(); return flat(await text("dialog[open]")); };
 const confirm = async (verb = "Discard") => { await click(button("dialog[open] footer", verb)); await closed(); };
 const focused = () => ev("const e=document.activeElement;return e?.getAttribute('aria-label')??e?.textContent");
 const focusOn = (label) => wait(`(document.activeElement?.getAttribute('aria-label')??document.activeElement?.textContent)===${JSON.stringify(label)}`, 3000);
 const shows = (path) => wait(`document.querySelector('.file-diff-heading h2')?.textContent===${JSON.stringify(path)}&&document.querySelector('.diff-line, .conflict-blocks')`);
-const content = (repo, path) => existsSync(join(repo, path)) ? readFileSync(join(repo, path), "utf8") : null;
-const state = (repo) => run(repo, ["-c", "core.quotePath=false", "status", "--porcelain", "-uall"]).stdout.trimEnd().split("\n").join();
-/** With the focus, as a real click gives it. */
-async function click(expression) { await wait(expression); await ev(`${expression}.focus()`); await clickOnly(expression); }
 /** A mouse click inside the page, on the left of a row, where its state is written. */
 async function mouse(expression, modifiers = 0) {
   const at = await ev(`const e=${expression};e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:r.left+30,y:r.top+r.height/2}`);

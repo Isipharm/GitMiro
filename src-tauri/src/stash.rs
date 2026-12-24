@@ -135,17 +135,8 @@ fn push(root: &Path, message: &str) -> Result<(), String> {
     {
         return Err("There is nothing to stash".to_owned());
     }
-    if let Some(path) = replaced(root, &status)? {
-        return Err(format!(
-            "Git could not bring back what stands in the place of {path}: stage, move or delete it first. Nothing was changed"
-        ));
-    }
-    // Git cannot stash a file marked with `git add --intent-to-add`. Without its mark, it is a new file like the others.
-    let marked = names(
-        root,
-        &["diff-files", "-z", "--name-only", "--diff-filter=A"],
-    )?;
-    change_index(root, &["reset", "--quiet"], &marked)?;
+    nothing_replaced(root, &status)?;
+    unmark(root)?;
 
     let message = format!("--message={message}");
     let mut args = vec!["stash", "push", "--quiet", "--include-untracked"];
@@ -155,9 +146,19 @@ fn push(root: &Path, message: &str) -> Result<(), String> {
     execute_ok(git_in(root, &args), slow()).map(drop)
 }
 
-/// A file whose place is taken by something else. Git deletes what is there to put the file back, a nested repository or
-/// ignored files too; and a new file, once stashed, cannot be written over the one it replaces. What is staged comes back.
-fn replaced(root: &Path, status: &RepositoryStatus) -> Result<Option<String>, String> {
+/// Git cannot stash a file marked with `git add --intent-to-add`. Without its mark, it is a new file like the others.
+pub(crate) fn unmark(root: &Path) -> Result<(), String> {
+    let marked = names(
+        root,
+        &["diff-files", "-z", "--name-only", "--diff-filter=A"],
+    )?;
+    change_index(root, &["reset", "--quiet"], &marked)
+}
+
+/// Refuses to stash when the place of a file is taken by something else. Git deletes what is there to put the file back, a
+/// nested repository or ignored files too; and a new file, once stashed, cannot be written over the one it replaces. What
+/// is staged comes back.
+pub(crate) fn nothing_replaced(root: &Path, status: &RepositoryStatus) -> Result<(), String> {
     let mut kept: BTreeSet<_> = status
         .staged
         .iter()
@@ -186,11 +187,16 @@ fn replaced(root: &Path, status: &RepositoryStatus) -> Result<Option<String>, St
         .map(|entry| &entry.path_bytes)
         .find(|path| taken(root, path, &kept))
         .or(retyped.first());
-    Ok(found.map(|path| String::from_utf8_lossy(path).into_owned()))
+    found.map_or(Ok(()), |path| {
+        Err(format!(
+            "Git could not bring back what stands in the place of {}: stage, move or delete it first. Nothing was changed",
+            String::from_utf8_lossy(path)
+        ))
+    })
 }
 
 /// Filters run on every file written, as in a commit.
-fn slow<'a>() -> Collect<'a> {
+pub(crate) fn slow<'a>() -> Collect<'a> {
     Collect {
         stop: Stop::After(GIT_COMMIT_TIMEOUT),
         ..Collect::default()
@@ -206,16 +212,7 @@ fn apply(root: &Path, id: &str) -> Result<bool, String> {
         Some(commit) => names(root, &["ls-tree", "-r", "-z", "--name-only", commit])?,
         None => Vec::new(),
     };
-    let lost = in_the_way(root, &stash, &new_files, &status)?;
-    if let Some(first) = lost.first() {
-        let more = match lost.len() - 1 {
-            0 => String::new(),
-            count => format!(" (and {count} more)"),
-        };
-        return Err(format!(
-            "The stash would overwrite {first}{more}. Commit, move or discard what is there first. Nothing was changed"
-        ));
-    }
+    nothing_lost("stash", &in_the_way(root, &stash, &new_files, &status)?)?;
     new_files.retain(|path| matches!(standing(root, path), Ok(None)));
     let mut error = String::new();
     // What was staged is staged again, unless its staging conflicts (Git then does nothing) or other files are staged
@@ -248,8 +245,23 @@ fn apply(root: &Path, id: &str) -> Result<bool, String> {
     Err(error)
 }
 
+/// Refuses an action that would overwrite these paths.
+pub(crate) fn nothing_lost(action: &str, lost: &[Vec<u8>]) -> Result<(), String> {
+    let Some(first) = lost.first() else {
+        return Ok(());
+    };
+    let more = match lost.len() - 1 {
+        0 => String::new(),
+        count => format!(" (and {count} more)"),
+    };
+    Err(format!(
+        "The {action} would overwrite {}{more}. Commit, move or discard what is there first. Nothing was changed",
+        String::from_utf8_lossy(first)
+    ))
+}
+
 /// The paths that differ between two commits, the last two arguments.
-fn compare(root: &Path, args: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+pub(crate) fn compare(root: &Path, args: &[&str]) -> Result<Vec<Vec<u8>>, String> {
     let command = ["diff-tree", "-r", "-z", "--name-only", "--no-renames"];
     names(root, &[&command, args].concat())
 }
@@ -272,7 +284,7 @@ fn in_the_way(
     stash: &Stash,
     new_files: &[Vec<u8>],
     status: &RepositoryStatus,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Vec<u8>>, String> {
     let [base, index, ..] = stash.parents.as_slice() else {
         return Ok(Vec::new()); // not made by `git stash`, which refuses it
     };
@@ -299,15 +311,12 @@ fn in_the_way(
     });
     let new_files = new_files.iter().cloned();
     lost.extend(new_files.filter(|path| taken(root, path, &expected)));
-    Ok(lost
-        .iter()
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-        .collect())
+    Ok(lost)
 }
 
 /// Whether something stands at that path, besides the files expected there: the same one with its name in another case,
 /// those of a folder in the place of a file, or a file in the place of a folder.
-fn taken(root: &Path, path: &[u8], expected: &BTreeSet<Vec<u8>>) -> bool {
+pub(crate) fn taken(root: &Path, path: &[u8], expected: &BTreeSet<Vec<u8>>) -> bool {
     match standing(root, path) {
         Ok(None) => false,
         // `canonicalize` gives the name on disk, and follows links.

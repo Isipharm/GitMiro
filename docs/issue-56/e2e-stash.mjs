@@ -1,16 +1,12 @@
 // Issue #56, Windows E2E: stash every change with or without a message, see what a stash holds, apply, pop or delete it, on a
 // real Tauri executable and real Git repositories (harness of GM-112). The clicks are real events inside the page.
 // Usage: node docs/issue-56/e2e-stash.mjs <exe> <out-dir> [changes|conflicts|history]
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { banner, button, cdp, check, click as clickOnly, closed, commit, create, escape, ev, git, has, head, key, main, openRepository, run, shot, text, wait, work, write } from "../gm112/harness.mjs";
+import { STAGED, UNSTAGED, alerted, banner, button, cdp, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, key, listed, main, openRepository, run, said, shot, state, text, wait, work, write } from "../gm112/harness.mjs";
 
-const STAGED = "[aria-label='Staged changes']", UNSTAGED = "[aria-label='Unstaged changes']";
 const SIDE = "[aria-label='Stashes']", DETAILS = "[aria-label='Stash details']";
-const flat = (string) => string.replace(/\s+/g, " ").trim();
-const listed = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>li.innerText.replace(/\\s+/g,' ').replace(/ (Stage|Unstage)( resolution)?$/,'')).join()`);
-const said = (activity) => wait(`document.querySelector('.activity').innerText===${JSON.stringify(activity)}`);
 const named = (label) => `document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)})`;
 const STASH = named("Stash all changes");
 const items = () => ev(`return [...document.querySelectorAll(${JSON.stringify(`${SIDE} .reference-item`)})].map((item)=>item.innerText.trim()).join()`);
@@ -20,13 +16,7 @@ const details = async () => { await wait(`document.querySelector("${DETAILS} .st
 const asked = () => wait("document.querySelector('dialog[open] #stash-title')");
 const dialog = async () => { await asked(); return flat(await text("dialog[open]")); };
 const focused = () => ev("const e=document.activeElement;return e?.getAttribute('aria-label')||e?.id||e?.textContent");
-const focusOn = (label) => wait(`(document.activeElement?.getAttribute('aria-label')||document.activeElement?.id||document.activeElement?.textContent)===${JSON.stringify(label)}`, 3000);
-const alerted = () => ev("return [...document.querySelectorAll('[role=alert]')].map((e)=>e.innerText).join()");
-const content = (repo, path) => existsSync(join(repo, path)) ? readFileSync(join(repo, path), "utf8") : null;
-const state = (repo) => run(repo, ["-c", "core.quotePath=false", "status", "--porcelain", "-uall"]).stdout.trimEnd().split("\n").join();
 const stashes = (repo) => git(repo, "stash", "list", "--format=%gs").split("\n").filter(Boolean);
-/** With the focus, as a real click gives it. */
-async function click(expression) { await wait(expression); await ev(`${expression}.focus()`); await clickOnly(expression); }
 /** The rows of the history: `<subject>`, with what marks a stash. */
 const rows = () => ev("return [...document.querySelectorAll('.commit-list li')].map((li)=>(li.querySelector('.graph-stash')?'o ':'')+(li.querySelector('.ref-stash')?'[stash] ':'')+li.querySelector('.commit-subject').textContent)");
 

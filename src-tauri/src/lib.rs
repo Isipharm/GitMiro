@@ -22,6 +22,7 @@ mod conflict_blocks;
 mod conflict_side;
 mod discard;
 mod fetch;
+mod merge;
 mod operation;
 mod pull;
 mod push;
@@ -126,6 +127,8 @@ struct RepositorySummary {
     commit: CommitMetadata,
     #[serde(flatten)]
     page: CommitPage,
+    /// The local changes that the action put aside no longer apply as they were: they stay in the stash (issue #57).
+    autostash_kept: bool,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -2307,6 +2310,7 @@ fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
         history_refs,
         status,
         commit: commit_message_metadata(root)?,
+        autostash_kept: false,
     })
 }
 
@@ -2807,6 +2811,41 @@ async fn checkout_branch(
         move |root| {
             branches::checkout(root, &refname, &expected_id, &token)?;
             repository_summary(root)
+        },
+    )
+    .await
+}
+
+/// Merges the branch `refname` into the current one, unless it no longer points to `expected_id` or the repository no
+/// longer reads as it did for `token` (issue #57). Conflicts leave the merge in progress: this is not an error.
+#[tauri::command]
+async fn merge_branch(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+    expected_id: String,
+    token: String,
+    fast_forward: bool,
+    autostash: bool,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not merge the branch",
+        move |root| {
+            let autostash_kept = merge::merge(
+                root,
+                &refname,
+                &expected_id,
+                &token,
+                fast_forward,
+                autostash,
+            )?;
+            Ok(RepositorySummary {
+                autostash_kept,
+                ..repository_summary(root)?
+            })
         },
     )
     .await
@@ -3617,6 +3656,7 @@ pub fn run() {
             reveal_in_file_manager,
             list_branches,
             checkout_branch,
+            merge_branch,
             create_branch,
             create_tracking_branch,
             rename_branch,

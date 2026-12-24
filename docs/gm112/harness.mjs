@@ -203,5 +203,18 @@ async function quit() {
   await gone;
 }
 
-export { act, actions, app, banner, button, cdp, changed, check, click, closed, commit, create, enabled, env, escape, ev, gainFocus, git, gitConfig, gitPath,
-  has, head, id, ipc, key, launch, openDialog, openRepository, press, quit, refocus, result, run, shot, sleep, snapshot, target, text, type, wait, work, write };
+// What the scripts of the issues share.
+const STAGED = "[aria-label='Staged changes']", UNSTAGED = "[aria-label='Unstaged changes']", DIALOG = "dialog[open]";
+const flat = (string) => string.replace(/\s+/g, " ").trim();
+/** The files of a list as the page shows them, like `Modified f.txt`. */
+const listed = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>li.innerText.replace(/\\s+/g,' ').replace(/ (Stage|Unstage)( resolution)?$/,'')).join()`);
+const said = (activity) => wait(`document.querySelector('.activity').innerText===${JSON.stringify(activity)}`);
+const focusOn = (label) => wait(`(document.activeElement?.getAttribute('aria-label')||document.activeElement?.id||document.activeElement?.textContent)===${JSON.stringify(label)}`, 3000);
+const alerted = () => ev("return [...document.querySelectorAll('[role=alert]')].map((e)=>e.innerText).join()");
+const content = (repo, path) => existsSync(join(repo, path)) ? readFileSync(join(repo, path), "utf8") : null;
+const state = (repo) => run(repo, ["-c", "core.quotePath=false", "status", "--porcelain", "-uall"]).stdout.trimEnd().split("\n").join();
+/** A click that gives the focus, as a real one does. */
+async function clickOn(expression) { await wait(expression); await ev(`${expression}.focus()`); await click(expression); }
+
+export { DIALOG, STAGED, UNSTAGED, act, actions, alerted, app, banner, button, cdp, changed, check, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
+  has, head, id, ipc, key, launch, listed, openDialog, openRepository, press, quit, refocus, result, run, said, shot, sleep, snapshot, state, target, text, type, wait, work, write };

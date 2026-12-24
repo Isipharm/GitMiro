@@ -3,6 +3,7 @@ import {
   ACTION_LABELS,
   type Branch,
   type BranchAction,
+  type BranchInput,
   type BranchRequest,
   type Head,
   type Snapshot,
@@ -18,14 +19,12 @@ import {
 import { showModal } from "./dialog";
 
 /** A confirmation: what it was opened on, its fresh read (null while reading), and what the user typed or chose. */
-export type BranchPrompt = BranchRequest & {
+export type BranchPrompt = BranchRequest & BranchInput & {
   snapshot: Snapshot | null;
   /** The read failed, or the target no longer accepts the action: nothing can be confirmed. */
   readError: string | null;
   /** The confirmed action failed (the repository was reloaded): a new read and confirmation are needed. */
   error: string | null;
-  name: string;
-  target: string;
 };
 
 /** Shown under the selected branch of the sidebar: its state and every action, each disabled with its reason. */
@@ -69,6 +68,7 @@ const TITLES: Record<BranchAction, (name: string) => string> = {
   checkout: (name) => `Switch to ${name}?`,
   create: () => "Create a branch",
   track: (name) => `Create a local branch from ${name}`,
+  merge: (name) => `Merge ${name} into the current branch?`,
   rename: (name) => `Rename ${name}`,
   delete: (name) => `Delete the local branch ${name}?`,
   upstream: (name) => `Set the upstream of ${name}`,
@@ -79,6 +79,7 @@ const CONFIRMS: Record<BranchAction, string> = {
   checkout: "Switch branch",
   create: "Create and switch",
   track: "Create and switch",
+  merge: "Merge branch",
   rename: "Rename branch",
   delete: "Delete branch",
   upstream: "Set upstream",
@@ -107,7 +108,7 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
   prompt: BranchPrompt;
   busy: boolean;
   progress: string;
-  onChange: (change: Partial<Pick<BranchPrompt, "name" | "target">>) => void;
+  onChange: (change: Partial<BranchInput>) => void;
   onCancel: () => void;
   onConfirm: () => void;
   onReload: () => void;
@@ -121,7 +122,7 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
   const invalid = named ? !prompt.name || (action === "rename" && prompt.name === branch?.name)
     : action === "upstream" && (!prompt.target || prompt.target === branch?.upstream?.refname);
   const moved = branch && prompt.shownId && prompt.shownId !== branch.id;
-  const leavesDetached = head?.state === "detached" && action !== "rename" && action !== "delete"
+  const leavesDetached = head?.state === "detached" && action !== "merge" && action !== "rename" && action !== "delete"
     && action !== "upstream" && action !== "unupstream" && !(action === "create" && !branch);
 
   return (
@@ -150,6 +151,11 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
                 <p>The new local branch starts at <code>{branch.name}</code> (<Commit id={branch.id} />), tracks it as its
                   upstream and becomes the current branch. The remote branch is not changed.</p>
                 <p>{CARRIED}</p>
+              </>}
+              {action === "merge" && branch && head.state !== "unborn" && <>
+                <p><code>{branch.name}</code> (<Commit id={branch.id} />) is merged into {head.state === "attached"
+                  ? <code>{head.name}</code> : "the detached HEAD"} (<Commit id={head.id} />).</p>
+                <p>If they conflict, the merge stops: resolve the conflicts here, then continue it, or abort it.</p>
               </>}
               {action === "rename" && branch && <>
                 <p>Current name: <code>{branch.name}</code>{branch.current && " (the current branch: HEAD follows the new name)"}.</p>
@@ -188,6 +194,21 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
             autoComplete="off"
             onChange={(event) => onChange({ name: event.target.value })}
           />
+        </>}
+        {action === "merge" && snapshot && <>
+          <label className="amend-option">
+            <input type="checkbox" checked={prompt.fastForward} disabled={busy} onChange={(event) => onChange({ fastForward: event.target.checked })} />
+            Fast-forward when possible: no merge commit if the current branch has no commit of its own
+          </label>
+          {snapshot.branches.local_changes && <>
+            <label className="amend-option">
+              <input type="checkbox" checked={prompt.autostash} disabled={busy} onChange={(event) => onChange({ autostash: event.target.checked })} />
+              Put the local changes aside during the merge (autostash)
+            </label>
+            <p className="muted">{prompt.autostash
+              ? "They come back when it is done or aborted, unstaged for most. If they conflict with it, they stay in the stash."
+              : "They stay in place. Git refuses the merge if it touches one of them, or if some are staged."}</p>
+          </>}
         </>}
         {action === "upstream" && <>
           <label htmlFor="branch-upstream">New upstream</label>
