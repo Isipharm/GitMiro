@@ -813,6 +813,27 @@ fn head_file_holds(path: &Path, id: &str) -> bool {
 }
 
 fn repository_status(path: &Path) -> Result<RepositoryStatus, String> {
+    read_status(
+        path,
+        Collect {
+            allow_truncated_stdout: true,
+            ..Collect::default()
+        },
+    )
+}
+
+/// The same with every change, to act on them: the list above is cut to be shown.
+fn whole_status(path: &Path) -> Result<RepositoryStatus, String> {
+    read_status(
+        path,
+        Collect {
+            stdout_limit: MAX_HISTORY_REFS_BYTES,
+            ..Collect::default()
+        },
+    )
+}
+
+fn read_status(path: &Path, options: Collect) -> Result<RepositoryStatus, String> {
     let (output, truncated) = execute(
         git_in(
             path,
@@ -828,10 +849,7 @@ fn repository_status(path: &Path) -> Result<RepositoryStatus, String> {
                 "--untracked-files=all",
             ],
         ),
-        Collect {
-            allow_truncated_stdout: true,
-            ..Collect::default()
-        },
+        options,
     )?;
     if !output.status.success() {
         return Err(stderr_text(&output));
@@ -1433,19 +1451,22 @@ fn apply_selection(
     repository_status(path)
 }
 
-/// Runs `args` with `pathspecs` on stdin, then returns the new status.
-fn change_index(
-    path: &Path,
-    args: &[&str],
-    pathspecs: &[Vec<u8>],
-) -> Result<RepositoryStatus, String> {
-    // Without a pathspec there is nothing to change, and `reset` would end the merge in progress.
-    if !pathspecs.is_empty() {
-        let args = [args, &["--pathspec-from-file=-", "--pathspec-file-nul"]].concat();
+/// Runs `args` on the files at `paths`, then returns the new status.
+// ponytail: Git compares each file with each path, 5 s more for 20,000 files. `add --all` does not, but it marks the
+// conflicts as resolved, even those that an exclude pathspec names.
+fn change_index(path: &Path, args: &[&str], paths: &[Vec<u8>]) -> Result<RepositoryStatus, String> {
+    // Without a path there is nothing to change, and `reset` would end the merge in progress.
+    if !paths.is_empty() {
+        let args = [
+            &["--literal-pathspecs"],
+            args,
+            &["--pathspec-from-file=-", "--pathspec-file-nul"],
+        ]
+        .concat();
         execute_ok(
             git_in(path, &args),
             Collect {
-                input: Some(&pathspecs.join(&0)),
+                input: Some(&paths.join(&0)),
                 // Adding thousands of files takes minutes on Windows.
                 stop: Stop::After(GIT_COMMIT_TIMEOUT),
                 ..Collect::default()
@@ -1457,30 +1478,11 @@ fn change_index(
 
 /// Stages the files listed, or every change but the conflicts and the nested repositories.
 fn stage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStatus, String> {
-    let status = repository_status(path)?;
-    let entries = files.among(&status.unstaged, "unstaged")?;
+    let status = whole_status(path)?;
     let all = matches!(files, StatusFiles::All);
-
-    // Git warns about each file whose line endings it converts, which would bury the error about one it cannot read.
-    // `true` stays: it refuses a conversion that cannot be undone.
-    let safecrlf = git_output(path, &["config", "--type=bool", "--get", "core.safecrlf"])?;
-    let mut args = Vec::new();
-    if stdout_text(&safecrlf) != "true" {
-        args.extend(["-c", "core.safecrlf=false"]);
-    }
-
-    // `add` marks a conflict as resolved, markers included, even when an exclude pathspec names it, and adds a nested
-    // repository (listed with a final slash) as a submodule without an address. With one of these, list the others.
-    // ponytail: the changes that a truncated list leaves out then stay unstaged; list them all if that ever matters.
-    if all
-        && status.operation.conflicts.is_empty()
-        && !entries.iter().any(|entry| entry.path_bytes.ends_with(b"/"))
-    {
-        args.extend(["add", "--all"]);
-        return change_index(path, &args, &[b":(top)".to_vec()]);
-    }
-    let mut pathspecs = Vec::new();
-    for entry in entries {
+    let mut paths = Vec::new();
+    for entry in files.among(&status.unstaged, "unstaged")? {
+        // `add` would mark it as resolved, markers included.
         if all && entry.kind == StatusKind::Conflicting {
             continue;
         }
@@ -1489,41 +1491,37 @@ fn stage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStat
             .join(git_path_os_string(&entry.path_bytes)?)
             .symlink_metadata()
             .is_ok_and(|metadata| metadata.is_dir());
+        // A folder that took the place of a removed file holds files that were not listed, and a nested repository (listed
+        // with a final slash) would become a submodule without an address.
         if !is_directory || is_gitlink(path, &entry.path_bytes)? {
-            pathspecs.push(entry.path_bytes.clone());
+            paths.push(entry.path_bytes.clone());
         } else if !all {
             return Err(format!("{} is a directory, not a file", entry.path));
         }
     }
-    args.extend(["--literal-pathspecs", "add"]);
-    change_index(path, &args, &pathspecs)
+
+    // Git warns about each file whose line endings it converts, which would bury the error about one it cannot read.
+    // `true` stays: it refuses a conversion that cannot be undone.
+    let safecrlf = git_output(path, &["config", "--type=bool", "--get", "core.safecrlf"])?;
+    let mut args = Vec::new();
+    if stdout_text(&safecrlf) != "true" {
+        args.extend(["-c", "core.safecrlf=false"]);
+    }
+    // Without `--force`, Git stages the tracked files of an ignored folder, then fails. An untracked file that is ignored
+    // is never listed, so nothing more is added.
+    args.extend(["add", "--force"]);
+    change_index(path, &args, &paths)
 }
 
 /// Unstages the files listed, or every staged change. A conflict is never in the staged list, and keeps its sides.
 fn unstage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStatus, String> {
-    let status = repository_status(path)?;
-    if matches!(files, StatusFiles::All) {
-        // Not the staged list, which can be truncated: all but the conflicts, whose sides this reset would forget.
-        let mut pathspecs = vec![b":(top)".to_vec()];
-        pathspecs.extend(
-            status
-                .operation
-                .conflicts
-                .iter()
-                .map(|conflict| [&b":(top,exclude,literal)"[..], &conflict.path_bytes].concat()),
-        );
-        return change_index(path, &["reset", "--quiet"], &pathspecs);
-    }
-    let pathspecs: Vec<_> = files
+    let status = whole_status(path)?;
+    let paths: Vec<_> = files
         .among(&status.staged, "staged")?
         .into_iter()
         .map(|entry| entry.path_bytes.clone())
         .collect();
-    change_index(
-        path,
-        &["--literal-pathspecs", "reset", "--quiet"],
-        &pathspecs,
-    )
+    change_index(path, &["reset", "--quiet"], &paths)
 }
 
 fn next_available_lane(state: &GraphState, min: usize) -> usize {

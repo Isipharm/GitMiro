@@ -186,7 +186,7 @@ try {
   check("open plain repository", await openRecent("plain"));
   await ev("[...document.querySelectorAll('.status-action')].find(b=>b.getAttribute('aria-label')==='Stage b.txt').click()");
   await waitFor("[...document.querySelectorAll('.status-action')].some(b=>b.getAttribute('aria-label')==='Unstage b.txt')");
-  await ev("[...document.querySelectorAll('.status-action')].find(b=>b.getAttribute('aria-label')==='View diff for b.txt').click()");
+  await ev("[...document.querySelectorAll('.status-pane button')].find(b=>b.getAttribute('aria-label')==='View diff for b.txt').click()");
   check("diff of the staged file is open before the commit", await waitFor("document.querySelector('.file-diff-view')"));
   await ev("[...document.querySelectorAll('.file-diff-view button')].find(b=>b.textContent==='Back to history')&&0");
   await ev(`const t=document.getElementById('commit-message'); const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set; set.call(t,'slow commit'); t.dispatchEvent(new Event('input',{bubbles:true}));`);

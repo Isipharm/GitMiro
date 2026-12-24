@@ -547,12 +547,17 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     else setCommitMessage(""); // not saved: that would delete a draft the user never saw here
   }, [amendKey]);
 
-  // A file that leaves its list leaves the selection too: it must not come back selected.
+  // A file that leaves its list leaves the selection too: it must not come back selected. Once none is left, the file of
+  // the open diff is selected, in the list it is now shown from.
   useEffect(() => {
     setFileSelection((current) => {
       if (!current || !repository) return null;
       const listed = new Set(repository.status[current.group].map((entry) => fileKey(entry.path_bytes)));
-      return { ...current, keys: new Set([...current.keys].filter((key) => listed.has(key))) };
+      const keys = [...current.keys].filter((key) => listed.has(key));
+      const shown = selectedDiffRef.current;
+      return keys.length || !shown
+        ? { ...current, keys: new Set(keys) }
+        : { group: shown.group, keys: new Set([fileKey(shown.pathBytes)]) };
     });
   }, [repository?.status]);
 
@@ -1424,7 +1429,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     const selection = { path: entry.path, pathBytes: entry.path_bytes, group };
     selectedDiffRef.current = selection;
     setSelectedDiff(selection);
-    setFileSelection({ group, keys: new Set([fileKey(entry.path_bytes)]) });
+    // This also runs when a diff reloads or follows its file: several files selected meanwhile stay selected.
+    setFileSelection((current) => current && current.keys.size > 1 ? current : { group, keys: new Set([fileKey(entry.path_bytes)]) });
     setFileDiff(null);
     setDiffError(null);
     setConflictBlocks(null);
@@ -1456,7 +1462,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     diffRequestRef.current++;
     selectedDiffRef.current = null;
     setSelectedDiff(null);
-    setFileSelection(null);
     setFileDiff(null);
     setDiffError(null);
     setConflictBlocks(null);
@@ -1467,6 +1472,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   // Shows a commit in place of the local changes, or the local changes again.
   function selectCommit(id: string | null) {
     closeFileDiff();
+    setFileSelection(null);
     setCommitFile(null);
     setHistoryTargetCommit(id);
   }
@@ -1474,6 +1480,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   function backToHistory() {
     const selection = selectedDiffRef.current;
     closeFileDiff();
+    setFileSelection(null);
     // Falls back to the message box when that file is gone (see the focus effect).
     focusTargetRef.current = () =>
       selection && document.getElementById(`diff-${selection.group}-${fileKey(selection.pathBytes)}`);
@@ -1653,7 +1660,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   function changeFiles(action: "stage" | "unstage", entries: StatusEntry[], all = false) {
     const [group, nextGroup] = action === "stage" ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const;
     const [running, done] = action === "stage" ? ["Staging", "Staged"] : ["Unstaging", "Unstaged"];
-    const what = entries.length > 1 ? `${entries.length} files` : entries[0].path;
+    const what = all && repository?.status.truncated ? "all files" : entries.length === 1 ? entries[0].path : `${entries.length} files`;
     const files = entries.map((entry) => entry.path_bytes);
     const index = repository?.status[group].indexOf(entries[0]) ?? 0;
     void changeStatus(`${action}_status_entries`, { files: all ? "all" : { listed: files } }, files, nextGroup, [`${running} ${what}…`, `${done} ${what}`], () => {
@@ -2233,7 +2240,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                           className="status-action"
                           type="button"
                           onClick={() => changeFiles(action, several ? selected : selectable, !several)}
-                          disabled={changingStatus || committing || !selectable.length}
+                          disabled={changingStatus || committing || !(selectable.length || repository.status.truncated)}
                         >
                           {several ? `${verb} selected (${selected.length})` : `${verb} all`}
                         </button>
@@ -2254,7 +2261,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                   if (ctrlKey || metaKey || shiftKey) {
                                     const keys = selectable.map(({ path_bytes }) => fileKey(path_bytes));
                                     setFileSelection((current) => selectFile(current, group, keys, fileKey(entry.path_bytes), shiftKey));
-                                  } else void viewFileDiff(entry, group);
+                                  } else {
+                                    setFileSelection(null);
+                                    void viewFileDiff(entry, group);
+                                  }
                                 }}
                               >
                                 <code>{entry.path}</code>

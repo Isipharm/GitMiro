@@ -1378,25 +1378,64 @@ fn stages_the_new_commit_of_a_submodule_but_not_a_nested_repository() {
 
 #[test]
 fn everything_includes_what_a_truncated_list_leaves_out() {
-    let repo = TempRepo::new();
-    // Committed without being written: Git lists each one as removed, in more than 512 KiB.
+    let same = Some(&b"same\n"[..]);
+    let repo = conflicted(&[("c.txt", same, Some(b"ours\n"), Some(b"theirs\n"))]);
+    let conflict = content_state(&repo, "c.txt");
+    repo.write("new.txt", "new\n");
+    fs::create_dir(repo.path.join("nested")).unwrap();
+    crate::regression_tests::git_in(&repo.path.join("nested"), &["init", "--quiet"]);
+    // Files added to the index alone, thus removed on disk: more than 512 KiB, which Git lists before all the above.
     let empty = repo.text(&["hash-object", "-w", "--stdin"]);
     let files: String = (0..2_200)
         .map(|index| format!("100644 {empty}\t{index:0150}\n"))
         .collect();
-    let input = Collect {
-        input: Some(files.as_bytes()),
-        ..Collect::default()
+    let fill_index = || {
+        let input = Collect {
+            input: Some(files.as_bytes()),
+            ..Collect::default()
+        };
+        execute_ok(git_in(&repo.path, &["update-index", "--index-info"]), input).unwrap();
+        let status = repository_status(&repo.path).unwrap();
+        assert!(status.truncated && !has(&status.unstaged, "new.txt", StatusKind::Added));
     };
-    execute_ok(git_in(&repo.path, &["update-index", "--index-info"]), input).unwrap();
-    repo.git(&["commit", "--quiet", "-m", "base"]);
-    let listed = repository_status(&repo.path).unwrap();
-    assert!(listed.truncated && listed.unstaged.len() < 2_200);
+    let staged = || repo.text(&["diff", "--cached", "--name-status"]);
 
-    stage(&repo, StatusFiles::All).unwrap();
-    assert_eq!(repo.text(&["ls-files"]), "");
+    fill_index();
+    stage(&repo, listed(&["new.txt"])).unwrap();
+    assert!(staged().ends_with("A\tnew.txt"));
     unstage(&repo, StatusFiles::All).unwrap();
-    assert_eq!(repo.text(&["diff", "--cached", "--name-only"]), "");
+    assert_eq!(staged(), "U\tc.txt");
+    fill_index();
+    stage(&repo, StatusFiles::All).unwrap();
+    assert_eq!(staged(), "U\tc.txt\nA\tnew.txt");
+    assert_eq!(content_state(&repo, "c.txt"), conflict);
+}
+
+#[test]
+fn stages_the_tracked_files_of_an_ignored_folder() {
+    let repo = TempRepo::new();
+    fs::create_dir(repo.path.join("ignored")).unwrap();
+    for name in ["ignored/edited.txt", "ignored/gone.txt"] {
+        repo.commit_file(name, "base\n", name);
+    }
+    repo.commit_file(".gitignore", "ignored/\n", "ignore");
+    repo.write("ignored/edited.txt", "edited\n");
+    fs::remove_file(repo.path.join("ignored/gone.txt")).unwrap();
+    repo.write("ignored/new.txt", "never listed\n");
+
+    let both = listed(&["ignored/edited.txt", "ignored/gone.txt"]);
+    for files in [both, StatusFiles::All] {
+        let status = stage(&repo, files).unwrap();
+        assert_eq!(
+            listing(&status.staged),
+            [
+                ("ignored/edited.txt", StatusKind::Modified),
+                ("ignored/gone.txt", StatusKind::Removed),
+            ]
+        );
+        assert!(status.unstaged.is_empty());
+        repo.git(&["reset", "--quiet"]);
+    }
 }
 
 #[test]

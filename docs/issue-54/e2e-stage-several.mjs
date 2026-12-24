@@ -28,8 +28,10 @@ async function space(expression, modifiers) {
 
 async function filesGroup() {
   const names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "gone.txt", "s.txt"];
-  const repo = create("project", Object.fromEntries(names.map((name) => [name, `${name}\n`])));
+  const twoHunks = (word) => `${word}\n${"line\n".repeat(20)}${word}\n`;
+  const repo = create("project", { ...Object.fromEntries(names.map((name) => [name, `${name}\n`])), "b.txt": twoHunks("b.txt") });
   for (const name of names) write(repo, name, `${name}\nchanged\n`);
+  write(repo, "b.txt", twoHunks("changed"));
   rmSync(join(repo, "gone.txt"));
   write(repo, "[a].txt", "new\n");
   write(repo, "folder/é & co.txt", "new\n");
@@ -48,6 +50,8 @@ async function filesGroup() {
   await mouse(row(UNSTAGED, "[a].txt"), CTRL);
   check("Shift adds the files in between, and selects no text", await marked(UNSTAGED) === "[a].txt,b.txt,c.txt,d.txt" && await ev("return getSelection().toString()") === "", await marked(UNSTAGED));
   await shot("stage-selected");
+  await click("document.querySelector('.diff-hunk-action')");
+  check("staging a hunk of the open diff keeps the selection", await said("Staged hunk 1 of b.txt") && await marked(UNSTAGED) === "[a].txt,b.txt,c.txt,d.txt" && / Stage selected \(4\)$/.test(await heading(UNSTAGED)), await heading(UNSTAGED));
 
   await mouse(button(UNSTAGED, "Stage selected (4)"), 0, false);
   check("Stage selected stages these files and no other", await said("Staged 4 files") && index(repo) === "[a].txt,b.txt,c.txt,d.txt,s.txt" && await listed(UNSTAGED) === "a.txt,e.txt,folder/é & co.txt,gone.txt", index(repo));
@@ -153,6 +157,14 @@ async function importGroup() {
   await click(button(STAGED, "Unstage all"));
   await wait("!document.querySelector('.activity').innerText.startsWith('Unstaging')", 120000);
   check("Unstage all too, before the first commit", git(repo, "ls-files") === "" && run(repo, ["ls-files", "--others"]).stdout.split("\n").length === count + 1);
+
+  commit(repo, "Import", {});
+  for (let number = 0; number < count; number++) writeFileSync(join(repo, folder, `${number}.txt`), "changed\n");
+  write(repo, "z.txt", "new\n"); git(repo, "add", "z.txt");
+  await openRepository(repo);
+  check("a staged file can be out of the list", await listed(STAGED) === "" && /truncated at 512 KiB/.test(await text(".status-column")) && index(repo) === "z.txt");
+  await click(button(STAGED, "Unstage all"));
+  check("Unstage all reaches it", await said("Unstaged all files") && index(repo) === "", await text(".activity"));
 }
 /** `openRepository` waits for a commit, which this repository does not have yet. */
 async function openEmpty(repo) {
