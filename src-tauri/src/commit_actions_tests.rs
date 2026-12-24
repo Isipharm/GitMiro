@@ -225,12 +225,21 @@ fn a_hard_reset_only_loses_what_was_announced() {
 }
 
 #[test]
-fn a_reset_stays_out_of_the_submodules() {
+fn a_submodule_stays_as_it_is() {
     let (sub, repo) = (repository(&[], &[]), repository(&[], &[]));
     let url = sub.path.to_str().unwrap();
     let allow = "protocol.file.allow=always";
     repo.git(&["-c", allow, "submodule", "--quiet", "add", url, "sub"]);
     commit(&repo, &[], "with sub");
+    let bump = format!("160000,{},sub", id(&sub, "topic"));
+    repo.git(&["update-index", "--cacheinfo", &bump]);
+    repo.git(&["commit", "--quiet", "-m", "bump"]);
+    on(&repo, "HEAD", Action::Revert).unwrap();
+    assert_eq!(last(&repo), ["Revert \"bump\"", "bump"]);
+    // Its folder stays on disk, and is then in the way of nothing.
+    on(&repo, "topic", Action::Hard).unwrap();
+    on(&repo, "main@{1}", Action::Hard).unwrap();
+
     repo.git(&["config", "submodule.recurse", "true"]);
     repo.write("sub/f.txt", "mine\n");
     let head = id(&repo, "HEAD");

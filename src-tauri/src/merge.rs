@@ -26,7 +26,8 @@ pub(crate) fn merge(
     autostash: bool,
 ) -> Result<bool, String> {
     let (current, name) = checked(root, refname, expected_id, token)?;
-    let (writes, _) = changed_by_merging(root, None, expected_id)?;
+    let (tree, _) = merged(root, None, expected_id)?;
+    let writes = compare(root, &["HEAD", &tree])?;
     // As the Kotlin application names it.
     let message = format!("--message=Merge branch '{name}' into {current}");
     // `--no-squash`, `--commit`: `branch.<name>.mergeOptions` may say otherwise.
@@ -68,7 +69,8 @@ pub(crate) fn rebase(
     // ponytail: a file moved so by one commit, then removed by a later one, is not seen.
     let mut writes = range_paths(root, expected_id, "HEAD")?;
     writes.extend(compare(root, &["--diff-filter=A", "HEAD", expected_id])?);
-    writes.extend(changed_by_merging(root, None, expected_id)?.0);
+    let (tree, _) = merged(root, None, expected_id)?;
+    writes.extend(compare(root, &["HEAD", &tree])?);
     let args = [
         "--quiet",
         autostash_option(autostash),
@@ -102,10 +104,11 @@ pub(crate) fn pick(root: &Path, id: &str, revert: bool) -> Result<(), String> {
         );
     };
     let (base, other) = if revert { (id, parent) } else { (parent, id) };
-    let (writes, conflicts) = changed_by_merging(root, Some(base), other)?;
-    if writes.is_empty() && !conflicts {
+    let (tree, conflicts) = merged(root, Some(base), other)?;
+    if !conflicts && tree == git_text(root, &["rev-parse", "HEAD^{tree}"])? {
         return Ok(()); // Git would stop on an empty commit
     }
+    let writes = compare(root, &["HEAD", &tree])?;
     let action = if revert { "revert" } else { "cherry-pick" };
     start(root, action, &["--no-edit", id], writes, false).map(drop)
 }
@@ -228,13 +231,9 @@ fn comes_back(root: &Path, status: &RepositoryStatus, hidden: &Hidden) -> Result
     }
 }
 
-/// The files that merging the commit `id` would write or delete, and whether there are conflicts. `base`: the commit that
+/// The tree that merging the commit `id` would give, conflicts included, and whether there are some. `base`: the commit that
 /// takes the place of the last one in common.
-fn changed_by_merging(
-    root: &Path,
-    base: Option<&str>,
-    id: &str,
-) -> Result<(Vec<Vec<u8>>, bool), String> {
+fn merged(root: &Path, base: Option<&str>, id: &str) -> Result<(String, bool), String> {
     let (option, version) = match base {
         Some(base) => (format!("--merge-base={base}"), "2.40"),
         None => ("--allow-unrelated-histories".to_owned(), "2.38"),
@@ -258,7 +257,7 @@ fn changed_by_merging(
         Some(code @ (0 | 1)) => {
             let listed = stdout_text(&output);
             let tree = listed.split('\0').next().unwrap_or_default();
-            Ok((compare(root, &["HEAD", tree])?, code == 1))
+            Ok((tree.to_owned(), code == 1))
         }
         Some(129) => Err(format!(
             "This needs Git {version} or later. Nothing was changed"

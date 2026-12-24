@@ -6,7 +6,7 @@ use crate::{
     branches::{self, Head},
     execute_ok, git_in, git_text, hidden, merge,
     operation::CommitRef,
-    stash::{names, nothing_lost, nothing_replaced, slow, taken, unmark},
+    stash::{compare, names, nothing_lost, nothing_replaced, slow, taken, unmark},
     whole_status,
 };
 use serde::{Deserialize, Serialize};
@@ -79,7 +79,7 @@ fn reset_files(root: &Path, id: &str) -> Result<(), String> {
             tracked.remove(&entry.path_bytes);
         }
     }
-    let mut written = names(root, &["ls-tree", "-r", "-z", "--name-only", id])?;
+    let mut written = compare(root, &["--diff-filter=A", "HEAD", id])?;
     written.retain(|path| !tracked.contains(path) && taken(root, path, &tracked));
     nothing_lost("reset", &written)?;
     hidden::kept(root, |_| {
