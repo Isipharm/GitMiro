@@ -4796,7 +4796,9 @@ mod regression_tests {
         }
 
         pub(super) fn write(&self, name: &str, contents: &str) {
-            fs::write(self.path.join(name), contents).unwrap();
+            let path = self.path.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
         }
 
         /// Writes a script (hook, fake gpg) that Git can execute on every platform.

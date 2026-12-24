@@ -1900,4 +1900,4 @@ pub(crate) fn confirm(
 
 #[cfg(test)]
 #[path = "recovery_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -197,7 +197,7 @@ fn operation(repo: &TempRepo) -> OperationState {
     crate::repository_status(&repo.path).unwrap().operation
 }
 
-fn hook(repo: &TempRepo, name: &str, script: &str) {
+pub(crate) fn hook(repo: &TempRepo, name: &str, script: &str) {
     let path = repo.path.join(".git/hooks").join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, script).unwrap();
