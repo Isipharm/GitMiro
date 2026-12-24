@@ -777,6 +777,9 @@ pub(crate) fn known_commit(root: &Path, id: &str) -> Result<(), String> {
 
 /// Goes to the commit `id`, on no branch. `state`: the repository, `checked`.
 pub(crate) fn detach(root: &Path, state: &State, id: &str) -> Result<(), String> {
+    if matches!(&state.branches.head, Head::Detached { id: now } if now == id) {
+        return Ok(());
+    }
     check_leaving(root, &state.branches.head, id)?;
     switch(root, state, None, id, false)
 }

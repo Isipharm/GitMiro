@@ -33,7 +33,7 @@ import {
 import { shortId } from "./branches";
 
 export function Commit({ commit, full = false }: { commit: CommitRef; full?: boolean }) {
-  return <><code title={commit.id}>{full ? commit.id : shortId(commit.id)}</code> {commit.subject ?? <span className="muted">(no message)</span>}</>;
+  return <><code title={commit.id}>{full ? commit.id : shortId(commit.id)}</code> {commit.subject || <span className="muted">(no message)</span>}</>;
 }
 
 /** A text button that shows or hides a region below it. */

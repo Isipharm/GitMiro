@@ -238,7 +238,7 @@ test("a commit offers what applies to it, and a reset says what it loses as read
   for (const other of [merge, { ...commit, parents: [] }]) assert.deepEqual(blocked(other, head), ["cherry-pick", "revert"]);
   assert.deepEqual(blocked(commit, { state: "unborn", refname: "refs/heads/new", name: "new" }), ["cherry-pick", "revert", "reset"]);
 
-  const lost = { commit_count: 1, commits: [{ id: A, subject: "Main" }], files: ["f.txt"] };
+  const lost = { commit_count: 1, commits: [{ id: A, subject: "Main" }], staged: [], files: ["f.txt"] };
   const { invoke, calls } = fakeInvoke({ list_branches: list(), reset_losses: lost });
   const read = (action, on = commit) => readSnapshot(invoke, "/repo", { action, refname: null, shownId: null, commit: on });
   const snapshot = await read("reset");
@@ -254,7 +254,7 @@ test("a commit offers what applies to it, and a reset says what it loses as read
     ["revert", "revert", "Reverting bbbbbbb…", "Reverted bbbbbbb"],
     ["reset", "hard", "Resetting to bbbbbbb…", "Reset to bbbbbbb"],
   ]) {
-    assert.deepEqual(mutation(action), { command: "commit_action", args: { commitId: B, token: TOKEN, action: sent }, running, done });
+    assert.deepEqual(mutation(action), { command: "commit_action", args: { commitId: B, token: TOKEN, action: sent, lostCommits: 1 }, running, done });
   }
   assert.deepEqual(mutation("create").args, { name: "new", startId: B, token: TOKEN });
 });

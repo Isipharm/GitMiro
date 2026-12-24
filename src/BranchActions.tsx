@@ -149,7 +149,9 @@ function upstreamText(branch: Branch) {
 }
 
 /** What the reset loses, as Rust read it for this dialog. */
-function Losses({ lost: { commit_count, commits, files }, hard }: { lost: Lost; hard: boolean }) {
+function Losses({ lost: { commit_count, commits, staged, files }, reset }: { lost: Lost; reset: BranchInput["reset"] }) {
+  const paths = { soft: [], mixed: staged, hard: files }[reset];
+  const these = paths.length === 1 ? "this file" : `these ${paths.length} files`;
   return <>
     {commit_count > 0 && <>
       <p>{commit_count === 1 ? "This commit is on no other branch nor tag: Git only keeps it for a while"
@@ -159,12 +161,13 @@ function Losses({ lost: { commit_count, commits, files }, hard }: { lost: Lost; 
         {commit_count > commits.length && <li>and {commit_count - commits.length} more</li>}
       </ul>
     </>}
-    {hard && (files.length ? <>
-      <p className="error-message">The local changes of {files.length === 1 ? "this file" : `these ${files.length} files`} are lost. This cannot be undone.</p>
+    {paths.length > 0 ? <>
+      <p className="error-message">{reset === "hard" ? `The local changes of ${these} are lost. This cannot be undone.`
+        : `The staged version of ${these} is lost: only the one on disk stays.`}</p>
       <ul className="operation-list discard-files" aria-label="Files whose changes are lost" tabIndex={0}>
-        {files.map((file) => <li key={file}><code>{file}</code></li>)}
+        {paths.map((path) => <li key={path}><code>{path}</code></li>)}
       </ul>
-    </> : <p>There are no local changes to lose.</p>)}
+    </> : reset === "hard" && <p>There are no local changes to lose.</p>}
   </>;
 }
 
@@ -311,7 +314,7 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
               </label>
             ))}
           </div>
-          <div className="conflict-confirm" role="status"><Losses lost={snapshot.lost} hard={prompt.reset === "hard"} /></div>
+          <div className="conflict-confirm" role="status"><Losses lost={snapshot.lost} reset={prompt.reset} /></div>
         </>}
         {(way === "merge" || way === "rebase") && snapshot?.branches.local_changes && <>
           <label className="amend-option">

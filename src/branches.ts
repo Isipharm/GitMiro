@@ -34,9 +34,9 @@ export type Commit = { id: string; subject: string; parents: string[] };
 /** What a dialog was opened on: a branch (`refname`, as the list showed it at `shownId`), a commit of the history, or HEAD
  * (neither, create). */
 export type BranchRequest = { action: BranchAction; refname: string | null; shownId: string | null; commit?: Commit };
-/** What a reset loses (`commit_actions.rs`): the commits that nothing else holds, `commits` being the last ones, and, for a
- * hard one, the local changes of `files`. */
-export type Lost = { commit_count: number; commits: { id: string; subject: string }[]; files: string[] };
+/** What a reset loses (`commit_actions.rs`): the commits that nothing else holds, `commits` being the last ones; a mixed one,
+ * the staged version of the files `staged`; a hard one, the local changes of `files`. */
+export type Lost = { commit_count: number; commits: { id: string; subject: string }[]; staged: string[]; files: string[] };
 /** The fresh read a confirmation shows and sends back: neither `branch` nor `commit` means HEAD. */
 export type Snapshot = { branches: Branches; branch: Branch | null; commit?: Commit; lost?: Lost };
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
@@ -198,7 +198,7 @@ export async function readSnapshot(invoke: Invoke, path: string, request: Branch
   if (commit) {
     const blocker = commitBlocker(action, commit, branches.head);
     if (blocker) throw blocker;
-    // After the branches: their token then refuses a reset that would lose anything else.
+    // After the branches: with their token, Rust then refuses a reset that would lose anything else.
     const lost = action === "reset" ? await invoke<Lost>("reset_losses", { path, commitId: commit.id }) : undefined;
     return { branches, branch: null, commit, lost };
   }
@@ -222,7 +222,7 @@ export type BranchInput = {
 };
 
 /** The command for a confirmed dialog, built only from the snapshot it showed and what the user typed or chose. */
-export function branchMutation(action: BranchAction, { branches, branch, commit }: Snapshot, input: BranchInput): Mutation {
+export function branchMutation(action: BranchAction, { branches, branch, commit, lost }: Snapshot, input: BranchInput): Mutation {
   const { token } = branches;
   if (action === "create") {
     const head = branches.head;
@@ -240,7 +240,7 @@ export function branchMutation(action: BranchAction, { branches, branch, commit 
     const [running, done] = COMMIT_WORDS[action];
     return {
       command: "commit_action",
-      args: { commitId: commit.id, token, action: action === "reset" ? input.reset : action },
+      args: { commitId: commit.id, token, action: action === "reset" ? input.reset : action, lostCommits: lost?.commit_count ?? 0 },
       running: `${running} ${shortId(commit.id)}…`,
       done: `${done} ${shortId(commit.id)}`,
     };

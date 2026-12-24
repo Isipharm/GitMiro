@@ -7,14 +7,17 @@ use crate::discard::tests::{files, lists};
 use crate::merge::tests::{commit, last, repository};
 use crate::operation::{Operation, detect, unmerged};
 use crate::regression_tests::TempRepo;
+use std::fs;
 
 fn id(repo: &TempRepo, revision: &str) -> String {
     repo.text(&["rev-parse", revision])
 }
 
 fn on(repo: &TempRepo, revision: &str, action: Action) -> Result<(), String> {
+    let id = id(repo, revision);
     let token = list(&repo.path).unwrap().token;
-    act(&repo.path, &id(repo, revision), &token, action)
+    let lost_commits = lost(&repo.path, &id).unwrap().commit_count;
+    act(&repo.path, &id, &token, action, lost_commits)
 }
 
 /// The action is refused, with nothing changed but for the tree that `git merge-tree` writes at the first try, which
@@ -222,6 +225,24 @@ fn a_hard_reset_only_loses_what_was_announced() {
 }
 
 #[test]
+fn a_reset_stays_out_of_the_submodules() {
+    let (sub, repo) = (repository(&[], &[]), repository(&[], &[]));
+    let url = sub.path.to_str().unwrap();
+    let allow = "protocol.file.allow=always";
+    repo.git(&["-c", allow, "submodule", "--quiet", "add", url, "sub"]);
+    commit(&repo, &[], "with sub");
+    repo.git(&["config", "submodule.recurse", "true"]);
+    repo.write("sub/f.txt", "mine\n");
+    let head = id(&repo, "HEAD");
+    assert!(lost(&repo.path, &head).unwrap().files.is_empty());
+    on(&repo, "HEAD", Action::Hard).unwrap();
+    assert_eq!(
+        fs::read_to_string(repo.path.join("sub/f.txt")).unwrap(),
+        "mine\n"
+    );
+}
+
+#[test]
 fn says_which_commits_and_files_would_be_lost() {
     let repo = repository(&[], &[]);
     let base = id(&repo, "main");
@@ -230,10 +251,13 @@ fn says_which_commits_and_files_would_be_lost() {
     }
     write_all(&repo, &[("f.txt", "mine\n"), ("new.txt", "new\n")]);
     repo.git(&["add", "."]);
-    write_all(&repo, &[("mine.txt", "mine\n"), ("untracked.txt", "new\n")]);
+    for name in ["f.txt", "mine.txt", "untracked.txt"] {
+        repo.write(name, "on disk\n");
+    }
     let subjects = || {
         let lost = lost(&repo.path, &base).unwrap();
-        let files: Vec<_> = lost.files.into_iter().collect();
+        let [staged, files] = [lost.staged, lost.files].map(Vec::from_iter);
+        assert_eq!(staged, ["f.txt"]);
         assert_eq!(files, ["f.txt", "mine.txt", "new.txt"]);
         let subjects = lost
             .commits
@@ -264,7 +288,7 @@ fn says_which_commits_and_files_would_be_lost() {
 fn only_a_commit_of_the_repository_as_it_was_shown_is_accepted() {
     let repo = repository(&[], &[("f.txt", "topic\n")]);
     let reset = |repo: &TempRepo, id: &str, token: &str| {
-        refused(repo, || act(&repo.path, id, token, Action::Hard))
+        refused(repo, || act(&repo.path, id, token, Action::Hard, 0))
     };
     let token = list(&repo.path).unwrap().token;
     for unknown in ["topic", "--quiet", &"0".repeat(40)] {
@@ -275,6 +299,10 @@ fn only_a_commit_of_the_repository_as_it_was_shown_is_accepted() {
     let topic = id(&repo, "topic");
     let error = reset(&repo, &topic, "stale");
     assert!(error.contains("changed since"), "{error}");
+    // The page read that another branch held it.
+    commit(&repo, &[], "alone");
+    let error = reset(&repo, &topic, &list(&repo.path).unwrap().token);
+    assert!(error.contains("Other commits"), "{error}");
 
     let empty = TempRepo::new();
     empty.git(&["fetch", "--quiet", repo.path.to_str().unwrap(), "topic"]);

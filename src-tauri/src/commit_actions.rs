@@ -2,7 +2,7 @@
 //! moving the current branch to it.
 
 use crate::{
-    StatusKind,
+    StatusEntry, StatusKind,
     branches::{self, Head},
     execute_ok, git_in, git_text, hidden, merge,
     operation::CommitRef,
@@ -27,26 +27,44 @@ pub(crate) enum Action {
     Hard,
 }
 
-/// Runs the action on the commit `id`, unless the repository no longer reads as it did for `token`. Conflicts leave a
-/// cherry-pick or a revert in progress: this is not an error.
-pub(crate) fn act(root: &Path, id: &str, token: &str, action: Action) -> Result<(), String> {
+/// Runs the action on the commit `id`, unless the repository no longer reads as it did for `token`, or a reset would leave
+/// other commits behind than the `lost_commits` that were announced. Conflicts leave a cherry-pick or a revert in progress:
+/// this is not an error.
+pub(crate) fn act(
+    root: &Path,
+    id: &str,
+    token: &str,
+    action: Action,
+    lost_commits: usize,
+) -> Result<(), String> {
     let state = branches::checked(root, token)?;
     branches::known_commit(root, id)?;
     if action != Action::Detach && matches!(state.branches.head, Head::Unborn { .. }) {
         return Err("There is no commit yet. Nothing was changed".to_owned());
     }
     match action {
-        Action::Detach => branches::detach(root, &state, id),
-        Action::CherryPick => merge::pick(root, id, false),
-        Action::Revert => merge::pick(root, id, true),
+        Action::Detach => return branches::detach(root, &state, id),
+        Action::CherryPick => return merge::pick(root, id, false),
+        Action::Revert => return merge::pick(root, id, true),
+        Action::Soft | Action::Mixed | Action::Hard => {}
+    }
+    // The token does not cover the other branches nor the tags, which may have gone since.
+    if lost(root, id)?.commit_count != lost_commits {
+        return Err(
+            "Other commits would be left behind than those shown. Nothing was changed".to_owned(),
+        );
+    }
+    match action {
         Action::Soft => reset(root, id, "--soft"),
         Action::Mixed => reset(root, id, "--mixed"),
-        Action::Hard => reset_files(root, id),
+        _ => reset_files(root, id),
     }
 }
 
+/// The submodules stay as they are, whatever `submodule.recurse` says.
 fn reset(root: &Path, id: &str, mode: &str) -> Result<(), String> {
-    execute_ok(git_in(root, &["reset", "--quiet", mode, id]), slow()).map(drop)
+    let args = ["reset", "--quiet", "--no-recurse-submodules", mode, id];
+    execute_ok(git_in(root, &args), slow()).map(drop)
 }
 
 /// The local changes were given up, but nothing else: Git writes the files of the commit over what stands in their place
@@ -76,6 +94,8 @@ pub(crate) struct Lost {
     /// The commits that nothing else holds, but the reflog for a while: how many, and the last ones.
     commit_count: usize,
     commits: Vec<CommitRef>,
+    /// The files staged in another version than the one on disk, which only a soft reset keeps.
+    staged: BTreeSet<String>,
     /// The files with local changes, that only a hard reset loses. New files stay, unless they are staged.
     files: BTreeSet<String>,
 }
@@ -102,10 +122,13 @@ pub(crate) fn lost(root: &Path, id: &str) -> Result<Lost, String> {
     let last = ["log", "-z", "--max-count=10", "--format=%H%x00%s"];
     let last = names(root, &[&last, &left[..]].concat())?;
     let text = |field: &[u8]| String::from_utf8_lossy(field).into_owned();
-    let status = whole_status(root)?;
-    let new = |kind| kind == StatusKind::Added;
-    let unstaged = status.unstaged.iter().filter(|entry| !new(entry.kind));
-    let files = status.staged.iter().chain(unstaged);
+    let mut status = whole_status(root)?;
+    let new = |entry: &StatusEntry| entry.kind == StatusKind::Added;
+    status.unstaged.retain(|entry| !new(entry));
+    let [staged, unstaged] = [status.staged, status.unstaged].map(|entries| {
+        let files = entries.into_iter().filter(|entry| !entry.submodule);
+        files.map(|entry| entry.path).collect::<BTreeSet<_>>()
+    });
     Ok(Lost {
         commit_count: count.parse().map_err(|_| "Git counted no commits")?,
         commits: last
@@ -117,10 +140,8 @@ pub(crate) fn lost(root: &Path, id: &str) -> Result<Lost, String> {
                 subject: Some(text(subject)),
             })
             .collect(),
-        files: files
-            .filter(|entry| !entry.submodule)
-            .map(|entry| entry.path.clone())
-            .collect(),
+        staged: &staged & &unstaged,
+        files: &staged | &unstaged,
     })
 }
 

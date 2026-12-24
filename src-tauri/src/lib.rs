@@ -2852,8 +2852,8 @@ async fn merge_branch(
 }
 
 /// Goes to the commit `commit_id`, makes its changes again, undoes them, or moves the current branch to it, unless the
-/// repository no longer reads as it did for `token` (issue #60). Conflicts leave the operation in progress: this is not an
-/// error.
+/// repository no longer reads as it did for `token`, or a reset would lose more commits than `lost_commits`, which
+/// `reset_losses` counted (issue #60). Conflicts leave the operation in progress: this is not an error.
 #[tauri::command]
 async fn commit_action(
     state: tauri::State<'_, AppState>,
@@ -2861,6 +2861,7 @@ async fn commit_action(
     commit_id: String,
     token: String,
     action: commit_actions::Action,
+    lost_commits: usize,
 ) -> Result<RepositorySummary, String> {
     in_open_repository(
         state,
@@ -2868,7 +2869,7 @@ async fn commit_action(
         true,
         "Could not do this from the commit",
         move |root| {
-            commit_actions::act(root, &commit_id, &token, action)?;
+            commit_actions::act(root, &commit_id, &token, action, lost_commits)?;
             repository_summary(root)
         },
     )
