@@ -474,16 +474,18 @@
 
 .file-diff-heading {
   display: flex;
+  flex-wrap: wrap; /* the buttons go under the title rather than hiding it */
   min-height: 52px;
   align-items: center;
-  gap: 12px;
-  padding: 0 14px;
+  justify-content: flex-end;
+  gap: 6px 12px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--border);
 }
 
 .file-diff-heading > div {
   min-width: 0;
-  margin-right: auto; /* the buttons after the title sit on the right */
+  flex: 1 1 160px;
 }
 
 .repository-view .file-diff-heading h2 {
@@ -787,6 +789,27 @@
   font-size: 12px;
 }
 
+.discard-files {
+  overflow: auto;
+  max-height: 200px;
+  margin: 0 0 14px;
+  padding: 0;
+  border-block: 1px solid var(--border);
+  list-style: none;
+}
+
+.discard-files li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 0;
+}
+
+.discard-files code {
+  overflow-wrap: anywhere;
+  font: 11px "Geist Mono", monospace;
+}
+
 .file-diff-patch {
   min-height: 0;
   flex: 1;
@@ -956,8 +979,12 @@
 
 .status-heading {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  justify-content: space-between;
+}
+
+.status-heading h2 {
+  white-space: nowrap;
 }
 
 .status-count {

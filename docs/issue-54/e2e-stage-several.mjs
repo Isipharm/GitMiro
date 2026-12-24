@@ -43,7 +43,7 @@ async function filesGroup() {
   await wait("document.querySelectorAll('.diff-line').length");
   check("a click anywhere on a row opens its diff and marks the file", await marked(UNSTAGED) === "b.txt" && /b\.txt/.test(await text(".file-diff-heading")) && / Stage all$/.test(await heading(UNSTAGED)));
   await mouse(row(UNSTAGED, "gone.txt"), CTRL);
-  check("Ctrl adds a file; the diff stays", await marked(UNSTAGED) === "b.txt,gone.txt" && await heading(UNSTAGED) === "Unstaged changes 8 Stage selected (2)" && /b\.txt/.test(await text(".file-diff-heading")), await heading(UNSTAGED));
+  check("Ctrl adds a file; the diff stays", await marked(UNSTAGED) === "b.txt,gone.txt" && await heading(UNSTAGED) === "Unstaged changes 8 Stage 2 files" && /b\.txt/.test(await text(".file-diff-heading")), await heading(UNSTAGED));
   await mouse(row(UNSTAGED, "gone.txt"), CTRL);
   check("Ctrl again removes it", await marked(UNSTAGED) === "b.txt" && / Stage all$/.test(await heading(UNSTAGED)));
   await mouse(row(UNSTAGED, "d.txt"), SHIFT);
@@ -51,9 +51,9 @@ async function filesGroup() {
   check("Shift adds the files in between, and selects no text", await marked(UNSTAGED) === "[a].txt,b.txt,c.txt,d.txt" && await ev("return getSelection().toString()") === "", await marked(UNSTAGED));
   await shot("stage-selected");
   await click("document.querySelector('.diff-hunk-action')");
-  check("staging a hunk of the open diff keeps the selection", await said("Staged hunk 1 of b.txt") && await marked(UNSTAGED) === "[a].txt,b.txt,c.txt,d.txt" && / Stage selected \(4\)$/.test(await heading(UNSTAGED)), await heading(UNSTAGED));
+  check("staging a hunk of the open diff keeps the selection", await said("Staged hunk 1 of b.txt") && await marked(UNSTAGED) === "[a].txt,b.txt,c.txt,d.txt" && / Stage 4 files$/.test(await heading(UNSTAGED)), await heading(UNSTAGED));
 
-  await mouse(button(UNSTAGED, "Stage selected (4)"), 0, false);
+  await mouse(button(UNSTAGED, "Stage 4 files"), 0, false);
   check("Stage selected stages these files and no other", await said("Staged 4 files") && index(repo) === "[a].txt,b.txt,c.txt,d.txt,s.txt" && await listed(UNSTAGED) === "a.txt,e.txt,folder/é & co.txt,gone.txt", index(repo));
   check("the open diff follows its file into the staged list", await wait("/Staged changes/.test(document.querySelector('.file-diff-heading')?.innerText)") && await marked(STAGED) === "b.txt" && await marked(UNSTAGED) === "");
   check("the message box takes the focus", await wait("document.activeElement?.id==='commit-message'"));
@@ -74,9 +74,9 @@ async function filesGroup() {
   // With the keyboard.
   await space(file(STAGED, "[a].txt"), CTRL);
   await space(file(STAGED, "c.txt"), SHIFT);
-  check("Ctrl+Space and Shift+Space select too", await marked(STAGED) === "[a].txt,b.txt,c.txt" && await heading(STAGED) === "Staged changes 5 Unstage selected (3)", await heading(STAGED));
+  check("Ctrl+Space and Shift+Space select too", await marked(STAGED) === "[a].txt,b.txt,c.txt" && await heading(STAGED) === "Staged changes 5 Unstage 3 files", await heading(STAGED));
   git(repo, "reset", "-q", "--", "b.txt"); // in a terminal: the page still lists it as staged
-  await click(button(STAGED, "Unstage selected (3)"));
+  await click(button(STAGED, "Unstage 3 files"));
   check("a file that left the list meanwhile does not stop the others", await said("Unstaged 3 files") && index(repo) === "d.txt,s.txt" && !await has(".status-column [role=alert]"), index(repo));
 
   await mouse(`${row(UNSTAGED, "e.txt")}.querySelector('[data-group]')`, 0, false);
@@ -91,7 +91,7 @@ async function filesGroup() {
 
   writeFileSync(join(repo, ".git/index.lock"), "");
   await mouse(row(STAGED, "a.txt"), CTRL); await mouse(row(STAGED, "b.txt"), CTRL);
-  await click(button(STAGED, "Unstage selected (2)"));
+  await click(button(STAGED, "Unstage 2 files"));
   check("a refusal is shown, and the selection kept to try again", await wait("/index\\.lock/.test(document.querySelector('.status-column [role=alert]')?.innerText)") && await marked(STAGED) === "a.txt,b.txt");
   rmSync(join(repo, ".git/index.lock"));
   await escape();
@@ -119,7 +119,7 @@ async function mergeGroup() {
   await click(button(".conflict-block-actions", "Current"));
   const resolver = await text(".conflict-blocks");
   await mouse(row(UNSTAGED, "local.txt"), CTRL); await mouse(row(UNSTAGED, "conflict.txt"), CTRL); await mouse(row(UNSTAGED, "nested/"), CTRL); await mouse(row(UNSTAGED, "new.txt"), CTRL);
-  check("a conflict and a nested repository are not selected with the others", await marked(UNSTAGED) === "local.txt,new.txt" && / Stage selected \(2\)$/.test(await heading(UNSTAGED)), await marked(UNSTAGED));
+  check("a conflict and a nested repository are not selected with the others", await marked(UNSTAGED) === "local.txt,new.txt" && / Stage 2 files$/.test(await heading(UNSTAGED)), await marked(UNSTAGED));
   await mouse(row(UNSTAGED, "new.txt"), CTRL); await mouse(row(UNSTAGED, "local.txt"), CTRL);
   await click(button(UNSTAGED, "Stage all"));
   check("Stage all leaves the conflict and the nested repository", await said("Staged 2 files") && index(repo) === "conflict.txt,local.txt,merged.txt,new.txt,second.txt" && await listed(STAGED) === "local.txt,merged.txt,new.txt" && await listed(UNSTAGED) === "conflict.txt,nested/,second.txt", `${index(repo)} / ${await listed(UNSTAGED)}`);

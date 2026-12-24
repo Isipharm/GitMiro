@@ -2,12 +2,13 @@
 //! the GM-58 porcelain fixtures (clean repository, real rename, Unicode and spaces) taken over by GM-73.
 //! GM-74: the same engine driven line by line (GM-60 section 8).
 //! Issue #54: several files, or every change, at once.
+//! Issue #55: discarding lines of the working tree.
 use crate::conflict_blocks::tests::conflicted;
 use crate::regression_tests::{TempRepo, listed, merging};
 use crate::{
-    Collect, DiffLine, FileDiff, FileDiffKind, Hunk, HunkSelection, LineKind, RepositoryStatus,
-    StatusFiles, StatusGroup, StatusKind, apply_selection, execute_ok, file_diff, git_command,
-    git_in, has_filter_attribute, parse_hunks, repository_status, selection_patch,
+    Collect, DiffLine, FileDiff, FileDiffKind, Hunk, HunkSelection, LineAction, LineKind,
+    RepositoryStatus, StatusFiles, StatusGroup, StatusKind, apply_selection, execute_ok, file_diff,
+    git_command, git_in, has_filter_attribute, parse_hunks, repository_status, selection_patch,
     stage_status_paths, unstage_status_paths,
 };
 use std::fs;
@@ -51,7 +52,11 @@ fn apply(
     apply_selection(
         &repo.path,
         name.as_bytes(),
-        group,
+        if group == STAGED {
+            LineAction::Unstage
+        } else {
+            LineAction::Stage
+        },
         shown.snapshot.as_deref().unwrap(),
         &selection,
     )
@@ -493,7 +498,13 @@ fn refuses_binary_submodule_symlink_conflict_filter_deleted_and_large_files_with
     assert!(matches!(shown.kind, FileDiffKind::Binary));
     assert!(shown.snapshot.is_none() && shown.hunks.is_empty());
     assert_refused(&repo, "binary.dat", "whole file", || {
-        apply_selection(&repo.path, b"binary.dat", UNSTAGED, "", &[lines(0, &[0])])
+        apply_selection(
+            &repo.path,
+            b"binary.dat",
+            LineAction::Stage,
+            "",
+            &[lines(0, &[0])],
+        )
     });
 
     // Text that is not UTF-8 (Latin-1): Git prints a text diff, GitMiro classifies it as binary.
@@ -502,7 +513,13 @@ fn refuses_binary_submodule_symlink_conflict_filter_deleted_and_large_files_with
     let shown = diff(&repo, "latin1.txt", STAGED);
     assert!(matches!(shown.kind, FileDiffKind::Binary));
     assert_refused(&repo, "latin1.txt", "whole file", || {
-        apply_selection(&repo.path, b"latin1.txt", STAGED, "", &[lines(0, &[0])])
+        apply_selection(
+            &repo.path,
+            b"latin1.txt",
+            LineAction::Unstage,
+            "",
+            &[lines(0, &[0])],
+        )
     });
 
     // Gitlink: classified as a submodule by its mode, not shown as text (pre-existing bug fixed by GM-73).
@@ -569,7 +586,13 @@ fn refuses_binary_submodule_symlink_conflict_filter_deleted_and_large_files_with
     // A diff over the output cap is refused like `get_file_diff`.
     fs::write(repo.path.join("large.txt"), "x\n".repeat(300 * 1024)).unwrap();
     assert_refused(&repo, "large.txt", "output exceeded", || {
-        apply_selection(&repo.path, b"large.txt", UNSTAGED, "", &[lines(0, &[0])])
+        apply_selection(
+            &repo.path,
+            b"large.txt",
+            LineAction::Stage,
+            "",
+            &[lines(0, &[0])],
+        )
     });
 
     // Conflict, in a repository of its own.
@@ -589,7 +612,13 @@ fn refuses_binary_submodule_symlink_conflict_filter_deleted_and_large_files_with
     let shown = diff(&repo, "conflict.txt", UNSTAGED);
     assert!(matches!(shown.kind, FileDiffKind::Conflict));
     assert_refused(&repo, "conflict.txt", "Resolve the conflict", || {
-        apply_selection(&repo.path, b"conflict.txt", UNSTAGED, "", &[lines(0, &[0])])
+        apply_selection(
+            &repo.path,
+            b"conflict.txt",
+            LineAction::Stage,
+            "",
+            &[lines(0, &[0])],
+        )
     });
 }
 
@@ -1199,7 +1228,7 @@ fn offers_no_hunks_for_a_type_change_from_an_empty_file() {
         apply_selection(
             &repo.path,
             b"empty",
-            STAGED,
+            LineAction::Unstage,
             shown.snapshot.as_deref().unwrap(),
             &[lines(0, &[0])],
         )
@@ -1237,7 +1266,7 @@ fn stages_a_hunk_of_a_non_utf8_name_with_quote_path_off() {
     apply_selection(
         &repo.path,
         name,
-        UNSTAGED,
+        LineAction::Stage,
         shown.snapshot.as_deref().unwrap(),
         &[whole(&shown, 0)],
     )
@@ -1524,4 +1553,108 @@ fn everything_has_to_be_asked_for_by_name() {
     for json in ["null", "[]", "{}", "{\"listed\":null}"] {
         assert!(parse(json).is_err(), "{json}");
     }
+}
+
+// --- Discarding lines (issue #55) ---
+
+fn discard(
+    repo: &TempRepo,
+    name: &str,
+    selection: Vec<HunkSelection>,
+) -> Result<RepositoryStatus, String> {
+    let shown = diff(repo, name, UNSTAGED);
+    apply_selection(
+        &repo.path,
+        name.as_bytes(),
+        LineAction::Discard,
+        shown.snapshot.as_deref().unwrap(),
+        &selection,
+    )
+}
+
+/// The lines go from the working tree only: what is staged, and the changes that are not selected, stay.
+#[test]
+fn discards_a_hunk_then_lines_of_the_working_tree() {
+    let repo = TempRepo::new();
+    repo.commit_file("f.txt", &numbered(30), "base");
+    repo.write("f.txt", &numbered(30).replace("l15\n", "staged\n"));
+    repo.git(&["add", "f.txt"]);
+    let kept = numbered(30).replace("l15\n", "staged\n");
+    // Two hunks: l2 replaced and a line added after it, l28 removed.
+    repo.write(
+        "f.txt",
+        &kept.replace("l2\n", "L2\nnew\n").replace("l28\n", ""),
+    );
+
+    let shown = diff(&repo, "f.txt", UNSTAGED);
+    assert_eq!(shown.hunks.len(), 2);
+    let status = discard(&repo, "f.txt", vec![whole(&shown, 1)]).unwrap();
+    assert!(has(&status.staged, "f.txt", StatusKind::Modified));
+    assert_eq!(
+        worktree(&repo, "f.txt"),
+        kept.replace("l2\n", "L2\nnew\n").into_bytes()
+    );
+
+    // Lines: ` l1`, `-l2`, `+L2`, `+new`, ... The replaced line comes back, the added one stays.
+    discard(&repo, "f.txt", vec![lines(0, &[1, 2])]).unwrap();
+    assert_eq!(
+        worktree(&repo, "f.txt"),
+        kept.replace("l2\n", "l2\nnew\n").into_bytes()
+    );
+    assert_eq!(index(&repo, "f.txt"), kept.into_bytes());
+}
+
+/// The diff shows the form of the index: the file keeps its own line endings.
+#[test]
+fn discards_lines_of_a_file_with_windows_line_endings() {
+    for autocrlf in ["true", "false"] {
+        let repo = TempRepo::new();
+        repo.git(&["config", "core.autocrlf", autocrlf]);
+        repo.commit_file("f.txt", "a\r\nb\r\nc\r\n", "base");
+        repo.write("f.txt", "a\r\nB\r\nc\r\nd\r\n");
+        // ` a`, `-b`, `+B`, ` c`, `+d`.
+        discard(&repo, "f.txt", vec![lines(0, &[1, 2])]).unwrap();
+        assert_eq!(
+            worktree(&repo, "f.txt"),
+            b"a\r\nb\r\nc\r\nd\r\n",
+            "autocrlf={autocrlf}"
+        );
+    }
+}
+
+#[test]
+fn refuses_to_discard_what_the_page_did_not_show() {
+    let repo = TempRepo::new();
+    repo.commit_file("f.txt", &numbered(3), "base");
+    repo.write("f.txt", "L1\nl2\nl3\n");
+    let shown = diff(&repo, "f.txt", UNSTAGED);
+    let stale = shown.snapshot.unwrap();
+    // Typed since: the indices would name other lines.
+    repo.write("f.txt", "typed\nL1\nl2\nl3\n");
+    assert_refused(&repo, "f.txt", "changed since its diff was shown", || {
+        apply_selection(
+            &repo.path,
+            b"f.txt",
+            LineAction::Discard,
+            &stale,
+            &[lines(0, &[0, 1])],
+        )
+    });
+
+    // Without its lines, a new file would be an empty one: it is deleted instead.
+    repo.write("new.txt", "new\n");
+    assert_refused(&repo, "new.txt", "delete it instead", || {
+        discard(&repo, "new.txt", vec![lines(0, &[0])])
+    });
+
+    let repo = conflicted(&[(
+        "conflict.txt",
+        Some(b"base\n"),
+        Some(b"ours\n"),
+        Some(b"theirs\n"),
+    )]);
+    repo.write("keep.txt", "changed\n");
+    assert_refused(&repo, "keep.txt", "finish or abort it before", || {
+        discard(&repo, "keep.txt", vec![lines(0, &[0, 1])])
+    });
 }

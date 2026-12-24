@@ -241,7 +241,7 @@ fn file_uri(path: &Path) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{Revealed, launch, open_command, select_command, show};
     use crate::regression_tests::TempRepo;
     use crate::test_dirs::TempDir;
@@ -462,7 +462,7 @@ mod tests {
     }
 
     /// A directory link (symbolic link, or junction on Windows, which needs no privilege) to a folder outside.
-    fn link_outside(repo: &TempRepo, outside: &Path) -> PathBuf {
+    pub(crate) fn link_outside(repo: &TempRepo, outside: &Path) -> PathBuf {
         let link = repo.path.join("link");
         #[cfg(unix)]
         std::os::unix::fs::symlink(outside, &link).unwrap();

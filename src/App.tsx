@@ -77,6 +77,7 @@ import {
   type Hunk,
   type HunkSelection,
   type LineSelection,
+  type StatusEntry,
   type StatusGroup,
   diffGroupAfterChange,
   fileKey,
@@ -93,6 +94,7 @@ import {
   unstagesAllOfNewFile,
   wholeHunk,
 } from "./diff-selection";
+import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
 import { reachableCommitIds } from "./history-filter";
 import { isNearEnd } from "./scroll";
 import { type LoadedSettings, type Settings, applyTheme, resolveTheme } from "./theme";
@@ -140,7 +142,6 @@ type RepositoryStatus = {
   /** The actions Rust offers for `operation`; their preparation can still refuse them. */
   operation_actions: Action[];
 };
-type StatusEntry = { path: string; path_bytes: number[]; kind: "added" | "modified" | "removed" | "conflicting" };
 type ConflictVersion = { kind: "text" | "binary" | "submodule" | "deleted" | "tooLarge"; content: string | null };
 /** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
 type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string };
@@ -246,11 +247,15 @@ type LineControls = {
   onToggle: (key: string) => void;
   onClear: () => void;
   onApply: (selection: HunkSelection[], noun: string) => void;
+  /** Absent when the lines have no earlier version to go back to in the working tree. */
+  onDiscard?: (selection: HunkSelection[], noun: string) => void;
+  discardBlocked?: string;
 };
 
-function DiffToolbar({ hunks, group, keys, busy, unstagesAll, onClear, onApply }: LineControls & { hunks: Hunk[] }) {
+function DiffToolbar({ hunks, group, keys, busy, unstagesAll, onClear, onApply, onDiscard, discardBlocked }: LineControls & { hunks: Hunk[] }) {
   const verb = group === "unstaged" ? "Stage" : "Unstage";
   const selection = toSelection(keys);
+  const noun = keys.size === 1 ? "1 line" : `${keys.size} lines`;
   const allSelected = keys.size > 0 && unstagesAll(selection);
   // A staged new file is diffed against /dev/null: always one hunk.
   const wholeFileOnly = unstagesAll(wholeHunk(hunks, 0));
@@ -260,10 +265,15 @@ function DiffToolbar({ hunks, group, keys, busy, unstagesAll, onClear, onApply }
         className="button button-primary"
         type="button"
         disabled={busy || !keys.size || allSelected}
-        onClick={() => onApply(selection, keys.size === 1 ? "1 line" : `${keys.size} lines`)}
+        onClick={() => onApply(selection, noun)}
       >
         {verb} selected lines{keys.size ? ` (${keys.size})` : ""}
       </button>
+      {onDiscard && (
+        <button className="button button-danger" type="button" disabled={busy || !keys.size || !!discardBlocked} title={discardBlocked} onClick={() => onDiscard(selection, noun)}>
+          Discard…
+        </button>
+      )}
       <button className="button button-secondary" type="button" disabled={busy || !keys.size} onClick={onClear}>
         Clear selection
       </button>
@@ -299,6 +309,18 @@ function DiffHunks({ hunks, controls }: { hunks: Hunk[]; controls?: LineControls
                       onClick={() => controls.onApply(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
                     >
                       {verb} hunk
+                    </button>
+                  )}
+                  {controls?.onDiscard && (
+                    <button
+                      className="status-action"
+                      type="button"
+                      aria-label={`Discard hunk ${position}`}
+                      title={controls.discardBlocked}
+                      disabled={controls.busy || !!controls.discardBlocked}
+                      onClick={() => controls.onDiscard?.(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
+                    >
+                      Discard hunk…
                     </button>
                   )}
                 </header>
@@ -402,6 +424,20 @@ function CommitFileDiff({ path, commitId, file, onBack }: { path: string; commit
   );
 }
 
+/** What each action on whole files runs, the list the files come from, the one an open diff follows them to, its words. */
+const FILE_ACTIONS = {
+  stage: { command: "stage_status_entries", group: "unstaged", next: "staged", words: ["Staging", "Staged"] },
+  unstage: { command: "unstage_status_entries", group: "staged", next: "unstaged", words: ["Unstaging", "Unstaged"] },
+  staged: { command: "discard_status_entries", group: "staged", next: "unstaged", words: ["Discarding the changes of", "Discarded the changes of"] },
+  unstaged: { command: "discard_status_entries", group: "unstaged", next: "staged", words: ["Discarding the changes of", "Discarded the changes of"] },
+  delete: { command: "discard_status_entries", group: "unstaged", next: "unstaged", words: ["Deleting", "Deleted"] },
+} as const;
+
+/** A conflict is settled on its own, a nested repository (final slash) is none of our business. */
+const isPlainChange = ({ kind, path }: StatusEntry) => kind !== "conflicting" && !path.endsWith("/");
+/** Unstaged changes of a submodule are in its folder, which nothing here touches. */
+const isDiscardable = (group: StatusGroup, entry: StatusEntry) => isPlainChange(entry) && (group === "staged" || !entry.submodule);
+
 const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
 const RECENT_REPOSITORIES_KEY = "gitmiro.recentRepositories";
 
@@ -478,6 +514,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const identityOpenerRef = useRef<HTMLElement | null>(null);
   const [keepSide, setKeepSide] = useState<KeepSide | null>(null);
   const keepSideOpenerRef = useRef<HTMLElement | null>(null);
+  const [discardRequest, setDiscardRequest] = useState<DiscardRequest | null>(null);
+  const discardOpenerRef = useRef<HTMLElement | null>(null);
   const themeOpenerRef = useRef<HTMLElement | null>(null);
   const cloneOpenerRef = useRef<HTMLElement | null>(null);
   const cloningRef = useRef(false);
@@ -1382,6 +1420,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const diffKeys = selectedKeys(lineSelection, fileDiff?.snapshot);
   const otherDiffGroup = (["staged", "unstaged"] as const).find((group) => selectedDiff && group !== selectedDiff.group
     && repository?.status[group].some((entry) => samePathBytes(entry.path_bytes, selectedDiff.pathBytes)));
+  const shownEntry = selectedDiff && repository?.status[selectedDiff.group].find((entry) => samePathBytes(entry.path_bytes, selectedDiff.pathBytes));
+  // Rust refuses it as well: the changes may be the operation's own. Conflicts alone, as a stash leaves them, do not block.
+  const discardBlocked = operation.kind === "none" || operation.kind === "conflicts_only" ? undefined
+    : `Finish or abort the ${operationName(operation)} before discarding changes`;
 
   async function loadMoreCommits() {
     if (!repository || !repository.has_more_commits || loadingMoreRef.current) return;
@@ -1541,15 +1583,16 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     };
   }
 
-  // Stages (unstaged diff) or unstages (staged diff) lines of the displayed diff. Rust checks the snapshot and rebuilds
-  // the patch; a stale diff is refused with an error and a Reload diff button, never re-applied nor turned into a
-  // whole-file action.
-  async function applyLineSelection(selection: HunkSelection[], noun: string) {
+  // Stages (unstaged diff) or unstages (staged diff) lines of the displayed diff, or discards those the user confirmed on
+  // the diff `discardedOn`. Rust checks the snapshot and rebuilds the patch; a stale diff is refused with an error and a
+  // Reload diff button, never re-applied nor turned into a whole-file action.
+  async function applyLineSelection(selection: HunkSelection[], noun: string, discardedOn?: string) {
     const current = selectedDiffRef.current;
-    const snapshot = fileDiff?.snapshot;
+    const snapshot = discardedOn ?? fileDiff?.snapshot;
     if (!repository || !current || !snapshot || !selection.length || changingStatusRef.current || committingRef.current) return;
     const targetPath = repository.path;
-    const [running, done] = current.group === "unstaged" ? ["Staging", "Staged"] : ["Unstaging", "Unstaged"];
+    const [action, running, done] = discardedOn ? ["discard", "Discarding", "Discarded"]
+      : current.group === "unstaged" ? ["stage", "Staging", "Staged"] : ["unstage", "Unstaging", "Unstaged"];
     changingStatusRef.current = true;
     setChangingStatus(true);
     const requestId = ++statusRefreshRef.current;
@@ -1567,7 +1610,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       const status = await invoke<RepositoryStatus>("apply_diff_selection", {
         path: targetPath,
         pathBytes: current.pathBytes,
-        group: current.group,
+        action,
         snapshot,
         selection,
       });
@@ -1661,21 +1704,37 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
   }
 
-  // Stages or unstages the file of a row, the files selected in a list or, with `all`, every change: also the ones that a
-  // truncated list leaves out.
-  function changeFiles(action: "stage" | "unstage", entries: StatusEntry[], all = false) {
-    const [group, nextGroup] = action === "stage" ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const;
-    const [running, done] = action === "stage" ? ["Staging", "Staged"] : ["Unstaging", "Unstaged"];
+  // Stages, unstages or discards the file of a row, the files selected in a list or, with `all`, every change: also the
+  // ones that a truncated list leaves out.
+  async function changeFiles(action: keyof typeof FILE_ACTIONS, entries: StatusEntry[], all = false) {
+    const { command, group, next, words: [running, done] } = FILE_ACTIONS[action];
     const what = all && repository?.status.truncated ? "all files" : entries.length === 1 ? entries[0].path : `${entries.length} files`;
     const files = entries.map((entry) => entry.path_bytes);
-    const index = repository?.status[group].indexOf(entries[0]) ?? 0;
-    void changeStatus(`${action}_status_entries`, { files: all ? "all" : { listed: files } }, files, nextGroup, [`${running} ${what}…`, `${done} ${what}`], () => {
+    const index = repository?.status[group].findIndex((entry) => samePathBytes(entry.path_bytes, files[0])) ?? 0;
+    const targetPath = repository?.path;
+    let failure = null as string | null;
+    await changeStatus(command, { action, files: all ? "all" : { listed: files } }, files, next, [`${running} ${what}…`, `${done} ${what}`], () => {
       // The entry leaves its list: keep the focus on the same row of that list, which now holds the next entry. After
       // several, the message box takes it: a second Enter must not act on the files that are left.
       if (all || entries.length > 1) return null;
       const buttons = document.querySelectorAll<HTMLElement>(`button[data-group="${group}"]`);
       return buttons[Math.min(index, buttons.length - 1)];
-    });
+    }, { onError: (message) => { failure = message; } });
+    if (failure === null) return;
+    // The list was out of date, or some of the files are discarded all the same: it is read again under the error.
+    await refreshStatusAndDiff(() => {});
+    if (repositoryPathRef.current === targetPath) setStatusError(failure);
+  }
+
+  function askDiscard(request: DiscardRequest) {
+    discardOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setDiscardRequest(request);
+  }
+
+  function confirmDiscard(request: DiscardRequest) {
+    setDiscardRequest(null);
+    if (request.action === "lines") void applyLineSelection(request.selection, request.noun, request.snapshot);
+    else void changeFiles(request.action, request.entries, request.all);
   }
 
   // Read-only: no status reload, and the focus stays on the button. It has its own error, leaves the status line to a
@@ -1993,6 +2052,32 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     >
                       Show in file explorer
                     </button>
+                    {shownEntry && isDiscardable(selectedDiff.group, shownEntry) && (
+                      <>
+                        {(selectedDiff.group === "staged" || shownEntry.kind !== "added") && (
+                          <button
+                            className="button button-danger"
+                            type="button"
+                            disabled={changingStatus || committing || !!discardBlocked}
+                            title={discardBlocked}
+                            onClick={() => askDiscard({ action: selectedDiff.group, entries: [shownEntry], all: false })}
+                          >
+                            Discard changes…
+                          </button>
+                        )}
+                        {selectedDiff.group === "unstaged" && shownEntry.kind !== "removed" && (
+                          <button
+                            className="button button-danger"
+                            type="button"
+                            disabled={changingStatus || committing || !!discardBlocked}
+                            title={discardBlocked}
+                            onClick={() => askDiscard({ action: "delete", entries: [shownEntry], all: false })}
+                          >
+                            Delete file…
+                          </button>
+                        )}
+                      </>
+                    )}
                   </header>
                   {diffLoading && <p className="muted" role="status">Loading diff…</p>}
                   {diffError && (
@@ -2102,6 +2187,12 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                           setLineSelection({ snapshot: null, keys: new Set() });
                         },
                         onApply: (selection, noun) => void applyLineSelection(selection, noun),
+                        onDiscard: selectedDiff.group === "staged" || /^new file mode /m.test(fileDiff.snapshot ?? "") ? undefined : (selection, noun) => {
+                          const kinds = selection.flatMap(({ hunk, lines }) => lines.map((line) => fileDiff.hunks[hunk].lines[line].kind));
+                          const added = kinds.filter((kind) => kind === "added").length;
+                          askDiscard({ action: "lines", path: selectedDiff.path, noun, selection, snapshot: fileDiff.snapshot ?? "", added, removed: kinds.length - added });
+                        },
+                        discardBlocked,
                       }}
                     />
                   )}
@@ -2233,23 +2324,39 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   const entries = repository.status[group];
                   const title = group === "staged" ? "Staged changes" : "Unstaged changes";
                   const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
-                  // A conflict is staged on its own, once resolved; a nested repository (final slash) cannot be.
-                  const selectable = entries.filter((entry) => entry.kind !== "conflicting" && !entry.path.endsWith("/"));
+                  const selectable = entries.filter(isPlainChange);
                   const isSelected = (entry: StatusEntry) => fileSelection?.group === group && fileSelection.keys.has(fileKey(entry.path_bytes));
                   const selected = selectable.filter(isSelected);
                   const several = selected.length > 1;
+                  const discardable = (several ? selected : selectable).filter((entry) => isDiscardable(group, entry));
+                  const discardLabel = several ? `Discard the changes of the ${selected.length} selected files` : `Discard all ${group} changes`;
+                  const { truncated } = repository.status;
                   return (
                     <section className="status-pane" aria-label={title} key={group}>
                       <div className="status-heading">
                         <h2>{title} <span className="status-count">{entries.length}</span></h2>
-                        <button
-                          className="status-action"
-                          type="button"
-                          onClick={() => changeFiles(action, several ? selected : selectable, !several)}
-                          disabled={changingStatus || committing || !(selectable.length || repository.status.truncated)}
-                        >
-                          {several ? `${verb} selected (${selected.length})` : `${verb} all`}
-                        </button>
+                        <span className="status-actions">
+                          <button
+                            className="status-action"
+                            type="button"
+                            aria-label={`${discardLabel}…`}
+                            title={discardBlocked ?? `${discardLabel}…`}
+                            onClick={() => askDiscard({ action: group, entries: discardable, all: !several && truncated })}
+                            disabled={changingStatus || committing || !!discardBlocked || !(discardable.length || (truncated && !several))}
+                          >
+                            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                              <path d="M6 2.5 2.5 6 6 9.5M2.5 6H10a3.75 3.75 0 0 1 0 7.5H6.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          </button>
+                          <button
+                            className="status-action"
+                            type="button"
+                            onClick={() => void changeFiles(action, several ? selected : selectable, !several)}
+                            disabled={changingStatus || committing || !(selectable.length || truncated)}
+                          >
+                            {several ? `${verb} ${selected.length} files` : `${verb} all`}
+                          </button>
+                        </span>
                       </div>
                       {entries.length ? (
                         <ul>
@@ -2294,7 +2401,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                     className="status-action"
                                     type="button"
                                     aria-label={`Unstage ${entry.path}`}
-                                    onClick={() => changeFiles("unstage", [entry])}
+                                    onClick={() => void changeFiles("unstage", [entry])}
                                     disabled={changingStatus || committing}
                                   >
                                     Unstage
@@ -2305,7 +2412,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                     className="status-action"
                                     type="button"
                                     aria-label={`${entry.kind === "conflicting" ? "Stage resolution for" : "Stage"} ${entry.path}`}
-                                    onClick={() => changeFiles("stage", [entry])}
+                                    onClick={() => void changeFiles("stage", [entry])}
                                     disabled={changingStatus || committing}
                                   >
                                     {entry.kind === "conflicting" ? "Stage resolution" : "Stage"}
@@ -2394,6 +2501,14 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
             )}
           </section>
         </section>
+      )}
+      {discardRequest && (
+        <DiscardDialog
+          request={discardRequest}
+          busy={changingStatus || committing}
+          onCancel={() => closeDialog(setDiscardRequest, discardOpenerRef)}
+          onConfirm={() => confirmDiscard(discardRequest)}
+        />
       )}
       {keepSide && (
         // Modal, opened on Cancel; Escape presses Cancel (key handler above). Nothing is written before the confirmation.

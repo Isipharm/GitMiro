@@ -274,3 +274,18 @@ trailer. GPG/SSH commit signing is unaffected: `git commit` still honors the use
   sign-off deviation accepted (section 10).
 - GM-73: the `Subproject commit` misclassification (section 4) is a pre-existing bug fixed on the way.
 - Mode-change behavior is designed but not verified on Windows; GM-73 needs a macOS run of that test.
+
+## 12. Discarding lines (issue #55)
+
+`apply_diff_selection` now takes `action: "stage" | "unstage" | "discard"` instead of `group`. A discard is the patch of
+an unstage, built from the unstaged diff and applied with `git apply -R` on the worktree, without `--cached`. The checks
+of sections 5 and 6 are the same; what differs:
+
+- The worktree is written, the index is not. The lines are in no version Git keeps, so the page asks first, and sends the
+  snapshot of the diff the question was asked on, not of the one shown when the user answers.
+- Refused while a Git operation is in progress, except for conflicts alone (a stash that did not apply).
+- Refused for an untracked or intent-to-add file: it has no version to go back to. It can be deleted as a whole.
+- `git apply -R` writes the file with the line endings it has, with `core.autocrlf` on or off (tested).
+
+Whole files go through `discard_status_entries` (`src-tauri/src/discard.rs`), which says why `git restore` alone would lose
+files that nobody asked to discard.
