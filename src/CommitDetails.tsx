@@ -1,10 +1,11 @@
-// The commit selected in the history, shown in place of the local changes (issue #53). Read-only.
+// The commit selected in the history, shown in place of the local changes (issue #53), or a stash (issue #56). Read-only.
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
+import type { Stash } from "./StashActions";
 
 type GitPath = { path: string; path_bytes: number[] };
-/** A file the commit changed; `original` is the path a rename took away. */
-export type ChangedFile = GitPath & { kind: "added" | "modified" | "removed" | "renamed"; original: GitPath | null };
+/** A file the commit changed; `original` is the path a rename took away, `commit` the one that holds a new file of a stash. */
+export type ChangedFile = GitPath & { kind: "added" | "modified" | "removed" | "renamed"; original: GitPath | null; commit?: string };
 
 type Details = {
   id: string;
@@ -20,12 +21,15 @@ type Details = {
   truncated: boolean;
 };
 
-export const changedFileId = (file: ChangedFile) => `diff-commit-${file.path_bytes.join("-")}`;
+export const changedFileId = (file: ChangedFile) => `diff-commit-${file.commit ?? ""}${file.path_bytes.join("-")}`;
 
 /** Mounted with the commit as its `key`: it reads that commit once, and an answer that comes late goes nowhere. */
-export function CommitDetails({ path, commitId, openFile, onOpen, onClose }: {
+export function CommitDetails({ path, commitId, stash, actions, openFile, onOpen, onClose }: {
   path: string;
   commitId: string;
+  /** The stash this commit is. */
+  stash?: Stash;
+  actions?: ReactNode;
   /** The file whose diff is shown. */
   openFile: ChangedFile | null;
   onOpen: (file: ChangedFile) => void;
@@ -36,7 +40,15 @@ export function CommitDetails({ path, commitId, openFile, onOpen, onClose }: {
   const [copied, setCopied] = useState("");
 
   useEffect(() => {
-    invoke<Details>("get_commit_details", { path, commitId }).then(setDetails, (failure) => setError(String(failure)));
+    const read = (id: string) => invoke<Details>("get_commit_details", { path, commitId: id });
+    // Git keeps the new files of a stash in a commit of their own.
+    const commit = stash?.parents[2];
+    Promise.all([read(commitId), commit && read(commit)]).then(([details, extra]) => setDetails(extra ? {
+      ...details,
+      files: [...details.files, ...extra.files.map((file) => ({ ...file, commit }))],
+      added: details.added + extra.added,
+      truncated: details.truncated || extra.truncated,
+    } : details), (failure) => setError(String(failure)));
   }, []);
 
   async function copyHash() {
@@ -49,8 +61,8 @@ export function CommitDetails({ path, commitId, openFile, onOpen, onClose }: {
   }
 
   return (
-    <aside className="status-column" aria-label="Commit details">
-      <section className="commit-details" aria-label="Commit">
+    <aside className="status-column" aria-label={stash ? "Stash details" : "Commit details"}>
+      <section className="commit-details" aria-label={stash ? "Stash" : "Commit"}>
         <button id="commit-back" className="button button-secondary" type="button" onClick={onClose}>Back to local changes</button>
         <p className="commit-hash">
           <code title={commitId}>{commitId.slice(0, 7)}</code>
@@ -64,10 +76,11 @@ export function CommitDetails({ path, commitId, openFile, onOpen, onClose }: {
             {details.body && <pre className="commit-body" role="region" aria-label="Commit message body" tabIndex={0}>{details.body}</pre>}
             <p>{details.author} <span className="muted">&lt;{details.email}&gt;</span></p>
             <p className="muted">{new Date(details.date).toLocaleString()}</p>
-            {details.parents.length > 1 && (
+            {details.parents.length > 1 && !stash && (
               <p className="muted">Merge commit: its changes are those made to its first parent, {details.parents[0].slice(0, 7)}.</p>
             )}
           </>}
+        {actions}
       </section>
       {details && (
         <section className="status-pane" aria-label="Files changed">

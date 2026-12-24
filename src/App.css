@@ -1130,6 +1130,11 @@
   stroke-width: 2;
 }
 
+.graph-stash {
+  fill: var(--surface-window);
+  stroke-width: 2;
+}
+
 .commit-list code {
   grid-column: 2;
   grid-row: 1;
@@ -1393,7 +1398,7 @@
 }
 
 /* GM-94: remotes and fetch in the sidebar and their dialogs. */
-.remotes-group > .branch-actions {
+.reference-group > .branch-actions {
   margin-bottom: 8px;
 }
 

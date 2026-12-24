@@ -30,6 +30,7 @@ mod recovery;
 mod remotes;
 mod reveal;
 mod settings;
+mod stash;
 mod tags;
 
 const MAX_GIT_STDOUT_BYTES: usize = 512 * 1024;
@@ -92,6 +93,8 @@ struct GitReference {
 struct HistoryRefs {
     tips: Vec<String>,
     references: Vec<GitReference>,
+    /// Shown in the history too, each on the commit it was made on (issue #56).
+    stashes: Vec<stash::Stash>,
 }
 
 #[derive(Serialize)]
@@ -311,6 +314,8 @@ enum StatusKind {
 struct CommitPage {
     commits: Vec<Commit>,
     has_more_commits: bool,
+    /// The commits Git listed so far, the hidden ones included: where the next page starts.
+    next_skip: usize,
     graph_state: GraphState,
 }
 
@@ -2151,6 +2156,7 @@ fn history_refs(path: &Path, head: Option<&str>) -> Result<HistoryRefs, String> 
                 "refs/heads",
                 "refs/remotes",
                 "refs/tags",
+                "refs/stash",
             ],
         ),
         Collect {
@@ -2160,12 +2166,17 @@ fn history_refs(path: &Path, head: Option<&str>) -> Result<HistoryRefs, String> 
     )?);
     let mut tips = BTreeSet::new();
     let mut references = Vec::new();
+    let mut stashes = Vec::new();
     if let Some(head) = head {
         tips.insert(head.to_owned());
     }
     for record in refs.lines() {
         let fields = record.split('\0').collect::<Vec<_>>();
         if fields.len() != 5 {
+            continue;
+        }
+        if fields[4] == "refs/stash" {
+            stashes = stash::list(path)?;
             continue;
         }
         let tip = if fields[1] == "commit" {
@@ -2198,6 +2209,7 @@ fn history_refs(path: &Path, head: Option<&str>) -> Result<HistoryRefs, String> 
     Ok(HistoryRefs {
         tips: tips.into_iter().collect(),
         references,
+        stashes,
     })
 }
 
@@ -2211,11 +2223,18 @@ fn commit_page(
     skip: usize,
     graph_state: GraphState,
 ) -> Result<CommitPage, String> {
-    if history_refs.tips.is_empty() {
-        return Ok(page_commits(Vec::new(), graph_state));
+    let stashes = &history_refs.stashes;
+    let tips: Vec<&str> = history_refs
+        .tips
+        .iter()
+        .chain(stashes.iter().map(|stash| &stash.id))
+        .map(String::as_str)
+        .collect();
+    if tips.is_empty() {
+        return Ok(page_commits(Vec::new(), graph_state, skip, stashes));
     }
     let known_tips: BTreeSet<&str> = history_refs.tips.iter().map(String::as_str).collect();
-    if history_refs.tips.iter().any(|tip| !is_object_id(tip))
+    if tips.iter().any(|tip| !is_object_id(tip))
         || history_refs.references.iter().any(|reference| {
             !is_object_id(&reference.id)
                 || reference.name.is_empty()
@@ -2229,7 +2248,7 @@ fn commit_page(
 
     let skip_arg = format!("--skip={skip}");
     let limit_arg = format!("--max-count={}", COMMIT_PAGE_SIZE + 1);
-    let revisions = history_refs.tips.join("\n");
+    let revisions = tips.join("\n");
     if revisions.len() > MAX_HISTORY_REFS_BYTES {
         return Err("Too many history references".to_owned());
     }
@@ -2261,7 +2280,7 @@ fn commit_page(
             .cloned()
             .collect();
     }
-    Ok(page_commits(commits, graph_state))
+    Ok(page_commits(commits, graph_state, skip, stashes))
 }
 
 fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
@@ -2291,13 +2310,28 @@ fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
     })
 }
 
-fn page_commits(mut commits: Vec<Commit>, mut graph_state: GraphState) -> CommitPage {
+/// `commits` start after the first `skip` ones, and hold one more than a page when there are others.
+fn page_commits(
+    mut commits: Vec<Commit>,
+    mut graph_state: GraphState,
+    skip: usize,
+    stashes: &[stash::Stash],
+) -> CommitPage {
     let has_more_commits = commits.len() > COMMIT_PAGE_SIZE;
     commits.truncate(COMMIT_PAGE_SIZE);
+    let next_skip = skip + commits.len();
+    // A stash is one node on the commit it was made on: the commits of its index and of its new files are not shown.
+    for stash in stashes {
+        commits.retain(|commit| !stash.parents.iter().skip(1).any(|id| *id == commit.id));
+        for commit in commits.iter_mut().filter(|commit| commit.id == stash.id) {
+            commit.parents.truncate(1);
+        }
+    }
     layout_commits(&mut commits, &mut graph_state);
     CommitPage {
         commits,
         has_more_commits,
+        next_skip,
         graph_state,
     }
 }
@@ -2661,6 +2695,26 @@ async fn discard_status_entries(
     in_open_repository(state, path, true, "Could not discard files", move |root| {
         discard::discard(root, action, &files)
     })
+    .await
+}
+
+/// Stashes every local change, or applies, pops or deletes one stash (issue #56).
+#[tauri::command]
+async fn change_stash(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    action: stash::Action,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not change the stash",
+        move |root| {
+            stash::change(root, &action)?;
+            repository_summary(root)
+        },
+    )
     .await
 }
 
@@ -3558,6 +3612,7 @@ pub fn run() {
             stage_status_entries,
             unstage_status_entries,
             discard_status_entries,
+            change_stash,
             apply_diff_selection,
             reveal_in_file_manager,
             list_branches,
@@ -4286,6 +4341,8 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
         let first_page = page_commits(
             vec![commit("merge", &["left", "right"])],
             GraphState::default(),
+            0,
+            &[],
         );
 
         assert_eq!(first_page.commits[0].lane, 0);
@@ -4296,6 +4353,8 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
         let second_page = page_commits(
             vec![commit("left", &["right"]), commit("right", &[])],
             first_page.graph_state,
+            first_page.next_skip,
+            &[],
         );
 
         assert_eq!(second_page.commits[0].passing_lanes, [1]);
@@ -4323,11 +4382,13 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
                 .collect()
         };
 
-        let page = page_commits(commits(COMMIT_PAGE_SIZE + 1), GraphState::default());
+        let page = page_commits(commits(COMMIT_PAGE_SIZE + 1), GraphState::default(), 0, &[]);
 
         assert_eq!(page.commits.len(), COMMIT_PAGE_SIZE);
         assert!(page.has_more_commits);
-        assert!(!page_commits(commits(COMMIT_PAGE_SIZE), GraphState::default()).has_more_commits);
+        assert_eq!(page.next_skip, COMMIT_PAGE_SIZE);
+        let last = page_commits(commits(COMMIT_PAGE_SIZE), GraphState::default(), 0, &[]);
+        assert!(!last.has_more_commits);
     }
 
     #[test]
@@ -4391,6 +4452,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
         let refs = super::HistoryRefs {
             tips: vec![initial_head],
             references: Vec::new(),
+            stashes: Vec::new(),
         };
         let page = commit_page(&path, &refs, 0, GraphState::default()).unwrap();
 
