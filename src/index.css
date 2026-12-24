@@ -44,6 +44,9 @@
   --status-conflicting: var(--error);
   --diff-added: color-mix(in srgb, var(--success) 14%, transparent);
   --diff-removed: color-mix(in srgb, var(--error) 14%, transparent);
+  --diff-keyword: #b6acff;
+  --diff-annotation: #e5c07b;
+  --diff-comment: #6f9d86;
   --backdrop: rgb(0 0 0 / 36%);
 }
 
@@ -63,6 +66,11 @@
   --accent-soft: #edebfc;
   --error: #c4262d;
   --success: #2a7030;
+
+  /* As in Kotlin GitMiro, but darker: they are read on the added and removed lines too. */
+  --diff-keyword: #4c3bbf;
+  --diff-annotation: #7a4f00;
+  --diff-comment: #12633a;
 }
 
 * {
