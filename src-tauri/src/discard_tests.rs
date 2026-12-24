@@ -273,6 +273,58 @@ fn what_took_the_place_of_a_file_or_of_its_folder_is_kept() {
     );
 }
 
+/// `git rm --cached` and a rule that ignores the file: no list shows it, and nothing else holds what it has become.
+#[test]
+fn a_file_still_there_after_its_staged_removal_is_kept() {
+    let repo = TempRepo::new();
+    repo.commit_file(".env", "committed\n", "base");
+    repo.git(&["rm", "--quiet", "--cached", ".env"]);
+    repo.write(".env", "precious\n");
+    repo.write(".git/info/exclude", ".env\n");
+    assert_eq!(lists(&repo), [vec!["Removed .env".to_owned()], vec![]]);
+    discard(&repo.path, Discard::Staged, &ALL).unwrap();
+    expect(&repo, &[(".env", "precious\n")]);
+    assert_eq!(lists(&repo), [vec![], vec!["Modified .env".to_owned()]]);
+}
+
+/// Git replaces such a link without entering it.
+#[test]
+fn a_link_to_a_folder_goes_back_to_its_target() {
+    let repo = TempRepo::new();
+    repo.git(&["config", "core.symlinks", "true"]);
+    let link = repo.path.join("current");
+    let point_to = |target: &str| {
+        #[cfg(unix)]
+        return std::os::unix::fs::symlink(target, &link);
+        #[cfg(windows)]
+        return std::os::windows::fs::symlink_dir(target, &link);
+    };
+    if cfg!(windows) && point_to("v1").is_err() {
+        eprintln!("skipped: this account may not create links (the CI may)");
+        return;
+    }
+    if !cfg!(windows) {
+        point_to("v1").unwrap();
+    }
+    for version in ["v1", "v2"] {
+        fs::create_dir(repo.path.join(version)).unwrap();
+        repo.write(&format!("{version}/f.txt"), version);
+    }
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "--quiet", "-m", "base"]);
+    fs::remove_file(&link)
+        .or_else(|_| fs::remove_dir(&link))
+        .unwrap();
+    point_to("v2").unwrap();
+    assert_eq!(lists(&repo), [vec![], vec!["Modified current".to_owned()]]);
+    discard(&repo.path, Discard::Unstaged, &ALL).unwrap();
+    assert_eq!(fs::read_link(&link).unwrap(), Path::new("v1"));
+    for version in ["v1", "v2"] {
+        let file = repo.path.join(version).join("f.txt");
+        assert_eq!(fs::read_to_string(file).unwrap(), version);
+    }
+}
+
 /// Git enters a junction as if it were a folder: it lists the files behind it as untracked, and deletes them to restore a
 /// file whose place it took. It never enters a symbolic link.
 #[test]

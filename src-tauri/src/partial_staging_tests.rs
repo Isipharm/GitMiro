@@ -1604,22 +1604,86 @@ fn discards_a_hunk_then_lines_of_the_working_tree() {
     assert_eq!(index(&repo, "f.txt"), kept.into_bytes());
 }
 
-/// The diff shows the form of the index: the file keeps its own line endings.
+/// The diff shows the form of the index: every line that stays keeps its ending, whatever Git would write, and a line put
+/// back ends as the one next to it.
 #[test]
-fn discards_lines_of_a_file_with_windows_line_endings() {
-    for autocrlf in ["true", "false"] {
+fn a_discard_of_lines_keeps_the_line_endings_of_the_file() {
+    let lf = ("a\nb\nc\n", "a\nB\nc\nd\n", "a\nb\nc\nd\n");
+    let crlf = (
+        "a\r\nb\r\nc\r\n",
+        "a\r\nB\r\nc\r\nd\r\n",
+        "a\r\nb\r\nc\r\nd\r\n",
+    );
+    let mixed = (lf.0, "a\nB\r\nc\nd\r\n", "a\nb\nc\nd\r\n");
+    for (autocrlf, (base, changed, expected)) in [
+        ("true", crlf),
+        ("false", crlf),
+        ("input", crlf),
+        ("true", lf),
+        ("false", lf),
+        ("true", mixed),
+    ] {
         let repo = TempRepo::new();
         repo.git(&["config", "core.autocrlf", autocrlf]);
-        repo.commit_file("f.txt", "a\r\nb\r\nc\r\n", "base");
-        repo.write("f.txt", "a\r\nB\r\nc\r\nd\r\n");
+        repo.commit_file("f.txt", base, "base");
+        repo.write("f.txt", changed);
         // ` a`, `-b`, `+B`, ` c`, `+d`.
         discard(&repo, "f.txt", vec![lines(0, &[1, 2])]).unwrap();
         assert_eq!(
-            worktree(&repo, "f.txt"),
-            b"a\r\nb\r\nc\r\nd\r\n",
+            String::from_utf8(worktree(&repo, "f.txt")).unwrap(),
+            expected,
             "autocrlf={autocrlf}"
         );
     }
+
+    // Without a conversion, the CR is the change: `-a`, `-b`, `+a\r`, `+b\r`.
+    let repo = TempRepo::new();
+    repo.git(&["config", "core.autocrlf", "false"]);
+    repo.commit_file("f.txt", "a\nb\n", "base");
+    repo.write("f.txt", "a\r\nb\r\n");
+    discard(&repo, "f.txt", vec![lines(0, &[0, 2])]).unwrap();
+    assert_eq!(worktree(&repo, "f.txt"), b"a\nb\r\n");
+}
+
+#[test]
+fn a_discard_of_lines_keeps_the_end_of_the_file() {
+    let repo = TempRepo::new();
+    for (base, changed, selection, expected) in [
+        ("a\nb\n", "a\nc", &[1, 2][..], "a\nb\n"),
+        ("a\nb", "a\nb\nc\n", &[1, 2, 3], "a\nb"),
+        ("x\ny", "y", &[0], "x\ny"),
+        ("a\nb\n", "", &[1], "b\n"),
+        ("a\n", "a\nb", &[1], "a\n"),
+    ] {
+        repo.commit_file("f.txt", base, "base");
+        repo.write("f.txt", changed);
+        discard(&repo, "f.txt", vec![lines(0, selection)]).unwrap();
+        assert_eq!(
+            String::from_utf8(worktree(&repo, "f.txt")).unwrap(),
+            expected,
+            "{base:?} -> {changed:?}"
+        );
+    }
+}
+
+/// Git reads, and `git apply` writes, through a junction that took the place of a folder.
+#[test]
+fn a_discard_of_lines_never_writes_outside_the_repository() {
+    let outside = crate::test_dirs::TempDir::new("issue55-lines");
+    // Of another size: Git could take a file of the same second and size for the one it knows.
+    fs::write(outside.0.join("f.txt"), "a\nother\n").unwrap();
+    let repo = TempRepo::new();
+    fs::create_dir(repo.path.join("link")).unwrap();
+    repo.commit_file("link/f.txt", "a\nb\n", "base");
+    fs::remove_dir_all(repo.path.join("link")).unwrap();
+    crate::reveal::tests::link_outside(&repo, &outside.0);
+    let error = discard(&repo, "link/f.txt", vec![lines(0, &[1, 2])])
+        .err()
+        .unwrap();
+    if cfg!(windows) {
+        assert!(error.contains("a link stands in the place"), "{error}");
+    }
+    assert_eq!(fs::read(outside.0.join("f.txt")).unwrap(), b"a\nother\n");
 }
 
 #[test]
@@ -1639,6 +1703,14 @@ fn refuses_to_discard_what_the_page_did_not_show() {
             &stale,
             &[lines(0, &[0, 1])],
         )
+    });
+
+    // Git expands `$Id$` on disk: this line is not the one of the diff.
+    repo.commit_file(".gitattributes", "id.txt ident\n", "attributes");
+    repo.commit_file("id.txt", "$Id$\nb\n", "id");
+    repo.write("id.txt", "$Id: 0123 $\nB\n");
+    assert_refused(&repo, "id.txt", "Git converts it", || {
+        discard(&repo, "id.txt", vec![lines(0, &[1, 2])])
     });
 
     // Without its lines, a new file would be an empty one: it is deleted instead.

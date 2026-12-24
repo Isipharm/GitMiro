@@ -1584,14 +1584,14 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   }
 
   // Stages (unstaged diff) or unstages (staged diff) lines of the displayed diff, or discards those the user confirmed on
-  // the diff `discardedOn`. Rust checks the snapshot and rebuilds the patch; a stale diff is refused with an error and a
-  // Reload diff button, never re-applied nor turned into a whole-file action.
-  async function applyLineSelection(selection: HunkSelection[], noun: string, discardedOn?: string) {
-    const current = selectedDiffRef.current;
-    const snapshot = discardedOn ?? fileDiff?.snapshot;
+  // `discarded`, the diff displayed when they were asked. Rust checks the snapshot and rebuilds the patch; a stale diff is
+  // refused with an error and a Reload diff button, never re-applied nor turned into a whole-file action.
+  async function applyLineSelection(selection: HunkSelection[], noun: string, discarded?: { path: string; pathBytes: number[]; snapshot: string }) {
+    const current = discarded ? { ...discarded, group: "unstaged" } : selectedDiffRef.current;
+    const snapshot = discarded?.snapshot ?? fileDiff?.snapshot;
     if (!repository || !current || !snapshot || !selection.length || changingStatusRef.current || committingRef.current) return;
     const targetPath = repository.path;
-    const [action, running, done] = discardedOn ? ["discard", "Discarding", "Discarded"]
+    const [action, running, done] = discarded ? ["discard", "Discarding", "Discarded"]
       : current.group === "unstaged" ? ["stage", "Staging", "Staged"] : ["unstage", "Unstaging", "Unstaged"];
     changingStatusRef.current = true;
     setChangingStatus(true);
@@ -1733,7 +1733,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
 
   function confirmDiscard(request: DiscardRequest) {
     setDiscardRequest(null);
-    if (request.action === "lines") void applyLineSelection(request.selection, request.noun, request.snapshot);
+    if (request.action === "lines") void applyLineSelection(request.selection, request.noun, request);
     else void changeFiles(request.action, request.entries, request.all);
   }
 
@@ -2190,7 +2190,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                         onDiscard: selectedDiff.group === "staged" || /^new file mode /m.test(fileDiff.snapshot ?? "") ? undefined : (selection, noun) => {
                           const kinds = selection.flatMap(({ hunk, lines }) => lines.map((line) => fileDiff.hunks[hunk].lines[line].kind));
                           const added = kinds.filter((kind) => kind === "added").length;
-                          askDiscard({ action: "lines", path: selectedDiff.path, noun, selection, snapshot: fileDiff.snapshot ?? "", added, removed: kinds.length - added });
+                          askDiscard({ action: "lines", path: selectedDiff.path, pathBytes: selectedDiff.pathBytes, noun, selection, snapshot: fileDiff.snapshot ?? "", added, removed: kinds.length - added });
                         },
                         discardBlocked,
                       }}
@@ -2329,7 +2329,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   const selected = selectable.filter(isSelected);
                   const several = selected.length > 1;
                   const discardable = (several ? selected : selectable).filter((entry) => isDiscardable(group, entry));
-                  const discardLabel = several ? `Discard the changes of the ${selected.length} selected files` : `Discard all ${group} changes`;
+                  const discardLabel = several ? `Discard the changes of the selected files (${discardable.length})` : `Discard all ${group} changes`;
                   const { truncated } = repository.status;
                   return (
                     <section className="status-pane" aria-label={title} key={group}>

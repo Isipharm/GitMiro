@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { button, cdp, check, click as clickOnly, closed, commit, create, escape, ev, git, has, key, main, openRepository, run, shot, text, wait, write } from "../gm112/harness.mjs";
+import { button, cdp, check, click as clickOnly, closed, commit, create, escape, ev, gainFocus, git, has, key, main, openRepository, run, shot, text, wait, write } from "../gm112/harness.mjs";
 
 const CTRL = 2;
 const STAGED = "[aria-label='Staged changes']", UNSTAGED = "[aria-label='Unstaged changes']";
@@ -129,6 +129,16 @@ async function linesGroup() {
   check("a file changed since is left alone, with Reload diff", await wait("document.querySelector('.file-diff-error button')") && content(repo, "a.txt") === lines("one", "written since"), await text(".file-diff-error"));
   await click(button(".file-diff-error", "Reload diff"));
   await wait("document.querySelectorAll('.diff-hunk').length===2");
+  await click(named("Discard hunk 1 of 2")); await asked();
+  write(repo, "a.txt", lines("first", "last")); // undone in an editor, then back to the window
+  await gainFocus();
+  await wait("document.querySelector('.commit-list')");
+  await confirm();
+  check("a change undone since is not discarded in silence", await wait("/no longer in this change list/.test(document.querySelector('.status-column [role=alert]')?.innerText)"), await text(".status-column [role=alert]"));
+
+  write(repo, "a.txt", lines("one", "end"));
+  await gainFocus();
+  await click(file(UNSTAGED, "a.txt")); await shows("a.txt");
   for (const hunk of [2, 1]) { await click(named(`Discard hunk ${hunk} of ${hunk}`)); await asked(); await confirm(); await said(`Discarded hunk ${hunk} of a.txt`); }
   check("after its last hunk the file leaves the list and its diff closes", content(repo, "a.txt") === lines("first", "last") && await wait("document.querySelector('.commit-list')") && await listed(UNSTAGED) === "" && await listed(STAGED) === "b.txt", await listed(UNSTAGED));
 }

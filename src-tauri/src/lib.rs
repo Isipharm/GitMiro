@@ -1254,10 +1254,10 @@ fn parse_hunks(patch: &str) -> Option<Vec<Hunk>> {
     (remaining == (0, 0)).then_some(hunks)
 }
 
-/// The patch that `git apply` (stage) or, with `reverse`, `git apply -R` (unstage, discard) applies for the selected
-/// lines of `hunks`, the diff under `header` (GM-60 section 5, step 4). Selected lines stay changes; an unselected
-/// removed line (or added line, reversed) becomes context, the other unselected ones are dropped. Repeated indices
-/// have no effect: the lines are walked in order.
+/// The patch that `git apply --cached` (stage) or, with `reverse`, `git apply --cached -R` (unstage) applies for the
+/// selected lines of `hunks`, the diff under `header` (GM-60 section 5, step 4). Selected lines stay changes; an
+/// unselected removed line (or added line, reversed) becomes context, the other unselected ones are dropped. Repeated
+/// indices have no effect: the lines are walked in order. A discard is checked by building the same reversed patch.
 fn selection_patch(
     header: &str,
     hunks: &[Hunk],
@@ -1449,6 +1449,10 @@ fn apply_selection(
     }
     let reverse = action != LineAction::Stage;
     let patch = selection_patch(snapshot, &diff.hunks, selection, reverse)?;
+    if action == LineAction::Discard {
+        discard::discard_lines(path, path_bytes, &diff.hunks, selection)?;
+        return repository_status(path);
+    }
     // A repository's `apply.whitespace=error` would reject the patch, and `fix` would rewrite the staged bytes.
     let mut args = vec![
         "-c",
@@ -1456,15 +1460,13 @@ fn apply_selection(
         "-c",
         "apply.ignoreWhitespace=no",
         "apply",
+        "--cached",
     ];
-    if action != LineAction::Discard {
-        args.push("--cached");
-    }
     if reverse {
         args.push("-R");
     }
-    // ponytail: no compare-and-swap in the Git CLI; another writer of the index (or of the file, for a discard) between
-    // this check and the apply is re-validated by `git apply` (conflict: refused; elsewhere: applied at an offset, E8b).
+    // ponytail: no compare-and-swap in the Git CLI; an external index writer between this check and the apply is
+    // re-validated by `git apply` under index.lock (conflict: refused; elsewhere: applied at an offset, E8b).
     execute_ok(
         git_in(path, &args),
         Collect {

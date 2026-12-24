@@ -5,7 +5,7 @@ import { showOnCancel } from "./dialog";
 export type DiscardRequest =
   /** `all`: also the changes that a truncated list leaves out. */
   | { action: "staged" | "unstaged" | "delete"; entries: StatusEntry[]; all: boolean }
-  | { action: "lines"; path: string; noun: string; selection: HunkSelection[]; snapshot: string; added: number; removed: number };
+  | { action: "lines"; path: string; pathBytes: number[]; noun: string; selection: HunkSelection[]; snapshot: string; added: number; removed: number };
 
 const count = (number: number, noun: string) => `${number} ${noun}${number === 1 ? "" : "s"}`;
 

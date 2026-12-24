@@ -124,6 +124,7 @@ async function launch() {
     }
   };
   for (const domain of ["Runtime", "Page", "Network"]) await cdp(`${domain}.enable`);
+  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: "(()=>{const real=window.fetch;window.fetch=(url,options)=>{if(/event(%7C|\\|)listen$/.test(String(url))){const {event,handler}=JSON.parse(options.body);if(event==='tauri://focus')window.focusListener=handler}return real(url,options)}})()" });
   await wait("document.querySelector('.titlebar')");
 }
 async function ev(code) {
@@ -170,6 +171,10 @@ function refocus() {
     + "[void][N.W]::ShowWindow($p.MainWindowHandle,6);Start-Sleep -Milliseconds 300;[void][N.W]::ShowWindow($p.MainWindowHandle,9);[void][N.W]::SetForegroundWindow($p.MainWindowHandle)";
   execFileSync("powershell", ["-NoProfile", "-Command", script], { stdio: "ignore" });
 }
+/** Tells a page loaded since the launch, as `openRepository` does, that its window got the focus; the desktop keeps its own. */
+async function gainFocus() {
+  await ev("const id=window.focusListener,event={event:'tauri://focus',id:0,payload:null},tauri=window.__TAURI_INTERNALS__;if(tauri.runCallback)tauri.runCallback(id,event);else window['_'+id](event)");
+}
 const prepared = () => wait("document.querySelector('.operation-dialog #operation-dialog-text:not([role=status])')");
 async function openDialog(action) { await press(`operation-${action}`); await prepared(); }
 const banner = () => text(".operation-banner");
@@ -198,5 +203,5 @@ async function quit() {
   await gone;
 }
 
-export { act, actions, app, banner, button, cdp, changed, check, click, closed, commit, create, enabled, env, escape, ev, git, gitConfig, gitPath,
+export { act, actions, app, banner, button, cdp, changed, check, click, closed, commit, create, enabled, env, escape, ev, gainFocus, git, gitConfig, gitPath,
   has, head, id, ipc, key, launch, openDialog, openRepository, press, quit, refocus, result, run, shot, sleep, snapshot, target, text, type, wait, work, write };
