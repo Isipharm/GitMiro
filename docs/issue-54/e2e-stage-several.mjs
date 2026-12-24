@@ -37,13 +37,13 @@ async function filesGroup() {
   write(repo, "folder/é & co.txt", "new\n");
   git(repo, "add", "s.txt");
   await openRepository(repo);
-  check("each list has one button, for everything", await heading(STAGED) === "Staged changes 1 Unstage all" && await heading(UNSTAGED) === "Unstaged changes 8 Stage all", await heading(UNSTAGED));
+  check("each list has one button, for everything", await heading(STAGED) === "Staged 1 Unstage all" && await heading(UNSTAGED) === "Unstaged 8 Stage all", await heading(UNSTAGED));
 
   await mouse(row(UNSTAGED, "b.txt"));
   await wait("document.querySelectorAll('.diff-line').length");
   check("a click anywhere on a row opens its diff and marks the file", await marked(UNSTAGED) === "b.txt" && /b\.txt/.test(await text(".file-diff-heading")) && / Stage all$/.test(await heading(UNSTAGED)));
   await mouse(row(UNSTAGED, "gone.txt"), CTRL);
-  check("Ctrl adds a file; the diff stays", await marked(UNSTAGED) === "b.txt,gone.txt" && await heading(UNSTAGED) === "Unstaged changes 8 Stage 2 files" && /b\.txt/.test(await text(".file-diff-heading")), await heading(UNSTAGED));
+  check("Ctrl adds a file; the diff stays", await marked(UNSTAGED) === "b.txt,gone.txt" && await heading(UNSTAGED) === "Unstaged 8 Stage 2 files" && /b\.txt/.test(await text(".file-diff-heading")), await heading(UNSTAGED));
   await mouse(row(UNSTAGED, "gone.txt"), CTRL);
   check("Ctrl again removes it", await marked(UNSTAGED) === "b.txt" && / Stage all$/.test(await heading(UNSTAGED)));
   await mouse(row(UNSTAGED, "d.txt"), SHIFT);
@@ -74,7 +74,7 @@ async function filesGroup() {
   // With the keyboard.
   await space(file(STAGED, "[a].txt"), CTRL);
   await space(file(STAGED, "c.txt"), SHIFT);
-  check("Ctrl+Space and Shift+Space select too", await marked(STAGED) === "[a].txt,b.txt,c.txt" && await heading(STAGED) === "Staged changes 5 Unstage 3 files", await heading(STAGED));
+  check("Ctrl+Space and Shift+Space select too", await marked(STAGED) === "[a].txt,b.txt,c.txt" && await heading(STAGED) === "Staged 5 Unstage 3 files", await heading(STAGED));
   git(repo, "reset", "-q", "--", "b.txt"); // in a terminal: the page still lists it as staged
   await click(button(STAGED, "Unstage 3 files"));
   check("a file that left the list meanwhile does not stop the others", await said("Unstaged 3 files") && index(repo) === "d.txt,s.txt" && !await has(".status-column [role=alert]"), index(repo));

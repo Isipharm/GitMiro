@@ -16,6 +16,7 @@ import {
   type Branches,
   type Head,
   type Invoke,
+  type Mutation,
   actionBlocker,
   branchBadges,
   branchMutation,
@@ -50,6 +51,7 @@ import {
   sidesText,
 } from "./operations";
 import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, RemoteDetails, RemoteDialog } from "./RemoteActions";
+import { type Stash, type StashAction, StashButtons, StashDialog, StashList } from "./StashActions";
 import { SyncActions } from "./SyncActions";
 import { TagActions } from "./TagActions";
 import type { CheckoutPreparation } from "./tag-actions";
@@ -107,10 +109,12 @@ type RepositorySummary = {
   name: string;
   branch: string;
   history_head: string | null;
-  history_refs: { tips: string[]; references: GitReference[] };
+  history_refs: { tips: string[]; references: GitReference[]; stashes: Stash[] };
   commit: CommitMetadata;
   commits: Commit[];
   has_more_commits: boolean;
+  /** Where the next page starts: some commits of a stash are not shown. */
+  next_skip: number;
   graph_state: GraphState;
   status: RepositoryStatus;
 };
@@ -172,7 +176,7 @@ type Commit = {
 
 type GitReference = { id: string; name: string; kind: "local" | "remote" | "tag" };
 
-type CommitPage = Pick<RepositorySummary, "commits" | "has_more_commits" | "graph_state">;
+type CommitPage = Pick<RepositorySummary, "commits" | "has_more_commits" | "next_skip" | "graph_state">;
 
 const GRAPH_LANE_WIDTH = 18;
 const COMMIT_ROW_HEIGHT = 50;
@@ -185,7 +189,7 @@ function referenceKey(reference: GitReference) {
   return `${reference.kind}:${reference.name}`;
 }
 
-function CommitGraph({ commit, colors }: { commit: Commit; colors: string[] }) {
+function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean; colors: string[] }) {
   const laneX = (lane: number) => GRAPH_LANE_WIDTH * (lane + 1);
   const centerY = COMMIT_ROW_HEIGHT / 2;
   const color = (lane: number) => colors[lane % colors.length];
@@ -217,6 +221,8 @@ function CommitGraph({ commit, colors }: { commit: Commit; colors: string[] }) {
       ))}
       {commit.parents.length > 1 ? (
         <rect x={laneX(commit.lane) - 5} y={centerY - 5} width="10" height="10" rx="3" fill={color(commit.lane)} />
+      ) : stash ? (
+        <circle className="graph-stash" cx={laneX(commit.lane)} cy={centerY} r="4" stroke={color(commit.lane)} />
       ) : (
         <circle cx={laneX(commit.lane)} cy={centerY} r="5" fill={color(commit.lane)} />
       )}
@@ -401,12 +407,12 @@ function FileDiffContent({ diff, blocker, controls }: { diff: FileDiff; blocker?
   );
 }
 
-/** What a commit changed in one file. Mounted with the file as its `key`: it reads that diff once. */
-function CommitFileDiff({ path, commitId, file, onBack }: { path: string; commitId: string; file: ChangedFile; onBack: () => void }) {
+/** What a commit (`source`, in words) changed in one file. Mounted with the file as its `key`: it reads that diff once. */
+function CommitFileDiff({ path, commitId, source, file, onBack }: { path: string; commitId: string; source: string; file: ChangedFile; onBack: () => void }) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    invoke<FileDiff>("get_commit_file_diff", { path, commitId, file }).then(setDiff, (failure) => setError(String(failure)));
+    invoke<FileDiff>("get_commit_file_diff", { path, commitId: file.commit ?? commitId, file }).then(setDiff, (failure) => setError(String(failure)));
   }, []);
   return (
     <div className="file-diff-view" aria-label="File diff">
@@ -414,7 +420,7 @@ function CommitFileDiff({ path, commitId, file, onBack }: { path: string; commit
         <button id="diff-back" className="button button-secondary" onClick={onBack}>Back to history</button>
         <div>
           <h2 title={file.path}>{file.path}</h2>
-          <span>Commit {commitId.slice(0, 7)}{file.original && ` · renamed from ${file.original.path}`}</span>
+          <span>{source} {commitId.slice(0, 7)}{file.original && ` · renamed from ${file.original.path}`}</span>
         </div>
       </header>
       {error ? <p className="error-message" role="alert">{error}</p>
@@ -437,6 +443,14 @@ const FILE_ACTIONS = {
 const isPlainChange = ({ kind, path }: StatusEntry) => kind !== "conflicting" && !path.endsWith("/");
 /** Unstaged changes of a submodule are in its folder, which nothing here touches. */
 const isDiscardable = (group: StatusGroup, entry: StatusEntry) => isPlainChange(entry) && (group === "staged" || !entry.submodule);
+
+/** What a stash action says while it runs, then once done. */
+const STASH_WORDS = {
+  push: ["Stashing all changes…", "Stashed all changes"],
+  apply: ["Applying the stash…", "Applied the stash, which stays in the list"],
+  pop: ["Applying the stash…", "Applied the stash, then deleted it"],
+  drop: ["Deleting the stash…", "Deleted the stash"],
+} as const;
 
 const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
 const RECENT_REPOSITORIES_KEY = "gitmiro.recentRepositories";
@@ -516,6 +530,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const keepSideOpenerRef = useRef<HTMLElement | null>(null);
   const [discardRequest, setDiscardRequest] = useState<DiscardRequest | null>(null);
   const discardOpenerRef = useRef<HTMLElement | null>(null);
+  // Issue #56: the open stash dialog: the message of a new stash, or the deletion of this one.
+  const [stashPrompt, setStashPrompt] = useState<{ stash?: Stash } | null>(null);
+  const stashOpenerRef = useRef<HTMLElement | null>(null);
   const themeOpenerRef = useRef<HTMLElement | null>(null);
   const cloneOpenerRef = useRef<HTMLElement | null>(null);
   const cloningRef = useRef(false);
@@ -921,6 +938,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setError(null);
     setStatusError(null);
     setHistoryFilter((filter) => updated.history_refs.references.some((reference) => referenceKey(reference) === filter) ? filter : "");
+    // A stash deleted since is no commit of the history either.
+    const listed = (summary: RepositorySummary | null, id: string | null) => summary?.history_refs.stashes.some((stash) => stash.id === id);
+    setHistoryTargetCommit((id) => listed(shown, id) && !listed(updated, id) ? null : id);
     const selection = selectedDiffRef.current;
     if (selection) {
       const entry = updated.status[selection.group].find((candidate) => samePathBytes(candidate.path_bytes, selection.pathBytes));
@@ -1103,34 +1123,60 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       .find((element) => element?.isConnected && !element.matches(":disabled"));
   }
 
-  // GM-103: runs a confirmed detached tag checkout once, like a branch action: success or error, the repository (HEAD,
-  // history, status) and the branches are read again; the history filter, draft and open diff stay when they still apply.
-  async function checkoutTag(preparation: CheckoutPreparation): Promise<string | null> {
-    if (!repository || changingStatusRef.current || committingRef.current || openingRef.current) return "Another action is running. Nothing was changed.";
+  // Runs a confirmed action once, like a branch action: success or error, the repository (HEAD, history, status) and the
+  // branches are read again; the history filter, draft and open diff stay when they still apply.
+  async function runMutation(mutation: Mutation, headMayHaveMoved = true): Promise<{ error: string | null; summary: RepositorySummary | null }> {
+    if (!repository || changingStatusRef.current || committingRef.current || openingRef.current) {
+      return { error: "Another action is running. Nothing was changed.", summary: null };
+    }
     const path = repository.path;
     const current = branchGuard.begin(path);
     const latestList = branchGuard.begin(path, true);
     changingStatusRef.current = true;
     setChangingStatus(true);
-    statusRefreshRef.current++; // a status read begun before the checkout would show the old status
-    setActivity(`Checking out tag ${preparation.name}…`);
-    const result = await runBranchMutation<RepositorySummary>(invoke as Invoke, path, {
-      command: "checkout_tag_confirmed",
-      args: { preparation, confirmation: { token: preparation.token } },
-      running: "",
-      done: "",
-    });
+    statusRefreshRef.current++; // a status read begun before the action would show the old status
+    setActivity(mutation.running);
+    const result = await runBranchMutation<RepositorySummary>(invoke as Invoke, path, mutation);
     changingStatusRef.current = false;
     setChangingStatus(false);
-    if (!current()) return result.error;
-    if (result.summary) showSummary(result.summary);
+    if (!current()) return result;
+    if (result.summary) showSummary(result.summary, headMayHaveMoved);
     else setError(`Could not read the repository again: ${result.reloadError}. Open it again to see its state.`);
     if (latestList()) {
       if (result.branches) setBranches(result.branches);
       setBranchesError(result.branchesError);
     }
-    setActivity(result.error ? "" : `HEAD is detached at tag ${preparation.name} (${preparation.commit_id})`);
-    return result.error;
+    setActivity(result.error ? "" : mutation.done);
+    return result;
+  }
+
+  // GM-103: a confirmed detached tag checkout.
+  async function checkoutTag(preparation: CheckoutPreparation) {
+    return (await runMutation({
+      command: "checkout_tag_confirmed",
+      args: { preparation, confirmation: { token: preparation.token } },
+      running: `Checking out tag ${preparation.name}…`,
+      done: `HEAD is detached at tag ${preparation.name} (${preparation.commit_id})`,
+    })).error;
+  }
+
+  // Issue #56: stashes every local change, or applies, pops or deletes `stash`; the local changes then take its place.
+  async function changeStash(action: StashAction, opener: HTMLElement | null, stash?: Stash, message = "") {
+    const [running, done] = STASH_WORDS[action];
+    focusTargetRef.current = () => opener;
+    const { error, summary } = await runMutation({
+      command: "change_stash",
+      args: { action: { [action]: stash ? { id: stash.id } : { message } } },
+      running,
+      done,
+    }, false);
+    if (error) return setError(error);
+    if (stash) selectCommit(null);
+    // A stash can be deleted during an operation, which may have conflicts of its own.
+    if (action !== "drop" && summary?.status.operation.conflicts.length) {
+      setActivity("");
+      setStatusError("The stash conflicts with the current files: resolve and stage them. The stash stays in the list.");
+    }
   }
 
   // GM-94: the sidebar's remote list; the last read wins, and none applies to another repository.
@@ -1425,6 +1471,22 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const discardBlocked = operation.kind === "none" || operation.kind === "conflicts_only" ? undefined
     : `Finish or abort the ${operationName(operation)} before discarding changes`;
 
+  // Issue #56: the selected commit when it is a stash, and why nothing can be stashed nor applied: Rust refuses it as well.
+  const stashes = repository?.history_refs.stashes ?? [];
+  const stashIds = new Set(stashes.map(({ id }) => id));
+  const selectedStash = stashes.find(({ id }) => id === historyTargetCommit);
+  const stashBlocked = !repository?.history_head ? "There is no commit yet"
+    : !["none", "bisect", "conflicts_only"].includes(operation.kind) ? `Finish or abort the ${operationName(operation)} first`
+    : operation.conflicts.length ? "Resolve and stage the conflicts first" : undefined;
+  // Submodules and nested repositories stay as they are.
+  const stashable = !!repository && (repository.status.truncated
+    || [...repository.status.staged, ...repository.status.unstaged].some((entry) => isDiscardable("unstaged", entry)));
+
+  function openStashDialog(opener: HTMLElement, stash?: Stash) {
+    stashOpenerRef.current = opener;
+    setStashPrompt({ stash });
+  }
+
   async function loadMoreCommits() {
     if (!repository || !repository.has_more_commits || loadingMoreRef.current) return;
     const requestId = historyRequestRef.current;
@@ -1436,7 +1498,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       const page = await invoke<CommitPage>("load_more_commits", {
         path: repository.path,
         historyRefs: repository.history_refs,
-        skip: repository.commits.length,
+        skip: repository.next_skip,
         graphState: repository.graph_state,
       });
       if (requestId === historyRequestRef.current) {
@@ -1446,6 +1508,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
             ...current,
             commits: [...current.commits, ...page.commits],
             has_more_commits: page.has_more_commits,
+            next_skip: page.next_skip,
             graph_state: page.graph_state,
           }
           : current);
@@ -1992,7 +2055,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               ))}
               <TagActions
                 path={repository.path}
-                target={historyTargetCommit ?? repository.history_head ?? ""}
+                target={(!selectedStash && historyTargetCommit) || repository.history_head || ""}
                 refreshKey={`${repositoryEpoch}|${repository.history_refs.references.filter((reference) => reference.kind === "tag").map((reference) => `${reference.name}:${reference.id}`).join("\n")}`}
                 selectedCommit={selectedHistoryCommit}
                 busy={branchBusy || fetching}
@@ -2012,6 +2075,17 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 onNetwork={syncNetwork}
                 onFinished={syncFinished}
               />
+              <StashList
+                stashes={stashes}
+                selected={selectedStash}
+                busy={branchBusy}
+                blocked={stashBlocked ?? (stashable ? undefined : "There is nothing to stash")}
+                onSelect={(stash) => {
+                  selectCommit(stash?.id ?? null);
+                  setActivity(stash ? `Showing stash ${stash.message}` : "");
+                }}
+                onStash={openStashDialog}
+              />
             </aside>
             <section className="history-panel" aria-label="Commit history">
               {historyTargetCommit && commitFile ? (
@@ -2019,6 +2093,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   key={changedFileId(commitFile)}
                   path={repository.path}
                   commitId={historyTargetCommit}
+                  source={selectedStash ? "Stash" : "Commit"}
                   file={commitFile}
                   onBack={() => {
                     focusTargetRef.current = () => document.getElementById(changedFileId(commitFile));
@@ -2199,9 +2274,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                       <ol className="commit-list">
                         {repository.commits.map((commit) => (
                           <li id={`history-commit-${commit.id}`} aria-current={historyTargetCommit === commit.id ? "true" : undefined} className={[reachableCommits && !reachableCommits.has(commit.id) ? "commit-dimmed" : "", historyTargetCommit === commit.id ? "commit-selected" : ""].filter(Boolean).join(" ") || undefined} key={commit.id}>
-                            <CommitGraph commit={commit} colors={theme.graphColors} />
+                            <CommitGraph commit={commit} stash={stashIds.has(commit.id)} colors={theme.graphColors} />
                             <code>{commit.id.slice(0, 7)}</code>
                             <span className="commit-refs">
+                              {stashIds.has(commit.id) && <span className="ref-chip ref-stash">stash</span>}
                               {commit.references.map((reference) => (
                                 <span className={`ref-chip ref-${reference.kind}`} key={`${reference.kind}-${reference.name}`}>
                                   {reference.name}
@@ -2235,6 +2311,15 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 key={historyTargetCommit}
                 path={repository.path}
                 commitId={historyTargetCommit}
+                stash={selectedStash}
+                actions={selectedStash && (
+                  <StashButtons
+                    busy={branchBusy}
+                    blocked={stashBlocked}
+                    onApply={(action, opener) => void changeStash(action, opener, selectedStash)}
+                    onDelete={(opener) => openStashDialog(opener, selectedStash)}
+                  />
+                )}
                 openFile={commitFile}
                 onOpen={setCommitFile}
                 onClose={() => {
@@ -2311,7 +2396,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               <div className="status-panels">
                 {(["staged", "unstaged"] as const).map((group) => {
                   const entries = repository.status[group];
-                  const title = group === "staged" ? "Staged changes" : "Unstaged changes";
+                  const title = group === "staged" ? "Staged" : "Unstaged";
                   const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
                   const selectable = entries.filter(isPlainChange);
                   const isSelected = (entry: StatusEntry) => fileSelection?.group === group && fileSelection.keys.has(fileKey(entry.path_bytes));
@@ -2321,10 +2406,24 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   const discardLabel = several ? `Discard the changes of the selected files (${discardable.length})` : `Discard all ${group} changes`;
                   const { truncated } = repository.status;
                   return (
-                    <section className="status-pane" aria-label={title} key={group}>
+                    <section className="status-pane" aria-label={`${title} changes`} key={group}>
                       <div className="status-heading">
                         <h2>{title} <span className="status-count">{entries.length}</span></h2>
                         <span className="status-actions">
+                          {group === "unstaged" && stashable && (
+                            <button
+                              className="status-action"
+                              type="button"
+                              aria-label="Stash all changes"
+                              title={stashBlocked ?? "Stash all changes"}
+                              onClick={(event) => void changeStash("push", event.currentTarget)}
+                              disabled={branchBusy || !!stashBlocked}
+                            >
+                              <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
+                                <path d="M19 12v7H5v-7H3v7c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-7h-2zm-6 .67l2.59-2.58L17 11.5l-5 5-5-5 1.41-1.41L11 12.67V3h2z" />
+                              </svg>
+                            </button>
+                          )}
                           <button
                             className="status-action"
                             type="button"
@@ -2497,6 +2596,17 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
           busy={changingStatus || committing}
           onCancel={() => closeDialog(setDiscardRequest, discardOpenerRef)}
           onConfirm={() => confirmDiscard(discardRequest)}
+        />
+      )}
+      {stashPrompt && (
+        <StashDialog
+          stash={stashPrompt.stash}
+          busy={branchBusy}
+          onCancel={() => closeDialog(setStashPrompt, stashOpenerRef)}
+          onConfirm={(message) => {
+            setStashPrompt(null);
+            void changeStash(stashPrompt.stash ? "drop" : "push", stashOpenerRef.current, stashPrompt.stash, message);
+          }}
         />
       )}
       {keepSide && (

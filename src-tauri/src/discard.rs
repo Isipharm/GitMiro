@@ -144,7 +144,7 @@ pub(crate) fn discard(
 }
 
 /// What stands at a listed path, if anything. No link is entered on the way.
-fn standing(root: &Path, path_bytes: &[u8]) -> Result<Option<PathBuf>, String> {
+pub(crate) fn standing(root: &Path, path_bytes: &[u8]) -> Result<Option<PathBuf>, String> {
     match resolve(root, path_bytes, |path| fs::symlink_metadata(path))?.1 {
         Ok(item) => Ok(Some(item)),
         Err(Revealed::Missing) => Ok(None),
@@ -153,7 +153,7 @@ fn standing(root: &Path, path_bytes: &[u8]) -> Result<Option<PathBuf>, String> {
 }
 
 /// Deletes a file or a link, never what a folder holds, then the folders this leaves empty.
-fn delete(root: &Path, path_bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn delete(root: &Path, path_bytes: &[u8]) -> Result<(), String> {
     let Some(item) = standing(root, path_bytes)? else {
         return Ok(());
     };
@@ -250,4 +250,4 @@ fn without_lines(content: &[u8], hunks: &[Hunk], selection: &[HunkSelection]) ->
 
 #[cfg(test)]
 #[path = "discard_tests.rs"]
-mod tests;
+pub(crate) mod tests;

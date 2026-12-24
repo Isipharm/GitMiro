@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 const ALL: StatusFiles = StatusFiles::All;
 
 /// Every file but those of Git, with its content; the name of an empty folder ends with a slash.
-fn files(repo: &TempRepo) -> BTreeMap<String, String> {
+pub(crate) fn files(repo: &TempRepo) -> BTreeMap<String, String> {
     let files = state(repo).files.into_iter();
     files
         .map(|(name, bytes)| (name, String::from_utf8_lossy(&bytes).into_owned()))
@@ -25,7 +25,7 @@ fn expect(repo: &TempRepo, expected: &[(&str, &str)]) {
 }
 
 /// The lists as `<kind> <path>`, staged then unstaged.
-fn lists(repo: &TempRepo) -> [Vec<String>; 2] {
+pub(crate) fn lists(repo: &TempRepo) -> [Vec<String>; 2] {
     let status = repository_status(&repo.path).unwrap();
     [&status.staged, &status.unstaged].map(|list| {
         list.iter()
@@ -35,7 +35,7 @@ fn lists(repo: &TempRepo) -> [Vec<String>; 2] {
 }
 
 /// The same changes as `DiscardChangesGitActionTest` of the Kotlin application, and removed files.
-fn changed() -> TempRepo {
+pub(crate) fn changed() -> TempRepo {
     let repo = TempRepo::new();
     repo.write(".gitignore", "*.log\n");
     for name in [
