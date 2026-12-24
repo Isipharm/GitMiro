@@ -82,7 +82,7 @@ pub(crate) fn list(root: &Path) -> Result<Vec<Stash>, String> {
 }
 
 /// What Git lists with `-z`.
-pub(crate) fn names(root: &Path, args: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+fn names(root: &Path, args: &[&str]) -> Result<Vec<Vec<u8>>, String> {
     let options = Collect {
         stdout_limit: MAX_HISTORY_REFS_BYTES,
         ..Collect::default()
@@ -135,11 +135,7 @@ fn push(root: &Path, message: &str) -> Result<(), String> {
     {
         return Err("There is nothing to stash".to_owned());
     }
-    if let Some(path) = replaced(root, &status)? {
-        return Err(format!(
-            "Git could not bring back what stands in the place of {path}: stage, move or delete it first. Nothing was changed"
-        ));
-    }
+    nothing_replaced(root, &status)?;
     unmark(root)?;
 
     let message = format!("--message={message}");
@@ -159,9 +155,10 @@ pub(crate) fn unmark(root: &Path) -> Result<(), String> {
     change_index(root, &["reset", "--quiet"], &marked)
 }
 
-/// A file whose place is taken by something else. Git deletes what is there to put the file back, a nested repository or
-/// ignored files too; and a new file, once stashed, cannot be written over the one it replaces. What is staged comes back.
-pub(crate) fn replaced(root: &Path, status: &RepositoryStatus) -> Result<Option<String>, String> {
+/// Refuses to stash when the place of a file is taken by something else. Git deletes what is there to put the file back, a
+/// nested repository or ignored files too; and a new file, once stashed, cannot be written over the one it replaces. What
+/// is staged comes back.
+pub(crate) fn nothing_replaced(root: &Path, status: &RepositoryStatus) -> Result<(), String> {
     let mut kept: BTreeSet<_> = status
         .staged
         .iter()
@@ -190,7 +187,12 @@ pub(crate) fn replaced(root: &Path, status: &RepositoryStatus) -> Result<Option<
         .map(|entry| &entry.path_bytes)
         .find(|path| taken(root, path, &kept))
         .or(retyped.first());
-    Ok(found.map(|path| String::from_utf8_lossy(path).into_owned()))
+    found.map_or(Ok(()), |path| {
+        Err(format!(
+            "Git could not bring back what stands in the place of {}: stage, move or delete it first. Nothing was changed",
+            String::from_utf8_lossy(path)
+        ))
+    })
 }
 
 /// Filters run on every file written, as in a commit.

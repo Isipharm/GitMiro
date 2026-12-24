@@ -7,7 +7,7 @@ use crate::{
     execute, execute_ok, git_in, git_output,
     operation::{self, Operation},
     optional_text,
-    stash::{self, compare, nothing_lost, replaced, slow, taken, unmark},
+    stash::{self, compare, nothing_lost, nothing_replaced, slow, taken, unmark},
     stderr_text, stdout_text, whole_status,
 };
 use std::{collections::BTreeSet, path::Path};
@@ -115,11 +115,7 @@ fn put_back(root: &Path) -> Result<(), String> {
 /// Refuses what the autostash of Git would lose: it does not put the index back, and restores the files of the last commit
 /// over what took their place.
 fn comes_back(root: &Path, status: &RepositoryStatus) -> Result<(), String> {
-    if let Some(path) = replaced(root, status)? {
-        return Err(format!(
-            "Git could not bring back what stands in the place of {path}: stage, move or delete it first. Nothing was changed"
-        ));
-    }
+    nothing_replaced(root, status)?;
     let unstaged: BTreeSet<_> = status
         .unstaged
         .iter()

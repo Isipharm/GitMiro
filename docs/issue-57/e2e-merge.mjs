@@ -4,21 +4,11 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { act, banner, button, check, click as clickOnly, closed, commit, create, escape, ev, git, gitConfig, head, main, openRepository, run, shot, text, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, act, alerted, banner, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, gitConfig, head, listed, main, openRepository, said, shot, state, text, wait, write } from "../gm112/harness.mjs";
 
-const STAGED = "[aria-label='Staged changes']", UNSTAGED = "[aria-label='Unstaged changes']", DIALOG = "dialog[open]";
-const flat = (string) => string.replace(/\s+/g, " ").trim();
-const listed = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>li.innerText.replace(/\\s+/g,' ').replace(/ (Stage|Unstage)( resolution)?$/,'')).join()`);
-const said = (activity) => wait(`document.querySelector('.activity').innerText===${JSON.stringify(activity)}`);
-const focusOn = (label) => wait(`(document.activeElement?.getAttribute('aria-label')||document.activeElement?.id||document.activeElement?.textContent)===${JSON.stringify(label)}`, 3000);
-const alerted = () => ev("return [...document.querySelectorAll('[role=alert]')].map((e)=>e.innerText).join()");
-const content = (repo, path) => existsSync(join(repo, path)) ? readFileSync(join(repo, path), "utf8") : null;
-const state = (repo) => run(repo, ["-c", "core.quotePath=false", "status", "--porcelain", "-uall"]).stdout.trimEnd().split("\n").join();
 /** The last commit: its message, then those of its parents. */
 const last = (repo) => [git(repo, "log", "-1", "--format=%s"), ...git(repo, "log", "-1", "--format=%P").split(" ").filter(Boolean).map((id) => git(repo, "log", "-1", "--format=%s", id))].join(" < ");
 const subjects = () => ev("return [...document.querySelectorAll('.commit-list .commit-subject')].map((e)=>e.textContent).join()");
-/** With the focus, as a real click gives it. */
-async function click(expression) { await wait(expression); await ev(`${expression}.focus()`); await clickOnly(expression); }
 const branch = (name) => `[...document.querySelectorAll('.reference-item')].find((item)=>item.querySelector('.reference-name').textContent===${JSON.stringify(name)})`;
 const MERGE = button(".branch-details", "Merge into current…");
 const box = (label) => `[...document.querySelectorAll('${DIALOG} label')].find((e)=>e.textContent.includes(${JSON.stringify(label)}))?.querySelector('input')`;
