@@ -373,7 +373,8 @@
   background: var(--backdrop, rgb(0 0 0 / 36%)); /* older WebViews: ::backdrop inherits no custom property */
 }
 
-.dialog form {
+.dialog form,
+.dialog [role="radiogroup"] {
   display: grid;
   gap: 10px;
 }
