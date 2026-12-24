@@ -95,7 +95,7 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
     catch(error){setPush(p=>p?.operationId===id?{...p,operationId:null,error:errorMessage(error)}:p);}
     finally{onNetwork(false);onFinished(path,"Remote verification finished; repository state refreshed.");}
   }
-  const onEscape = (event: SyntheticEvent<HTMLDialogElement>) => { if(operationBusy){event.preventDefault();return;} event.preventDefault(); close(); };
+  const onEscape = (event: SyntheticEvent<HTMLDialogElement>) => { event.preventDefault(); if(!operationBusy) close(); };
   return <section className="reference-group sync-group" aria-label="Branch synchronization">
     <h2>Sync</h2>
     {branches?.head.state === "detached" && <p className="muted">Detached HEAD: pull and push require a current local branch.</p>}
@@ -128,12 +128,12 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
         {push.check&&<p role="status">Remote state observed now: <strong>{push.check.comparison}</strong>. This read cannot prove which operation caused the state.</p>}
         {push.error&&<p role="alert" className="error-message">{push.error}</p>}
         {push.operationId&&<div aria-busy="true"><p role="status">{push.cancelling?"Cancellation requested; waiting for Git…":push.progress?phaseText(push.progress):"Checking remote…"}</p>{push.progress?.cancellable===false&&<p className="muted">This phase cannot be interrupted.</p>}<progress aria-label="Push operation in progress"/><button type="button" className="status-action" disabled={push.cancelling||push.progress?.cancellable===false} onClick={cancelNetwork}>Cancel network operation</button></div>}
-        <footer><button data-cancel autoFocus type="button" className="button button-secondary" disabled={!!push.operationId} onClick={()=>close()}>Cancel</button>
+        <footer><button data-cancel autoFocus type="button" className="button button-secondary" disabled={!!push.operationId} onClick={close}>Cancel</button>
           {!push.observation&&!push.report&&<button className="button button-primary" type="button" disabled={!push.remote||!push.destination||!!push.operationId} onClick={()=>push.local?void observeRemote():void prepareLocal()}>{push.local?"Observe remote…":"Prepare preview"}</button>}
           {push.observation?.preparation.state==="confirmable"&&!push.confirmation&&!push.report&&<button className="button button-primary" type="button" disabled={push.mode==="force_with_lease"&&push.typed!==push.observation.destination.replace(/^refs\/heads\//,"")} onClick={()=>void confirmPush()}>Validate confirmation</button>}
           {push.confirmation&&!push.report&&<button className={push.mode==="force_with_lease"?"button button-danger":"button button-primary"} type="submit" disabled={!!push.operationId||push.mode==="force_with_lease"&&push.typed!==push.confirmation.destination.replace(/^refs\/heads\//,"")}>{push.mode==="force_with_lease"?"Rewrite remote branch":"Confirm push"}</button>}
           {push.report?.outcome==="remote_unknown"&&push.report.verification_token&&<button type="button" className="button button-primary" disabled={!!push.operationId||!!push.check} onClick={()=>void verifyRemote()}>Verify remote</button>}
-          {(push.report||push.check)&&<button type="button" className="button button-primary" onClick={()=>close()}>Done</button>}
+          {(push.report||push.check)&&<button type="button" className="button button-primary" onClick={close}>Done</button>}
         </footer>
       </form>
     </dialog>}

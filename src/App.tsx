@@ -1145,7 +1145,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   // A pull goes on until Rust answers: a cancel that comes too late changes nothing.
   function cancelBranchAction() {
     if (!pullRef.current) return closeDialog(setBranchPrompt, branchOpenerRef);
-    setActivity("Cancelling the pull…");
+    setActivity("Cancelling the pull, unless its fetch is already over…");
     void invoke("cancel_fetch", { operationId: pullRef.current });
   }
 

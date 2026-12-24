@@ -4,10 +4,9 @@
 use crate::{
     branches,
     fetch::{self, Context, Outcome},
-    is_object_id, merge, remotes,
+    git_output, git_text, merge, optional_text, remotes,
 };
 use std::{
-    fs,
     path::Path,
     sync::{MutexGuard, PoisonError, atomic::Ordering},
 };
@@ -25,8 +24,10 @@ pub(crate) fn pull(
 ) -> Result<bool, String> {
     let fetched = fetched(root, refname, expected_id, token, context)
         .map_err(|error| format!("Not pulled: {error}"))?;
-    integrated(root, refname, &fetched, token, rebase, autostash, context)
-        .map_err(|error| format!("Fetched, but not pulled: {error}"))
+    integrated(root, refname, &fetched, token, rebase, autostash, context).map_err(|error| {
+        let error = error.replace("Nothing was", "Nothing else was");
+        format!("Fetched, but not pulled: {error}")
+    })
 }
 
 fn lock<'a>(context: &Context<'a>) -> MutexGuard<'a, ()> {
@@ -44,37 +45,27 @@ fn fetched(
     token: &str,
     context: &Context,
 ) -> Result<String, String> {
-    let remotes = {
+    let (name, remotes) = {
         let _mutation = lock(context);
         let branches = branches::checked(root, token)?.branches;
-        branches::find(&branches.remote, refname, expected_id)?;
-        remotes::read(root)?
+        let branch = branches::find(&branches.remote, refname, expected_id)?;
+        (branch.name.clone(), remotes::read(root)?)
     };
-    let mut error = format!("no remote fetches '{refname}'");
+    let mut error = format!("no remote fetches '{name}'");
     for (remote, source) in remotes::sources(&remotes, refname) {
         // Required: a branch deleted on the remote is an error, not its last known commit.
         let fetch = fetch::fetch_one(root, &remotes, &remote, false, Some(&source), context);
         if fetch.outcome == Outcome::Fetched {
-            return fetched_id(root);
+            // Its first line: the required branch, as the remote has it.
+            return git_text(root, &["rev-parse", "--verify", "FETCH_HEAD"]);
         }
         error = fetch.message.unwrap_or_default();
         if !error.contains("couldn't find remote ref") {
             break;
         }
-        error = format!("'{source}' no longer exists on '{remote}'");
+        error = format!("'{name}' no longer exists on '{remote}'");
     }
     Err(error)
-}
-
-/// The id of the first line of `FETCH_HEAD`: the `required` ref of `fetch_one`, as the remote advertised it.
-fn fetched_id(root: &Path) -> Result<String, String> {
-    let path = crate::git_path(root, "FETCH_HEAD")?;
-    let text = fs::read_to_string(&path).map_err(|error| format!("FETCH_HEAD: {error}"))?;
-    let mut fields = text.lines().next().unwrap_or_default().split('\t');
-    match (fields.next(), fields.next()) {
-        (Some(id), Some("")) if is_object_id(id) => Ok(id.to_owned()),
-        _ => Err("FETCH_HEAD does not hold the fetched branch".to_owned()),
-    }
 }
 
 /// Merges the branch, fetched at `id`, or rebases onto it, unless the repository changed during the fetch.
@@ -91,9 +82,33 @@ fn integrated(
     if context.cancel.load(Ordering::Relaxed) {
         Err("it was cancelled".to_owned())
     } else if rebase {
+        signed(root, id)?;
         merge::rebase(root, refname, id, token, autostash)
     } else {
         merge::merge(root, refname, id, token, true, autostash)
+    }
+}
+
+/// `merge.verifySignatures` for a rebase, where Git ignores it: what a merge refuses must not come in without a word.
+fn signed(root: &Path, id: &str) -> Result<(), String> {
+    let setting = ["config", "--type=bool", "--get", "merge.verifySignatures"];
+    if optional_text(git_output(root, &setting)?)?.as_deref() != Some("true") {
+        return Ok(());
+    }
+    // As a merge: the last commit of the branch, unless it is already here. `git rev-list` ignores `gpg.*` in older versions.
+    let new = format!("HEAD..{id}");
+    let args = [
+        "log",
+        "--max-count=1",
+        "--no-show-signature",
+        "--format=%G?",
+        &new,
+    ];
+    match git_text(root, &args)?.as_str() {
+        "" | "G" => Ok(()),
+        _ => Err(format!(
+            "commit {id} does not have a valid GPG signature, which merge.verifySignatures asks for"
+        )),
     }
 }
 

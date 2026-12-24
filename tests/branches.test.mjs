@@ -220,9 +220,11 @@ test("a pull takes a remote-tracking branch, and by itself the upstream or the b
   assert.equal(on(local("feature/x")), originFeature);
   assert.match(on(topic), /^topic has no upstream on a remote/);
   assert.match(on(local("x", { upstream: { ...upstream("main"), refname: "refs/heads/main" } })), /has no upstream on a remote/);
-  assert.match(on(gone), /origin\/gone, which no longer exists/);
+  assert.match(on(gone), /origin\/gone, which no longer exists.* Fetch first/);
   assert.match(on(unmapped), /cannot map/);
   assert.match(pullSource({ ...list(), local: [topic] }), /No branch is checked out/);
+  const fork = { ...originFeature, refname: "refs/remotes/fork/feature/x", name: "fork/feature/x" };
+  assert.equal(pullSource({ ...list(), local: [{ ...local("feature/x"), current: true }], remote: [fork, originFeature] }), originFeature);
 });
 
 test("set and remove upstream send the shown settings, upstream and target; removal sends null targets", () => {

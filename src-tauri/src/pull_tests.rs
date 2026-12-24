@@ -12,7 +12,9 @@ use crate::regression_tests::{TempRepo, git_in};
 use crate::test_dirs::TempDir;
 use std::{
     collections::BTreeMap,
+    fs,
     path::{Path, PathBuf},
+    process::Command,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -309,7 +311,7 @@ fn a_branch_deleted_on_the_remote_is_an_error() {
     fx.push("a.txt", "a\n", "main");
     assert_eq!(
         refused(&fx.ours, || fx.pull("origin/old", false, false).map(drop)),
-        "Not pulled: 'refs/heads/old' no longer exists on 'origin'"
+        "Not pulled: 'origin/old' no longer exists on 'origin'"
     );
 }
 
@@ -353,15 +355,42 @@ fn what_changes_during_the_fetch_stops_the_pull() {
     }
 }
 
+/// By a rebase too, which Git allows.
 #[test]
 fn an_unsigned_commit_is_refused_when_the_settings_ask_for_signatures() {
     let fx = Fx::new();
     fx.ours.git(&["config", "merge.verifySignatures", "true"]);
+    // Nothing new to check.
+    assert_eq!(fx.pull("origin/main", true, false), Ok(false));
     fx.push("a.txt", "a\n", "main");
     let before = local(&fx.ours);
-    let error = fx.pull("origin/main", false, false).unwrap_err();
-    assert!(error.contains("GPG signature"), "{error}");
-    assert_eq!(local(&fx.ours), before);
+    for rebase in WAYS {
+        let error = fx.pull("origin/main", rebase, false).unwrap_err();
+        assert!(error.contains("GPG signature"), "{error}");
+        assert_eq!(local(&fx.ours), before);
+    }
+
+    let [key, signers] = ["key", "signers"].map(|name| fx.dir.0.join(name));
+    let made = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", "", "-f"])
+        .arg(&key)
+        .status();
+    assert!(made.unwrap().success());
+    let public = fs::read_to_string(key.with_extension("pub")).unwrap();
+    fs::write(&signers, format!("* {public}")).unwrap();
+    let signers = signers.to_str().unwrap();
+    fx.ours
+        .git(&["config", "gpg.ssh.allowedSignersFile", signers]);
+    for (name, value) in [
+        ("gpg.format", "ssh"),
+        ("user.signingKey", key.to_str().unwrap()),
+        ("commit.gpgSign", "true"),
+    ] {
+        fx.other.git(&["config", name, value]);
+    }
+    let signed = fx.push("b.txt", "b\n", "main");
+    assert_eq!(fx.pull("origin/main", true, false), Ok(false));
+    assert_eq!(id(&fx.ours, "main"), signed);
 }
 
 /// `submodule.recurse` does not apply to a merge or a rebase, but Git may switch branches for a rebase.

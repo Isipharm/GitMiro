@@ -120,7 +120,7 @@ async function networkGroup() {
   git(repo, "remote", "set-url", "origin", bare); git(bare, "branch", "-m", "main", "trunk");
   await click(button(DIALOG, "Reload")); await ready(); await confirm();
   const gone = await refusal();
-  check("so is a branch deleted on the remote", gone === "Not pulled: 'refs/heads/main' no longer exists on 'origin'" && head(repo) === start && remotely(repo) === start, gone);
+  check("so is a branch deleted on the remote", gone === "Not pulled: 'origin/main' no longer exists on 'origin'" && head(repo) === start && remotely(repo) === start, gone);
   await escape();
 }
 

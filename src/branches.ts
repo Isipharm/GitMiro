@@ -137,10 +137,12 @@ export function upstreamTargets(branches: Branches, branch: Branch): Branch[] {
   ];
 }
 
-/** The target preselected: the current upstream, else a remote-tracking branch of the same name, else none. */
+/** The target preselected: the current upstream, else a remote-tracking branch of the same name (of `origin` first, as in the
+ * Kotlin application), else none. */
 export function defaultUpstream(branches: Branches, branch: Branch): string {
   const targets = upstreamTargets(branches, branch);
   return (targets.find((target) => target.refname === branch.upstream?.refname)
+    ?? targets.find((target) => target.refname === `refs/remotes/origin/${branch.name}`)
     ?? targets.find((target) => isRemote(target) && trackingName(target) === branch.name))?.refname ?? "";
 }
 
@@ -148,7 +150,8 @@ export function defaultUpstream(branches: Branches, branch: Branch): string {
 export function pullSource(branches: Branches): Branch | string {
   const current = branches.local.find((branch) => branch.current);
   if (!current) return "No branch is checked out.";
-  if (["gone", "unmapped"].includes(trackingState(current))) return trackingText(current)!;
+  if (current.upstream?.gone) return `${trackingText(current)} Fetch first, in case its remote has it again.`;
+  if (trackingState(current) === "unmapped") return trackingText(current)!;
   const refname = defaultUpstream(branches, current);
   return branches.remote.find((branch) => branch.refname === refname)
     ?? `${current.name} has no upstream on a remote: set one, or pull one of the remote branches.`;
