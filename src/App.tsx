@@ -1476,9 +1476,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const stashIds = new Set(stashes.map(({ id }) => id));
   const selectedStash = stashes.find(({ id }) => id === historyTargetCommit);
   const stashBlocked = !repository?.history_head ? "There is no commit yet"
-    : operation.kind === "conflicts_only" ? "Resolve and stage the conflicts first"
-    : operation.kind === "none" || operation.kind === "bisect" ? undefined
-    : `Finish or abort the ${operationName(operation)} first`;
+    : !["none", "bisect", "conflicts_only"].includes(operation.kind) ? `Finish or abort the ${operationName(operation)} first`
+    : operation.conflicts.length ? "Resolve and stage the conflicts first" : undefined;
   // Submodules and nested repositories stay as they are.
   const stashable = !!repository && (repository.status.truncated
     || [...repository.status.staged, ...repository.status.unstaged].some((entry) => isDiscardable("unstaged", entry)));

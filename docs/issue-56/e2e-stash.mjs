@@ -122,6 +122,21 @@ async function conflictsGroup() {
   await click(button(DETAILS, "Pop"));
   check("a stash deleted since: the page says so and shows what is there now", await wait("/^This stash is no longer in the list\\. Nothing was changed$/.test(document.querySelector('.repository-error')?.innerText)") && state(repo) === before && /No stash\.$/.test(await text(SIDE)) && await has(STAGED), await alerted());
 
+  // What Git could not give back is not taken.
+  git(repo, "rm", "-q", "--cached", "free.txt");
+  const untracked = state(repo);
+  await click(STASH);
+  check("a file that is no longer tracked but still there is not stashed over", await wait("/^Git could not bring back what stands in the place of free\\.txt: stage, move or delete it first\\. Nothing was changed$/.test(document.querySelector('.repository-error')?.innerText)") && state(repo) === untracked && !stashes(repo).length, await alerted());
+  git(repo, "add", "free.txt"); write(repo, "conflict.txt", "changed since\n");
+  await click(STASH); await said("Stashed all changes");
+  write(repo, "free.txt", "mine\n"); git(repo, "add", "free.txt");
+  await click(item(0)); await details();
+  await click(button(DETAILS, "Pop"));
+  check("what was staged cannot come back over other staged files: the stash stays, and the page says so", await wait("/^The changes are back, except what was staged of conflict\\.txt, which only the stash holds: it stays in the list$/.test(document.querySelector('.repository-error')?.innerText)") && state(repo) === " M conflict.txt,M  free.txt,?? new.txt" && content(repo, "conflict.txt") === "changed since\n" && stashes(repo).length === 1, `${await alerted()} / ${state(repo)}`);
+  await escape();
+  check("the changes are in the lists", await listed(STAGED) === "Modified free.txt" && await listed(UNSTAGED) === "Modified conflict.txt,Added new.txt", `${await listed(STAGED)} / ${await listed(UNSTAGED)}`);
+  git(repo, "stash", "drop", "-q");
+
   // During an operation.
   await click(STASH); await said("Stashed all changes");
   git(repo, "switch", "-qc", "topic"); commit(repo, "Topic", { "conflict.txt": "topic\n" }); git(repo, "switch", "-q", "main"); commit(repo, "Ours", { "conflict.txt": "ours again\n" });

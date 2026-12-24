@@ -153,7 +153,7 @@ pub(crate) fn standing(root: &Path, path_bytes: &[u8]) -> Result<Option<PathBuf>
 }
 
 /// Deletes a file or a link, never what a folder holds, then the folders this leaves empty.
-fn delete(root: &Path, path_bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn delete(root: &Path, path_bytes: &[u8]) -> Result<(), String> {
     let Some(item) = standing(root, path_bytes)? else {
         return Ok(());
     };

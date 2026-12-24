@@ -71,6 +71,9 @@ fn a_conflict_keeps_the_stash_and_its_new_files() {
         repo.write("new.txt", "new\n");
         push(&repo, "").unwrap();
         repo.commit_file("conflict.txt", "ours\n", "ours");
+        if staged {
+            repo.git(&["bisect", "start"]); // it hides the conflicts, and does not keep the stash from coming back
+        }
 
         restore(&repo, true).unwrap();
         let files = files(&repo);
@@ -90,30 +93,199 @@ fn a_conflict_keeps_the_stash_and_its_new_files() {
     }
 }
 
+/// A repository with a file `f`, a folder `d`, and logs that Git ignores but for `kept.log`.
+fn replaceable() -> TempRepo {
+    let repo = TempRepo::new();
+    repo.write(".gitignore", "*.log\n");
+    repo.write("f", "base\n");
+    repo.write("kept.log", "base\n");
+    fs::create_dir(repo.path.join("d")).unwrap();
+    repo.write("d/x", "base\n");
+    repo.git(&["add", "--force", "."]);
+    repo.git(&["commit", "--quiet", "-m", "base"]);
+    repo
+}
+
+/// Puts a folder with that file in the place of `f`.
+fn folder_for_file(repo: &TempRepo, name: &str) {
+    fs::remove_file(repo.path.join("f")).unwrap();
+    fs::create_dir(repo.path.join("f")).unwrap();
+    repo.write(name, "precious\n");
+}
+
+/// Puts a file in the place of `d`.
+fn file_for_folder(repo: &TempRepo) {
+    fs::remove_dir_all(repo.path.join("d")).unwrap();
+    repo.write("d", "precious\n");
+}
+
+/// Leaves `kept.log` on the disk, ignored like the others.
+fn no_longer_tracked(repo: &TempRepo) {
+    repo.write("kept.log", "stashed\n");
+    repo.git(&["rm", "--quiet", "--cached", "kept.log"]);
+}
+
+fn exclude(repo: &TempRepo, name: &str) {
+    repo.write(".git/info/exclude", &format!("{name}\n"));
+}
+
+/// A repository of its own in a new folder.
+fn nested(repo: &TempRepo, name: &str) {
+    let path = repo.path.join(name);
+    fs::create_dir(&path).unwrap();
+    git_in(&path, &["init", "--quiet"]);
+    let identity = ["-c", "user.name=T", "-c", "user.email=t@example.invalid"];
+    let commit = ["commit", "--quiet", "--allow-empty", "-m", "x"];
+    git_in(&path, &[&identity[..], &commit].concat());
+}
+
+type Prepare<'a> = &'a dyn Fn(&TempRepo);
+
+#[test]
+fn what_replaces_a_file_comes_back_once_staged() {
+    let cases: [Prepare; 4] = [
+        &|repo| drop(repo.git(&["mv", "f", "F"])),
+        &|repo| {
+            folder_for_file(repo, "f/n");
+            repo.git(&["add", "--all"]);
+        },
+        &|repo| {
+            file_for_folder(repo);
+            repo.git(&["add", "--all"]);
+        },
+        &|repo| no_longer_tracked(repo),
+    ];
+    for prepare in cases {
+        let repo = replaceable();
+        let base = files(&repo);
+        prepare(&repo);
+        let before = (files(&repo), lists(&repo));
+        push(&repo, "").unwrap();
+        assert_eq!(files(&repo), base);
+        restore(&repo, true).unwrap();
+        assert_eq!((files(&repo), lists(&repo)), before);
+        assert!(stashes(&repo).is_empty());
+    }
+}
+
+/// Git would stash it, and then not be able to apply it, or delete it without a word.
+#[test]
+fn what_replaces_a_file_is_never_lost() {
+    let cases: [(&str, Prepare); 7] = [
+        ("f", &|repo| {
+            drop(repo.git(&["rm", "--quiet", "--cached", "f"]))
+        }),
+        ("f", &|repo| {
+            repo.git(&["mv", "f", "g"]);
+            repo.write("f", "precious\n");
+        }),
+        ("f", &|repo| folder_for_file(repo, "f/n")),
+        ("f", &|repo| folder_for_file(repo, "f/ignored.log")),
+        ("d/x", &|repo| {
+            file_for_folder(repo);
+            exclude(repo, "d");
+        }),
+        // Staged, then replaced: Git stashes both.
+        ("e", &|repo| {
+            repo.write("e", "staged\n");
+            repo.git(&["add", "e"]);
+            fs::remove_file(repo.path.join("e")).unwrap();
+            fs::create_dir(repo.path.join("e")).unwrap();
+            repo.write("e/n", "precious\n");
+        }),
+        ("f", &|repo| {
+            fs::remove_file(repo.path.join("f")).unwrap();
+            nested(repo, "f");
+            repo.write("d/x", "changed\n");
+        }),
+    ];
+    for (name, prepare) in cases {
+        let repo = replaceable();
+        prepare(&repo);
+        let before = state(&repo);
+        let error = push(&repo, "").unwrap_err();
+        let expected = format!("Git could not bring back what stands in the place of {name}: ");
+        assert!(error.starts_with(&expected), "{error}");
+        assert_eq!(state(&repo), before);
+        assert!(stashes(&repo).is_empty());
+    }
+}
+
+/// Only the stash holds the version that was staged: without `--index`, it does not come back.
+#[test]
+fn a_staged_version_that_does_not_come_back_keeps_the_stash() {
+    let repo = replaceable();
+    repo.write("f", "staged\n");
+    repo.git(&["add", "."]);
+    repo.write("f", "unstaged\n");
+    push(&repo, "").unwrap();
+    repo.write("d/x", "mine\n");
+    repo.git(&["add", "."]);
+
+    let error = restore(&repo, true).unwrap_err();
+    let expected = "The changes are back, except what was staged of f, ";
+    assert!(error.starts_with(expected), "{error}");
+    let changes = [vec!["Modified d/x".to_owned()], vec!["Modified f".into()]];
+    assert_eq!(lists(&repo), changes);
+    assert_eq!(files(&repo)["f"], "unstaged\n");
+    assert_eq!(repo.text(&["show", "stash@{0}^2:f"]), "staged");
+}
+
+/// Git writes the new files of a stash even when it refuses its other changes.
+#[test]
+fn a_refused_stash_leaves_nothing_behind() {
+    let repo = replaceable();
+    repo.write("f", "base\nstashed\n");
+    repo.write("d/new", "new\n");
+    fs::create_dir(repo.path.join("n")).unwrap();
+    repo.write("n/new", "new\n");
+    push(&repo, "").unwrap();
+    repo.git(&["mv", "f", "renamed"]);
+    repo.git(&["commit", "--quiet", "-m", "renamed"]);
+    repo.write("renamed", "mine\n");
+    let before = state(&repo).files;
+
+    let error = restore(&repo, true).unwrap_err();
+    assert!(error.contains("renamed"), "{error}");
+    assert_eq!(state(&repo).files, before);
+    assert_eq!(stashes(&repo).len(), 1);
+
+    repo.git(&["restore", "renamed"]);
+    restore(&repo, true).unwrap();
+    assert_eq!(files(&repo)["renamed"], "base\nstashed\n");
+    assert_eq!(files(&repo)["n/new"], "new\n");
+}
+
 #[test]
 fn what_stands_in_the_way_is_never_overwritten() {
     let stashed = || {
-        let repo = TempRepo::new();
-        repo.commit_file("tracked.txt", "base\n", "base");
-        fs::create_dir(repo.path.join("folder")).unwrap();
-        repo.write("tracked.txt", "stashed\n");
+        let repo = replaceable();
+        file_for_folder(&repo);
         repo.write("staged.txt", "stashed\n");
-        repo.git(&["add", "staged.txt"]);
+        repo.git(&["add", "--all"]);
+        no_longer_tracked(&repo);
+        repo.write("f", "stashed\n");
+        fs::create_dir(repo.path.join("folder")).unwrap();
         repo.write("folder/new.txt", "stashed\n");
         push(&repo, "").unwrap();
         repo
     };
     let ignored = |repo: &TempRepo, name: &str| {
-        repo.write(".git/info/exclude", &format!("{name}\n"));
+        exclude(repo, name);
         repo.write(name, "precious\n");
     };
-    // A local change, a new file, one that Git ignores and overwrites without a word, then for a new file of the stash:
-    // a file of that name, ignored too, and a file in the place of its folder.
-    type Prepare<'a> = &'a dyn Fn(&TempRepo);
-    let cases: [(&str, Prepare); 6] = [
-        ("tracked.txt", &|repo| repo.write("tracked.txt", "mine\n")),
+    // A local change, a new file, one that Git ignores and overwrites without a word, one in a folder that the stash
+    // replaces, then for a new file of the stash: a file of that name, ignored too, and a file in the place of its folder.
+    let cases: [(&str, Prepare); 8] = [
+        ("f", &|repo| repo.write("f", "mine\n")),
         ("staged.txt", &|repo| repo.write("staged.txt", "precious\n")),
         ("staged.txt", &|repo| ignored(repo, "staged.txt")),
+        ("d", &|repo| repo.write("d/ignored.log", "precious\n")),
+        ("kept.log", &|repo| {
+            repo.git(&["rm", "--quiet", "kept.log"]);
+            repo.git(&["commit", "--quiet", "-m", "no longer tracked"]);
+            repo.write("kept.log", "precious\n");
+        }),
         ("folder/new.txt", &|repo| {
             fs::create_dir(repo.path.join("folder")).unwrap();
             repo.write("folder/new.txt", "precious\n");
@@ -138,7 +310,10 @@ fn what_stands_in_the_way_is_never_overwritten() {
     }
 
     // The same new file committed since: an ordinary merge, not an obstacle.
-    let repo = stashed();
+    let repo = replaceable();
+    repo.write("staged.txt", "stashed\n");
+    repo.git(&["add", "."]);
+    push(&repo, "").unwrap();
     repo.commit_file("staged.txt", "stashed\n", "same");
     restore(&repo, true).unwrap();
     assert!(stashes(&repo).is_empty());
@@ -186,23 +361,7 @@ fn nothing_to_stash_is_an_error() {
 
     repo.git(&["add", "."]);
     repo.git(&["commit", "--quiet", "-m", "base"]);
-    let nested = repo.path.join("nested");
-    fs::create_dir(&nested).unwrap();
-    git_in(&nested, &["init", "--quiet"]);
-    git_in(
-        &nested,
-        &[
-            "-c",
-            "user.name=T",
-            "-c",
-            "user.email=t@example.invalid",
-            "commit",
-            "--quiet",
-            "--allow-empty",
-            "-m",
-            "x",
-        ],
-    );
+    nested(&repo, "nested");
     let nothing = Err("There is nothing to stash".to_owned());
     assert_eq!(lists(&repo)[1], ["Added nested/"]);
     assert_eq!(push(&repo, ""), nothing);
