@@ -18,17 +18,9 @@ type Shown = {
 };
 const EVERYTHING: Shown = { filters: {}, folded: { local: new Set(), commit: new Set() } };
 
-function readTree() {
-  try {
-    return localStorage.getItem(TREE_KEY) === "true";
-  } catch {
-    return false;
-  }
-}
-
 /** How the lists show. Kept by the app: the details of a commit are mounted again for each commit. */
 export function useFileLists() {
-  const [tree, setTree] = useState(readTree);
+  const [tree, setTree] = useState(() => { try { return localStorage.getItem(TREE_KEY) === "true"; } catch { return false; } });
   const [shown, setShown] = useState(EVERYTHING);
   return {
     tree,

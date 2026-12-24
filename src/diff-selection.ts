@@ -23,7 +23,7 @@ export function fileKey(pathBytes: number[]) {
 /** After a Ctrl click on the file `key`, which adds or removes it, or a Shift click (`range`), which adds the files from
  * the last one selected to it. `selectable` lists the files that can be selected in `group`, `shown` those that have a
  * row, in order: the others stay selected if they are. */
-export function selectFile(selection: FileSelection | null, group: StatusGroup, selectable: string[], key: string, range: boolean, shown = selectable): FileSelection | null {
+export function selectFile(selection: FileSelection | null, group: StatusGroup, selectable: string[], key: string, range: boolean, shown: string[]): FileSelection | null {
   const rows = new Map(shown.map((shownKey, index) => [shownKey, index]));
   const clicked = rows.get(key);
   if (clicked === undefined) return selection;
