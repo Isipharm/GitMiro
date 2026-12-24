@@ -28,10 +28,10 @@ export const changedFileId = (file: ChangedFile) => `diff-commit-${file.commit ?
 export function CommitDetails({ path, commitId, stash, actions, lists, openFile, onOpen, onClose }: {
   path: string;
   commitId: string;
+  lists: FileLists;
   /** The stash this commit is. */
   stash?: Stash;
   actions?: ReactNode;
-  lists: FileLists;
   /** The file whose diff is shown. */
   openFile: ChangedFile | null;
   onOpen: (file: ChangedFile) => void;
