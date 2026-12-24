@@ -124,8 +124,10 @@ async function resetGroup() {
   check("soft: the changes of the commits are staged", await said(`Reset to ${short(one)}`) && head(repo) === one && state(repo) === "M  f.txt, M mine.txt,A  two.txt,?? new.txt", state(repo));
   await click("document.getElementById('commit-back')");
   check("and so the page shows them", await listed(STAGED) === "Modified f.txt,Added two.txt" && await listed(UNSTAGED) === "Modified mine.txt,Added new.txt", `${await listed(STAGED)} / ${await listed(UNSTAGED)}`);
-  await again(); await ask(one, RESET); await confirm(RESET); await closed();
-  check("mixed: nothing is staged, and no file changed", await said(`Reset to ${short(one)}`) && head(repo) === one && state(repo) === " M f.txt, M mine.txt,?? new.txt,?? two.txt" && content(repo, "f.txt") === "staged\n", state(repo));
+  await again(); write(repo, "f.txt", "staged, then changed\n"); await ask(one, RESET);
+  check("mixed, it names the file whose staged version is lost", /The staged version of this file is lost: only the one on disk stays\. f\.txt Cancel Reset$/.test(flat(await text(DIALOG))), flat(await text(DIALOG)));
+  await shot("reset-mixed"); await confirm(RESET); await closed();
+  check("mixed: nothing is staged, and no file changed", await said(`Reset to ${short(one)}`) && head(repo) === one && state(repo) === " M f.txt, M mine.txt,?? new.txt,?? two.txt" && content(repo, "f.txt") === "staged, then changed\n", state(repo));
 
   await again(); git(repo, "branch", "kept"); git(repo, "stash", "push", "-qu"); await openRepository(repo);
   await ask(base, RESET); await click(box("Hard"));
