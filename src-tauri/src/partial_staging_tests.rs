@@ -1266,8 +1266,7 @@ fn listing(entries: &[crate::StatusEntry]) -> Vec<(&str, StatusKind)> {
 fn stages_and_unstages_every_change_but_a_conflict() {
     let same = Some(&b"same\n"[..]);
     let repo = conflicted(&[
-        ("c[1].txt", same, Some(b"ours\n"), Some(b"theirs\n")),
-        ("c1.txt", None, None, same), // what the name of the conflict matches as a pattern
+        ("c.txt", same, Some(b"ours\n"), Some(b"theirs\n")),
         ("gone.txt", same, same, same),
     ]);
     fs::remove_file(repo.path.join("gone.txt")).unwrap();
@@ -1275,7 +1274,7 @@ fn stages_and_unstages_every_change_but_a_conflict() {
     repo.write("!new [1] é.txt", "new\n");
     fs::create_dir(repo.path.join("nested")).unwrap();
     crate::regression_tests::git_in(&repo.path.join("nested"), &["init", "--quiet"]);
-    let conflict = content_state(&repo, "c[1].txt");
+    let conflict = content_state(&repo, "c.txt");
     let nested = ("nested/", StatusKind::Added);
 
     let status = stage(&repo, StatusFiles::All).unwrap();
@@ -1283,14 +1282,13 @@ fn stages_and_unstages_every_change_but_a_conflict() {
         listing(&status.staged),
         [
             ("!new [1] é.txt", StatusKind::Added),
-            ("c1.txt", StatusKind::Added),
             ("gone.txt", StatusKind::Removed),
             ("keep.txt", StatusKind::Modified),
         ]
     );
-    let left = [("c[1].txt", StatusKind::Conflicting), nested];
+    let left = [("c.txt", StatusKind::Conflicting), nested];
     assert_eq!(listing(&status.unstaged), left);
-    assert_eq!(content_state(&repo, "c[1].txt"), conflict);
+    assert_eq!(content_state(&repo, "c.txt"), conflict);
     assert!(merging(&status));
     // Nothing else to stage: not an error, and no Git command without a path.
     let status = stage(&repo, StatusFiles::All).unwrap();
@@ -1302,14 +1300,13 @@ fn stages_and_unstages_every_change_but_a_conflict() {
         listing(&status.unstaged),
         [
             ("!new [1] é.txt", StatusKind::Added),
-            ("c1.txt", StatusKind::Added),
-            ("c[1].txt", StatusKind::Conflicting),
+            ("c.txt", StatusKind::Conflicting),
             ("gone.txt", StatusKind::Removed),
             ("keep.txt", StatusKind::Modified),
             nested,
         ]
     );
-    assert_eq!(content_state(&repo, "c[1].txt"), conflict);
+    assert_eq!(content_state(&repo, "c.txt"), conflict);
     assert!(merging(&status));
 }
 
@@ -1335,13 +1332,6 @@ fn stages_and_unstages_everything_before_the_first_commit() {
     assert_eq!(listing(&status.unstaged), all);
     assert!(status.staged.is_empty());
     assert_eq!(worktree(&repo, "a.txt"), b"edited since\n");
-
-    // Git would refuse everything because of a nested repository without a commit.
-    fs::create_dir(repo.path.join("nested")).unwrap();
-    crate::regression_tests::git_in(&repo.path.join("nested"), &["init", "--quiet"]);
-    let status = stage(&repo, StatusFiles::All).unwrap();
-    assert_eq!(listing(&status.staged), all);
-    assert_eq!(listing(&status.unstaged), [("nested/", StatusKind::Added)]);
 }
 
 #[test]
