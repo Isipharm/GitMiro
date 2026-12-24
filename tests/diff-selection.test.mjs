@@ -100,7 +100,7 @@ test("unstaging every line of a staged new file is recognised, so the page can p
 
 test("Ctrl adds or removes a file, Shift adds the files from the last one selected, in one list at a time", () => {
   const files = ["a", "b", "c", "d", "e"]; // of the unstaged list, without its conflicts
-  const click = (selection, key, range = false, group = "unstaged") => selectFile(selection, group, files, key, range);
+  const click = (selection, key, range = false, group = "unstaged") => selectFile(selection, group, files, key, range, files);
   const keys = (selection) => [...selection.keys].sort().join("");
   const opened = { group: "unstaged", keys: new Set(["d"]) };
   const two = click(opened, "b");
@@ -119,6 +119,17 @@ test("Ctrl adds or removes a file, Shift adds the files from the last one select
   // Another list starts again; a file that cannot be selected changes nothing.
   assert.deepEqual(click(two, "c", true, "staged"), { group: "staged", keys: new Set(["c"]) });
   assert.equal(click(two, "z"), two);
+});
+
+test("a selected file that loses its row stays selected, and a range goes along the rows", () => {
+  // The rows of a tree, in their order: the filter or a folded folder hides "b" and "d".
+  const click = (selection, key, range = false) => selectFile(selection, "unstaged", ["a", "b", "c", "d", "e"], key, range, ["e", "c", "a"]);
+  const keys = (selection) => [...selection.keys].sort().join("");
+  const selection = { group: "unstaged", keys: new Set(["c", "d"]) };
+  assert.equal(keys(click(selection, "a")), "acd");
+  assert.equal(keys(click(selection, "e", true)), "cde"); // from "c", the last one with a row
+  assert.equal(keys(click({ group: "unstaged", keys: new Set(["d"]) }, "a", true)), "ad"); // none has one
+  assert.equal(click(selection, "b"), selection);
 });
 
 test("a re-read diff keeps the shown one only with the same snapshot and hunk count", () => {

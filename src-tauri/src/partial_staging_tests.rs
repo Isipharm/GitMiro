@@ -3,6 +3,7 @@
 //! GM-74: the same engine driven line by line (GM-60 section 8).
 //! Issue #54: several files, or every change, at once.
 //! Issue #55: discarding lines of the working tree.
+//! Issue #65: a whole folder.
 use crate::conflict_blocks::tests::conflicted;
 use crate::regression_tests::{TempRepo, listed, merging};
 use crate::{
@@ -1403,6 +1404,8 @@ fn everything_includes_what_a_truncated_list_leaves_out() {
     repo.write("new.txt", "new\n");
     fs::create_dir(repo.path.join("nested")).unwrap();
     crate::regression_tests::git_in(&repo.path.join("nested"), &["init", "--quiet"]);
+    fs::create_dir(repo.path.join("zone")).unwrap();
+    repo.write("zone/new.txt", "new\n");
     // Files added to the index alone, thus removed on disk: more than 512 KiB, which Git lists before all the above.
     let empty = repo.text(&["hash-object", "-w", "--stdin"]);
     let files: String = (0..2_200)
@@ -1425,9 +1428,75 @@ fn everything_includes_what_a_truncated_list_leaves_out() {
     unstage(&repo, StatusFiles::All).unwrap();
     assert_eq!(staged(), "U\tc.txt");
     fill_index();
+    stage(&repo, folder("zone")).unwrap();
+    assert!(staged().ends_with("A\tzone/new.txt") && !staged().contains("A\tnew.txt"));
     stage(&repo, StatusFiles::All).unwrap();
-    assert_eq!(staged(), "U\tc.txt\nA\tnew.txt");
+    assert_eq!(staged(), "U\tc.txt\nA\tnew.txt\nA\tzone/new.txt");
     assert_eq!(content_state(&repo, "c.txt"), conflict);
+}
+
+/// Every change under this folder.
+fn folder(path: &str) -> StatusFiles {
+    StatusFiles::Folder(path.as_bytes().to_vec())
+}
+
+#[test]
+fn stages_and_unstages_a_whole_folder_but_its_conflicts() {
+    let repo = TempRepo::new();
+    fs::create_dir_all(repo.path.join("src/deep")).unwrap();
+    fs::create_dir(repo.path.join("src2")).unwrap();
+    for name in ["src.txt", "src/c.txt", "src/gone.txt", "src2/other.txt"] {
+        repo.commit_file(name, "base\n", name);
+        repo.write(name, "changed\n");
+    }
+    fs::remove_file(repo.path.join("src/gone.txt")).unwrap();
+    repo.write("src/deep/[1] é.txt", "new\n");
+    fs::create_dir(repo.path.join("src/nested")).unwrap();
+    crate::regression_tests::git_in(&repo.path.join("src/nested"), &["init", "--quiet"]);
+    let id = repo.text(&["rev-parse", "HEAD:src/c.txt"]);
+    let sides: String = (0..=3)
+        .map(|stage| match stage {
+            0 => format!("0 {}\tsrc/c.txt\n", "0".repeat(id.len())),
+            _ => format!("100644 {id} {stage}\tsrc/c.txt\n"),
+        })
+        .collect();
+    let input = Collect {
+        input: Some(sides.as_bytes()),
+        ..Collect::default()
+    };
+    execute_ok(git_in(&repo.path, &["update-index", "--index-info"]), input).unwrap();
+    let conflict = content_state(&repo, "src/c.txt");
+
+    let status = stage(&repo, folder("src")).unwrap();
+    assert_eq!(
+        listing(&status.staged),
+        [
+            ("src/deep/[1] é.txt", StatusKind::Added),
+            ("src/gone.txt", StatusKind::Removed),
+        ]
+    );
+    let left = [
+        ("src.txt", StatusKind::Modified),
+        ("src/c.txt", StatusKind::Conflicting),
+        ("src/nested/", StatusKind::Added),
+        ("src2/other.txt", StatusKind::Modified),
+    ];
+    assert_eq!(listing(&status.unstaged), left);
+    // Nothing else to stage in it: not an error, as for everything.
+    let status = stage(&repo, folder("src")).unwrap();
+    assert_eq!(listing(&status.unstaged), left);
+
+    stage(&repo, listed(&["src2/other.txt"])).unwrap();
+    let status = unstage(&repo, folder("src")).unwrap();
+    assert_eq!(
+        listing(&status.staged),
+        [("src2/other.txt", StatusKind::Modified)]
+    );
+    assert_eq!(content_state(&repo, "src/c.txt"), conflict);
+    for path in ["src", "sr", "src2/other.txt", ""] {
+        let error = unstage(&repo, folder(path)).err().unwrap();
+        assert_eq!(error, "The selected changes are no longer staged");
+    }
 }
 
 #[test]
@@ -1550,7 +1619,8 @@ fn everything_has_to_be_asked_for_by_name() {
         panic!("a list of paths");
     };
     assert_eq!(files, [b"a".to_vec(), b"b".to_vec()].into());
-    for json in ["null", "[]", "{}", "{\"listed\":null}"] {
+    assert!(matches!(parse("{\"folder\":[97]}"), Ok(StatusFiles::Folder(path)) if path == b"a"));
+    for json in ["null", "[]", "{}", "{\"listed\":null}", "{\"folder\":null}"] {
         assert!(parse(json).is_err(), "{json}");
     }
 }

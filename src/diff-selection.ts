@@ -21,16 +21,18 @@ export function fileKey(pathBytes: number[]) {
 }
 
 /** After a Ctrl click on the file `key`, which adds or removes it, or a Shift click (`range`), which adds the files from
- * the last one selected to it. `selectable` lists the files that can be selected in `group`, in order. */
-export function selectFile(selection: FileSelection | null, group: StatusGroup, selectable: string[], key: string, range: boolean): FileSelection | null {
-  const clicked = selectable.indexOf(key);
-  if (clicked < 0) return selection;
+ * the last one selected to it. `selectable` lists the files that can be selected in `group`, `shown` those that have a
+ * row, in order: the others stay selected if they are. */
+export function selectFile(selection: FileSelection | null, group: StatusGroup, selectable: string[], key: string, range: boolean, shown: string[]): FileSelection | null {
+  const rows = new Map(shown.map((shownKey, index) => [shownKey, index]));
+  const clicked = rows.get(key);
+  if (clicked === undefined) return selection;
   const allowed = new Set(selectable);
   const kept = selection?.group === group ? [...selection.keys].filter((candidate) => allowed.has(candidate)) : []; // one list at a time
   const keys = new Set(kept);
   if (range) {
-    const from = selectable.indexOf(kept[kept.length - 1] ?? key);
-    selectable.slice(Math.min(from, clicked), Math.max(from, clicked) + 1).forEach((candidate) => keys.add(candidate));
+    const from = kept.reduce((last, candidate) => rows.get(candidate) ?? last, clicked);
+    shown.slice(Math.min(from, clicked), Math.max(from, clicked) + 1).forEach((candidate) => keys.add(candidate));
   } else if (!keys.delete(key)) keys.add(key);
   return { group, keys };
 }
