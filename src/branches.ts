@@ -29,13 +29,14 @@ const COMMIT_WORDS = {
   reset: ["Resetting to", "Reset to"],
 };
 type CommitAction = keyof typeof COMMIT_WORDS;
-export type BranchAction = "checkout" | "create" | "track" | "pull" | "merge" | "rebase" | "rename" | "delete" | "upstream" | "unupstream" | CommitAction;
+export type BranchAction = "checkout" | "create" | "track" | "pull" | "merge" | "rebase" | "rename" | "delete" | "upstream" | "unupstream"
+  | "delete-remote" | "prune" | CommitAction;
 export type Commit = { id: string; subject: string; parents: string[] };
-/** What a dialog was opened on: a branch (`refname`, as the list showed it at `shownId`), a commit of the history, or HEAD
- * (neither, create). */
+/** What a dialog was opened on: a branch (`refname`, as the list showed it at `shownId`), a commit of the history, HEAD
+ * (create) or every branch (prune). */
 export type BranchRequest = { action: BranchAction; refname: string | null; shownId: string | null; commit?: Commit };
-/** What a reset loses (`commit_actions.rs`): the commits that nothing else holds, `commits` being the last ones; a mixed one,
- * the staged version of the files `staged`; a hard one, the local changes of `files`. */
+/** What a reset or the deletion of a remote branch loses (`commit_actions.rs`): the commits that nothing else holds, `commits`
+ * being the last ones; a mixed reset, the staged version of the files `staged`; a hard one, the local changes of `files`. */
 export type Lost = { commit_count: number; commits: { id: string; subject: string }[]; staged: string[]; files: string[] };
 /** The fresh read a confirmation shows and sends back: neither `branch` nor `commit` means HEAD. */
 export type Snapshot = { branches: Branches; branch: Branch | null; commit?: Commit; lost?: Lost };
@@ -52,6 +53,8 @@ export const ACTION_LABELS: Record<BranchAction, string> = {
   delete: "Delete",
   upstream: "Set upstream",
   unupstream: "Remove upstream",
+  "delete-remote": "Delete remote branch",
+  prune: "Prune",
   detach: "Check out",
   "cherry-pick": "Cherry-pick",
   revert: "Revert",
@@ -121,15 +124,18 @@ export function branchBadges(branch: Branch): string[] {
 /** The actions a branch offers (each shown, disabled with its reason when it cannot apply). */
 export function branchActions(branch: Branch): BranchAction[] {
   if (branch.symbolic_target) return [];
-  return isRemote(branch) ? ["track", "pull", "merge", "rebase"] : ["checkout", "create", "merge", "rebase", "rename", "delete", "upstream", "unupstream"];
+  return isRemote(branch) ? ["track", "pull", "merge", "rebase", "delete-remote"] : ["checkout", "create", "merge", "rebase", "rename", "delete", "upstream", "unupstream"];
 }
 
-/** Why `action` cannot apply to `branch` (null: HEAD), or null. Rust checks again; this only avoids offering what it
- * would always refuse. */
+const BOTH_KINDS: BranchAction[] = ["merge", "rebase"];
+const REMOTE_ONLY: BranchAction[] = ["track", "pull", "delete-remote"];
+
+/** Why `action` cannot apply to `branch` (null: create on HEAD, or prune), or null. Rust checks again; this only avoids
+ * offering what it would always refuse. */
 export function actionBlocker(action: BranchAction, branch: Branch | null, head: Head): string | null {
-  if (!branch) return head.state === "unborn" ? "HEAD has no commit yet: make a first commit before creating a branch." : null;
+  if (!branch) return action === "create" && head.state === "unborn" ? "HEAD has no commit yet: make a first commit before creating a branch." : null;
   if (branch.symbolic_target) return `${branch.name} is a symbolic reference to ${branch.symbolic_target}: no action applies to it.`;
-  if (action !== "merge" && action !== "rebase" && (action === "track" || action === "pull") !== isRemote(branch)) return `${ACTION_LABELS[action]} does not apply to ${branch.name}.`;
+  if (!BOTH_KINDS.includes(action) && REMOTE_ONLY.includes(action) !== isRemote(branch)) return `${ACTION_LABELS[action]} does not apply to ${branch.name}.`;
   const elsewhere = `${branch.name} is checked out in another worktree (${branch.worktree}).`;
   switch (action) {
     case "checkout": return branch.current ? `${branch.name} is already the current branch.` : branch.worktree && elsewhere;
@@ -185,6 +191,14 @@ export function pullSource(branches: Branches): Branch | string {
     ?? `${current.name} has no upstream on a remote: set one, or pull one of the remote branches.`;
 }
 
+const NEVER_PRUNED = ["main", "master", "develop", "dev"];
+
+/** The local branches that a prune offers to delete, as in the Kotlin application: their branch on a remote is gone. */
+export function goneBranches({ local }: Branches): Branch[] {
+  return local.filter(({ name, upstream, current, worktree }) => upstream?.gone && upstream.refname.startsWith("refs/remotes/")
+    && !current && !worktree && !NEVER_PRUNED.includes(name));
+}
+
 /** The local name proposed for a remote-tracking branch: `origin/feature/x` -> `feature/x`. Rust validates it. */
 export function trackingName(remote: Branch) {
   return remote.name.slice(remote.name.indexOf("/") + 1);
@@ -211,14 +225,17 @@ export async function readSnapshot(invoke: Invoke, path: string, request: Branch
   if (!branch) throw `${request.refname.replace(/^refs\/(heads|remotes)\//, "")} no longer exists. Nothing was changed.`;
   const blocker = actionBlocker(request.action, branch, branches.head);
   if (blocker) throw blocker;
-  return { branches, branch };
+  const { refname, id: expectedId } = branch;
+  const lost = action === "delete-remote" ? await invoke<Lost>("remote_branch_losses", { path, refname, expectedId }) : undefined;
+  return { branches, branch, lost };
 }
 
 export type Mutation = { command: string; args: Record<string, unknown>; running: string; done: string };
 
-/** What the user typed or chose in a dialog. `rebase`: how to pull. */
+/** What the user typed or chose in a dialog. `rebase`: how to pull; `kept`: the branches that a prune leaves. */
 export type BranchInput = {
   name: string; target: string; fastForward: boolean; rebase: boolean; autostash: boolean; reset: "soft" | "mixed" | "hard";
+  kept: string[];
 };
 
 /** The command for a confirmed dialog, built only from the snapshot it showed and what the user typed or chose. */
@@ -243,6 +260,16 @@ export function branchMutation(action: BranchAction, { branches, branch, commit,
       args: { commitId: commit.id, token, action: action === "reset" ? input.reset : action, lostCommits: lost?.commit_count ?? 0 },
       running: `${running} ${shortId(commit.id)}…`,
       done: `${done} ${shortId(commit.id)}`,
+    };
+  }
+  if (action === "prune") {
+    const pruned = goneBranches(branches).filter(({ refname }) => !input.kept.includes(refname));
+    const names = pruned.length === 1 ? pruned[0].name : `${pruned.length} branches`;
+    return {
+      command: "delete_gone_branches",
+      args: { branches: pruned.map(({ refname, id }) => ({ refname, id })), token },
+      running: `Deleting ${names}…`,
+      done: `Deleted ${names}`,
     };
   }
   if (!branch) throw "No branch was chosen. Nothing was changed.";
@@ -289,6 +316,13 @@ export function branchMutation(action: BranchAction, { branches, branch, commit,
       };
     case "delete":
       return { command: "delete_branch", args: target, running: `Deleting ${branch.name}…`, done: `Deleted ${branch.name}` };
+    case "delete-remote":
+      return {
+        command: "delete_remote_branch",
+        args: { refname: branch.refname, expectedId: branch.id, operationId: newOperationId() },
+        running: `Deleting ${branch.name} on its remote…`,
+        done: `Deleted ${branch.name} on its remote`,
+      };
     case "upstream":
     case "unupstream": {
       const upstream = action === "upstream"

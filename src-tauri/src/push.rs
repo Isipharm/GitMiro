@@ -2,10 +2,10 @@
 //! future push is held by Rust, and remote refs come only from an observation.
 #[path = "push_execute.rs"]
 mod execution;
-pub(crate) use execution::{Progress, PushReport, RemoteCheck, confirmed_push, recheck};
+pub(crate) use execution::{Progress, PushReport, RemoteCheck, confirmed_push, delete, recheck};
 
 use crate::{
-    Collect, Stop,
+    Collect, MAX_HISTORY_REFS_BYTES, Stop,
     branches::UpstreamConfig,
     execute, fetch, git_in, git_output, is_object_id, network_error,
     push_transport::{Config, Scratch, Transport, unsupported_repo_env},
@@ -13,6 +13,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError, atomic::Ordering},
@@ -33,6 +34,9 @@ pub(crate) struct Request {
     mode: Mode,
     #[serde(default)]
     set_upstream: bool,
+    /// The local tags go too, those that the remote does not have (issue #61).
+    #[serde(default)]
+    tags: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -119,6 +123,31 @@ pub(crate) enum RemoteRef {
     Absent,
 }
 
+impl RemoteRef {
+    fn read(refs: &HashMap<String, String>, name: &str) -> Self {
+        refs.get(name)
+            .map_or(Self::Absent, |id| Self::Present { id: id.clone() })
+    }
+}
+
+/// A tag: its ref, and the object it holds.
+type Tag = (String, String);
+
+/// What becomes of the local tags pushed with a branch: created on the remote, or left as they are there, because it has
+/// another object under this name. Those that it has already are not listed.
+#[derive(Default, Serialize)]
+pub(crate) struct Tags {
+    new: Vec<String>,
+    different: Vec<String>,
+}
+
+fn tag_name(refname: &str) -> String {
+    refname
+        .strip_prefix("refs/tags/")
+        .unwrap_or(refname)
+        .to_owned()
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct GraphAnalysis {
     remote_is_ancestor: Option<bool>,
@@ -151,6 +180,7 @@ pub(crate) struct RemoteObservation {
     #[serde(flatten)]
     target: Target,
     remote_state: RemoteRef,
+    tags: Tags,
     preparation: Preparation,
 }
 
@@ -242,6 +272,8 @@ struct Intent {
     upstream_config: UpstreamConfig,
     transport: Transport,
     tracking_ref: Option<String>,
+    /// Every local tag, when they go too.
+    tags: Vec<Tag>,
 }
 
 impl Intent {
@@ -298,6 +330,18 @@ impl Intent {
             _ => None,
         };
         let proposed_tracking_ref = can_set_upstream.then(|| tracking_ref.clone()).flatten();
+        let tags = if request.tags {
+            let refs = fetch::snapshot(root).map_err(Issue::unavailable)?;
+            refs.into_iter()
+                // A name that is not UTF-8 reads otherwise than it is.
+                .filter(|tag| {
+                    tag.refname.starts_with("refs/tags/") && !tag.refname.contains('\u{FFFD}')
+                })
+                .map(|tag| (tag.refname, tag.id))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let target = Target {
             source_ref: refname,
             refspec: format!("{id}:{}", request.destination),
@@ -320,6 +364,7 @@ impl Intent {
             upstream_config,
             transport,
             tracking_ref,
+            tags,
         })
     }
 
@@ -370,6 +415,7 @@ impl Intent {
             destination: refname.to_owned(),
             mode: Mode::Normal,
             set_upstream: false,
+            tags: false,
         };
         let target = Target {
             source_ref: refname.to_owned(),
@@ -398,6 +444,7 @@ impl Intent {
             upstream_config: UpstreamConfig::default(),
             transport,
             tracking_ref: None,
+            tags: Vec::new(),
         })
     }
 
@@ -420,6 +467,7 @@ impl Intent {
             || self.upstream_config != current.upstream_config
             || self.transport != current.transport
             || self.tracking_ref != current.tracking_ref
+            || self.tags != current.tags
         {
             return Err(Issue::SnapshotStale);
         }
@@ -499,6 +547,8 @@ enum Snapshot {
         intent: Arc<Intent>,
         remote: RemoteRef,
         graph: Option<GraphAnalysis>,
+        /// The tags to create there.
+        tags: Vec<Tag>,
     },
 }
 
@@ -562,6 +612,7 @@ impl Pending {
             intent,
             remote,
             graph,
+            ..
         } = self.get(root, token)?
         else {
             return Err(Issue::SnapshotStale);
@@ -583,6 +634,7 @@ impl Pending {
             intent,
             remote,
             graph,
+            ..
         } = self.get(root, token)?
         else {
             return Err(Issue::SnapshotStale);
@@ -636,7 +688,24 @@ pub(crate) fn observe(
         intent
     };
 
-    let remote_state = observe_ref(&intent, context)?;
+    let destination = intent.target.destination.as_str();
+    let every_tag = intent.request.tags.then_some("refs/tags/*");
+    let patterns: Vec<_> = std::iter::once(destination).chain(every_tag).collect();
+    let remote_refs = remote_refs(&intent.repository, &intent.transport, &patterns, context)?;
+    let remote_state = RemoteRef::read(&remote_refs, destination);
+    let (new, known): (Vec<_>, Vec<_>) = intent
+        .tags
+        .iter()
+        .cloned()
+        .partition(|(name, _)| !remote_refs.contains_key(name));
+    let tags = Tags {
+        new: new.iter().map(|(name, _)| tag_name(name)).collect(),
+        different: known
+            .iter()
+            .filter(|(name, id)| remote_refs[name] != *id)
+            .map(|(name, _)| tag_name(name))
+            .collect(),
+    };
     let _mutation = context
         .mutation
         .lock()
@@ -653,6 +722,7 @@ pub(crate) fn observe(
                     intent: Arc::clone(&intent),
                     remote: RemoteRef::Absent,
                     graph: None,
+                    tags: Vec::new(),
                 }),
                 graph: None,
             },
@@ -690,6 +760,7 @@ pub(crate) fn observe(
                             intent: Arc::clone(&intent),
                             remote: remote_state.clone(),
                             graph: Some(graph.clone()),
+                            tags: new,
                         }),
                         graph: Some(graph),
                     },
@@ -701,20 +772,37 @@ pub(crate) fn observe(
         operation_id: operation_id.to_owned(),
         target: intent.target.clone(),
         remote_state,
+        tags,
         preparation,
     })
 }
 
 fn observe_ref(intent: &Intent, context: &fetch::Context<'_>) -> Result<RemoteRef, Issue> {
+    let destination = intent.target.destination.as_str();
+    remote_refs(
+        &intent.repository,
+        &intent.transport,
+        &[destination],
+        context,
+    )
+    .map(|refs| RemoteRef::read(&refs, destination))
+}
+
+/// The refs that match `patterns` where the transport pushes, with what each one holds there now.
+fn remote_refs(
+    repository: &Repository,
+    transport: &Transport,
+    patterns: &[&str],
+    context: &fetch::Context<'_>,
+) -> Result<HashMap<String, String>, Issue> {
     let unknown = |reason| Issue::RemoteUnknown { reason };
     let cancelled = || context.cancel.load(Ordering::Relaxed);
     if cancelled() {
         return Err(unknown(UnknownReason::Cancelled));
     }
-    let scratch = Scratch::new(&intent.repository.object_format).map_err(Issue::refused)?;
-    let mut command = intent
-        .transport
-        .command(&scratch, &intent.repository.root, (context.git)())
+    let scratch = Scratch::new(&repository.object_format).map_err(Issue::refused)?;
+    let mut command = transport
+        .command(&scratch, &repository.root, (context.git)())
         .map_err(Issue::refused)?;
     command
         .args([
@@ -722,9 +810,9 @@ fn observe_ref(intent: &Intent, context: &fetch::Context<'_>) -> Result<RemoteRe
             "--refs",
             "--upload-pack=git-upload-pack",
             "--",
-            &intent.target.remote,
-            &intent.target.destination,
+            transport.remote(),
         ])
+        .args(patterns)
         .env("GIT_HTTP_LOW_SPEED_LIMIT", "1")
         .env(
             "GIT_HTTP_LOW_SPEED_TIME",
@@ -736,6 +824,7 @@ fn observe_ref(intent: &Intent, context: &fetch::Context<'_>) -> Result<RemoteRe
         command,
         Collect {
             stop: Stop::WhenSet(context.cancel),
+            stdout_limit: MAX_HISTORY_REFS_BYTES,
             ..Collect::default()
         },
     )
@@ -777,22 +866,18 @@ fn observe_ref(intent: &Intent, context: &fetch::Context<'_>) -> Result<RemoteRe
     }
     let invalid = || unknown(UnknownReason::InvalidResponse);
     let text = std::str::from_utf8(&output.stdout).map_err(|_| invalid())?;
-    let mut observed = RemoteRef::Absent;
+    // Read by their full names: ls-remote patterns can also match a slash-delimited suffix.
+    let mut refs = HashMap::new();
     for line in text.lines() {
         let (id, name) = line.split_once('\t').ok_or_else(invalid)?;
-        if name != intent.target.destination {
-            // ls-remote patterns can also match a slash-delimited suffix.
-            continue;
-        }
-        if !matches!(observed, RemoteRef::Absent)
-            || !is_object_id(id)
+        if !is_object_id(id)
             || id.bytes().all(|byte| byte == b'0')
+            || refs.insert(name.to_owned(), id.to_owned()).is_some()
         {
             return Err(invalid());
         }
-        observed = RemoteRef::Present { id: id.to_owned() };
     }
-    Ok(observed)
+    Ok(refs)
 }
 
 fn analyze_graph(

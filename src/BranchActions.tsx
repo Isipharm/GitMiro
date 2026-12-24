@@ -12,6 +12,7 @@ import {
   aheadBehindText,
   branchActions,
   configText,
+  goneBranches,
   hasConfig,
   shortId,
   trackingText,
@@ -95,6 +96,8 @@ const TITLES: Record<BranchAction, (name: string) => string> = {
   delete: (name) => `Delete the local branch ${name}?`,
   upstream: (name) => `Set the upstream of ${name}`,
   unupstream: (name) => `Remove the upstream of ${name}?`,
+  "delete-remote": (name) => `Delete the remote branch ${name}?`,
+  prune: () => "Prune branches",
   detach: (name) => `Check out ${name}?`,
   "cherry-pick": (name) => `Cherry-pick ${name}?`,
   revert: (name) => `Revert ${name}?`,
@@ -112,6 +115,8 @@ const CONFIRMS: Record<BranchAction, string> = {
   delete: "Delete branch",
   upstream: "Set upstream",
   unupstream: "Remove upstream",
+  "delete-remote": "Delete remote branch",
+  prune: "Prune branches",
   detach: "Check out commit",
   "cherry-pick": "Cherry-pick commit",
   revert: "Revert commit",
@@ -140,14 +145,14 @@ function upstreamText(branch: Branch) {
   return hasConfig(branch) ? `not mappable: ${configText(branch)}` : "none";
 }
 
-/** What the reset loses, as Rust read it for this dialog. */
-function Losses({ lost: { commit_count, commits, staged, files }, reset }: { lost: Lost; reset: BranchInput["reset"] }) {
-  const paths = { soft: [], mixed: staged, hard: files }[reset];
+/** What the reset, or the deletion of a remote branch, loses, as Rust read it for this dialog. */
+function Losses({ lost: { commit_count, commits, staged, files }, reset }: { lost: Lost; reset?: BranchInput["reset"] }) {
+  const paths = reset ? { soft: [], mixed: staged, hard: files }[reset] : [];
   const these = paths.length === 1 ? "this file" : `these ${paths.length} files`;
   return <>
     {commit_count > 0 && <>
       <p>{commit_count === 1 ? "This commit is on no other branch nor tag: Git only keeps it for a while"
-        : `These ${commit_count} commits are on no other branch nor tag: Git only keeps them for a while`} (reflog).</p>
+        : `These ${commit_count} commits are on no other branch nor tag: Git only keeps them for a while`}{reset && " (reflog)"}.</p>
       <ul className="operation-list discard-files" aria-label="Commits left behind" tabIndex={0}>
         {commits.map((commit) => <li key={commit.id}><span><NamedCommit commit={commit} /></span></li>)}
         {commit_count > commits.length && <li>and {commit_count - commits.length} more</li>}
@@ -164,7 +169,7 @@ function Losses({ lost: { commit_count, commits, staged, files }, reset }: { los
 }
 
 /** Every branch confirmation. Nothing runs before the confirm button; Cancel has the focus first and Escape presses
- * it, except while the action runs (it cannot be stopped then, unless it is a pull). */
+ * it, except while the action runs (it cannot be stopped then, unless it talks to a remote). */
 export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onConfirm, onReload }: {
   prompt: BranchPrompt;
   busy: boolean;
@@ -181,7 +186,10 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
   const name = prompt.commit ? shortId(prompt.commit.id) : branch?.name ?? prompt.refname?.replace(/^refs\/(heads|remotes)\//, "") ?? "HEAD";
   const named = action === "create" || action === "track" || action === "rename";
   const targets = snapshot && branch && action === "upstream" ? upstreamTargets(snapshot.branches, branch) : [];
+  const gone = snapshot && action === "prune" ? goneBranches(snapshot.branches) : [];
+  const pruned = gone.filter(({ refname }) => !prompt.kept.includes(refname)).length;
   const invalid = named ? !prompt.name || (action === "rename" && prompt.name === branch?.name)
+    : action === "prune" ? !pruned
     : action === "upstream" && (!prompt.target || prompt.target === branch?.upstream?.refname);
   const moved = branch && prompt.shownId && prompt.shownId !== branch.id;
   const leavesDetached = head?.state === "detached"
@@ -255,6 +263,15 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
                   remote-tracking branch, and Git agrees that it is merged (into its upstream, else into HEAD).
                   Otherwise nothing is deleted and the reason is shown. There is no forced delete.</p>
               </>}
+              {action === "delete-remote" && branch && <>
+                <p>It is deleted on its remote, for everyone, at <Commit id={branch.id} />. The local branches stay.</p>
+                <p className="muted">Refused, with nothing changed, if it moved there since the last fetch.</p>
+              </>}
+              {action === "prune" && <>
+                <p>{gone.length ? "The remote branch of these local branches is gone. The selected ones are deleted, even if their commits are not merged, as happens with squash merges."
+                  : "Nothing to prune: no local branch lost its remote branch."}</p>
+                <p className="muted">Never offered: the current branch, those of other worktrees, main, master, develop and dev.</p>
+              </>}
               {(action === "upstream" || action === "unupstream") && branch && <>
                 <p>Current upstream of <code>{branch.name}</code>: {upstreamText(branch)}.</p>
                 {branch.upstream && hasConfig(branch)
@@ -266,7 +283,7 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
               {moved && <p>It moved since the list was shown: it now points to <Commit id={branch.id} />.</p>}
               {leavesDetached && <p>HEAD is detached: the switch is refused if its commits are on no branch, tag or
                 remote-tracking branch.</p>}
-              <p className="muted">Refused, with nothing changed, if the repository changes before you confirm.</p>
+              {action !== "delete-remote" && <p className="muted">Refused, with nothing changed, if the repository changes before you confirm.</p>}
             </>
           )}
         </div>
@@ -297,17 +314,30 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
             Pull with rebase: no merge commit, the current branch goes on top of the other
           </label>
         </div>}
-        {snapshot?.lost && <>
-          <div role="radiogroup" aria-label="What becomes of the changes">
-            {RESETS.map(([reset, label]) => (
-              <label className="amend-option" key={reset}>
-                <input type="radio" name="reset" checked={prompt.reset === reset} disabled={busy} onChange={() => onChange({ reset })} />
-                {label}
-              </label>
-            ))}
-          </div>
-          <div className="conflict-confirm" role="status"><Losses lost={snapshot.lost} reset={prompt.reset} /></div>
-        </>}
+        {gone.length > 0 && <ul className="operation-list discard-files" aria-label="Branches to delete">
+          {gone.map(({ refname, name, id }) => <li key={refname}>
+            <label className="amend-option">
+              <input
+                type="checkbox"
+                checked={!prompt.kept.includes(refname)}
+                disabled={busy}
+                onChange={({ target }) => onChange({ kept: target.checked ? prompt.kept.filter((kept) => kept !== refname) : [...prompt.kept, refname] })}
+              />
+              <span><code>{name}</code> at <Commit id={id} /></span>
+            </label>
+          </li>)}
+        </ul>}
+        {action === "reset" && snapshot && <div role="radiogroup" aria-label="What becomes of the changes">
+          {RESETS.map(([reset, label]) => (
+            <label className="amend-option" key={reset}>
+              <input type="radio" name="reset" checked={prompt.reset === reset} disabled={busy} onChange={() => onChange({ reset })} />
+              {label}
+            </label>
+          ))}
+        </div>}
+        {snapshot?.lost && <div className="conflict-confirm" role="status">
+          <Losses lost={snapshot.lost} reset={action === "reset" ? prompt.reset : undefined} />
+        </div>}
         {(way === "merge" || way === "rebase") && snapshot?.branches.local_changes && <>
           <label className="amend-option">
             <input type="checkbox" checked={prompt.autostash} disabled={busy} onChange={(event) => onChange({ autostash: event.target.checked })} />
@@ -345,15 +375,16 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
         )}
         <footer>
           <p className="clone-progress" role="status">{busy ? progress : ""}</p>
-          <button id="branch-cancel" className="button button-secondary" type="button" data-cancel autoFocus disabled={busy && action !== "pull"} onClick={onCancel}>
+          <button id="branch-cancel" className="button button-secondary" type="button" data-cancel autoFocus
+            disabled={busy && action !== "pull" && action !== "delete-remote"} onClick={onCancel}>
             Cancel
           </button>
           <button
-            className={`button ${action === "reset" && prompt.reset === "hard" ? "button-danger" : "button-primary"}`}
+            className={`button ${action === "delete-remote" || action === "prune" || (action === "reset" && prompt.reset === "hard") ? "button-danger" : "button-primary"}`}
             type="submit"
             disabled={busy || !snapshot || invalid}
           >
-            {CONFIRMS[action]}
+            {pruned ? `Prune ${pruned} branch${pruned === 1 ? "" : "es"}` : CONFIRMS[action]}
           </button>
         </footer>
       </form>

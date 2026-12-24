@@ -120,6 +120,25 @@ impl Scratch {
         command
     }
 
+    /// The same refs here, for a push that sends them by pattern: there may be more than a command line can hold.
+    pub(crate) fn copy(&self, objects: &Path, refs: &[(String, String)]) -> Result<(), String> {
+        let input: String = refs
+            .iter()
+            .map(|(name, id)| format!("create {name} {id}\n"))
+            .collect();
+        let mut command = self.command(&self.0, crate::git_command());
+        command
+            .args(["update-ref", "--stdin"])
+            .env("GIT_OBJECT_DIRECTORY", objects);
+        let options = Collect {
+            input: Some(input.as_bytes()),
+            ..Collect::default()
+        };
+        crate::execute_ok(command, options)
+            .map(drop)
+            .map_err(|_| "Could not copy the tags to push".to_owned())
+    }
+
     fn register_remote(&self, name: &str) -> Result<(), String> {
         let mut command = self.command(&self.0, crate::git_command());
         // `remote get-url` requires a local config entry for the remote on
@@ -317,6 +336,10 @@ impl Transport {
         apply(&mut command, &self.settings)?;
         command.env("GIT_ALLOW_PROTOCOL", &self.protocols);
         Ok(command)
+    }
+
+    pub(crate) fn remote(&self) -> &str {
+        &self.remote
     }
 
     pub(crate) fn display_url(&self) -> String {

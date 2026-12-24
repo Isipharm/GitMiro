@@ -83,8 +83,8 @@ fn reset_files(root: &Path, id: &str) -> Result<(), String> {
     })
 }
 
-/// What moving the current branch elsewhere loses.
-#[derive(Debug, PartialEq, Serialize)]
+/// What moving the current branch elsewhere loses, or deleting a remote branch.
+#[derive(Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Lost {
     /// The commits that nothing else holds, but the reflog for a while: how many, and the last ones.
     commit_count: usize,
@@ -113,10 +113,7 @@ pub(crate) fn lost(root: &Path, id: &str) -> Result<Lost, String> {
         "--tags",
         "--remotes",
     ];
-    let count = git_text(root, &[&["rev-list", "--count"], &left[..]].concat())?;
-    let last = ["log", "-z", "--max-count=10", "--format=%H%x00%s"];
-    let last = names(root, &[&last, &left[..]].concat())?;
-    let text = |field: &[u8]| String::from_utf8_lossy(field).into_owned();
+    let (commit_count, commits) = commits(root, &left)?;
     let mut status = whole_status(root)?;
     let new = |entry: &StatusEntry| entry.kind == StatusKind::Added;
     status.unstaged.retain(|entry| !new(entry));
@@ -125,19 +122,55 @@ pub(crate) fn lost(root: &Path, id: &str) -> Result<Lost, String> {
         files.map(|entry| entry.path).collect::<BTreeSet<_>>()
     });
     Ok(Lost {
-        commit_count: count.parse().map_err(|_| "Git counted no commits")?,
-        commits: last
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|[id, subject]| CommitRef {
-                id: text(id),
-                subject: Some(text(subject)),
-            })
-            .collect(),
+        commit_count,
+        commits,
         staged: &staged & &unstaged,
         files: &staged | &unstaged,
     })
+}
+
+/// What deleting the remote branch `refname`, at the commit `id`, would lose (issue #61). Changes nothing.
+pub(crate) fn lost_with(root: &Path, refname: &str, id: &str) -> Result<Lost, String> {
+    branches::known_commit(root, id)?;
+    let itself = refname.strip_prefix("refs/remotes/").unwrap_or(refname);
+    let itself = format!("--exclude={itself}");
+    // The HEAD of a remote only points to a branch, maybe this one.
+    let heads = "--exclude=*/HEAD";
+    let left = [
+        id,
+        "--not",
+        "--branches",
+        "--tags",
+        &itself,
+        heads,
+        "--remotes",
+    ];
+    let (commit_count, commits) = commits(root, &left)?;
+    Ok(Lost {
+        commit_count,
+        commits,
+        ..Lost::default()
+    })
+}
+
+/// How many commits these revisions name, and the last ones.
+fn commits(root: &Path, revisions: &[&str]) -> Result<(usize, Vec<CommitRef>), String> {
+    let count = git_text(root, &[&["rev-list", "--count"], revisions].concat())?;
+    let last = ["log", "-z", "--max-count=10", "--format=%H%x00%s"];
+    let last = names(root, &[&last, revisions].concat())?;
+    let text = |field: &[u8]| String::from_utf8_lossy(field).into_owned();
+    let commits = last
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[id, subject]| CommitRef {
+            id: text(id),
+            subject: Some(text(subject)),
+        });
+    Ok((
+        count.parse().map_err(|_| "Git counted no commits")?,
+        commits.collect(),
+    ))
 }
 
 #[cfg(test)]

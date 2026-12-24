@@ -1,6 +1,6 @@
 //! Issue #60: what is done from a commit of the history does what was asked, and never costs the user what the page did not
 //! announce, on throwaway repositories.
-use super::{Action, act, lost};
+use super::{Action, act, lost, lost_with};
 use crate::branches::tests::refused;
 use crate::branches::{Head, head, list};
 use crate::discard::tests::{files, lists};
@@ -291,6 +291,30 @@ fn says_which_commits_and_files_would_be_lost() {
     assert_eq!(subjects(), (0, vec![]));
     commit(&repo, &[], "alone");
     assert_eq!(lost(&repo.path, &base).unwrap().commit_count, 1);
+}
+
+#[test]
+fn says_which_commits_only_a_remote_branch_holds() {
+    let repo = repository(&[], &[]);
+    repo.git(&["switch", "--quiet", "--detach"]);
+    commit(&repo, &[], "theirs");
+    commit(&repo, &[], "theirs too");
+    let id = id(&repo, "HEAD");
+    repo.git(&["update-ref", "refs/remotes/origin/x", &id]);
+    // The page may be on the branch itself: once it is gone, HEAD alone holds the commits.
+    let held = || {
+        let lost = lost_with(&repo.path, "refs/remotes/origin/x", &id).unwrap();
+        let subjects = lost.commits.into_iter().map(|commit| commit.subject);
+        (lost.commit_count, subjects.flatten().collect::<Vec<_>>())
+    };
+    let both = vec!["theirs too".to_owned(), "theirs".to_owned()];
+    repo.git(&["remote", "add", "origin", "nowhere"]);
+    repo.git(&["remote", "set-head", "origin", "x"]);
+    assert_eq!(held(), (2, both));
+    repo.git(&["tag", "v1", "HEAD~"]);
+    assert_eq!(held(), (1, vec!["theirs too".to_owned()]));
+    repo.git(&["update-ref", "refs/remotes/origin/xy", &id]);
+    assert_eq!(held(), (0, vec![]));
 }
 
 #[test]

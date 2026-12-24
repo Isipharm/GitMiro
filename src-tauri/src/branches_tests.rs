@@ -2,9 +2,9 @@
 //! the config, the index (bytes and stages), the object count, every working tree file (ignored ones included) and the
 //! status before and after.
 use super::{
-    Branch, Head, Setting, UpstreamConfig, check_new_name, checkout, create, create_tracking,
-    delete, deleted, list, parse_branch_config, read, rename, set_upstream, upstream_changed,
-    upstream_config,
+    Branch, Head, Setting, Shown, UpstreamConfig, check_new_name, checkout, create,
+    create_tracking, delete, delete_gone, deleted, list, parse_branch_config, read, rename,
+    set_upstream, upstream_changed, upstream_config,
 };
 use crate::conflict_blocks::tests::{State, state, with_fault};
 use crate::regression_tests::TempRepo;
@@ -1506,6 +1506,53 @@ fn deletes_a_gone_branch_only_when_its_commits_are_kept() {
     assert!(error.contains("holds 1 commit(s)"), "{error}");
     delete(&repo.path, "refs/heads/gone-merged", &one, &branches.token).unwrap();
     assert_eq!(setting(&repo, "branch.gone-merged.remote"), None);
+}
+
+#[test]
+fn a_prune_deletes_the_gone_branches_with_their_commits() {
+    let repo = with_remote();
+    for name in ["gone/a", "gone/b", "kept"] {
+        let remote = format!("refs/remotes/origin/{name}");
+        repo.git(&["switch", "--quiet", "-c", name, "main"]);
+        repo.commit_file("u.txt", name, "on no other branch");
+        repo.git(&["update-ref", &remote, "HEAD"]);
+        repo.git(&["branch", &format!("--set-upstream-to=origin/{name}")]);
+        if name != "kept" {
+            repo.git(&["update-ref", "-d", &remote]);
+        }
+    }
+    let prune = |names: &[&str]| {
+        let shown = |name: &&str| Shown {
+            refname: format!("refs/heads/{name}"),
+            id: id(&repo, name),
+        };
+        let shown: Vec<_> = names.iter().map(shown).collect();
+        delete_gone(&repo.path, &shown, &token(&repo))
+    };
+    // One that must stay refuses them all.
+    repo.git(&["switch", "--quiet", "gone/b"]);
+    for name in ["gone/b", "kept", "old"] {
+        let error = refused(&repo, || prune(&["gone/a", name]));
+        let expected = format!("'{name}' is the current branch, or its remote branch is not gone");
+        assert!(error.starts_with(&expected), "{error}");
+    }
+    repo.git(&["switch", "--quiet", "main"]);
+    let moved = Shown {
+        refname: "refs/heads/gone/a".to_owned(),
+        id: id(&repo, "main"),
+    };
+    let error = refused(&repo, || delete_gone(&repo.path, &[moved], &token(&repo)));
+    assert!(error.contains("moved since it was shown"), "{error}");
+
+    let lock = repo.path.join(".git/refs/heads/gone/b.lock");
+    fs::write(&lock, "").unwrap();
+    let error = prune(&["gone/b"]).unwrap_err();
+    assert!(error.starts_with("Could not delete gone/b: "), "{error}");
+    fs::remove_file(lock).unwrap();
+    prune(&["gone/a", "gone/b"]).unwrap();
+    let names = ["for-each-ref", "--format=%(refname:short)", "refs/heads"];
+    assert_eq!(repo.text(&names), "kept\nmain\nold");
+    assert_eq!(setting(&repo, "branch.gone/a.remote"), None);
 }
 
 #[test]

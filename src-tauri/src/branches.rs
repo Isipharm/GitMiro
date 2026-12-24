@@ -1180,6 +1180,47 @@ pub(crate) fn delete(
     deleted(&state, &now, branch, error)
 }
 
+/// A branch as the page showed it.
+#[derive(Deserialize)]
+pub(crate) struct Shown {
+    refname: String,
+    id: String,
+}
+
+/// Deletes local branches whose branch on a remote is gone (issue #61), even with commits that nothing else holds: a squash
+/// merge leaves them so. Refused before any is deleted when one is not as shown, or not gone.
+pub(crate) fn delete_gone(root: &Path, shown: &[Shown], token: &str) -> Result<(), String> {
+    let state = checked(root, token)?;
+    let mut names = Vec::new();
+    for Shown { refname, id } in shown {
+        let branch = local_branch(&state, refname, id)?;
+        if branch.current
+            || !branch
+                .upstream
+                .as_ref()
+                .is_some_and(|upstream| upstream.gone)
+        {
+            return Err(format!(
+                "'{}' is the current branch, or its remote branch is not gone. Nothing was changed",
+                branch.name
+            ));
+        }
+        not_in_other_worktree(branch)?;
+        names.push(branch.name.as_str());
+    }
+    let args = [&["branch", "--delete", "--force", "--"], &names[..]].concat();
+    let error = run(root, &args, "delete-output");
+    let now = read_after(root, "the branches were deleted", error.as_deref())?;
+    names.retain(|name| now.branches.local.iter().any(|branch| branch.name == *name));
+    match error {
+        Some(error) if names.is_empty() => Err(format!(
+            "The branches are deleted, but Git reported an error: {error}"
+        )),
+        Some(error) => Err(format!("Could not delete {}: {error}", names.join(", "))),
+        None => Ok(()),
+    }
+}
+
 fn deleted(
     before: &State,
     now: &State,

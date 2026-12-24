@@ -9,6 +9,7 @@ import {
   commitBlocker,
   createRequestGuard,
   defaultUpstream,
+  goneBranches,
   headMoved,
   headText,
   pullSource,
@@ -114,7 +115,7 @@ test("a symbolic reference and a branch of another worktree are no action target
   assert.equal(actionBlocker("unupstream", unmapped, head), null);
   assert.match(actionBlocker("checkout", originMain, head), /does not apply/);
   assert.match(actionBlocker("track", topic, head), /does not apply/);
-  assert.deepEqual(branchActions(originMain), ["track", "pull", "merge", "rebase"]);
+  assert.deepEqual(branchActions(originMain), ["track", "pull", "merge", "rebase", "delete-remote"]);
 });
 
 test("upstream targets: remote-tracking and other local branches, never origin/HEAD nor the branch itself", () => {
@@ -227,6 +228,49 @@ test("a pull takes a remote-tracking branch, and by itself the upstream or the b
   assert.match(pullSource({ ...list(), local: [topic] }), /No branch is checked out/);
   const fork = { ...originFeature, refname: "refs/remotes/fork/feature/x", name: "fork/feature/x" };
   assert.equal(pullSource({ ...list(), local: [{ ...local("feature/x"), current: true }], remote: [fork, originFeature] }), originFeature);
+});
+
+test("deleting a remote branch says what is lost with it, and sends what was shown", async () => {
+  const { head } = list();
+  assert.match(actionBlocker("delete-remote", topic, head), /does not apply/);
+  assert.match(actionBlocker("delete-remote", originHead, head), /symbolic reference/);
+  const lost = { commit_count: 1, commits: [{ id: C, subject: "Theirs" }], staged: [], files: [] };
+  const { invoke, calls } = fakeInvoke({ list_branches: list(), remote_branch_losses: lost });
+  const { refname } = originFeature;
+  const snapshot = await readSnapshot(invoke, "/repo", { action: "delete-remote", refname, shownId: C });
+  assert.deepEqual(calls[1], ["remote_branch_losses", { path: "/repo", refname, expectedId: C }]);
+  assert.deepEqual(snapshot, { branches: list(), branch: originFeature, lost });
+  const { args: { operationId, ...args }, ...mutation } = branchMutation("delete-remote", snapshot, {});
+  assert.deepEqual({ ...mutation, args }, {
+    command: "delete_remote_branch",
+    args: { refname, expectedId: C },
+    running: "Deleting origin/feature/x on its remote…",
+    done: "Deleted origin/feature/x on its remote",
+  });
+  assert.match(operationId, /^[\w-]{1,64}$/);
+});
+
+test("a prune offers the branches whose remote branch is gone, and deletes those left ticked", () => {
+  const { upstream: lost } = gone;
+  const spared = [
+    ...["main", "master", "develop", "dev"].map((name) => local(name, { upstream: lost })),
+    local("current", { upstream: lost, current: true }),
+    local("elsewhere", { upstream: lost, worktree: "/tmp/other" }),
+    local("on-local", { upstream: { ...lost, refname: "refs/heads/old" } }),
+    main, topic, unmapped,
+  ];
+  const other = local("fix/dev", { id: B, upstream: lost });
+  const branches = { ...list(), local: [...spared, gone, other] };
+  assert.deepEqual(goneBranches(branches), [gone, other]);
+  assert.equal(actionBlocker("prune", null, { state: "unborn", refname: "refs/heads/new", name: "new" }), null);
+  const prune = (kept) => branchMutation("prune", { branches, branch: null }, { kept });
+  assert.deepEqual(prune(["refs/heads/gone"]), {
+    command: "delete_gone_branches",
+    args: { branches: [{ refname: "refs/heads/fix/dev", id: B }], token: TOKEN },
+    running: "Deleting fix/dev…",
+    done: "Deleted fix/dev",
+  });
+  assert.deepEqual([prune([]).args.branches.length, prune([]).done], [2, "Deleted 2 branches"]);
 });
 
 test("a commit offers what applies to it, and a reset says what it loses as read after the branches", async () => {

@@ -1,16 +1,16 @@
 //! Execute one confirmed ref update through the frozen Git transport.
 use super::{
-    Intent, Issue, Mode, Pending, RemoteRef, Repository, Snapshot, Target, UnknownReason,
-    observe_ref, source,
+    Config, Intent, Issue, Mode, Pending, RemoteRef, Repository, Scratch, Snapshot, Tag, Target,
+    Transport, UnknownReason, observe_ref, remote_refs, source, tag_name,
 };
 use crate::{
-    Collect, Stop, collect_output, execute_ok, fetch, git_in, git_output, is_object_id,
-    network_error,
+    Collect, MAX_HISTORY_REFS_BYTES, Stop, branches, collect_output, execute, execute_ok, fetch,
+    git_in, git_output, is_object_id, network_error, remotes,
 };
 use serde::Serialize;
 use std::{
-    path::Path,
-    process::Output,
+    path::{Path, PathBuf},
+    process::{Command, Output},
     sync::{Arc, Mutex, PoisonError, atomic::Ordering},
 };
 
@@ -56,6 +56,15 @@ pub(crate) struct PushReport {
     verification_token: Option<String>,
     tracking: Option<LocalUpdate>,
     upstream: Option<LocalUpdate>,
+    tags: Vec<PushedTag>,
+}
+
+/// What Git says of a tag that went with the branch.
+#[derive(Serialize)]
+struct PushedTag {
+    name: String,
+    /// Why the remote does not have it, in Git's words.
+    refused: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -121,6 +130,51 @@ pub(crate) fn confirmed_push(
     result
 }
 
+/// One `git push` of `refspec` and of the tags, through the frozen transport. Git reads its isolated context as long as it
+/// runs. The file is there once the pre-push hook has refused.
+fn command(
+    repository: &Repository,
+    transport: &Transport,
+    lease: &str,
+    refspec: &str,
+    tags: &[Tag],
+    context: &fetch::Context<'_>,
+) -> Result<(Scratch, Command, PathBuf), String> {
+    let root = &repository.root;
+    let scratch = Scratch::new(&repository.object_format)?;
+    let mut command = transport.command(&scratch, root, (context.git)())?;
+    let hook_refusal = transport.install_push_hook(&scratch, root, &mut command)?;
+    command
+        .args([
+            "-c",
+            "push.negotiate=false",
+            "push",
+            "--porcelain",
+            "--no-follow-tags",
+            "--no-signed",
+            "--recurse-submodules=no",
+            "--receive-pack=git-receive-pack",
+            &format!("--force-with-lease={lease}"),
+            "--",
+            transport.remote(),
+            refspec,
+        ])
+        .env("GIT_OBJECT_DIRECTORY", &repository.objects)
+        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1")
+        .env(
+            "GIT_HTTP_LOW_SPEED_TIME",
+            context.stall.as_secs().to_string(),
+        );
+    if !tags.is_empty() {
+        scratch.copy(&repository.objects, tags)?;
+        // Without force: Git refuses a tag that the remote has got since for something else.
+        command.arg("refs/tags/*:refs/tags/*");
+    }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    Ok((scratch, command, hook_refusal))
+}
+
 fn run(
     root: &Path,
     token: &str,
@@ -137,7 +191,16 @@ fn run(
             .unwrap_or_else(PoisonError::into_inner);
         let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
         pending.check_confirmation(root, token, typed_destination)?;
-        let Some((_, Snapshot::Confirmation { intent, remote, .. })) = pending.0.take() else {
+        let Some((
+            _,
+            Snapshot::Confirmation {
+                intent,
+                remote,
+                tags,
+                ..
+            },
+        )) = pending.0.take()
+        else {
             return Err(Issue::SnapshotStale);
         };
         let report = PushReport {
@@ -149,51 +212,24 @@ fn run(
             verification_token: None,
             tracking: None,
             upstream: None,
+            tags: Vec::new(),
         };
         if context.cancel.load(Ordering::Relaxed) {
             return Ok(report);
         }
-        let scratch =
-            super::Scratch::new(&intent.repository.object_format).map_err(Issue::refused)?;
-        let mut command = intent
-            .transport
-            .command(&scratch, root, (context.git)())
-            .map_err(Issue::refused)?;
-        let hook_refusal = intent
-            .transport
-            .install_push_hook(&scratch, root, &mut command)
-            .map_err(Issue::refused)?;
         let expected = match &report.expected_remote {
             RemoteRef::Present { id } => id.as_str(),
             RemoteRef::Absent => "",
         };
-        let lease = format!(
-            "--force-with-lease={}:{}",
-            intent.target.destination, expected
-        );
-        command
-            .args([
-                "-c",
-                "push.negotiate=false",
-                "push",
-                "--porcelain",
-                "--no-follow-tags",
-                "--no-signed",
-                "--recurse-submodules=no",
-                "--receive-pack=git-receive-pack",
-                &lease,
-                "--",
-                &intent.target.remote,
-                &intent.target.refspec,
-            ])
-            .env("GIT_OBJECT_DIRECTORY", &intent.repository.objects)
-            .env("GIT_HTTP_LOW_SPEED_LIMIT", "1")
-            .env(
-                "GIT_HTTP_LOW_SPEED_TIME",
-                context.stall.as_secs().to_string(),
-            );
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let (scratch, mut command, hook_refusal) = command(
+            &intent.repository,
+            &intent.transport,
+            &format!("{}:{expected}", intent.target.destination),
+            &intent.target.refspec,
+            &tags,
+            context,
+        )
+        .map_err(Issue::refused)?;
         let tracking_before = intent
             .tracking_ref
             .as_deref()
@@ -220,18 +256,22 @@ fn run(
         &mut child,
         Collect {
             stop: Stop::WhenSet(context.cancel),
+            stdout_limit: MAX_HISTORY_REFS_BYTES,
             ..Collect::default()
         },
     );
     let output = collected.as_ref().ok().map(|(output, _)| output);
-    report.outcome = output
+    (report.outcome, report.tags) = output
         .and_then(|output| classify(output, &report))
         .unwrap_or_else(|| {
-            if output.is_some_and(|output| !output.status.success()) && hook_refusal.is_file() {
+            let outcome = if output.is_some_and(|output| !output.status.success())
+                && hook_refusal.is_file()
+            {
                 Outcome::HookRejected
             } else {
                 Outcome::RemoteUnknown
-            }
+            };
+            (outcome, Vec::new())
         });
     drop(scratch);
 
@@ -280,17 +320,36 @@ fn run(
     Ok(report)
 }
 
-fn classify(output: &Output, report: &PushReport) -> Option<Outcome> {
+/// What Git says of each ref: a flag, `<from>:<to>`, and a summary, which says why a ref was refused (`!`).
+fn rows(text: &str) -> impl Iterator<Item = (&str, &str, &str)> {
+    text.lines()
+        .filter(|line| line.as_bytes().get(1) == Some(&b'\t'))
+        .filter_map(|line| {
+            let mut row = line.splitn(3, '\t');
+            Some((row.next()?, row.next()?, row.next()?))
+        })
+}
+
+fn classify(output: &Output, report: &PushReport) -> Option<(Outcome, Vec<PushedTag>)> {
     let text = std::str::from_utf8(&output.stdout).ok()?;
-    let mut rows = text
-        .lines()
-        .filter(|line| line.as_bytes().get(1) == Some(&b'\t'));
-    let mut row = rows.next()?.splitn(3, '\t');
-    let (flag, refspec, summary) = (row.next()?, row.next()?, row.next()?);
-    if rows.next().is_some() || refspec != report.target.refspec {
+    let (branch, tags): (Vec<_>, Vec<_>) =
+        rows(text).partition(|(_, refspec, _)| *refspec == report.target.refspec);
+    let [(flag, _, summary)] = branch[..] else {
         return None;
-    }
-    if output.status.success() && text.lines().last() == Some("Done") {
+    };
+    let tags = tags
+        .into_iter()
+        .map(|(flag, refspec, summary)| {
+            let (_, name) = refspec.split_once(':')?;
+            name.starts_with("refs/tags/").then(|| PushedTag {
+                name: tag_name(name),
+                refused: (flag == "!").then(|| summary.to_owned()),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    // Git fails for a refused tag, but the branch went.
+    let done = output.status.success() || tags.iter().any(|tag| tag.refused.is_some());
+    let outcome = if flag != "!" && done && text.lines().last() == Some("Done") {
         match flag {
             "=" if matches!(&report.expected_remote, RemoteRef::Present { id } if id == &report.target.source_id) => {
                 Some(Outcome::AlreadyUpToDate)
@@ -326,7 +385,94 @@ fn classify(output: &Output, report: &PushReport) -> Option<Outcome> {
         }
     } else {
         None
+    };
+    Some((outcome?, tags))
+}
+
+/// Deletes on its remote the branch that the ref `refname` follows (issue #61), then this ref, unless the branch has got
+/// other commits there than `expected_id`, the one shown. Every local branch stays.
+pub(crate) fn delete(
+    root: &Path,
+    refname: &str,
+    expected_id: &str,
+    context: &fetch::Context<'_>,
+) -> Result<(), String> {
+    let mutation = || {
+        context
+            .mutation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    };
+    let (repository, transport, branch, secrets) = {
+        let _mutation = mutation();
+        branches::find(&branches::list(root)?.remote, refname, expected_id)?;
+        let remotes = remotes::read(root)?;
+        let sources = remotes::sources(&remotes, refname);
+        let [(remote, branch)] = &sources[..] else {
+            return Err(format!(
+                "{} remotes fetch '{refname}': only one can tell which branch it follows. Nothing was deleted",
+                sources.len()
+            ));
+        };
+        let repository = Repository::read(root)?;
+        let config = Config::read(root)?;
+        let transport = Transport::capture(root, &repository.common_dir, remote, &config)?;
+        let secrets = remotes::secrets(&remotes, &[]);
+        (repository, transport, branch.clone(), secrets)
+    };
+    let remote = transport.remote();
+    let (scratch, command, hook_refusal) = command(
+        &repository,
+        &transport,
+        &format!("{branch}:{expected_id}"),
+        &format!(":{branch}"),
+        &[],
+        context,
+    )?;
+    let ran = execute(
+        command,
+        Collect {
+            stop: Stop::WhenSet(context.cancel),
+            ..Collect::default()
+        },
+    );
+    let refused_by_hook = hook_refusal.is_file();
+    drop(scratch);
+    if context.cancel.load(Ordering::Relaxed) {
+        return Err(format!(
+            "Cancelled, but '{remote}' may have deleted it already: fetch to know"
+        ));
     }
+    let (output, _) = ran?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    match rows(&text).next() {
+        Some(("-", ..)) => (),
+        Some(("!", _, summary)) if summary.starts_with("[rejected] (stale info)") => {
+            // Someone else may have deleted it.
+            let gone = remote_refs(&repository, &transport, &[&branch], context)
+                .is_ok_and(|refs| !refs.contains_key(&branch));
+            if !gone || !transport.shares_fetch_destination() {
+                return Err(format!(
+                    "'{remote}' no longer has it at {expected_id}: fetch, then look at its commits. Nothing was deleted"
+                ));
+            }
+        }
+        _ if refused_by_hook => {
+            return Err("The pre-push hook refused it. Nothing was deleted".to_owned());
+        }
+        row => {
+            let why = row.map_or("", |(_, _, summary)| summary);
+            let error = remotes::redact_text(&network_error(&output, "push"), &secrets);
+            return Err(format!("'{remote}' did not delete it. {why}\n{error}"));
+        }
+    }
+    let _mutation = mutation();
+    let args = ["update-ref", "--no-deref", "-d", refname, expected_id];
+    execute_ok(git_in(root, &args), Collect::default())
+        .map(drop)
+        .map_err(|error| {
+            format!("Deleted on '{remote}', but not the ref that followed it here: {error}")
+        })
 }
 
 fn tracking_id(root: &Path, refname: &str) -> Result<Option<String>, ()> {
