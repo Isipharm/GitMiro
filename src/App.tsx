@@ -117,6 +117,8 @@ type RepositorySummary = {
   next_skip: number;
   graph_state: GraphState;
   status: RepositoryStatus;
+  /** The local changes that the action put aside no longer apply as they were: they stay in the stash. */
+  autostash_kept: boolean;
 };
 
 type CommitIdentity = { name: string | null; email: string | null };
@@ -936,7 +938,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     // The history and status were replaced: earlier errors no longer apply either.
     resetHistoryPaging();
     setError(null);
-    setStatusError(null);
+    setStatusError(updated.autostash_kept
+      ? `Your local changes could not be put back as they were: they stay in the stash.${updated.status.operation.conflicts.length ? " Resolve and stage the conflicts." : ""}`
+      : null);
     setHistoryFilter((filter) => updated.history_refs.references.some((reference) => referenceKey(reference) === filter) ? filter : "");
     // A stash deleted since is no commit of the history either.
     const listed = (summary: RepositorySummary | null, id: string | null) => summary?.history_refs.stashes.some((stash) => stash.id === id);
@@ -1120,12 +1124,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
     setActivity(mutation.done);
     if (prompt.action === "merge" && result.summary) {
-      const { status, history_head, history_refs } = result.summary;
+      const { status, history_head } = result.summary;
+      const { head } = prompt.snapshot.branches;
       if (status.operation.kind === "merge") setActivity("The merge stopped on conflicts: resolve them, then continue or abort it");
-      else if (history_head === repository.history_head) setActivity("Nothing to merge: every commit is already there");
-      if (history_refs.stashes.length > repository.history_refs.stashes.length) {
-        setStatusError(`The merge is done, but your local changes could not be put back as they were: they stay in the stash.${status.operation.conflicts.length ? " Resolve and stage the conflicts." : ""}`);
-      }
+      else if (head.state !== "unborn" && history_head === head.id) setActivity("Nothing to merge: every commit is already there");
     }
     setBranchPrompt(null);
     const opener = branchOpenerRef.current;

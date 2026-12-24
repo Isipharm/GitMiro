@@ -140,12 +140,7 @@ fn push(root: &Path, message: &str) -> Result<(), String> {
             "Git could not bring back what stands in the place of {path}: stage, move or delete it first. Nothing was changed"
         ));
     }
-    // Git cannot stash a file marked with `git add --intent-to-add`. Without its mark, it is a new file like the others.
-    let marked = names(
-        root,
-        &["diff-files", "-z", "--name-only", "--diff-filter=A"],
-    )?;
-    change_index(root, &["reset", "--quiet"], &marked)?;
+    unmark(root)?;
 
     let message = format!("--message={message}");
     let mut args = vec!["stash", "push", "--quiet", "--include-untracked"];
@@ -153,6 +148,15 @@ fn push(root: &Path, message: &str) -> Result<(), String> {
         args.push(&message);
     }
     execute_ok(git_in(root, &args), slow()).map(drop)
+}
+
+/// Git cannot stash a file marked with `git add --intent-to-add`. Without its mark, it is a new file like the others.
+pub(crate) fn unmark(root: &Path) -> Result<(), String> {
+    let marked = names(
+        root,
+        &["diff-files", "-z", "--name-only", "--diff-filter=A"],
+    )?;
+    change_index(root, &["reset", "--quiet"], &marked)
 }
 
 /// A file whose place is taken by something else. Git deletes what is there to put the file back, a nested repository or

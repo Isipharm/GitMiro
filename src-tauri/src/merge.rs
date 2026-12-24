@@ -4,15 +4,18 @@
 use crate::{
     Collect, MAX_HISTORY_REFS_BYTES, RepositoryStatus,
     branches::{self, Head},
-    execute, git_in, operation,
-    stash::{compare, nothing_lost, replaced, slow, taken},
+    execute, execute_ok, git_in, git_output,
+    operation::{self, Operation},
+    optional_text,
+    stash::{self, compare, nothing_lost, replaced, slow, taken, unmark},
     stderr_text, stdout_text, whole_status,
 };
 use std::{collections::BTreeSet, path::Path};
 
 /// Merges the branch `refname`, which must still point to `expected_id`. `fast_forward`: without a merge commit when the
 /// current branch has no commit of its own. `autostash`: Git puts the local changes aside, then back once the merge is
-/// done or aborted. A merge that stops on conflicts is not an error.
+/// done or aborted. A merge that stops on conflicts is not an error. Returns whether the changes put aside stay in the
+/// stash, because they no longer apply as they were.
 pub(crate) fn merge(
     root: &Path,
     refname: &str,
@@ -20,7 +23,7 @@ pub(crate) fn merge(
     token: &str,
     fast_forward: bool,
     autostash: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let state = branches::checked(root, token)?;
     let into = match &state.branches.head {
         Head::Attached { name, .. } => name.as_str(),
@@ -41,11 +44,17 @@ pub(crate) fn merge(
     }
     let tree = merged_tree(root, expected_id)?;
     nothing_lost("merge", &in_the_way(root, &tree, &status)?)?;
+    if autostash {
+        unmark(root)?;
+    }
 
     // As the Kotlin application names it.
     let message = format!("--message=Merge branch '{}' into {into}", branch.name);
+    // `rerere.autoUpdate` would stage the conflicts it resolves, and the merge would wait with nothing to say why.
     // `--no-squash`, `--commit`: `branch.<name>.mergeOptions` may say otherwise.
     let args = [
+        "-c",
+        "rerere.autoUpdate=false",
         "merge",
         "--quiet",
         "--no-squash",
@@ -61,14 +70,46 @@ pub(crate) fn merge(
         &message,
         expected_id,
     ];
-    let (output, _) = execute(git_in(root, &args), slow())?;
-    if output.status.success() || !operation::unmerged(root)?.is_empty() {
-        return Ok(());
+    let before = last_stash(root)?;
+    let result = execute(git_in(root, &args), slow());
+    let after = operation::detect(root, operation::unmerged(root)?)?;
+    let error = match result {
+        Ok((output, _)) if output.status.success() || !after.conflicts.is_empty() => {
+            return Ok(last_stash(root)? != before);
+        }
+        Ok((output, _)) => [stderr_text(&output), stdout_text(&output)]
+            .into_iter()
+            .find(|text| !text.is_empty())
+            .unwrap_or_else(|| format!("Git merge failed with {}", output.status)),
+        Err(error) => error,
+    };
+    if matches!(after.operation, Operation::Merge { .. }) {
+        return Err(format!(
+            "{error}\nThe merge is in progress, without its commit: continue or abort it"
+        ));
     }
-    Err([stderr_text(&output), stdout_text(&output)]
-        .into_iter()
-        .find(|text| !text.is_empty())
-        .unwrap_or_else(|| format!("Git merge failed with {}", output.status)))
+    if after.markers.contains(&"MERGE_AUTOSTASH")
+        && let Err(reason) = put_back(root)
+    {
+        return Err(format!(
+            "{error}\nYour local changes stay in the stash: {reason}"
+        ));
+    }
+    Err(error)
+}
+
+/// The commit of the last entry of the stash.
+fn last_stash(root: &Path) -> Result<Option<String>, String> {
+    let args = ["rev-parse", "--verify", "--quiet", "refs/stash"];
+    optional_text(git_output(root, &args)?)
+}
+
+/// Git may stop between the changes it puts aside and the merge, for want of an identity for example, and leave them out
+/// of the stash, where nobody would find them.
+fn put_back(root: &Path) -> Result<(), String> {
+    execute_ok(git_in(root, &["merge", "--quit"]), Collect::default())?;
+    let id = last_stash(root)?.ok_or("they are not in the list")?;
+    stash::change(root, &stash::Action::Pop { id })
 }
 
 /// Refuses what the autostash of Git would lose: it does not put the index back, and restores the files of the last commit

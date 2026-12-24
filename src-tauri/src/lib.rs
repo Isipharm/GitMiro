@@ -127,6 +127,8 @@ struct RepositorySummary {
     commit: CommitMetadata,
     #[serde(flatten)]
     page: CommitPage,
+    /// The local changes that the action put aside no longer apply as they were: they stay in the stash (issue #57).
+    autostash_kept: bool,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -2308,6 +2310,7 @@ fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
         history_refs,
         status,
         commit: commit_message_metadata(root)?,
+        autostash_kept: false,
     })
 }
 
@@ -2831,7 +2834,7 @@ async fn merge_branch(
         true,
         "Could not merge the branch",
         move |root| {
-            merge::merge(
+            let autostash_kept = merge::merge(
                 root,
                 &refname,
                 &expected_id,
@@ -2839,7 +2842,10 @@ async fn merge_branch(
                 fast_forward,
                 autostash,
             )?;
-            repository_summary(root)
+            Ok(RepositorySummary {
+                autostash_kept,
+                ..repository_summary(root)?
+            })
         },
     )
     .await
