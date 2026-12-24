@@ -20,7 +20,7 @@ export type Branch = {
 /** `local_changes`: staged or unstaged changes of tracked files. */
 export type Branches = { head: Head; local: Branch[]; remote: Branch[]; local_changes: boolean; token: string };
 
-export type BranchAction = "checkout" | "create" | "track" | "merge" | "rename" | "delete" | "upstream" | "unupstream";
+export type BranchAction = "checkout" | "create" | "track" | "merge" | "rebase" | "rename" | "delete" | "upstream" | "unupstream";
 /** What a dialog was opened on: a branch (`refname`, as the list showed it at `shownId`), or HEAD (`null`, create). */
 export type BranchRequest = { action: BranchAction; refname: string | null; shownId: string | null };
 /** The fresh read a confirmation shows and sends back: `branch` null means HEAD. */
@@ -32,6 +32,7 @@ export const ACTION_LABELS: Record<BranchAction, string> = {
   create: "New branch from here",
   track: "Create local branch",
   merge: "Merge into current",
+  rebase: "Rebase current onto it",
   rename: "Rename",
   delete: "Delete",
   upstream: "Set upstream",
@@ -101,7 +102,7 @@ export function branchBadges(branch: Branch): string[] {
 /** The actions a branch offers (each shown, disabled with its reason when it cannot apply). */
 export function branchActions(branch: Branch): BranchAction[] {
   if (branch.symbolic_target) return [];
-  return isRemote(branch) ? ["track", "merge"] : ["checkout", "create", "merge", "rename", "delete", "upstream", "unupstream"];
+  return isRemote(branch) ? ["track", "merge", "rebase"] : ["checkout", "create", "merge", "rebase", "rename", "delete", "upstream", "unupstream"];
 }
 
 /** Why `action` cannot apply to `branch` (null: HEAD), or null. Rust checks again; this only avoids offering what it
@@ -109,12 +110,13 @@ export function branchActions(branch: Branch): BranchAction[] {
 export function actionBlocker(action: BranchAction, branch: Branch | null, head: Head): string | null {
   if (!branch) return head.state === "unborn" ? "HEAD has no commit yet: make a first commit before creating a branch." : null;
   if (branch.symbolic_target) return `${branch.name} is a symbolic reference to ${branch.symbolic_target}: no action applies to it.`;
-  if (action !== "merge" && (action === "track") !== isRemote(branch)) return `${ACTION_LABELS[action]} does not apply to ${branch.name}.`;
+  if (action !== "merge" && action !== "rebase" && (action === "track") !== isRemote(branch)) return `${ACTION_LABELS[action]} does not apply to ${branch.name}.`;
   const elsewhere = `${branch.name} is checked out in another worktree (${branch.worktree}).`;
   switch (action) {
     case "checkout": return branch.current ? `${branch.name} is already the current branch.` : branch.worktree && elsewhere;
-    case "merge": return branch.current ? `${branch.name} is the current branch.`
-      : head.state === "unborn" ? "HEAD has no commit yet: there is nothing to merge into." : null;
+    case "merge":
+    case "rebase": return branch.current ? `${branch.name} is the current branch.`
+      : head.state === "unborn" ? `HEAD has no commit yet: there is nothing to ${action}.` : null;
     case "rename": return branch.worktree && elsewhere;
     case "delete": return branch.current
       ? `${branch.name} is the current branch: switch to another branch before deleting it.`
@@ -197,6 +199,13 @@ export function branchMutation(action: BranchAction, { branches, branch }: Snaps
         args: { ...target, fastForward: input.fastForward, autostash: input.autostash && branches.local_changes },
         running: `Merging ${branch.name}…`,
         done: `Merged ${branch.name} into ${branches.head.state === "attached" ? branches.head.name : "HEAD"}`,
+      };
+    case "rebase":
+      return {
+        command: "rebase_branch",
+        args: { ...target, autostash: input.autostash && branches.local_changes },
+        running: `Rebasing onto ${branch.name}…`,
+        done: `Rebased ${branches.head.state === "attached" ? branches.head.name : "HEAD"} onto ${branch.name}`,
       };
     case "rename":
       return {

@@ -82,7 +82,7 @@ pub(crate) fn list(root: &Path) -> Result<Vec<Stash>, String> {
 }
 
 /// What Git lists with `-z`.
-fn names(root: &Path, args: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+pub(crate) fn names(root: &Path, args: &[&str]) -> Result<Vec<Vec<u8>>, String> {
     let options = Collect {
         stdout_limit: MAX_HISTORY_REFS_BYTES,
         ..Collect::default()

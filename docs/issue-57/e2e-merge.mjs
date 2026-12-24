@@ -4,23 +4,12 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, act, alerted, banner, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, gitConfig, head, listed, main, openRepository, said, shot, state, text, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, gitConfig, head, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, write } from "../gm112/harness.mjs";
 
-/** The last commit: its message, then those of its parents. */
-const last = (repo) => [git(repo, "log", "-1", "--format=%s"), ...git(repo, "log", "-1", "--format=%P").split(" ").filter(Boolean).map((id) => git(repo, "log", "-1", "--format=%s", id))].join(" < ");
-const subjects = () => ev("return [...document.querySelectorAll('.commit-list .commit-subject')].map((e)=>e.textContent).join()");
-const branch = (name) => `[...document.querySelectorAll('.reference-item')].find((item)=>item.querySelector('.reference-name').textContent===${JSON.stringify(name)})`;
 const MERGE = button(".branch-details", "Merge into current…");
-const box = (label) => `[...document.querySelectorAll('${DIALOG} label')].find((e)=>e.textContent.includes(${JSON.stringify(label)}))?.querySelector('input')`;
 const FAST = box("Fast-forward"), ASIDE = box("autostash");
-/** Opens the dialog of a branch, once it has read the repository. */
-async function ask(name) {
-  if (!await ev(`return ${branch(name)}?.getAttribute('aria-pressed')==='true'`)) await click(branch(name));
-  await click(MERGE);
-  await wait(`${button(DIALOG, "Merge branch")}&&!${button(DIALOG, "Merge branch")}.disabled`);
-}
+const ask = (name) => askBranch(name, MERGE, "Merge branch");
 const confirm = () => click(button(DIALOG, "Merge branch"));
-const refusal = async () => { await wait(`document.querySelector('${DIALOG} [role=alert]')`); return flat(await text(`${DIALOG} [role=alert]`)); };
 
 async function mergeGroup() {
   const repo = create("project", { "f.txt": "base\n", "keep.txt": "base\n" });
@@ -83,7 +72,7 @@ async function conflictsGroup() {
   await openRepository(repo);
   await ask("hooked"); await confirm();
   const hooked = await refusal();
-  check("a hook refuses the commit: the dialog says why, and that the merge is in progress", /^Refused by the hook .* The merge is in progress, without its commit: continue or abort it$/.test(hooked) && /^Merge in progress main/.test(flat(await banner())), hooked);
+  check("a hook refuses the commit: the dialog says why, and that the merge is in progress", /^Refused by the hook .* The merge is still in progress: continue or abort it$/.test(hooked) && /^Merge in progress main/.test(flat(await banner())), hooked);
   await shot("merge-hook");
   await escape();
   check("it can be aborted", /Merge aborted/.test(await act("abort")) && state(repo) === "" && last(repo) === "Merge branch 'topic' into main < Main work < Topic work");

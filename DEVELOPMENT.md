@@ -5,7 +5,7 @@ and package are listed in [AGENTS.md](AGENTS.md#build-and-checks).
 
 ## Requirements
 
-- **Git** on `PATH`, 2.38 or later to merge: the backend runs the Git CLI for every operation. Install
+- **Git** on `PATH`, 2.38 or later to merge or rebase: the backend runs the Git CLI for every operation. Install
   **Git LFS** before cloning, the fonts in `assets/fonts` are stored in LFS (`git lfs pull` fixes a clone made without
   it).
 - **Node.js 22.6 or later** and npm (the frontend tests use `node --experimental-strip-types`).

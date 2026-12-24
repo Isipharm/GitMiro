@@ -111,7 +111,7 @@ test("a symbolic reference and a branch of another worktree are no action target
   assert.equal(actionBlocker("unupstream", unmapped, head), null);
   assert.match(actionBlocker("checkout", originMain, head), /does not apply/);
   assert.match(actionBlocker("track", topic, head), /does not apply/);
-  assert.deepEqual(branchActions(originMain), ["track", "merge"]);
+  assert.deepEqual(branchActions(originMain), ["track", "merge", "rebase"]);
 });
 
 test("upstream targets: remote-tracking and other local branches, never origin/HEAD nor the branch itself", () => {
@@ -173,11 +173,13 @@ test("track, rename and delete send the shown branch, its id and the token", () 
   assert.deepEqual(deletion.args, { refname: "refs/heads/gone", expectedId: A, token: TOKEN });
 });
 
-test("merge takes a local or remote-tracking branch, and puts aside only what there is", () => {
+test("merge and rebase take a local or remote-tracking branch, and put aside only what there is", () => {
   const head = list().head;
-  assert.match(actionBlocker("merge", main, head), /is the current branch/);
-  assert.match(actionBlocker("merge", topic, { state: "unborn", refname: "refs/heads/new", name: "new" }), /no commit yet/);
-  for (const branch of [topic, originMain, elsewhere]) assert.equal(actionBlocker("merge", branch, head), null);
+  for (const action of ["merge", "rebase"]) {
+    assert.match(actionBlocker(action, main, head), /is the current branch/);
+    assert.match(actionBlocker(action, topic, { state: "unborn", refname: "refs/heads/new", name: "new" }), /no commit yet/);
+    for (const branch of [topic, originMain, elsewhere]) assert.equal(actionBlocker(action, branch, head), null);
+  }
   const input = { name: "", target: "", fastForward: false, autostash: true };
   assert.deepEqual(branchMutation("merge", { branches: list(), branch: originMain }, input), {
     command: "merge_branch",
@@ -188,6 +190,12 @@ test("merge takes a local or remote-tracking branch, and puts aside only what th
   const clean = { ...list({ state: "detached", id: B }), local_changes: false };
   const mutation = branchMutation("merge", { branches: clean, branch: topic }, input);
   assert.deepEqual([mutation.args.autostash, mutation.done], [false, "Merged topic into HEAD"]);
+  assert.deepEqual(branchMutation("rebase", { branches: list(), branch: originMain }, input), {
+    command: "rebase_branch",
+    args: { refname: "refs/remotes/origin/main", expectedId: C, token: TOKEN, autostash: true },
+    running: "Rebasing onto origin/main…",
+    done: "Rebased main onto origin/main",
+  });
 });
 
 test("set and remove upstream send the shown settings, upstream and target; removal sends null targets", () => {
