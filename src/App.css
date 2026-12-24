@@ -328,6 +328,7 @@
 
 .commit-composer textarea,
 .operation-dialog textarea,
+.rebase-steps textarea,
 .file-filter input,
 .dialog input:not([type="checkbox"], [type="radio"]) {
   width: 100%;
@@ -347,6 +348,7 @@
 
 .commit-composer textarea:focus-visible,
 .operation-dialog textarea:focus-visible,
+.rebase-steps textarea:focus-visible,
 .file-filter input:focus-visible,
 .dialog input:focus-visible {
   outline: 2px solid var(--accent);
@@ -1581,6 +1583,79 @@
 
 .branch-dialog code {
   overflow-wrap: anywhere;
+}
+
+/* Issue #62: the commits of an interactive rebase. */
+.rebase-dialog {
+  width: min(760px, calc(100% - 48px));
+}
+
+.rebase-steps {
+  overflow: auto;
+  max-height: 45vh;
+  margin: 0;
+  font-size: 12px;
+}
+
+.rebase-steps li {
+  align-items: center;
+  border-radius: 4px;
+}
+
+.rebase-steps .rebase-dragged {
+  background: var(--accent-soft);
+}
+
+.rebase-steps select {
+  width: 92px;
+  min-height: 28px;
+  padding: 2px 6px;
+}
+
+.rebase-steps span,
+.rebase-steps textarea {
+  flex: 1;
+  min-width: 0;
+}
+
+.rebase-steps span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rebase-steps textarea {
+  resize: vertical;
+}
+
+.rebase-steps code {
+  flex: none;
+  color: var(--ink-muted);
+}
+
+.rebase-steps .rebase-dropped {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+.rebase-handle {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--ink-muted);
+  background: transparent;
+  font: inherit;
+  cursor: grab;
+  touch-action: none;
+}
+
+.rebase-dragged .rebase-handle {
+  cursor: grabbing;
+}
+
+.rebase-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .branch-error p {
