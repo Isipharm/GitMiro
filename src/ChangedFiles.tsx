@@ -190,7 +190,10 @@ export function ChangedFiles<T extends { path: string; kind: string; commit?: st
             aria-label="Search files by name or path"
             placeholder="Search files by name or path"
             value={list.filter}
-            onChange={(event) => list.search(event.target.value)}
+            onChange={(event) => {
+              event.target.parentElement?.nextElementSibling?.scrollTo(0, 0); // the first file found shows
+              list.search(event.target.value);
+            }}
             onKeyDown={(event) => {
               if (event.key !== "Escape") return;
               event.stopPropagation(); // the app would close the diff or the commit as well
