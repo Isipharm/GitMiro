@@ -1512,6 +1512,12 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     invoke<FileDiff>("get_file_diff", { path: repository.path, pathBytes: current.pathBytes, group: current.group })
       .then((diff) => {
         if (requestId !== diffRequestRef.current) return;
+        // A conflict that is not shown yet (this read replaced its opening, or that one failed) is opened in full, with
+        // its blocks. A shown one keeps its resolver.
+        if (diff.kind === "conflict" && fileDiffRef.current?.kind !== "conflict") {
+          void viewFileDiff({ path: current.path, path_bytes: current.pathBytes }, current.group);
+          return;
+        }
         // An unchanged diff keeps its selection and its error (a refused line action stays explained); Reload diff
         // clears the error itself.
         if (!keepsShownDiff(fileDiffRef.current, diff)) {

@@ -4,7 +4,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { button, cdp, check, click, closed, commit, create, escape, ev, git, has, key, main, openRepository, press, run, shot, sleep, text, wait, work, write } from "../gm112/harness.mjs";
+import { button, cdp, check, click, closed, commit, create, escape, ev, git, has, key, main, openRepository, run, shot, sleep, text, wait, work, write } from "../gm112/harness.mjs";
 
 const [CTRL, SHIFT] = [2, 8];
 const STAGED = "[aria-label='Staged changes']", UNSTAGED = "[aria-label='Unstaged changes']";
@@ -116,8 +116,6 @@ async function mergeGroup() {
   const before = conflict();
   await openRepository(repo);
   await click(file(UNSTAGED, "conflict.txt"));
-  // The window taking the focus while the conflict opens loses its blocks, before this Story too: opened again then.
-  if (!await wait("document.querySelector('.conflict-blocks')", 5000)) { await press("diff-back"); await click(file(UNSTAGED, "conflict.txt")); }
   await click(button(".conflict-block-actions", "Current"));
   const resolver = await text(".conflict-blocks");
   await mouse(row(UNSTAGED, "local.txt"), CTRL); await mouse(row(UNSTAGED, "conflict.txt"), CTRL); await mouse(row(UNSTAGED, "nested/"), CTRL); await mouse(row(UNSTAGED, "new.txt"), CTRL);
