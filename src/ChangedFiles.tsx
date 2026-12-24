@@ -80,7 +80,7 @@ export function FileListButtons({ list }: { list: FileListContent<{ path: string
   const other = list.tree ? "Show as a list" : "Show as a tree";
   return (
     <>
-      <button className="status-action" type="button" aria-label={other} title={other} onClick={() => list.showTree(!list.tree)}>
+      <button className="status-action file-view" type="button" aria-label={other} title={other} onClick={() => list.showTree(!list.tree)}>
         <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
           <path d={list.tree ? "M3 7h2v2H3zm4 0h14v2H7zm-4 4h2v2H3zm4 0h14v2H7zm-4 4h2v2H3zm4 0h14v2H7z"
             : "M15 21v-3h-4V8H9v3H2V3h7v3h6V3h7v8h-7V8h-2v8h2v-3h7v8zM4 5v4zm13 10v4zm0-10v4zm0 4h3V5h-3zm0 10h3v-4h-3zM4 9h3V5H4z"} />

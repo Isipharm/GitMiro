@@ -975,16 +975,16 @@
 /* The width of the button of a list does not change with the number of files selected: the heading would wrap, and the
    rows would move under the pointer between two Ctrl clicks. */
 .status-heading .status-actions {
-  gap: 4px;
+  gap: 2px;
 }
 
 .status-heading .status-action {
-  min-width: 77px; /* "Stage 99 files" */
+  min-width: 73px; /* "Stage 99 files" */
+  padding-inline: 4px;
 }
 
 .status-heading .status-action:has(svg) {
   min-width: 0;
-  padding-inline: 4px;
 }
 
 .status-count {
@@ -1311,6 +1311,12 @@
   .status-pane,
   .commit-details {
     flex: 1;
+  }
+
+  /* The two lists are side by side: one button is enough for the choice they share, and leaves the other heading on one
+     line. */
+  .status-pane + .status-pane .file-view {
+    display: none;
   }
 }
 

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DIALOG, STAGED, UNSTAGED, button, cdp, check, click, clickOn, closed, commit, content, create, env, escape, ev, flat, focusOn, git, has, key, main, openRepository, run, said, shot, state, text, wait, write } from "../gm112/harness.mjs";
 
-const [CTRL, SHIFT] = [2, 8], COMMIT = "[aria-label='Files changed']", BLOCK = "[role=alert]";
+const [CTRL, SHIFT] = [2, 8], COMMIT = "[aria-label='Files changed']";
 const ARROWS = { Up: 38, Down: 40, Left: 37, Right: 39 };
 /** What opens a file, or folds a folder: its title is the whole path. */
 const target = (list, path) => `document.querySelector(${JSON.stringify(`${list} .commit-target-button[title=${JSON.stringify(path)}]`)})`;
@@ -21,6 +21,7 @@ const rows = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify
 const shows = async (name, list, expected) => { const found = await rows(list); check(name, found === expected.join("\n"), found === expected.join("\n") ? "" : `\n${found}`); };
 const marked = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify(`${list} [aria-pressed="true"]`)})].map((e)=>e.title).join()`);
 const heading = (list) => text(`${list} .status-heading`).then(flat);
+const oneLine = (list) => ev(`return document.querySelector(${JSON.stringify(`${list} .status-heading`)}).getBoundingClientRect().height<30`);
 /** What the filter says it found. */
 const found = (list) => text(`${list} .file-filter .status-count`);
 const focused = () => ev("return document.activeElement.title||document.activeElement.id");
@@ -172,9 +173,15 @@ async function local() {
   check("in the list, the arrows go from file to file", next === "app/src/new file.kt" && await focused() === "app/src/main/a.kt", `${next}, ${await focused()}`);
 
   await mouse(labelled(STAGED, "Show as a tree"));
+  await ev("document.getElementById('staged-filter').focus()"); await key("Escape", "Escape", 27);
+  await mouse(action(STAGED, "app/src")); await said("Unstaged 3 files of app/src");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 800, height: 560, deviceScaleFactor: 1, mobile: false });
+  const top = () => ev(`return document.querySelector(${JSON.stringify(`${UNSTAGED} ul`)}).getBoundingClientRect().top`);
+  const before = await top();
+  await mouse(target(UNSTAGED, "app/src/main/a.kt"), CTRL); await mouse(target(UNSTAGED, "app/src/test.kt"), CTRL);
   await shot("narrow");
   check("narrow window: nothing out of it", await ev("return document.documentElement.scrollWidth<=innerWidth"));
+  check("each heading stays on one line, and the rows in place when files are selected", await heading(UNSTAGED) === "Unstaged 3 Stage 2 files" && await oneLine(STAGED) && await oneLine(UNSTAGED) && await top() === before, `${await heading(UNSTAGED)}, ${before} then ${await top()}`);
 }
 
 /** The files of a commit and of a stash. */
@@ -257,9 +264,9 @@ async function merge() {
   await mouse(action(UNSTAGED, "src"));
   check("the folder is staged but the conflict and the nested repository", await said("Staged 3 files of src") && index(repo) === "src/conflict.txt,src/deep/other.txt,src/local.txt,src/sub", index(repo));
   await shows("which stay in the list", UNSTAGED, ["- src 2", "  U conflict.txt", "  A nested/"]);
-  check("the conflict and the merge are as they were; nothing left to stage in the folder", unmerged() === before && !!git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD") && await ev(`return ${action(UNSTAGED, "src")}.disabled`) && !await has(`.status-column ${BLOCK}`));
+  check("the conflict and the merge are as they were; nothing left to stage in the folder", unmerged() === before && !!git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD") && await ev(`return ${action(UNSTAGED, "src")}.disabled`) && !await has(".status-column [role=alert]"));
   await mouse(target(UNSTAGED, "src/conflict.txt"));
-  check("the conflict opens from the tree", await wait("document.querySelector('.conflict-blocks')"));
+  check("the conflict opens from the tree", await wait("document.querySelector('.conflict-blocks')", 40000)); // long on a busy machine: it takes many Git processes
   write(repo, "src/conflict.txt", "settled\n");
   await click(action(UNSTAGED, "src/conflict.txt"));
   check("and its resolution is staged from its row", await said("Staged src/conflict.txt") && git(repo, "diff", "--name-only", "--diff-filter=U") === "", git(repo, "status", "--short"));
@@ -302,8 +309,8 @@ async function many() {
   await openRepository(repo);
   check("cut short, the list can show nothing of a folder but a conflict", /truncated at 512 KiB/.test(await text(".status-column")) && (await rows(UNSTAGED)).endsWith("- zone 1\n  U conflict.txt") && await ev(`return ${action(UNSTAGED, "zone")}.title`) === "Stage every change in zone, not its conflicts nor its nested repositories", await ev(`return ${action(UNSTAGED, "zone")}.title`));
   await click(action(UNSTAGED, "zone"));
-  const said = await wait("document.querySelector('.activity').innerText==='Staged all files of zone'", 20000), zone = git(repo, "ls-files", "--stage", "zone").replace(/^\d+ \w+ /gm, "").split("\n").join();
-  check("what the list leaves out of the folder is staged all the same, and not the conflict", said && zone === "1\tzone/conflict.txt,2\tzone/conflict.txt,3\tzone/conflict.txt,0\tzone/new.txt", zone);
+  const done = await wait("document.querySelector('.activity').innerText==='Staged all files of zone'", 20000), zone = git(repo, "ls-files", "--stage", "zone").replace(/^\d+ \w+ /gm, "").split("\n").join();
+  check("what the list leaves out of the folder is staged all the same, and not the conflict", done && zone === "1\tzone/conflict.txt,2\tzone/conflict.txt,3\tzone/conflict.txt,0\tzone/new.txt", zone);
 }
 
 await main(fileURLToPath(import.meta.url), { local, commit: commitGroup, merge, many });
