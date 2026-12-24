@@ -428,6 +428,9 @@ enum Stop<'a> {
     WhenSet(&'a AtomicBool),
 }
 
+/// The error of a command that the user stopped, with its Cancel button or that of a question it asked.
+const CANCELLED: &str = "Clone cancelled";
+
 /// Reads Git's output and waits for it to exit; the `bool` is whether stdout was truncated.
 fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool), String> {
     let Collect {
@@ -470,15 +473,11 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
             kill_process_tree(child);
         }
         // The time the user takes to answer is not Git's.
-        let mut waited = Duration::ZERO;
+        let (mut waited, mut cancelled) = (Duration::ZERO, false);
         if let Some(prompts) = &mut prompts {
             prompts.serve();
             waited = prompts.waited();
-            if let Stop::WhenSet(flag) = stop
-                && prompts.cancelled()
-            {
-                flag.store(true, Ordering::Relaxed);
-            }
+            cancelled = prompts.cancelled();
         }
         let stopped = match stop {
             Stop::After(timeout) if started.elapsed().saturating_sub(waited) >= timeout => {
@@ -487,8 +486,8 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
                     timeout.as_secs()
                 ))
             }
-            Stop::WhenSet(flag) if flag.load(Ordering::Relaxed) => {
-                Some("Clone cancelled".to_owned())
+            Stop::WhenSet(flag) if cancelled || flag.load(Ordering::Relaxed) => {
+                Some(CANCELLED.to_owned())
             }
             _ => None,
         };
@@ -1841,7 +1840,7 @@ fn clone_repository_to(
     // Git keeps a clone whose history arrived but whose checkout failed (a path Windows refuses, a failing
     // post-checkout hook), and removes the others; this is the only failure after which its HEAD still names a
     // commit. A cancelled clone is removed even then.
-    if !cancel.load(Ordering::Relaxed) && has_head_commit(destination) {
+    if error != CANCELLED && has_head_commit(destination) {
         return Err(format!(
             "The repository was downloaded into {}, but Git could not check out its files; the folder was kept\n{error}",
             destination.display()

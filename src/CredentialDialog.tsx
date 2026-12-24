@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 type Question = {
   id: number;
-  kind: "http" | "key" | "sign" | "host" | "other";
+  kind: "http" | "certificate" | "key" | "sign" | "host" | "other";
   /** The server, the key or the question itself. It comes from outside: only ever shown as text. */
   target: string;
   username: string | null;
@@ -21,6 +21,7 @@ const TEXTS: Record<Question["kind"], { title: string; intro: string; label?: st
     label: "Password",
     refusal: "The server refused this user name or password. Try again.",
   },
+  certificate: { title: "Unlock the certificate", intro: "A passphrase protects this client certificate:", ...PASSPHRASE },
   key: { title: "Unlock the SSH key", intro: "A passphrase protects this key:", ...PASSPHRASE },
   sign: { title: "Unlock the signing key", intro: "A passphrase protects the key that signs:", ...PASSPHRASE },
   host: { title: "Trust this SSH server?", intro: "Continue only if this is the fingerprint of the server:" },

@@ -5,7 +5,7 @@ mod execution;
 pub(crate) use execution::{Progress, PushReport, RemoteCheck, confirmed_push, delete, recheck};
 
 use crate::{
-    Collect, MAX_HISTORY_REFS_BYTES, Stop,
+    CANCELLED, Collect, MAX_HISTORY_REFS_BYTES, Stop,
     branches::UpstreamConfig,
     execute, execute_asking, fetch, git_in, git_output, is_object_id, network_error,
     push_transport::{Config, Scratch, Transport, unsupported_repo_env},
@@ -794,8 +794,7 @@ fn remote_refs(
     context: &fetch::Context<'_>,
 ) -> Result<HashMap<String, String>, Issue> {
     let unknown = |reason| Issue::RemoteUnknown { reason };
-    let cancelled = || context.cancel.load(Ordering::Relaxed);
-    if cancelled() {
+    if context.cancel.load(Ordering::Relaxed) {
         return Err(unknown(UnknownReason::Cancelled));
     }
     let scratch = Scratch::new(&repository.object_format).map_err(Issue::refused)?;
@@ -826,8 +825,8 @@ fn remote_refs(
             ..Collect::default()
         },
     )
-    .map_err(|_| {
-        unknown(if cancelled() {
+    .map_err(|error| {
+        unknown(if error == CANCELLED {
             UnknownReason::Cancelled
         } else {
             UnknownReason::Transport

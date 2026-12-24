@@ -2,8 +2,8 @@
 //! credential helper or a key of the user.
 use super::*;
 use crate::{
-    Collect, Stop, execute_asking, git_command, regression_tests::TempRepo, stderr_text,
-    stdout_text, test_dirs::TempDir,
+    Collect, Stop, branches, execute_asking, fetch, git_command, regression_tests::TempRepo,
+    remotes, stderr_text, stdout_text, test_dirs::TempDir,
 };
 use serde_json::{Value, json};
 use std::{
@@ -135,7 +135,7 @@ fn server(allowed: &Arc<Mutex<&'static str>>) -> u16 {
                     "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"T\"",
                     String::new(),
                 )
-            } else if request[0].contains("/info/refs") {
+            } else if request[0].contains("/r.git/info/refs") {
                 ("200 OK", format!("{}\trefs/heads/main\n", "1".repeat(40)))
             } else {
                 ("404 Not Found", String::new())
@@ -158,17 +158,14 @@ fn a_password_is_asked_for_kept_and_forgotten_once_refused() {
     let allowed = Arc::new(Mutex::new(RIGHT));
     let url = format!("http://127.0.0.1:{}", server(&allowed));
     let cancel = AtomicBool::new(false);
-    let list = || {
-        remote(
-            git(&home.0),
-            &["ls-remote", &format!("{url}/r.git")],
-            &cancel,
-        )
+    let list = |name: &str| {
+        let url = format!("{url}/{name}.git");
+        remote(git(&home.0), &["ls-remote", &url], &cancel)
     };
 
     // A wrong one can be typed again within the same command.
     let typed = user(&url, &[Some("wrong"), Some("right")]);
-    let listed = list().unwrap();
+    let listed = list("r").unwrap();
     assert!(listed.status.success(), "{}", stderr_text(&listed));
     let asked = typed.join().unwrap();
     assert_eq!(asked[0]["kind"], "http");
@@ -179,27 +176,32 @@ fn a_password_is_asked_for_kept_and_forgotten_once_refused() {
     assert_eq!(asked[1]["again"], true);
 
     // The next commands use it, until the server wants another.
-    assert!(list().unwrap().status.success());
+    assert!(list("r").unwrap().status.success());
     assert_eq!(shown(&url).len(), 2);
     *lock(&allowed) = NEWER;
     let typed = user(&url, &[Some("newer")]);
-    assert!(list().unwrap().status.success());
+    assert!(list("r").unwrap().status.success());
     assert_eq!(typed.join().unwrap()[0]["again"], true);
 
     // Refused twice, Git ends as it does without GitMiro, and nothing is kept.
     *lock(&allowed) = RIGHT;
     let typed = user(&url, &[Some("wrong")]);
-    let refused = list().unwrap();
+    let refused = list("r").unwrap();
     typed.join().unwrap();
     assert!(stderr_text(&refused).contains("Authentication failed for"));
     assert!(!stderr_text(&refused).contains("wrong"));
 
     // Cancelled, the command stops as from its own Cancel button.
     let typed = user(&url, &[None]);
-    assert!(list().is_err());
+    assert!(list("r").is_err());
     assert_eq!(typed.join().unwrap()[0]["again"], false);
-    assert!(cancel.load(Ordering::Relaxed));
-    assert_eq!(shown(&url).len(), 5);
+
+    // A server hides a repository from an account that has no right on it: the user can give another one.
+    let typed = user(&url, &[Some("right"), Some("right")]);
+    assert!(stderr_text(&list("hidden").unwrap()).contains("not found"));
+    assert!(list("r").unwrap().status.success());
+    assert_eq!(typed.join().unwrap()[1]["again"], false);
+    assert_eq!(shown(&url).len(), 7);
 }
 
 /// Git LFS signs in by itself, through Git: it says that a password was refused, then asks for another.
@@ -366,7 +368,6 @@ fn the_passphrase_of_an_ssh_key_is_kept_until_openssh_refuses_it() {
     let typed = user(&key, &[None]);
     assert!(list().is_err());
     assert_eq!(typed.join().unwrap()[0]["again"], false);
-    assert!(cancel.load(Ordering::Relaxed));
 }
 
 /// Its words come from the key files, or from the server for the last ones.
@@ -667,27 +668,104 @@ fn only_the_command_can_ask() {
     let name = slashed(&home.0);
     let mut command = git(&home.0);
     let mut session = Session::open(&mut command, true).unwrap();
-    let question = |text: &str| {
+    let question = |text: &str, asker: u32| {
         let text = format!("{text} {name}");
-        format!("{}\n", json!({ "Ssh": { "text": text, "asker": 1 } }))
+        format!("{}\n", json!({ "Ssh": { "text": text, "asker": asker } }))
     };
     for line in [
-        question("no token"),
-        format!("{}{}", "0".repeat(32), question("wrong token")),
+        question("no token", 1),
+        format!("{}{}", "0".repeat(32), question("wrong token", 1)),
         format!("TOKEN {}", "not a question\n"),
         "TOKEN and no end of line".to_owned(),
     ] {
         assert_eq!(send(&mut session, &command, &line), b"");
     }
     // Too long to be shown whole, it could hide who asks.
-    let long = format!("TOKEN{}", question(&"a".repeat(3000)));
+    let long = format!("TOKEN{}", question(&"a".repeat(3000), 1));
     assert_eq!(send(&mut session, &command, &long), b"null");
     assert_eq!(shown(&name).len(), 0);
 
-    let typed = user(&name, &[Some("right")]);
-    let answer = send(&mut session, &command, &format!("TOKEN{}", question("PIN")));
+    // Two connections each get their own answer: a code may only be good once.
+    for (asker, secret) in [(1, "first"), (2, "second")] {
+        let typed = user(&name, &[Some(secret)]);
+        let line = format!("TOKEN{}", question("Code", asker));
+        let answer = send(&mut session, &command, &line);
+        assert_eq!(typed.join().unwrap()[0]["again"], false);
+        let answer: Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(answer, json!({ "username": null, "secret": secret }));
+    }
+}
+
+/// As in the Kotlin app: the other remotes may not need what the user does not have.
+#[test]
+fn a_cancelled_question_stops_its_remote_only() {
+    let repo = TempRepo::new();
+    repo.commit_file("f", "f\n", "one");
+    let url = format!("http://127.0.0.1:{}", server(&Arc::new(Mutex::new(RIGHT))));
+    repo.git(&["remote", "add", "private", &format!("{url}/r.git")]);
+    repo.git(&["remote", "add", "public", repo.path.to_str().unwrap()]);
+    // Nothing of the machine answers.
+    repo.git(&["config", "credential.helper", ""]);
+    repo.git(&["config", "core.askPass", ""]);
+    ASKING.set(true);
+    let context = fetch::Context {
+        git: || {
+            let mut command = git_command();
+            command.env_remove("GIT_ASKPASS");
+            command
+        },
+        mutation: &Mutex::new(()),
+        cancel: &AtomicBool::new(false),
+        stall: Duration::from_secs(60),
+    };
+    let typed = user(&url, &[None]);
+    let token = remotes::list(&repo.path).unwrap().token;
+    let report = fetch::fetch(&repo.path, &token, None, false, "", &context, &mut |_| {});
     typed.join().unwrap();
-    assert_eq!(answer, br#"{"username":null,"secret":"right"}"#);
+    let report = serde_json::to_value(report.unwrap()).unwrap();
+    assert_eq!(report["remotes"][0]["outcome"], "cancelled");
+    assert_eq!(report["remotes"][1]["outcome"], "fetched");
+}
+
+/// Git LFS may have files to download when the branch changes. Here, their content is the answer.
+#[test]
+fn a_change_of_branch_can_ask() {
+    let repo = TempRepo::new();
+    repo.commit_file(".gitattributes", "*.bin filter=large\n", "one");
+    repo.git(&["switch", "--quiet", "-c", "other"]);
+    repo.commit_file("a.bin", "pointer\n", "two");
+    repo.git(&["switch", "--quiet", "-"]);
+    let name = slashed(&repo.path);
+    let ask = format!("\"$GITMIRO_PROGRAM\" 'large file of {name}: '");
+    repo.git(&["config", "filter.large.smudge", &ask]);
+    ASKING.set(true);
+    for args in [
+        &["switch", "--quiet", "other"][..],
+        &["reset", "--quiet", "--hard"],
+    ] {
+        let _ = fs::remove_file(repo.path.join("a.bin"));
+        let typed = user(&name, &[Some("content")]);
+        assert_eq!(branches::run(&repo.path, args, "test"), None);
+        typed.join().unwrap();
+        let written = fs::read_to_string(repo.path.join("a.bin")).unwrap();
+        assert_eq!(written.trim_end(), "content");
+    }
+}
+
+/// Git asks for the passphrase of a client certificate as for a password, without a server.
+#[test]
+fn a_certificate_is_not_shown_as_a_server() {
+    let home = TempDir::new("gh67-certificate");
+    let file = slashed(&home.0.join("client.pem"));
+    let fill = format!(
+        "printf 'protocol=cert\\nhost=\\nusername=\\npath={file}\\n' | git credential fill"
+    );
+    let typed = user(&file, &[Some("right")]);
+    let done = shell(&home.0, &fill, 60).unwrap();
+    let asked = typed.join().unwrap();
+    assert_eq!(asked[0]["kind"], "certificate");
+    assert_eq!(asked[0]["target"], file);
+    assert!(stdout_text(&done).ends_with("password=right"));
 }
 
 /// A hook comes with the repository: it must not read what the user typed for a server.

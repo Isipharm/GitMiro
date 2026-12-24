@@ -81,6 +81,8 @@ pub(crate) struct Answer {
 #[serde(rename_all = "lowercase")]
 enum Kind {
     Http,
+    /// The passphrase of a client certificate, to connect over HTTP.
+    Certificate,
     /// The passphrase of an SSH key, to connect.
     Key,
     Sign,
@@ -196,9 +198,11 @@ pub(crate) type Answers = BTreeMap<String, Given>;
 /// A command ended with `errors`: keeps the answers it was given for the next ones, or forgets them if they were refused.
 pub(crate) fn settle(answers: Answers, errors: &[u8]) {
     let errors = String::from_utf8_lossy(errors);
-    let refused = crate::CLONE_AUTH_ERRORS
-        .iter()
-        .any(|error| errors.contains(error));
+    // Not found: a server hides a repository from an account that has no right on it.
+    let refused = errors.contains("' not found")
+        || crate::CLONE_AUTH_ERRORS
+            .iter()
+            .any(|error| errors.contains(error));
     let mut kept = lock(&KEPT);
     for (name, given) in answers.into_iter().filter(|(_, given)| given.lasts) {
         if refused || given.refused {
@@ -370,11 +374,16 @@ impl Session {
                 username,
                 again,
             } => {
-                // A name in look-alike letters shows as what it is, `xn--…`. It has no path most of the time.
-                let shown = tauri::Url::parse(&url).map(String::from);
-                let shown = shown.unwrap_or_default().trim_end_matches('/').to_owned();
                 let again = again || self.given.get(&url).is_some_and(|given| given.refused);
-                (url, Kind::Http, shown, username, 0, again)
+                if let Some(file) = url.strip_prefix("cert:///") {
+                    let file = file.to_owned();
+                    (url, Kind::Certificate, file, username, 0, again)
+                } else {
+                    // A name in look-alike letters shows as what it is, `xn--…`. It has no path most of the time.
+                    let shown = tauri::Url::parse(&url).map(String::from);
+                    let shown = shown.unwrap_or_default().trim_end_matches('/').to_owned();
+                    (url, Kind::Http, shown, username, 0, again)
+                }
             }
             Question::Refused { url } => {
                 if let Some(given) = self.given.get_mut(&url) {
@@ -386,13 +395,13 @@ impl Session {
             Question::Ssh { text, asker } => {
                 let (kind, target) = read_ssh(&text);
                 let target = target.to_owned();
-                // Another one is another connection, such as that of Git LFS: the answer still holds.
+                // Another one is another connection, such as that of Git LFS: the passphrase of a key still holds.
                 let given = self.given.get(&text);
                 let again = given.is_some_and(|given| given.asker == asker);
                 (text, kind, target, None, asker, again)
             }
         };
-        let lasts = self.remote && matches!(kind, Kind::Http | Kind::Key);
+        let lasts = self.remote && matches!(kind, Kind::Http | Kind::Certificate | Kind::Key);
         if again {
             let refused = self.given.remove(&name);
             username = username.or_else(|| refused?.answer.username);
@@ -401,6 +410,7 @@ impl Session {
             }
         }
         let known = match self.given.get(&name) {
+            Some(_) if kind == Kind::Other => None, // a code may only be good once
             Some(given) => Some(given.answer.clone()),
             None if lasts => lock(&KEPT).get(&name).cloned(),
             None => None,
