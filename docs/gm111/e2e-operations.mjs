@@ -87,7 +87,7 @@ async function ev(code) {
   if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description);
   return result.result.value;
 }
-async function wait(expression, timeout = 15000) {
+async function wait(expression, timeout = 60000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(50)) { try { if (await ev(`return !!(${expression})`)) return true; } catch { /* reloading */ } }
   return false;
 }

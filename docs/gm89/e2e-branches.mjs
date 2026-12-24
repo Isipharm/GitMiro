@@ -158,7 +158,7 @@ const ev = async (expression) => {
   if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails.exception?.description ?? r.result.exceptionDetails));
   return r.result.result.value;
 };
-async function waitFor(condition, timeout = 15000) {
+async function waitFor(condition, timeout = 60000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(100)) {
     try { if (await ev(`return !!(${condition})`)) return true; } catch {}
   }

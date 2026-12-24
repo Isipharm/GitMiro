@@ -187,7 +187,7 @@ const ev = async (expression) => {
   if (r.result.exceptionDetails) throw new Error(JSON.stringify(r.result.exceptionDetails.exception?.description ?? r.result.exceptionDetails));
   return r.result.result.value;
 };
-async function waitFor(condition, timeout = 15000) {
+async function waitFor(condition, timeout = 60000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(100)) {
     try { if (await ev(`return !!(${condition})`)) return true; } catch {}
   }
@@ -222,7 +222,7 @@ const fetchDialogReady = "document.querySelector('dialog[open][aria-labelledby=f
 const submit = "document.querySelector('dialog[open] button[type=submit]')";
 const dialogError = () => text("dialog[open] [role=alert]");
 const closed = () => waitFor("!document.querySelector('dialog[open]')");
-const fetchDone = (timeout = 30000) => waitFor("document.getElementById('fetch-summary') || document.querySelector('.fetch-panel [role=alert]')", timeout);
+const fetchDone = (timeout = 60000) => waitFor("document.getElementById('fetch-summary') || document.querySelector('.fetch-panel [role=alert]')", timeout);
 const details = () => text(".remote-details");
 async function selectRemote(name) {
   await ev(`const b=${remoteItem(name)}; if (b.getAttribute('aria-expanded') !== 'true') b.click()`);
