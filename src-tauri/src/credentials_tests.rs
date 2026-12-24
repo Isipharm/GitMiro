@@ -202,6 +202,51 @@ fn a_password_is_asked_for_kept_and_forgotten_once_refused() {
     assert_eq!(shown(&url).len(), 5);
 }
 
+/// Git LFS signs in by itself, through Git: it says that a password was refused, then asks for another.
+#[test]
+fn a_password_refused_to_git_lfs_is_asked_for_again() {
+    let home = TempDir::new("gh67-lfs");
+    let host = home.0.file_name().unwrap().to_str().unwrap().to_owned() + ".example";
+    let ask = format!("printf 'protocol=https\\nhost={host}\\n' | git credential fill");
+    let lfs = format!(
+        "alias.upload=!for attempt in 1 2 3; do {ask} | tee answer | sed -n 's/^password=//p'; \
+         [ $attempt = 3 ] || git credential reject < answer; done"
+    );
+    let cancel = AtomicBool::new(false);
+    let run = |alias: &str| {
+        let mut command = git(&home.0);
+        command.current_dir(&home.0);
+        let done = remote(command, &["-c", alias, "upload"], &cancel).unwrap();
+        stdout_text(&done)
+    };
+    let typed = user(&host, &[Some("wrong"), Some("worse"), Some("right")]);
+    assert_eq!(run(&lfs), "wrong\nworse\nright");
+    let asked = typed.join().unwrap();
+    assert_eq!(asked[0]["again"], false);
+    for again in &asked[1..] {
+        assert_eq!(again["again"], true);
+        assert_eq!(again["username"], "tester");
+    }
+
+    // The last one was not refused.
+    let once = format!("alias.upload=!{ask} | sed -n 's/^password=//p'");
+    assert_eq!(run(&once), "right");
+    assert_eq!(shown(&host).len(), 3);
+}
+
+/// Letters of another alphabet, that look like those of a known name.
+#[test]
+fn a_host_is_shown_as_what_it_is() {
+    let home = TempDir::new("gh67-host");
+    let name = home.0.file_name().unwrap().to_str().unwrap().to_owned();
+    let fill =
+        format!("printf 'protocol=https\\nhost=\u{440}\u{430}y.{name}\\n' | git credential fill");
+    let typed = user(&name, &[None]);
+    shell(&home.0, &fill, 60).unwrap();
+    let target = typed.join().unwrap()[0]["target"].clone();
+    assert_eq!(target, format!("https://xn--y-7sb1c.{name}"));
+}
+
 #[test]
 fn the_askpass_of_the_user_comes_first() {
     let home = TempDir::new("gh67-own");
@@ -250,7 +295,7 @@ fn the_settings_of_the_environment_stay() {
         .unwrap();
     assert_eq!(
         stdout_text(&listed),
-        format!("gitmiro.test kept\ncredential.helper {GET}")
+        format!("gitmiro.test kept\ncredential.helper {CREDENTIAL_HELPER}")
     );
 }
 
@@ -343,6 +388,8 @@ fn the_questions_of_openssh_are_told_apart() {
         "(git@h) Enter passphrase for key '/home/me/.ssh/id_rsa': ",
         "(git@h) The authenticity of host 'github.com' ",
         "Enter PIN for ED25519-SK key /home/me/.ssh/id_sk: ",
+        // The user name comes from the address.
+        "Enter passphrase for key 'x'@evil.example's password: ",
     ] {
         assert_eq!(read_ssh(other), (Kind::Other, other));
     }

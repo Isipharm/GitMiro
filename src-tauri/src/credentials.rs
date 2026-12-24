@@ -30,9 +30,10 @@ pub(crate) const ADDRESS: &str = "GITMIRO_ASKPASS";
 pub(crate) const PROGRAM: &str = "GITMIRO_PROGRAM";
 /// The credential helper, for the hook of a push too (`push_transport.rs`).
 pub(crate) const HELPER: &str = "GITMIRO_HELPER";
-/// Git also calls its helpers to store and to erase: the shell alone answers then. The program is named by a variable, so no
-/// character of its path means anything to the shell.
-const GET: &str = "!f() { test \"$1\" != get || \"$GITMIRO_PROGRAM\" credential get; }; f";
+/// Git also tells its helpers what to store: the shell alone answers then. The program is named by a variable, so no character
+/// of its path means anything to the shell.
+const CREDENTIAL_HELPER: &str =
+    "!f() { test \"$1\" = store || \"$GITMIRO_PROGRAM\" credential \"$1\"; }; f";
 const SETTINGS: &str = "GIT_CONFIG_COUNT";
 
 /// Longer is not a host, a key or a question to show; cut, it could hide who asks.
@@ -61,6 +62,8 @@ pub(crate) enum Question {
         username: Option<String>,
         again: bool,
     },
+    /// Not a question: the server refused the password. Git LFS then asks again, as if for the first time.
+    Refused { url: String },
     /// The passphrase of a key, to sign with it.
     Sign { key: String, again: bool },
     /// OpenSSH, in its own words. `asker`: its process, which asks the same thing twice only when the answer was wrong.
@@ -164,8 +167,9 @@ fn plain(text: &str) -> String {
 /// What OpenSSH wants, and what names it. It puts `(user@host)` before the words of a server, which therefore cannot pass for
 /// one of its own questions.
 fn read_ssh(text: &str) -> (Kind, &str) {
-    if let Some(key) = text.strip_prefix(KEY_QUESTION) {
-        (Kind::Key, key.trim_end().trim_end_matches("':"))
+    let key = text.trim_end().strip_prefix(KEY_QUESTION);
+    if let Some(key) = key.and_then(|key| key.strip_suffix("':")) {
+        (Kind::Key, key)
     } else if text.starts_with("The authenticity of host ") {
         // Its last line asks for `yes` or `no`: the dialog has buttons.
         let body = text.trim_end().rsplit_once('\n');
@@ -182,6 +186,8 @@ pub(crate) struct Given {
     asker: u32,
     /// Whether the next commands may use it.
     lasts: bool,
+    /// The server refused it.
+    refused: bool,
 }
 
 /// By what asked for them.
@@ -195,7 +201,7 @@ pub(crate) fn settle(answers: Answers, errors: &[u8]) {
         .any(|error| errors.contains(error));
     let mut kept = lock(&KEPT);
     for (name, given) in answers.into_iter().filter(|(_, given)| given.lasts) {
-        if refused {
+        if refused || given.refused {
             kept.remove(&name);
         } else {
             kept.insert(name, given.answer);
@@ -242,7 +248,7 @@ impl Session {
         let token = uuid::Uuid::new_v4().simple().to_string();
 
         let mut settings = vec![
-            ("credential.helper", GET),
+            ("credential.helper", CREDENTIAL_HELPER),
             ("gpg.program", program.as_str()),
         ];
         // An askpass that the user has set goes on answering OpenSSH.
@@ -265,7 +271,7 @@ impl Session {
             .env(SETTINGS, (count + settings.len()).to_string())
             .env(ADDRESS, format!("{port}:{token}"))
             .env(PROGRAM, &program)
-            .env(HELPER, GET);
+            .env(HELPER, CREDENTIAL_HELPER);
         Some(Self {
             listener,
             token,
@@ -310,6 +316,7 @@ impl Session {
             answer,
             asker: pending.asker,
             lasts: pending.lasts,
+            refused: false,
         };
         self.given.insert(pending.name, given);
     }
@@ -357,7 +364,7 @@ impl Session {
         if self.cancelled {
             return reply(stream, None);
         }
-        let (name, kind, target, username, asker, again) = match question {
+        let (name, kind, target, mut username, asker, again) = match question {
             Question::Http {
                 url,
                 username,
@@ -366,7 +373,14 @@ impl Session {
                 // A name in look-alike letters shows as what it is, `xn--…`. It has no path most of the time.
                 let shown = tauri::Url::parse(&url).map(String::from);
                 let shown = shown.unwrap_or_default().trim_end_matches('/').to_owned();
+                let again = again || self.given.get(&url).is_some_and(|given| given.refused);
                 (url, Kind::Http, shown, username, 0, again)
+            }
+            Question::Refused { url } => {
+                if let Some(given) = self.given.get_mut(&url) {
+                    given.refused = true;
+                }
+                return; // the end of the connection is the answer
             }
             Question::Sign { key, again } => (key.clone(), Kind::Sign, key, None, 0, again),
             Question::Ssh { text, asker } => {
@@ -380,7 +394,8 @@ impl Session {
         };
         let lasts = self.remote && matches!(kind, Kind::Http | Kind::Key);
         if again {
-            self.given.remove(&name);
+            let refused = self.given.remove(&name);
+            username = username.or_else(|| refused?.answer.username);
             if lasts {
                 lock(&KEPT).remove(&name);
             }
@@ -397,6 +412,7 @@ impl Session {
                 answer,
                 asker,
                 lasts,
+                refused: false,
             };
             self.given.insert(name, given);
             return;

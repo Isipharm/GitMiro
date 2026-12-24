@@ -25,7 +25,7 @@ pub(crate) fn run() -> Option<i32> {
     match args.as_slice() {
         [] => None,
         [question] => Some(ssh(&question.to_string_lossy())),
-        [_credential, _get] => Some(credential()),
+        [_credential, operation] => Some(credential(operation == "erase")),
         _ => Some(sign(&args)),
     }
 }
@@ -57,14 +57,10 @@ fn setting(pattern: &str) -> Option<String> {
     Some(value.to_owned()).filter(|value| !value.is_empty())
 }
 
-/// A credential helper of Git, called when those of the user had nothing.
-fn credential() -> i32 {
+/// A credential helper of Git, called when those of the user had nothing, and when a password was `refused`.
+fn credential(refused: bool) -> i32 {
     let mut asked = String::new();
-    // Silent, it leaves the question to the askpass that the user has set for Git, whose turn comes next.
-    if io::stdin().read_to_string(&mut asked).is_err()
-        || env::var_os("GIT_ASKPASS").is_some_and(|own| !own.is_empty())
-        || setting(r"^core\.askpass$").is_some()
-    {
+    if io::stdin().read_to_string(&mut asked).is_err() {
         return 0;
     }
     let value = |name: &str| {
@@ -80,6 +76,16 @@ fn credential() -> i32 {
     );
     if let Some(path) = value("path") {
         url = format!("{url}/{path}");
+    }
+    if refused {
+        ask(&Question::Refused { url });
+        return 0;
+    }
+    // Silent, it leaves the question to the askpass that the user has set for Git, whose turn comes next.
+    if env::var_os("GIT_ASKPASS").is_some_and(|own| !own.is_empty())
+        || setting(r"^core\.askpass$").is_some()
+    {
+        return 0;
     }
     let has = |line| asked.lines().any(|asked| asked == line);
     let again = has(ASKED);

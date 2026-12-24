@@ -1,11 +1,12 @@
 // Issue #67, Windows E2E: the passwords and passphrases that Git, OpenSSH and gpg need, asked for in GitMiro, on a real Tauri
-// executable with the real Git, gpg and ssh-keygen (harness of GM-112). The server, the keys and the home folder are made for
-// the run: no account, key, agent or credential helper of the user. Only the SSH connection is played, by a script that asks what
-// OpenSSH asks.
-// Usage: node docs/issue-67/e2e-credentials.mjs <exe> <out-dir> [http|push|ssh|gpg|gpg-more|together]
+// executable with the real Git, Git LFS, gpg and ssh-keygen (harness of GM-112). The servers, the keys and the home folder are
+// made for the run: no account, key, agent or credential helper of the user. Only the SSH connection is played, by a script that
+// asks what OpenSSH asks.
+// Usage: node docs/issue-67/e2e-credentials.mjs <exe> <out-dir> [http|lfs|push|ssh|gpg|gpg-more|together]
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGitServer } from "../gm112/git-server.mjs";
@@ -19,14 +20,15 @@ Object.assign(env, { HOME: home, GNUPGHOME: posixHome }); // not USERPROFILE: We
 for (const name of ["SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "SSH_AUTH_SOCK", "GIT_SSH", "GIT_SSH_COMMAND"]) delete env[name];
 if (process.argv[4]) {
   // A path with a space, as in Program Files. In the folder of the run, it also tells its processes from the others.
-  const own = join(work, "Git Miro", "gitmiro.exe");
-  mkdirSync(join(work, "Git Miro")); copyFileSync(process.argv[2], own); process.argv[2] = own;
+  const own = join(work, "Git Miro", "gitmiro.exe"), exe = readFileSync(process.argv[2]);
+  exe.writeUInt16LE(2, exe.readUInt32LE(0x3c) + 92); // without a console, as a release: Git must get the answers all the same
+  mkdirSync(join(work, "Git Miro")); writeFileSync(own, exe); process.argv[2] = own;
 }
 
 const ASK = "dialog[aria-labelledby=credential-title]", NAME = "document.getElementById('credential-name')", SECRET = "document.getElementById('credential-secret')";
 /** The next question, once it is on screen. */
 async function question() {
-  if (!await wait(`document.querySelector('${ASK}:not([data-seen])')`, 40000)) throw Error(`no question; ${await text("dialog[open]") || await text(".repository-layout")}`);
+  if (!await wait(`document.querySelector('${ASK}:not([data-seen])')`)) throw Error(`no question; ${await text("dialog[open]") || await text(".repository-layout")}`);
   return flat(await ev(`const dialog=document.querySelector('${ASK}');dialog.dataset.seen='';return dialog.innerText`));
 }
 const none = () => ev(`return !document.querySelector('${ASK}')`);
@@ -36,14 +38,14 @@ async function say(...texts) {
 }
 const FETCH = button(".remotes-group > .branch-actions", "Fetch all…"), SUMMARY = "document.getElementById('fetch-summary')";
 const fetchAll = async () => { await click(FETCH); await click(button(DIALOG, "Fetch")); await wait(`!${SUMMARY}`); };
-const fetched = async () => { await wait(SUMMARY, 40000); return flat(await text(".fetch-panel")); };
+const fetched = async () => { await wait(SUMMARY); return flat(await text(".fetch-panel")); };
 const sign = async (message) => { await type("commit-message", message); await click(button(".commit-composer", "Commit staged changes")); };
-const signed = async () => { await wait("document.getElementById('commit-message')?.value===''&&!document.getElementById('commit-message').disabled", 40000); };
+const signed = async () => { await wait("document.getElementById('commit-message')?.value===''&&!document.getElementById('commit-message').disabled"); };
 /** Of the last commit: its message, and what Git says of its signature. */
 const last = (repo) => git(repo, "log", "-1", "--format=%s %G?");
 const stage = (repo, path) => { write(repo, path, `${path}\n`); git(repo, "add", path); };
 
-const answered = () => wait("!document.querySelector('dialog[open]')", 40000);
+const answered = () => wait("!document.querySelector('dialog[open]')");
 
 /** What still runs of this run, by name. The agent of gpg stays, as it does for any program that signs. */
 const running = () => execFileSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${basename(work)}*' -and $_.ProcessId -ne $PID } | ForEach-Object Name`], { encoding: "utf8" }).split(/\s+/).filter((name) => name && !/^(gpg-agent|scdaemon)/.test(name));
@@ -59,11 +61,13 @@ async function leaves() {
   check("no file holds what was typed, but the one this script writes to check itself", holding.map((path) => basename(path)).join() === "control", holding.join());
 }
 
+const digest = (secret) => createHash("sha256").update(secret).digest("hex");
+const basic = (password) => `Basic ${Buffer.from(`tester:${password}`).toString("base64")}`;
 /** Git's own server, which lets tester in with the password `door.password`, and a repository there. */
 async function served() {
   const door = { password: RIGHT }, root = join(work, "server");
   mkdirSync(root);
-  const server = await startGitServer(root, env, ({ headers }) => headers.authorization === `Basic ${Buffer.from(`tester:${door.password}`).toString("base64")}`);
+  const server = await startGitServer(root, env, ({ headers }) => headers.authorization === basic(door.password));
   const url = server.url("project.git"), bare = join(root, "project.git"), seed = create("seed", { "f.txt": "one\n" });
   git(work, "clone", "-q", "--bare", seed, bare); git(bare, "config", "http.receivepack", "true");
   const push = (message, files) => { commit(seed, message, files); git(seed, "push", "-q", bare, "main"); };
@@ -95,7 +99,7 @@ async function httpGroup() {
   await cdp("Input.insertText", { text: "r" });
   check("the message goes once something is typed", flat(await text(ASK)) === asks(host));
   await say(RIGHT.slice(1));
-  check("the right one ends the clone", await wait("document.querySelector('.repository-heading h1')?.innerText==='cloned'", 40000) && content(repo, "f.txt") === "one\n");
+  check("the right one ends the clone", await wait("document.querySelector('.repository-heading h1')?.innerText==='cloned'") && content(repo, "f.txt") === "one\n");
   check("the page keeps nothing of it", !await ev(`return document.documentElement.outerHTML.includes(${JSON.stringify(RIGHT)})||JSON.stringify([localStorage,sessionStorage]).includes(${JSON.stringify(RIGHT)})`));
 
   push("Two", { "f.txt": "two\n" }); await fetchAll();
@@ -119,6 +123,32 @@ async function httpGroup() {
   await leaves();
 }
 
+/** The large files are on another server, with another password. */
+async function lfsGroup() {
+  const { url, push, host } = await served(), repo = join(work, "cloned"), large = "what a pointer stands for\n", oid = digest(large);
+  const server = createServer((request, response) => {
+    if (request.headers.authorization !== basic(NEWER)) return response.writeHead(401, { "WWW-Authenticate": 'Basic realm="LFS"' }).end();
+    if (request.method === "GET") return response.end(large);
+    const download = { href: `http://${request.headers.host}/${oid}` };
+    request.resume().once("end", () => response.writeHead(200, { "Content-Type": "application/vnd.git-lfs+json" }).end(JSON.stringify({ objects: [{ oid, size: large.length, actions: { download } }] })));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve)); server.unref();
+  const store = `http://127.0.0.1:${server.address().port}`;
+  push("Large", { ".lfsconfig": `[lfs]\n\turl = ${store}\n`, ".gitattributes": "*.bin filter=lfs -text\n", "a.bin": `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${large.length}\n` });
+  appendFileSync(gitConfig, '[filter "lfs"]\n\tprocess = git-lfs filter-process\n\tsmudge = git-lfs smudge -- %f\n\tclean = git-lfs clean -- %f\n\trequired = true\n');
+  await click(button("main", "Clone"));
+  await type("clone-source", url); await type("clone-parent", work); await type("clone-folder", "cloned");
+  await click(button("#clone-dialog footer", "Clone"));
+  check("the server of Git asks first", await question() === asks(host)); await say("tester", RIGHT);
+  const first = await question();
+  check("then that of Git LFS, which has another password", first === asks(store), first); await say("tester", WRONG);
+  const again = await question();
+  check("again when it is refused", again === asks(store, REFUSED), again);
+  check("with the same user name", await ev(`return ${NAME}.value`) === "tester" && await focusOn("credential-secret")); await say(NEWER);
+  check("and the clone has the large file", await wait("document.querySelector('.repository-heading h1')?.innerText==='cloned'") && content(repo, "a.bin") === large, content(repo, "a.bin"));
+  await leaves();
+}
+
 async function pushGroup() {
   const { door, url, bare, host } = await served(), repo = create("project", { "mine.txt": "mine\n" });
   git(repo, "remote", "add", "origin", url); git(repo, "pull", "-q", "--no-rebase", "--allow-unrelated-histories", bare, "main");
@@ -137,8 +167,8 @@ async function pushGroup() {
   const pushed = await question();
   check("so does the push, when the password has changed since", pushed === asks(host, REFUSED), pushed);
   await say(NEWER);
-  check("the push is done", await wait(button(DIALOG, "Done"), 40000) && git(bare, "rev-parse", "main") === head(repo), flat(await text(DIALOG)));
-  check("its hook gets the password too, without a question", content(repo, ".git/lfs")?.startsWith(createHash("sha256").update(`${NEWER}\n`).digest("hex")), content(repo, ".git/lfs"));
+  check("the push is done", await wait(button(DIALOG, "Done")) && git(bare, "rev-parse", "main") === head(repo), flat(await text(DIALOG)));
+  check("its hook gets the password too, without a question", content(repo, ".git/lfs")?.startsWith(digest(`${NEWER}\n`)), content(repo, ".git/lfs"));
   await openRepository(repo); door.password = RIGHT;
   await click("[...document.querySelectorAll('.tag-group .reference-item')].find((e)=>e.textContent.includes('v1'))"); await click(id("tag-publish"));
   await wait("document.querySelector('#tag-publish-remote option:nth-child(2)')");
@@ -146,11 +176,10 @@ async function pushGroup() {
   await click(id("tag-publish-prepare")); await click(id("tag-publish-observe"));
   check("the publication of a tag asks", await question() === asks(host, REFUSED));
   await say(RIGHT); await click(id("tag-publish-validate")); await click(id("tag-publish-confirm"));
-  check("and is done", await wait("/Close/.test(document.getElementById('tag-publish-cancel')?.textContent)", 40000) && git(bare, "rev-parse", "v1") === head(repo), flat(await text(".tag-publish-review")));
+  check("and is done", await wait("/Close/.test(document.getElementById('tag-publish-cancel')?.textContent)") && git(bare, "rev-parse", "v1") === head(repo), flat(await text(".tag-publish-review")));
   await leaves();
 }
 
-const digest = (secret) => createHash("sha256").update(secret).digest("hex");
 /** A key that `ssh-keygen` made, protected by `RIGHT`. */
 function sshKey(name) {
   const file = slashed(join(home, name));
@@ -219,7 +248,7 @@ exit 255
   const signing = await question(), SIGN = `Unlock the signing key A passphrase protects the key that signs: ${file} `;
   check("the key that signs has its own question: a hook must not get the passphrase of a connection", signing === `${SIGN}PASSPHRASE Show Cancel Continue`, signing);
   await say(WRONG); check("asked again as well", await question() === `${SIGN}Wrong passphrase. Try again. PASSPHRASE Show Cancel Continue`);
-  await key("Escape", "Escape", 27); await wait("document.querySelector('.commit-composer [role=alert]')", 40000);
+  await key("Escape", "Escape", 27); await wait("document.querySelector('.commit-composer [role=alert]')");
   check("Escape: no commit, and nothing lost", head(repo) === before && state(repo) === "A  signed.txt" && await ev("return document.getElementById('commit-message').value") === "Signed", flat(await text(".commit-composer [role=alert]")));
   await click(button(".commit-composer", "Commit staged changes")); await question(); await say(RIGHT); await signed();
   check("the commit is signed", last(repo) === "Signed G", last(repo));
@@ -256,7 +285,7 @@ async function gpgGroup() {
   check("gpg remembers it for the next one", last(repo) === "Two G", last(repo));
 
   forget(); stage(repo, "three.txt"); await openRepository(repo); await sign("Three"); await question(); await key("Escape", "Escape", 27);
-  await wait("document.querySelector('.commit-composer [role=alert]')", 40000);
+  await wait("document.querySelector('.commit-composer [role=alert]')");
   const refusal = flat(await text(".commit-composer [role=alert]"));
   check("Escape: no commit, and it says why", last(repo) === "Two G" && state(repo) === "A  three.txt" && /Cancelled: no passphrase was given/.test(refusal), refusal);
   await shot("gpg-cancelled"); await ev("document.querySelector('.commit-composer input[type=checkbox]').click()"); await type("commit-message", "Amended"); await click(button(".commit-composer", "Amend commit"));
@@ -276,7 +305,7 @@ async function gpgMoreGroup() {
   if (await ev("return !!document.getElementById('operation-acknowledge')")) await ev("document.getElementById('operation-acknowledge').click()");
   await press("operation-confirm");
   check("so does the end of a merge that stopped", await question() === asks); await shot("continue-asked"); await say(RIGHT);
-  await wait("document.querySelector('.operation-result')", 40000);
+  await wait("document.querySelector('.operation-result')");
   check("which is signed", last(repo) === "Merge branch 'topic' G", last(repo));
 
   forget(); await click(button(".tag-group", "New tag")); await wait(`document.querySelector('${DIALOG} #tag-create-title')`);
@@ -312,4 +341,4 @@ async function togetherGroup() {
   check("a window closed on a question makes nothing", head(repo) === before && state(repo) === "A  two.txt", state(repo));
 }
 
-await main(fileURLToPath(import.meta.url), { http: httpGroup, push: pushGroup, ssh: sshGroup, gpg: gpgGroup, "gpg-more": gpgMoreGroup, together: togetherGroup });
+await main(fileURLToPath(import.meta.url), { http: httpGroup, lfs: lfsGroup, push: pushGroup, ssh: sshGroup, gpg: gpgGroup, "gpg-more": gpgMoreGroup, together: togetherGroup });
