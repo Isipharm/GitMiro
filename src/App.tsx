@@ -1132,6 +1132,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setBranchPrompt({ ...prompt, snapshot: null, error: result.error });
       return;
     }
+    setOperationResult(null); // that of an operation finished before
     setActivity(mutation.done);
     const way = prompt.action !== "pull" ? prompt.action : prompt.rebase ? "rebase" : "merge";
     if ((way === "merge" || way === "rebase" || way === "cherry-pick" || way === "revert") && result.summary) {

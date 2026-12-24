@@ -78,7 +78,7 @@ async function conflictsGroup() {
   for (const [name, id, action] of [["Cherry-pick", topic, PICK], ["Revert", first, REVERT]]) {
     await ask(id, action); await confirm(action); await closed();
     check(`a conflict leads to the screen of the ${name.toLowerCase()} in progress`, await wait(`/^${name} in progress/.test(document.querySelector('.operation-banner')?.innerText)`) && /1 conflict/.test(await banner()), flat(await banner()));
-    check("it is said, it is no error, and the conflicts are in view", await said(`The ${name.toLowerCase()} stopped on conflicts: resolve them, then continue or abort it`) && await alerted() === "" && !await has("#commit-back") && await listed(UNSTAGED) === "Conflicting f.txt", `${await alerted()} ${await listed(UNSTAGED)}`);
+    check("it is said, it is no error, and the conflicts are in view", await said(`The ${name.toLowerCase()} stopped on conflicts: resolve them, then continue or abort it`) && await alerted() === "" && !await has("#commit-back") && !await has(".operation-result") && await listed(UNSTAGED) === "Conflicting f.txt", `${await alerted()} ${await listed(UNSTAGED)}`);
     await shot(`${name.toLowerCase()}-conflict`);
     await ask(id, RESET); await confirm(RESET); const other = await refusal(); await escape();
     check("nothing else can be done from a commit meanwhile", other === `A ${name.toLowerCase()} is in progress: finish or abort it before changing branches. Nothing was changed`, other);
