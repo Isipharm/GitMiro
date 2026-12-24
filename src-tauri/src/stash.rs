@@ -87,16 +87,11 @@ fn names(root: &Path, args: &[&str]) -> Result<Vec<Vec<u8>>, String> {
         stdout_limit: MAX_HISTORY_REFS_BYTES,
         ..Collect::default()
     };
-    let mut output = execute_ok(git_in(root, args), options)?.stdout;
-    output.pop(); // the last NUL
-    Ok(if output.is_empty() {
-        Vec::new()
-    } else {
-        output
-            .split(|byte| *byte == 0)
-            .map(<[u8]>::to_vec)
-            .collect()
-    })
+    Ok(execute_ok(git_in(root, args), options)?
+        .stdout
+        .split_inclusive(|byte| *byte == 0)
+        .map(|name| name.strip_suffix(&[0]).unwrap_or(name).to_vec())
+        .collect())
 }
 
 /// The entry of that commit, and its position now.
@@ -168,12 +163,6 @@ fn replaced(root: &Path, status: &RepositoryStatus) -> Result<Option<String>, St
         .iter()
         .map(|entry| entry.path_bytes.clone())
         .collect();
-    let removed: Vec<_> = [&status.staged, &status.unstaged]
-        .into_iter()
-        .flatten()
-        .filter(|entry| entry.kind == StatusKind::Removed && !entry.submodule)
-        .map(|entry| &entry.path_bytes)
-        .collect();
     // Still there but no longer tracked (`git rm --cached`), a file comes back only if Git ignores it.
     for entry in &status.unstaged {
         if entry.kind == StatusKind::Added {
@@ -190,19 +179,14 @@ fn replaced(root: &Path, status: &RepositoryStatus) -> Result<Option<String>, St
             item.is_some_and(|item| item.symlink_metadata().is_ok_and(|kind| kind.is_dir()))
         })
     });
-    let found = removed
+    let found = [&status.staged, &status.unstaged]
         .into_iter()
+        .flatten()
+        .filter(|entry| entry.kind == StatusKind::Removed && !entry.submodule)
+        .map(|entry| &entry.path_bytes)
         .find(|path| taken(root, path, &kept))
         .or(retyped.first());
     Ok(found.map(|path| String::from_utf8_lossy(path).into_owned()))
-}
-
-/// The folders a Git path is in.
-fn folders(path: &[u8]) -> impl Iterator<Item = &[u8]> {
-    path.iter()
-        .enumerate()
-        .filter(|(_, byte)| **byte == b'/')
-        .map(|(end, _)| &path[..end])
 }
 
 /// Filters run on every file written, as in a commit.
@@ -243,17 +227,14 @@ fn apply(root: &Path, id: &str) -> Result<bool, String> {
         let args = [&["stash", "apply", "--quiet"], index, &[id]].concat();
         let (output, _) = execute(git_in(root, &args), slow())?;
         if output.status.success() {
-            let apart = if index.is_empty() {
-                staged_apart(root, &stash)?
-            } else {
-                None
-            };
-            return match apart {
-                Some(path) => Err(format!(
+            if index.is_empty()
+                && let Some(path) = staged_apart(root, &stash)?
+            {
+                return Err(format!(
                     "The changes are back, except what was staged of {path}, which only the stash holds: it stays in the list"
-                )),
-                None => Ok(true),
-            };
+                ));
+            }
+            return Ok(true);
         }
         if !operation::unmerged(root)?.is_empty() {
             return Ok(false);
@@ -334,7 +315,10 @@ fn taken(root: &Path, path: &[u8], expected: &BTreeSet<Vec<u8>>) -> bool {
             (Ok(root), Ok(real)) => item.is_symlink() || !holds_only(&root, &real, expected),
             _ => true,
         },
-        Err(_) => !folders(path).any(|folder| expected.contains(folder)),
+        Err(_) => {
+            let mut bytes = path.iter().enumerate();
+            !bytes.any(|(end, byte)| *byte == b'/' && expected.contains(&path[..end]))
+        }
     }
 }
 
