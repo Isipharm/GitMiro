@@ -252,6 +252,37 @@ struct StatusEntry {
     kind: StatusKind,
 }
 
+/// The files to stage or unstage. Everything has to be asked for by name: a missing or empty list never means it.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum StatusFiles {
+    All,
+    /// Git paths, as the page read them in a status.
+    Listed(BTreeSet<Vec<u8>>),
+}
+
+impl StatusFiles {
+    /// The entries asked for in `list`, which was read from Git just now. Files that left it since the page read it are
+    /// skipped, unless all of them did.
+    fn among<'a>(
+        &self,
+        list: &'a [StatusEntry],
+        group: &str,
+    ) -> Result<Vec<&'a StatusEntry>, String> {
+        let Self::Listed(files) = self else {
+            return Ok(list.iter().collect());
+        };
+        let entries: Vec<_> = list
+            .iter()
+            .filter(|entry| files.contains(&entry.path_bytes))
+            .collect();
+        if entries.is_empty() {
+            return Err(format!("The selected changes are no longer {group}"));
+        }
+        Ok(entries)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum StatusKind {
@@ -1402,68 +1433,97 @@ fn apply_selection(
     repository_status(path)
 }
 
-/// Runs `args` with `path_bytes` as a NUL-terminated pathspec on stdin, then returns the new status.
-fn change_index(path: &Path, args: &[&str], path_bytes: &[u8]) -> Result<RepositoryStatus, String> {
-    let mut pathspec = path_bytes.to_vec();
-    pathspec.push(0);
-    let mut args = args.to_vec();
-    args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
-    execute_ok(
-        git_in(path, &args),
-        Collect {
-            input: Some(&pathspec),
-            ..Collect::default()
-        },
-    )?;
+/// Runs `args` with `pathspecs` on stdin, then returns the new status.
+fn change_index(
+    path: &Path,
+    args: &[&str],
+    pathspecs: &[Vec<u8>],
+) -> Result<RepositoryStatus, String> {
+    // Without a pathspec there is nothing to change, and `reset` would end the merge in progress.
+    if !pathspecs.is_empty() {
+        let args = [args, &["--pathspec-from-file=-", "--pathspec-file-nul"]].concat();
+        execute_ok(
+            git_in(path, &args),
+            Collect {
+                input: Some(&pathspecs.join(&0)),
+                // Adding thousands of files takes minutes on Windows.
+                stop: Stop::After(GIT_COMMIT_TIMEOUT),
+                ..Collect::default()
+            },
+        )?;
+    }
     repository_status(path)
 }
 
-fn stage_status_path(path: &Path, path_bytes: &[u8]) -> Result<RepositoryStatus, String> {
-    check_git_path(path_bytes)?;
+/// Stages the files listed, or every change but the conflicts and the nested repositories.
+fn stage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStatus, String> {
     let status = repository_status(path)?;
-    let Some(entry) = status
-        .unstaged
-        .iter()
-        .find(|entry| entry.path_bytes == path_bytes)
-    else {
-        return Err("The file is no longer unstaged".to_owned());
-    };
-    let filesystem_path: PathBuf = path.join(git_path_os_string(path_bytes)?);
-    // shortcut: Git CLI cannot atomically stage from a checked worktree path; use index plumbing if concurrent writers must be supported.
-    match filesystem_path.symlink_metadata() {
-        Ok(metadata) if metadata.file_type().is_dir() => {
-            if !is_gitlink(path, path_bytes)? {
-                return Err("The selected file is now a directory".to_owned());
-            }
-        }
-        Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("Could not inspect selected file: {error}")),
+    let entries = files.among(&status.unstaged, "unstaged")?;
+    let all = matches!(files, StatusFiles::All);
+
+    // Git warns about each file whose line endings it converts, which would bury the error about one it cannot read.
+    // `true` stays: it refuses a conversion that cannot be undone.
+    let safecrlf = git_output(path, &["config", "--type=bool", "--get", "core.safecrlf"])?;
+    let mut args = Vec::new();
+    if stdout_text(&safecrlf) != "true" {
+        args.extend(["-c", "core.safecrlf=false"]);
     }
-    let args: &[&str] = if entry.kind == StatusKind::Removed {
-        &["--literal-pathspecs", "add", "--update"]
-    } else {
-        &["--literal-pathspecs", "add"]
-    };
-    change_index(path, args, path_bytes)
+
+    // `add` marks a conflict as resolved, markers included, even when an exclude pathspec names it, and adds a nested
+    // repository (listed with a final slash) as a submodule without an address. With one of these, list the others.
+    // ponytail: the changes that a truncated list leaves out then stay unstaged; list them all if that ever matters.
+    if all
+        && status.operation.conflicts.is_empty()
+        && !entries.iter().any(|entry| entry.path_bytes.ends_with(b"/"))
+    {
+        args.extend(["add", "--all"]);
+        return change_index(path, &args, &[b":(top)".to_vec()]);
+    }
+    let mut pathspecs = Vec::new();
+    for entry in entries {
+        if all && entry.kind == StatusKind::Conflicting {
+            continue;
+        }
+        // shortcut: Git CLI cannot atomically stage from a checked worktree path; use index plumbing if concurrent writers must be supported.
+        let is_directory = path
+            .join(git_path_os_string(&entry.path_bytes)?)
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.is_dir());
+        if !is_directory || is_gitlink(path, &entry.path_bytes)? {
+            pathspecs.push(entry.path_bytes.clone());
+        } else if !all {
+            return Err(format!("{} is a directory, not a file", entry.path));
+        }
+    }
+    args.extend(["--literal-pathspecs", "add"]);
+    change_index(path, &args, &pathspecs)
 }
 
-fn unstage_status_path(path: &Path, path_bytes: &[u8]) -> Result<RepositoryStatus, String> {
-    check_git_path(path_bytes)?;
+/// Unstages the files listed, or every staged change. A conflict is never in the staged list, and keeps its sides.
+fn unstage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStatus, String> {
     let status = repository_status(path)?;
-    let Some(entry) = status
-        .staged
-        .iter()
-        .find(|entry| entry.path_bytes == path_bytes)
-    else {
-        return Err("The file is no longer staged".to_owned());
-    };
-    let args: &[&str] = if entry.kind == StatusKind::Added {
-        &["--literal-pathspecs", "rm", "--cached", "-f"]
-    } else {
-        &["--literal-pathspecs", "reset"]
-    };
-    change_index(path, args, path_bytes)
+    if matches!(files, StatusFiles::All) {
+        // Not the staged list, which can be truncated: all but the conflicts, whose sides this reset would forget.
+        let mut pathspecs = vec![b":(top)".to_vec()];
+        pathspecs.extend(
+            status
+                .operation
+                .conflicts
+                .iter()
+                .map(|conflict| [&b":(top,exclude,literal)"[..], &conflict.path_bytes].concat()),
+        );
+        return change_index(path, &["reset", "--quiet"], &pathspecs);
+    }
+    let pathspecs: Vec<_> = files
+        .among(&status.staged, "staged")?
+        .into_iter()
+        .map(|entry| entry.path_bytes.clone())
+        .collect();
+    change_index(
+        path,
+        &["--literal-pathspecs", "reset", "--quiet"],
+        &pathspecs,
+    )
 }
 
 fn next_available_lane(state: &GraphState, min: usize) -> usize {
@@ -2541,25 +2601,25 @@ async fn apply_conflict_blocks(
 }
 
 #[tauri::command]
-async fn stage_status_entry(
+async fn stage_status_entries(
     state: tauri::State<'_, AppState>,
     path: String,
-    path_bytes: Vec<u8>,
+    files: StatusFiles,
 ) -> Result<RepositoryStatus, String> {
-    in_open_repository(state, path, true, "Could not stage file", move |root| {
-        stage_status_path(root, &path_bytes)
+    in_open_repository(state, path, true, "Could not stage files", move |root| {
+        stage_status_paths(root, &files)
     })
     .await
 }
 
 #[tauri::command]
-async fn unstage_status_entry(
+async fn unstage_status_entries(
     state: tauri::State<'_, AppState>,
     path: String,
-    path_bytes: Vec<u8>,
+    files: StatusFiles,
 ) -> Result<RepositoryStatus, String> {
-    in_open_repository(state, path, true, "Could not unstage file", move |root| {
-        unstage_status_path(root, &path_bytes)
+    in_open_repository(state, path, true, "Could not unstage files", move |root| {
+        unstage_status_paths(root, &files)
     })
     .await
 }
@@ -3455,8 +3515,8 @@ pub fn run() {
             resolve_conflict_file,
             get_conflict_blocks,
             apply_conflict_blocks,
-            stage_status_entry,
-            unstage_status_entry,
+            stage_status_entries,
+            unstage_status_entries,
             apply_diff_selection,
             reveal_in_file_manager,
             list_branches,
@@ -3503,9 +3563,10 @@ mod tests {
         COMMIT_PAGE_SIZE, Commit, CommitIdentity, ConflictSide, ConflictVersionKind, FileDiffKind,
         GraphState, MAX_GIT_STDOUT_BYTES, StatusGroup, StatusKind, commit_message_metadata,
         commit_page, file_diff, history_head, history_refs, is_gitlink, is_object_id, page_commits,
-        parse_commits, parse_status, read_capped, regression_tests::commit_changes,
-        repository_root, repository_status, resolve_conflict_side, stage_status_path,
-        unstage_status_path, validate_graph_state, write_commit_message,
+        parse_commits, parse_status, read_capped,
+        regression_tests::{commit_changes, listed},
+        repository_root, repository_status, resolve_conflict_side, stage_status_paths,
+        unstage_status_paths, validate_graph_state, write_commit_message,
     };
 
     #[test]
@@ -3811,7 +3872,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
 
         let untracked_diff = file_diff(&path, b"glob[1].txt", StatusGroup::Unstaged).unwrap();
         assert!(untracked_diff.patch.unwrap().contains("+literal"));
-        let staged = stage_status_path(&path, b"glob[1].txt").unwrap();
+        let staged = stage_status_paths(&path, &listed(&["glob[1].txt"])).unwrap();
         assert!(
             staged
                 .staged
@@ -3826,7 +3887,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
                 .any(|entry| entry.path == "glob1.txt")
         );
         assert!(staged.unstaged.iter().any(|entry| entry.path == "new.txt"));
-        assert!(stage_status_path(&path, b"glob*").is_err());
+        assert!(stage_status_paths(&path, &listed(&["glob*"])).is_err());
         fs::write(path.join("binary.dat"), [0, 1, 2, 3]).unwrap();
         let binary_diff = file_diff(&path, b"binary.dat", StatusGroup::Unstaged).unwrap();
         assert!(matches!(binary_diff.kind, FileDiffKind::Binary));
@@ -3839,7 +3900,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
         .unwrap();
         assert!(file_diff(&path, b"large.txt", StatusGroup::Unstaged).is_err());
 
-        let unstaged = unstage_status_path(&path, b"glob[1].txt").unwrap();
+        let unstaged = unstage_status_paths(&path, &listed(&["glob[1].txt"])).unwrap();
         assert!(
             !unstaged
                 .staged
@@ -3852,11 +3913,11 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
                 .iter()
                 .any(|entry| entry.path == "glob[1].txt")
         );
-        assert!(unstage_status_path(&path, b"glob*").is_err());
+        assert!(unstage_status_paths(&path, &listed(&["glob*"])).is_err());
 
         run_git(&["add", "tracked.txt"]);
         fs::remove_file(path.join("tracked.txt")).unwrap();
-        let status = stage_status_path(&path, b"tracked.txt").unwrap();
+        let status = stage_status_paths(&path, &listed(&["tracked.txt"])).unwrap();
         assert!(
             status
                 .staged
@@ -3914,7 +3975,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
         let staged_diff = file_diff(&path, b"new.txt", StatusGroup::Staged).unwrap();
         assert!(staged_diff.patch.unwrap().contains("+staged"));
 
-        let status = unstage_status_path(&path, b"new.txt").unwrap();
+        let status = unstage_status_paths(&path, &listed(&["new.txt"])).unwrap();
 
         assert!(status.staged.is_empty());
         assert!(status.unstaged.iter().any(|entry| entry.path == "new.txt"));
@@ -4460,10 +4521,10 @@ mod regression_tests {
     //! GM-67 regression tests. Each one reproduces a defect on a throwaway repository.
     use super::test_dirs::TempDir;
     use super::{
-        AppState, Collect, CommitIdentity, ConflictSide, RepositorySummary, StatusGroup,
-        StatusKind, Stop, branches::Head, collect_output, commit_message_metadata, commit_page,
-        file_diff, git_command, history_refs, no_repository_switch_running, repository_root,
-        repository_status, resolve_conflict_side, write_commit_message,
+        AppState, Collect, CommitIdentity, ConflictSide, RepositorySummary, StatusFiles,
+        StatusGroup, StatusKind, Stop, branches::Head, collect_output, commit_message_metadata,
+        commit_page, file_diff, git_command, history_refs, no_repository_switch_running,
+        repository_root, repository_status, resolve_conflict_side, write_commit_message,
     };
     use std::{
         fs,
@@ -4490,6 +4551,11 @@ mod regression_tests {
             &shown.head.unwrap(),
             &serde_json::to_value(&shown.operation).unwrap(),
         )
+    }
+
+    /// These files, as the page asks to stage or unstage them.
+    pub(super) fn listed(names: &[&str]) -> StatusFiles {
+        StatusFiles::Listed(names.iter().map(|name| name.as_bytes().to_vec()).collect())
     }
 
     /// `MERGE_HEAD` exists.

@@ -1,11 +1,14 @@
 //! GM-73: staging and unstaging by hunk (`apply_diff_selection`, design `docs/gm60-partial-staging-design.md`), and
 //! the GM-58 porcelain fixtures (clean repository, real rename, Unicode and spaces) taken over by GM-73.
 //! GM-74: the same engine driven line by line (GM-60 section 8).
-use crate::regression_tests::TempRepo;
+//! Issue #54: several files, or every change, at once.
+use crate::conflict_blocks::tests::conflicted;
+use crate::regression_tests::{TempRepo, listed, merging};
 use crate::{
-    DiffLine, FileDiff, FileDiffKind, Hunk, HunkSelection, LineKind, RepositoryStatus, StatusGroup,
-    StatusKind, apply_selection, file_diff, git_command, has_filter_attribute, parse_hunks,
-    repository_status, selection_patch, stage_status_path, unstage_status_path,
+    Collect, DiffLine, FileDiff, FileDiffKind, Hunk, HunkSelection, LineKind, RepositoryStatus,
+    StatusFiles, StatusGroup, StatusKind, apply_selection, execute_ok, file_diff, git_command,
+    git_in, has_filter_attribute, parse_hunks, repository_status, selection_patch,
+    stage_status_paths, unstage_status_paths,
 };
 use std::fs;
 
@@ -358,10 +361,10 @@ fn stages_and_unstages_one_hunk_of_two_in_either_order() {
     // Whole-file actions still work on a partially staged file.
     let shown = diff(&repo, "file.txt", STAGED);
     apply(&repo, "file.txt", STAGED, &shown, vec![whole(&shown, 1)]).unwrap();
-    let status = stage_status_path(&repo.path, b"file.txt").unwrap();
+    let status = stage_status_paths(&repo.path, &listed(&["file.txt"])).unwrap();
     assert!(status.unstaged.is_empty());
     assert_eq!(index(&repo, "file.txt"), changed.as_bytes());
-    let status = unstage_status_path(&repo.path, b"file.txt").unwrap();
+    let status = unstage_status_paths(&repo.path, &listed(&["file.txt"])).unwrap();
     assert!(status.staged.is_empty());
     assert_eq!(index(&repo, "file.txt"), base.as_bytes());
     assert_eq!(worktree(&repo, "file.txt"), changed.as_bytes());
@@ -1242,4 +1245,254 @@ fn stages_a_hunk_of_a_non_utf8_name_with_quote_path_off() {
     let entry = repo.git(&["ls-files", "--stage", "-z"]).stdout;
     let id = String::from_utf8(entry[7..47].to_vec()).unwrap();
     assert_eq!(repo.git(&["cat-file", "blob", &id]).stdout, b"b\n");
+}
+
+fn stage(repo: &TempRepo, files: StatusFiles) -> Result<RepositoryStatus, String> {
+    stage_status_paths(&repo.path, &files)
+}
+
+fn unstage(repo: &TempRepo, files: StatusFiles) -> Result<RepositoryStatus, String> {
+    unstage_status_paths(&repo.path, &files)
+}
+
+fn listing(entries: &[crate::StatusEntry]) -> Vec<(&str, StatusKind)> {
+    let entries = entries.iter();
+    entries
+        .map(|entry| (entry.path.as_str(), entry.kind))
+        .collect()
+}
+
+#[test]
+fn stages_and_unstages_every_change_but_a_conflict() {
+    let same = Some(&b"same\n"[..]);
+    let repo = conflicted(&[
+        ("c[1].txt", same, Some(b"ours\n"), Some(b"theirs\n")),
+        ("c1.txt", None, None, same), // what the name of the conflict matches as a pattern
+        ("gone.txt", same, same, same),
+    ]);
+    fs::remove_file(repo.path.join("gone.txt")).unwrap();
+    repo.write("keep.txt", "changed\n");
+    repo.write("!new [1] é.txt", "new\n");
+    fs::create_dir(repo.path.join("nested")).unwrap();
+    crate::regression_tests::git_in(&repo.path.join("nested"), &["init", "--quiet"]);
+    let conflict = content_state(&repo, "c[1].txt");
+    let nested = ("nested/", StatusKind::Added);
+
+    let status = stage(&repo, StatusFiles::All).unwrap();
+    assert_eq!(
+        listing(&status.staged),
+        [
+            ("!new [1] é.txt", StatusKind::Added),
+            ("c1.txt", StatusKind::Added),
+            ("gone.txt", StatusKind::Removed),
+            ("keep.txt", StatusKind::Modified),
+        ]
+    );
+    let left = [("c[1].txt", StatusKind::Conflicting), nested];
+    assert_eq!(listing(&status.unstaged), left);
+    assert_eq!(content_state(&repo, "c[1].txt"), conflict);
+    assert!(merging(&status));
+    // Nothing else to stage: not an error, and no Git command without a path.
+    let status = stage(&repo, StatusFiles::All).unwrap();
+    assert_eq!(listing(&status.unstaged), left);
+
+    let status = unstage(&repo, StatusFiles::All).unwrap();
+    assert!(status.staged.is_empty());
+    assert_eq!(
+        listing(&status.unstaged),
+        [
+            ("!new [1] é.txt", StatusKind::Added),
+            ("c1.txt", StatusKind::Added),
+            ("c[1].txt", StatusKind::Conflicting),
+            ("gone.txt", StatusKind::Removed),
+            ("keep.txt", StatusKind::Modified),
+            nested,
+        ]
+    );
+    assert_eq!(content_state(&repo, "c[1].txt"), conflict);
+    assert!(merging(&status));
+}
+
+#[test]
+fn stages_and_unstages_everything_before_the_first_commit() {
+    let repo = TempRepo::new();
+    assert!(stage(&repo, StatusFiles::All).unwrap().staged.is_empty());
+    assert!(unstage(&repo, StatusFiles::All).unwrap().staged.is_empty());
+
+    fs::create_dir(repo.path.join("folder")).unwrap();
+    repo.write("a.txt", "staged\n");
+    repo.write("folder/b.txt", "b\n");
+    let all = [
+        ("a.txt", StatusKind::Added),
+        ("folder/b.txt", StatusKind::Added),
+    ];
+    let status = stage(&repo, StatusFiles::All).unwrap();
+    assert_eq!(listing(&status.staged), all);
+    assert!(status.unstaged.is_empty());
+
+    repo.write("a.txt", "edited since\n");
+    let status = unstage(&repo, StatusFiles::All).unwrap();
+    assert_eq!(listing(&status.unstaged), all);
+    assert!(status.staged.is_empty());
+    assert_eq!(worktree(&repo, "a.txt"), b"edited since\n");
+
+    // Git would refuse everything because of a nested repository without a commit.
+    fs::create_dir(repo.path.join("nested")).unwrap();
+    crate::regression_tests::git_in(&repo.path.join("nested"), &["init", "--quiet"]);
+    let status = stage(&repo, StatusFiles::All).unwrap();
+    assert_eq!(listing(&status.staged), all);
+    assert_eq!(listing(&status.unstaged), [("nested/", StatusKind::Added)]);
+}
+
+#[test]
+fn stages_the_new_commit_of_a_submodule_but_not_a_nested_repository() {
+    let repo = TempRepo::new();
+    let commit = |folder: &str| {
+        let folder = repo.path.join(folder);
+        for args in [
+            &["init", "--quiet"][..],
+            &["config", "user.name", "GitMiro Test"],
+            &["config", "user.email", "gitmiro-test@example.invalid"],
+            &["commit", "--quiet", "--allow-empty", "-m", "one more"],
+        ] {
+            crate::regression_tests::git_in(&folder, args);
+        }
+    };
+    for folder in ["sub", "nested"] {
+        fs::create_dir(repo.path.join(folder)).unwrap();
+        commit(folder);
+    }
+    repo.git(&["add", "sub"]);
+    repo.git(&["commit", "--quiet", "-m", "sub"]);
+    commit("sub");
+
+    let error = stage(&repo, listed(&["nested/", "sub"])).err().unwrap();
+    assert_eq!(error, "nested/ is a directory, not a file");
+    for files in [listed(&["sub"]), StatusFiles::All] {
+        let status = stage(&repo, files).unwrap();
+        assert_eq!(listing(&status.staged), [("sub", StatusKind::Modified)]);
+        assert_eq!(listing(&status.unstaged), [("nested/", StatusKind::Added)]);
+        repo.git(&["reset", "--quiet"]);
+    }
+}
+
+#[test]
+fn everything_includes_what_a_truncated_list_leaves_out() {
+    let repo = TempRepo::new();
+    // Committed without being written: Git lists each one as removed, in more than 512 KiB.
+    let empty = repo.text(&["hash-object", "-w", "--stdin"]);
+    let files: String = (0..2_200)
+        .map(|index| format!("100644 {empty}\t{index:0150}\n"))
+        .collect();
+    let input = Collect {
+        input: Some(files.as_bytes()),
+        ..Collect::default()
+    };
+    execute_ok(git_in(&repo.path, &["update-index", "--index-info"]), input).unwrap();
+    repo.git(&["commit", "--quiet", "-m", "base"]);
+    let listed = repository_status(&repo.path).unwrap();
+    assert!(listed.truncated && listed.unstaged.len() < 2_200);
+
+    stage(&repo, StatusFiles::All).unwrap();
+    assert_eq!(repo.text(&["ls-files"]), "");
+    unstage(&repo, StatusFiles::All).unwrap();
+    assert_eq!(repo.text(&["diff", "--cached", "--name-only"]), "");
+}
+
+#[test]
+fn stages_and_unstages_the_files_listed_in_one_call() {
+    let repo = TempRepo::new();
+    for name in ["a.txt", "gone.txt", "keep.txt", "other.txt"] {
+        repo.commit_file(name, "base\n", name);
+        repo.write(name, "changed\n");
+    }
+    fs::remove_file(repo.path.join("gone.txt")).unwrap();
+    repo.write("[k]eep.txt", "new\n"); // as a pattern, it would match keep.txt
+
+    // A file that left the list since the page read it does not stop the others.
+    let files = listed(&["[k]eep.txt", "a.txt", "gone.txt", "left.txt"]);
+    let status = stage(&repo, files).unwrap();
+    assert_eq!(
+        listing(&status.staged),
+        [
+            ("[k]eep.txt", StatusKind::Added),
+            ("a.txt", StatusKind::Modified),
+            ("gone.txt", StatusKind::Removed),
+        ]
+    );
+    let left = [
+        ("keep.txt", StatusKind::Modified),
+        ("other.txt", StatusKind::Modified),
+    ];
+    assert_eq!(listing(&status.unstaged), left);
+    for files in [listed(&["a.txt", "gone.txt"]), listed(&[])] {
+        let error = stage(&repo, files).err().unwrap();
+        assert_eq!(error, "The selected changes are no longer unstaged");
+    }
+
+    let status = unstage(&repo, listed(&["[k]eep.txt", "gone.txt", "keep.txt"])).unwrap();
+    assert_eq!(listing(&status.staged), [("a.txt", StatusKind::Modified)]);
+    let error = unstage(&repo, listed(&["gone.txt"])).err().unwrap();
+    assert_eq!(error, "The selected changes are no longer staged");
+
+    // Its path now stands for everything below it, which the page did not list. "Stage all" does mean it.
+    fs::remove_file(repo.path.join("other.txt")).unwrap();
+    fs::create_dir(repo.path.join("other.txt")).unwrap();
+    repo.write("other.txt/inside.txt", "inside\n");
+    let error = stage(&repo, listed(&["gone.txt", "other.txt"]))
+        .err()
+        .unwrap();
+    assert_eq!(error, "other.txt is a directory, not a file");
+    let status = repository_status(&repo.path).unwrap();
+    assert_eq!(listing(&status.staged), [("a.txt", StatusKind::Modified)]);
+    let status = stage(&repo, StatusFiles::All).unwrap();
+    assert!(status.unstaged.is_empty());
+    assert!(has(&status.staged, "other.txt", StatusKind::Removed));
+    assert!(has(
+        &status.staged,
+        "other.txt/inside.txt",
+        StatusKind::Added
+    ));
+}
+
+/// More end-of-line warnings than the error output kept: they must not hide why Git staged nothing.
+#[cfg(windows)]
+#[test]
+fn a_file_git_cannot_read_is_named_and_nothing_is_staged() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let repo = TempRepo::new();
+    repo.git(&["config", "core.autocrlf", "true"]);
+    for index in 0..200 {
+        repo.write(&format!("{index}.txt"), "line\n");
+    }
+    repo.write("z.txt", "locked\n");
+    let mut exclusive = fs::OpenOptions::new();
+    exclusive.read(true).share_mode(0);
+    let locked = exclusive.open(repo.path.join("z.txt")).unwrap();
+    let error = stage(&repo, StatusFiles::All).err().unwrap();
+    assert!(error.starts_with("error: open(\"z.txt\")"), "{error}");
+    assert!(repository_status(&repo.path).unwrap().staged.is_empty());
+    drop(locked);
+
+    // The user's own refusal of a conversion that cannot be undone still applies.
+    repo.git(&["config", "core.safecrlf", "true"]);
+    let error = stage(&repo, listed(&["z.txt"])).err().unwrap();
+    assert!(error.contains("LF would be replaced by CRLF"), "{error}");
+    repo.git(&["config", "core.safecrlf", "warn"]);
+    let status = stage(&repo, StatusFiles::All).unwrap();
+    assert_eq!(status.staged.len(), 201);
+}
+
+#[test]
+fn everything_has_to_be_asked_for_by_name() {
+    let parse = |json| serde_json::from_str::<StatusFiles>(json);
+    assert!(matches!(parse("\"all\""), Ok(StatusFiles::All)));
+    let Ok(StatusFiles::Listed(files)) = parse("{\"listed\":[[97],[98]]}") else {
+        panic!("a list of paths");
+    };
+    assert_eq!(files, [b"a".to_vec(), b"b".to_vec()].into());
+    for json in ["null", "[]", "{}", "{\"listed\":null}"] {
+        assert!(parse(json).is_err(), "{json}");
+    }
 }

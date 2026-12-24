@@ -1,5 +1,6 @@
 // Pure helpers of the interactive diff (GM-75): line numbers, selections sent to `apply_diff_selection`, and where the
 // diff goes after the index changed. The page only sends a snapshot and line indices, never patch text (GM-60).
+// And the selection of several files to stage or unstage (issue #54).
 
 export type StatusGroup = "staged" | "unstaged";
 export type DiffLine = { kind: "context" | "added" | "removed"; text: string; no_newline: boolean };
@@ -7,9 +8,30 @@ export type Hunk = { old_start: number; new_start: number; lines: DiffLine[] };
 export type HunkSelection = { hunk: number; lines: number[] };
 /** Selected `hunk:line` keys, valid only for the diff whose header is `snapshot`. */
 export type LineSelection = { snapshot: string | null; keys: ReadonlySet<string> };
+/** Files selected in one of the two lists, by `fileKey`, in the order they were: a Shift range starts at the last one. */
+export type FileSelection = { group: StatusGroup; keys: ReadonlySet<string> };
 
 export function samePathBytes(left: number[], right: number[]) {
   return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+export function fileKey(pathBytes: number[]) {
+  return pathBytes.join("-");
+}
+
+/** After a Ctrl click on the file `key`, which adds or removes it, or a Shift click (`range`), which adds the files from
+ * the last one selected to it. `selectable` lists the files that can be selected in `group`, in order. */
+export function selectFile(selection: FileSelection | null, group: StatusGroup, selectable: string[], key: string, range: boolean): FileSelection | null {
+  const clicked = selectable.indexOf(key);
+  if (clicked < 0) return selection;
+  const allowed = new Set(selectable);
+  const kept = selection?.group === group ? [...selection.keys].filter((candidate) => allowed.has(candidate)) : []; // one list at a time
+  const keys = new Set(kept);
+  if (range) {
+    const from = selectable.indexOf(kept[kept.length - 1] ?? key);
+    selectable.slice(Math.min(from, clicked), Math.max(from, clicked) + 1).forEach((candidate) => keys.add(candidate));
+  } else if (!keys.delete(key)) keys.add(key);
+  return { group, keys };
 }
 
 export function lineKey(hunk: number, line: number) {

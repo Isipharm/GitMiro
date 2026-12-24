@@ -6,6 +6,7 @@ import {
   keepsShownDiff,
   lineKey,
   numberLines,
+  selectFile,
   selectedKeys,
   selectionBlocker,
   toggleLine,
@@ -95,6 +96,29 @@ test("unstaging every line of a staged new file is recognised, so the page can p
   assert.equal(unstagesAllOfNewFile(created, "unstaged", wholeHunk(created.hunks, 0)), false); // staging is fine
   const modified = { snapshot: "diff --git a/f b/f\nindex 1111..2222 100644\n", hunks: [hunk] };
   assert.equal(unstagesAllOfNewFile(modified, "staged", wholeHunk([hunk], 0)), false);
+});
+
+test("Ctrl adds or removes a file, Shift adds the files from the last one selected, in one list at a time", () => {
+  const files = ["a", "b", "c", "d", "e"]; // of the unstaged list, without its conflicts
+  const click = (selection, key, range = false, group = "unstaged") => selectFile(selection, group, files, key, range);
+  const keys = (selection) => [...selection.keys].sort().join("");
+  const opened = { group: "unstaged", keys: new Set(["d"]) };
+  const two = click(opened, "b");
+  assert.equal(keys(two), "bd");
+  assert.equal(keys(click(two, "d")), "b");
+  assert.equal(keys(opened), "d"); // the state React compares is never changed in place
+  // From the last file selected, in both directions, next to what was already selected.
+  assert.equal(keys(click(two, "a", true)), "abd");
+  assert.equal(keys(click(two, "e", true)), "bcde");
+  assert.equal(keys(click(click(two, "b"), "e", true)), "de"); // "b" is no longer selected
+  assert.equal(keys(click(click(null, "a"), "c", true)), "abc");
+  assert.equal(keys(click(click(click(null, "a"), "c"), "e", true)), "acde");
+  assert.equal(keys(click(null, "c", true)), "c");
+  // A conflict, "z", was opened: it does not count.
+  assert.equal(keys(click({ group: "unstaged", keys: new Set(["a", "z"]) }, "c", true)), "abc");
+  // Another list starts again; a file that cannot be selected changes nothing.
+  assert.deepEqual(click(two, "c", true, "staged"), { group: "staged", keys: new Set(["c"]) });
+  assert.equal(click(two, "z"), two);
 });
 
 test("a re-read diff keeps the shown one only with the same snapshot and hunk count", () => {
