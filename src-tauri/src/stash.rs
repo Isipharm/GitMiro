@@ -144,12 +144,12 @@ fn push(root: &Path, message: &str) -> Result<(), String> {
     }
     hidden::kept(root, |hidden| {
         // Git would stop halfway.
-        let mut staged = status.staged.iter().map(|entry| &entry.path_bytes);
-        if let Some(path) = staged.find(|path| hidden.contains_key(*path)) {
+        let mut staged = status.staged.iter();
+        if let Some(entry) = staged.find(|entry| hidden.contains_key(&entry.path_bytes)) {
             return Err(format!(
                 "{} is marked assume-unchanged, and staged in another version than the one on disk: commit or unstage it \
                  first. Nothing was changed",
-                String::from_utf8_lossy(path)
+                entry.path
             ));
         }
         unmark(root)?;

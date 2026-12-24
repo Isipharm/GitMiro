@@ -94,8 +94,7 @@ export type Detail =
       | "no_expected_effect" | "message_written" | "git_refused" }
   | { kind: "hook_rejected"; hook: string }
   | { kind: "autostash_kept"; stash: string | null; conflicts: boolean }
-  | { kind: "readback_failed"; message: string }
-  | { kind: "not_put_back"; message: string };
+  | { kind: "readback_failed" | "not_put_back"; message: string };
 export type OutcomeSummary = { head: string | null; head_ref: string | null; stash: string | null; operation: OperationState };
 export type Differences = { head: boolean; head_ref: boolean; refs: string[]; operation_files: boolean; index: boolean; worktree: boolean };
 export type Outcome = {

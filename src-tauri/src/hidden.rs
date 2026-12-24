@@ -23,16 +23,12 @@ pub(crate) fn kept<T>(
     }
     // In the folder of the repository: these files often hold private settings.
     let folder = index.with_file_name(format!("gitmiro-{}", uuid::Uuid::new_v4()));
-    let result = match copy_changed(root, &index, &marked, &folder) {
-        Ok(hidden) => {
-            let result = work(&hidden);
-            put_back(&hidden)?; // on an error, the copies stay
-            result
-        }
-        Err(error) => Err(format!(
-            "The files marked assume-unchanged could not be copied: {error}"
-        )),
-    };
+    let hidden = copy_changed(root, &index, &marked, &folder).map_err(|error| {
+        let _ = fs::remove_dir_all(&folder);
+        format!("The files marked assume-unchanged could not be copied: {error}")
+    })?;
+    let result = work(&hidden);
+    put_back(&hidden)?; // on an error, the copies stay
     let _ = fs::remove_dir_all(&folder);
     result
 }
@@ -63,9 +59,8 @@ fn copy_changed(
     fs::copy(index, &copy)?;
     // Git reads again the files that are not older than the index.
     let written = fs::metadata(index)?.modified()?;
-    let opened = fs::File::options().write(true).open(&copy)?;
-    opened.set_modified(written)?;
-    drop(opened);
+    let mut open = fs::File::options();
+    open.write(true).open(&copy)?.set_modified(written)?;
     // This takes the mark off those that changed.
     let args = ["update-index", "-q", "--unmerged", "--really-refresh"];
     let mut refresh = git_in(root, &args);
