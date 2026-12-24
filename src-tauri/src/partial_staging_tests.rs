@@ -496,7 +496,7 @@ fn refuses_binary_submodule_symlink_conflict_filter_deleted_and_large_files_with
     fs::write(repo.path.join("binary.dat"), [0_u8, 1, 3]).unwrap();
     let shown = diff(&repo, "binary.dat", UNSTAGED);
     assert!(matches!(shown.kind, FileDiffKind::Binary));
-    assert!(shown.snapshot.is_none() && shown.hunks.is_empty());
+    assert!(shown.patch.is_none() && shown.hunks.is_empty());
     assert_refused(&repo, "binary.dat", "whole file", || {
         apply_selection(
             &repo.path,

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs,
@@ -7,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, Once, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -22,6 +23,7 @@ mod conflict_blocks;
 mod conflict_side;
 mod discard;
 mod fetch;
+mod file_version;
 mod hidden;
 mod merge;
 mod operation;
@@ -181,6 +183,8 @@ enum ConflictSide {
 enum FileDiffKind {
     Text,
     Binary,
+    /// Binary contents, or pointers of Git LFS, that `get_image` gives as images.
+    Image,
     Submodule,
     Conflict,
     /// Only for a commit's file: a status diff over the limit is an error.
@@ -216,7 +220,7 @@ struct FileDiff {
     current: Option<ConflictVersion>,
     incoming: Option<ConflictVersion>,
     /// The diff header up to the first `@@` (full blob ids and modes); `apply_diff_selection` refuses a selection made
-    /// on another one. For a conflict, the token `resolve_conflict_file` checks (GM-81). `None` for binary diffs.
+    /// on another one. For a conflict, the token `resolve_conflict_file` checks (GM-81).
     snapshot: Option<String>,
     /// Only for `Text` diffs; empty when Git printed something the parser does not take (a type change).
     hunks: Vec<Hunk>,
@@ -1086,7 +1090,7 @@ fn file_diff(path: &Path, path_bytes: &[u8], group: StatusGroup) -> Result<FileD
     if !(output.status.success() || untracked && output.status.code() == Some(1)) {
         return Err(stderr_text(&output));
     }
-    let mut diff = parse_file_diff(output.stdout);
+    let mut diff = parse_file_diff(output.stdout, path_bytes);
     // A file with a `filter` attribute (Git LFS, clean/smudge), whose diff shows the cleaned form, can only be staged
     // as a whole file; checked only when there are hunks to withhold. An attribute lookup that fails withholds them
     // too: the diff still shows, line actions are refused.
@@ -1143,14 +1147,30 @@ fn no_preview(kind: FileDiffKind) -> FileDiff {
     }
 }
 
-/// The patch of one file, as `diff_command` prints it.
-fn parse_file_diff(stdout: Vec<u8>) -> FileDiff {
+/// The patch of the file `path_bytes`, as `diff_command` prints it.
+fn parse_file_diff(stdout: Vec<u8>, path_bytes: &[u8]) -> FileDiff {
     let is_binary = stdout.split(|byte| *byte == b'\n').any(|line| {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         line.starts_with(b"Binary files ") && line.ends_with(b" differ")
     });
-    let Some(patch) = String::from_utf8(stdout).ok().filter(|_| !is_binary) else {
-        return no_preview(FileDiffKind::Binary);
+    let is_image = file_version::is_image(path_bytes);
+    let patch = match String::from_utf8_lossy(&stdout) {
+        Cow::Borrowed(patch)
+            if !is_binary && !(is_image && file_version::shows_lfs_pointer(patch)) =>
+        {
+            patch.to_owned()
+        }
+        // No text to show, but the header still names the two versions.
+        patch => {
+            return FileDiff {
+                snapshot: Some(diff_header(&patch).to_owned()),
+                ..no_preview(if is_image {
+                    FileDiffKind::Image
+                } else {
+                    FileDiffKind::Binary
+                })
+            };
+        }
     };
     let snapshot = diff_header(&patch).to_owned();
     // By mode, not by text: `--submodule=short` prints a gitlink as a `Subproject commit <id>` text line. The whole
@@ -1436,7 +1456,10 @@ fn apply_selection(
     match diff.kind {
         FileDiffKind::Text => {}
         FileDiffKind::Conflict => return Err("Resolve the conflict first".to_owned()),
-        FileDiffKind::Binary | FileDiffKind::Submodule | FileDiffKind::TooLarge => {
+        FileDiffKind::Binary
+        | FileDiffKind::Image
+        | FileDiffKind::Submodule
+        | FileDiffKind::TooLarge => {
             return Err(
                 "Binary files and submodules can only be staged or unstaged as a whole file"
                     .to_owned(),
@@ -2779,6 +2802,71 @@ async fn reveal_in_file_manager(
     .await
 }
 
+/// The whole text of the version `id` of a file, named by the header of its diff (issue #63).
+#[tauri::command]
+async fn get_file_text(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    id: String,
+) -> Result<String, String> {
+    in_open_repository(state, path, false, "Could not read the file", move |root| {
+        file_version::text(root, &id)
+    })
+    .await
+}
+
+/// The bytes of an image: the version `id`, or the one on disk without it; `null` when only a Git LFS server has it, unless
+/// `download` is set (issue #63).
+#[tauri::command]
+async fn get_image(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    path_bytes: Vec<u8>,
+    id: Option<String>,
+    download: bool,
+) -> Result<tauri::ipc::Response, String> {
+    let image = in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read the image",
+        move |root| file_version::image(root, &path_bytes, id.as_deref(), download),
+    );
+    Ok(match image.await? {
+        Some(bytes) => tauri::ipc::Response::new(bytes),
+        None => tauri::ipc::Response::new("null".to_owned()),
+    })
+}
+
+/// Opens a copy of a version of an image in the application the system associates with it (issue #63).
+#[tauri::command]
+async fn open_image(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    path: String,
+    path_bytes: Vec<u8>,
+    id: Option<String>,
+) -> Result<(), String> {
+    static EMPTIED: Once = Once::new();
+    let copies = app
+        .path()
+        .app_cache_dir()
+        .map_err(|error| format!("Could not locate the cache folder: {error}"))?
+        .join("images");
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not open the image",
+        move |root| {
+            // The copies of the last run. Those of this one may still be open.
+            EMPTIED.call_once(|| drop(fs::remove_dir_all(&copies)));
+            file_version::open_image(root, &path_bytes, id.as_deref(), &copies, reveal::launch)
+        },
+    )
+    .await
+}
+
 /// Local and remote-tracking branches, HEAD (attached, detached or unborn) and the snapshot token the branch actions
 /// require (GM-87). Writes nothing.
 #[tauri::command]
@@ -3621,6 +3709,9 @@ pub fn run() {
             change_stash,
             apply_diff_selection,
             reveal_in_file_manager,
+            get_file_text,
+            get_image,
+            open_image,
             list_branches,
             checkout_branch,
             merge_branch,
