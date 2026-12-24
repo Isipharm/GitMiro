@@ -3,7 +3,7 @@
 // server (git-http-backend) use loopback only; no credential helper, no public network.
 // Usage: node docs/gm103/e2e-tags.mjs <release-exe> <shotsDir>
 import { spawn, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { userInfo } from "node:os";
 import { join, parse } from "node:path";
@@ -120,10 +120,18 @@ try {
   await click(byText(".tag-group button", "New tag")); await wait("document.querySelector('dialog[open] #tag-create-title')");
   const target = await ev("return document.querySelector('dialog[open] input[spellcheck=false]').value");
   check("creation starts from selected history commit", target === baseId, `target=${target}`);
+  await escape();
+  check("creation: Escape closes the dialog and gives the focus back", await wait("!document.querySelector('dialog[open]')&&document.activeElement?.textContent.startsWith('New tag')", 3000));
+  await click(byText(".tag-group button", "New tag")); await wait("document.querySelector('dialog[open] #tag-create-title')");
   await ev("const e=document.querySelector('dialog[open] input[required]');e.focus();e.select()"); await cdp("Input.insertText", { text: "gm103-local" });
   await click(byText("dialog[open] button", "Review creation"));
   check("creation policy is shown before mutation", await wait("document.querySelector('dialog[open] [role=status]')"));
+  // A hook that takes a second leaves time to press Escape while Git writes the tag.
+  const slowHook = join(ours, ".git", "hooks", "reference-transaction");
+  mkdirSync(join(ours, ".git", "hooks"), { recursive: true }); writeFileSync(slowHook, "#!/bin/sh\nsleep 1\n");
   await click(byText("dialog[open] button", "Confirm creation"));
+  await wait(byText("dialog[open] button", "Creating")); await escape(); rmSync(slowHook);
+  check("creation: Escape does nothing while the tag is written", await ev(`return !!${byText("dialog[open] button", "Creating")}`));
   check("local tag created at exact commit", await wait("document.querySelector('.tag-group .reference-name')?.textContent==='gm103-local'") && git(ours, "rev-parse", "refs/tags/gm103-local") === baseId);
   check("tag creation has no remote ref effects", git(bare, "for-each-ref", "--format=%(refname)", "refs/tags") === "");
   // The repository reload that follows creation resets the tag panel when it lands: wait for it before going on.
