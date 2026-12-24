@@ -132,7 +132,8 @@ async function ev(code) {
   if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description);
   return result.result.value;
 }
-async function wait(expression, timeout = 15000) {
+// Long: it costs nothing when all goes well, and a busy machine starts Git ten times slower.
+async function wait(expression, timeout = 60000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(50)) { try { if (await ev(`return !!(${expression})`)) return true; } catch { /* reloading */ } }
   return false;
 }
@@ -179,7 +180,7 @@ const prepared = () => wait("document.querySelector('.operation-dialog #operatio
 async function openDialog(action) { await press(`operation-${action}`); await prepared(); }
 const banner = () => text(".operation-banner");
 /** Runs an action through its dialog, acknowledged when the dialog asks for it, and returns the text of its result. */
-async function act(action, timeout = 30000) {
+async function act(action, timeout = 120000) {
   await openDialog(action);
   if (await ev(`return !!${id("operation-acknowledge")}`)) await ev(`${id("operation-acknowledge")}.click()`);
   await press("operation-confirm");

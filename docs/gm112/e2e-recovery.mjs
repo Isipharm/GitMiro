@@ -535,7 +535,7 @@ async function sequencesGroup() {
   const one = commit(revert, "One", { "a.txt": "one\n" }); const two = commit(revert, "Two", { "b.txt": "two\n" }); commit(revert, "Later", { "a.txt": "later\n" });
   const reverted = snapshot(revert);
   run(revert, ["revert", "--no-edit", one, two]); await openRepository(revert);
-  check("revert sequence: Continue exists, unlike a single revert", /Revert in progress/.test(await banner()) && /2 commits left/.test(await banner()) && await has("#operation-continue"));
+  check("revert sequence: Continue exists", /Revert in progress/.test(await banner()) && /2 commits left/.test(await banner()) && await has("#operation-continue"));
   resolve(revert, "a.txt"); refocus(); await wait(enabled("operation-continue"));
   const done = await act("continue");
   check("revert sequence: Continue commits and goes on to its end", /Revert completed/.test(done) && git(revert, "log", "-2", "--format=%s") === 'Revert "Two"\nRevert "One"', flat(git(revert, "log", "-2", "--format=%s")));
