@@ -328,7 +328,7 @@
 
 .commit-composer textarea,
 .operation-dialog textarea,
-.dialog input:not([type="checkbox"]) {
+.dialog input:not([type="checkbox"], [type="radio"]) {
   width: 100%;
   min-height: 36px;
   padding: 8px 10px;
