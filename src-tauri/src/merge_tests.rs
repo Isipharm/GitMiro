@@ -12,7 +12,7 @@ use std::{fs, path::Path};
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
-fn commit(repo: &TempRepo, files: Files, message: &str) {
+pub(crate) fn commit(repo: &TempRepo, files: Files, message: &str) {
     for (name, text) in files {
         repo.write(name, text);
     }
@@ -21,7 +21,7 @@ fn commit(repo: &TempRepo, files: Files, message: &str) {
 }
 
 /// `topic` has one commit with `theirs`; `main` too with `ours`, unless there are none. `kept.log` is ignored, but tracked.
-fn repository(ours: Files, theirs: Files) -> TempRepo {
+pub(crate) fn repository(ours: Files, theirs: Files) -> TempRepo {
     let repo = TempRepo::new();
     let base = [
         (".gitignore", "*.log\n"),

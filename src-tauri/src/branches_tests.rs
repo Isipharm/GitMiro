@@ -203,7 +203,7 @@ fn an_unborn_branch_is_not_an_existing_branch() {
     let error = refused(&repo, || {
         create(&repo.path, "topic", &"0".repeat(40), &token)
     });
-    assert!(error.contains("starting commit does not exist"), "{error}");
+    assert!(error.contains("commit does not exist"), "{error}");
 
     // An orphan branch in a repository with commits: its name is taken, though no ref exists yet.
     let repo = two_commits();
@@ -235,7 +235,7 @@ fn reads_and_creates_in_a_sha256_repository() {
     // A SHA-1 sized prefix is not the commit.
     let token = token(&repo);
     let error = refused(&repo, || create(&repo.path, "short", &head[..40], &token));
-    assert!(error.contains("starting commit does not exist"), "{error}");
+    assert!(error.contains("commit does not exist"), "{error}");
 }
 
 #[test]

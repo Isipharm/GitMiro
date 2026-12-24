@@ -9,8 +9,9 @@ import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict
 import { ConflictResolver } from "./ConflictResolver";
 import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
 import { showModal } from "./dialog";
-import { type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
+import { ActionButtons, type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
 import {
+  COMMIT_ACTIONS,
   type Branch,
   type BranchAction,
   type Branches,
@@ -20,6 +21,7 @@ import {
   actionBlocker,
   branchBadges,
   branchMutation,
+  commitBlocker,
   createRequestGuard,
   defaultUpstream,
   headMoved,
@@ -1050,12 +1052,13 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   }
 
   // Opens a confirmation and reads the branches again for it: the dialog shows, and sends back, that read only.
-  function openBranchDialog(action: BranchAction, branch: Branch | null, opener: HTMLElement | null) {
+  function openBranchDialog(action: BranchAction, branch: Branch | null, opener: HTMLElement | null, commit?: BranchPrompt["commit"]) {
     branchOpenerRef.current = opener;
     void readBranchPrompt({
       action,
       refname: branch?.refname ?? null,
       shownId: branch?.id ?? null,
+      commit,
       snapshot: null,
       readError: null,
       error: null,
@@ -1064,6 +1067,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       fastForward: true,
       rebase: false,
       autostash: true,
+      reset: "mixed",
     });
   }
 
@@ -1128,13 +1132,18 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setBranchPrompt({ ...prompt, snapshot: null, error: result.error });
       return;
     }
+    setOperationResult(null); // that of an operation finished before
     setActivity(mutation.done);
     const way = prompt.action !== "pull" ? prompt.action : prompt.rebase ? "rebase" : "merge";
-    if ((way === "merge" || way === "rebase") && result.summary) {
+    if ((way === "merge" || way === "rebase" || way === "cherry-pick" || way === "revert") && result.summary) {
       const { status, history_head } = result.summary;
       const { head } = prompt.snapshot.branches;
-      if (status.operation.kind === way) setActivity(`The ${prompt.action} stopped on conflicts: resolve them, then continue or abort it`);
-      else if (head.state !== "unborn" && history_head === head.id) setActivity(`Nothing to ${prompt.action}: every commit is already there`);
+      if (status.operation.kind === way.replace("-", "_")) {
+        selectCommit(null); // the conflicts take its place
+        setActivity(`The ${prompt.action} stopped on conflicts: resolve them, then continue or abort it`);
+      } else if (head.state !== "unborn" && history_head === head.id) {
+        setActivity(`Nothing to ${prompt.action}: ${way === "revert" ? "its changes are no longer there" : prompt.commit ? "its changes are already there" : "every commit is already there"}`);
+      }
     }
     setBranchPrompt(null);
     const opener = branchOpenerRef.current;
@@ -2340,12 +2349,19 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 path={repository.path}
                 commitId={historyTargetCommit}
                 stash={selectedStash}
-                actions={selectedStash && (
+                actions={(commit) => selectedStash ? (
                   <StashButtons
                     busy={branchBusy}
                     blocked={stashBlocked}
                     onApply={(action, opener) => void changeStash(action, opener, selectedStash)}
                     onDelete={(opener) => openStashDialog(opener, selectedStash)}
+                  />
+                ) : commit && (
+                  <ActionButtons
+                    actions={COMMIT_ACTIONS}
+                    blocker={(action) => commitBlocker(action, commit, repository.status.head)}
+                    busy={branchBusy}
+                    onAction={(action, event) => openBranchDialog(action, null, event.currentTarget, commit)}
                   />
                 )}
                 openFile={commitFile}

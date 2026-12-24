@@ -310,7 +310,6 @@ pub(crate) enum RefusalCode {
     IndexLocked,
     UnresolvedConflicts,
     NothingToContinue,
-    RevertIntentUnknown,
     ManualCommitInSequence,
     HeadMovedSinceSequence,
     ExecPending,
@@ -419,11 +418,6 @@ pub(crate) fn static_refusal(state: &OperationState, action: Action) -> Option<R
                 )),
             }
         }
-        (Operation::Revert(pick), Action::Continue) if !pick.sequence => Some(refusal(
-            C::RevertIntentUnknown,
-            "A single revert and a revert -n leave the same files: Continue could create a commit that was not \
-             wanted. Commit or abort in a terminal",
-        )),
         (Operation::CherryPick(_) | Operation::Revert(_), _) => None,
         (Operation::None, _) => Some(refusal(C::NoOperation, "No operation is in progress")),
         _ => Some(refusal(

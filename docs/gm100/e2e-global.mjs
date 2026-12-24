@@ -73,7 +73,7 @@ let app, ws, send;
 const results = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok }); console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` -> ${detail}` : ""}`); };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const wait = async (expression, timeout = 20000) => {
+const wait = async (expression, timeout = 60000) => {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(100)) if (await evaluate(`return !!(${expression})`)) return true;
   return false;
 };

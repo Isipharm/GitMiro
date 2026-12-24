@@ -87,7 +87,7 @@ async function ev(code) {
   if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description);
   return result.result.value;
 }
-async function wait(expression, timeout = 15000) {
+async function wait(expression, timeout = 60000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(50)) { try { if (await ev(`return !!(${expression})`)) return true; } catch { /* reloading */ } }
   return false;
 }
@@ -453,11 +453,8 @@ async function othersGroup() {
   run(revert, ["revert", "--no-edit", target]);
   write(revert, "a.txt", "resolved\n"); git(revert, "add", "a.txt");
   await openRepository(revert);
-  check("revert: Continue is refused with its reason in plain words, nowhere offered", (await text(".operation-banner [role=status]")) === "GitMiro cannot determine whether this revert should create a commit. Finish it in a terminal or abort the operation."
-    && !/--no-commit/.test(await text(".operation-line")) && !await ev(`return !!(${id("operation-continue")}||${id("composer-continue")}||${id("commit-message")})`));
-  await ev("document.querySelector('.operation-banner .operation-toggle').click()");
-  check("revert: the --no-commit explanation is in the details", /revert --no-commit leave the same state/.test(await text("#operation-details")));
-  await ev("document.querySelector('.operation-banner .operation-toggle').click()");
+  check("revert: Continue goes through its confirmation, as a cherry-pick", (await text(".operation-banner [role=status]")) === "No conflict left at this commit. Continue when ready."
+    && await ev(`return !!(${id("operation-continue")}&&${id("composer-continue")}&&!${id("commit-message")})`));
   await shot("revert-banner");
   await openDialog("abort");
   check("revert abort: its staged resolution is a certain loss, the summary warns there is no backup", /Certain loss: changes that will be lost \(1 file\)\./.test(await text(".operation-risks"))

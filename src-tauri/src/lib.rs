@@ -17,6 +17,7 @@ use std::{
 use tauri::{Emitter, Manager};
 
 mod branches;
+mod commit_actions;
 mod commit_details;
 mod conflict_blocks;
 mod conflict_side;
@@ -2850,6 +2851,48 @@ async fn merge_branch(
     .await
 }
 
+/// Goes to the commit `commit_id`, makes its changes again, undoes them, or moves the current branch to it, unless the
+/// repository no longer reads as it did for `token`, or a reset would lose more commits than `lost_commits`, which
+/// `reset_losses` counted (issue #60). Conflicts leave the operation in progress: this is not an error.
+#[tauri::command]
+async fn commit_action(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    commit_id: String,
+    token: String,
+    action: commit_actions::Action,
+    lost_commits: usize,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not do this from the commit",
+        move |root| {
+            commit_actions::act(root, &commit_id, &token, action, lost_commits)?;
+            repository_summary(root)
+        },
+    )
+    .await
+}
+
+/// What moving the current branch to the commit `commit_id` would lose (issue #60).
+#[tauri::command]
+async fn reset_losses(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    commit_id: String,
+) -> Result<commit_actions::Lost, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read what would be lost",
+        move |root| commit_actions::lost(root, &commit_id),
+    )
+    .await
+}
+
 /// Rebases the current branch onto the branch `refname`, unless it no longer points to `expected_id` or the repository no
 /// longer reads as it did for `token` (issue #58). Conflicts leave the rebase in progress: this is not an error.
 #[tauri::command]
@@ -3625,6 +3668,8 @@ pub fn run() {
             checkout_branch,
             merge_branch,
             rebase_branch,
+            commit_action,
+            reset_losses,
             create_branch,
             create_tracking_branch,
             rename_branch,

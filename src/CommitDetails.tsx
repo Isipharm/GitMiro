@@ -29,7 +29,8 @@ export function CommitDetails({ path, commitId, stash, actions, openFile, onOpen
   commitId: string;
   /** The stash this commit is. */
   stash?: Stash;
-  actions?: ReactNode;
+  /** The buttons, given the commit once it is read. */
+  actions: (commit: Details | null) => ReactNode;
   /** The file whose diff is shown. */
   openFile: ChangedFile | null;
   onOpen: (file: ChangedFile) => void;
@@ -80,7 +81,7 @@ export function CommitDetails({ path, commitId, stash, actions, openFile, onOpen
               <p className="muted">Merge commit: its changes are those made to its first parent, {details.parents[0].slice(0, 7)}.</p>
             )}
           </>}
-        {actions}
+        {actions(details)}
       </section>
       {details && (
         <section className="status-pane" aria-label="Files changed">
