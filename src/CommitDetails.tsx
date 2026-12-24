@@ -1,6 +1,7 @@
 // The commit selected in the history, shown in place of the local changes (issue #53), or a stash (issue #56). Read-only.
 import { invoke } from "@tauri-apps/api/core";
 import { type ReactNode, useEffect, useState } from "react";
+import { type FileLists, ChangedFiles, FileKind, FileListButtons, useFileList } from "./ChangedFiles";
 import type { Stash } from "./StashActions";
 
 type GitPath = { path: string; path_bytes: number[] };
@@ -24,12 +25,13 @@ type Details = {
 export const changedFileId = (file: ChangedFile) => `diff-commit-${file.commit ?? ""}${file.path_bytes.join("-")}`;
 
 /** Mounted with the commit as its `key`: it reads that commit once, and an answer that comes late goes nowhere. */
-export function CommitDetails({ path, commitId, stash, actions, openFile, onOpen, onClose }: {
+export function CommitDetails({ path, commitId, stash, actions, lists, openFile, onOpen, onClose }: {
   path: string;
   commitId: string;
   /** The stash this commit is. */
   stash?: Stash;
   actions?: ReactNode;
+  lists: FileLists;
   /** The file whose diff is shown. */
   openFile: ChangedFile | null;
   onOpen: (file: ChangedFile) => void;
@@ -38,6 +40,7 @@ export function CommitDetails({ path, commitId, stash, actions, openFile, onOpen
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState("");
+  const list = useFileList(lists, "commit", details?.files);
 
   useEffect(() => {
     const read = (id: string) => invoke<Details>("get_commit_details", { path, commitId: id });
@@ -84,33 +87,36 @@ export function CommitDetails({ path, commitId, stash, actions, openFile, onOpen
       </section>
       {details && (
         <section className="status-pane" aria-label="Files changed">
-          <h2>
-            Files changed <span className="status-count">{details.files.length}</span>
-            {!details.truncated && <>
-              <span className="status-count status-added">+{details.added}</span>
-              <span className="status-count status-removed">−{details.removed}</span>
-            </>}
-          </h2>
+          <div className="status-heading">
+            <h2>
+              Files changed <span className="status-count">{details.files.length}</span>
+              {!details.truncated && <>
+                <span className="status-count status-added">+{details.added}</span>
+                <span className="status-count status-removed">−{details.removed}</span>
+              </>}
+            </h2>
+            <span className="status-actions"><FileListButtons list={list} /></span>
+          </div>
           {details.truncated && <p className="muted" role="status">This commit changes too many files: the list may be incomplete.</p>}
           {details.files.length ? (
-            <ul>
-              {details.files.map((file) => (
-                <li key={changedFileId(file)}>
-                  <span className={`status-kind status-${file.kind}`}>{file.kind}</span>
+            <ChangedFiles list={list}>
+              {(file, name) => (
+                <>
+                  <FileKind kind={file.kind} tree={list.tree} />
                   <button
                     id={changedFileId(file)}
                     className="commit-target-button commit-file"
                     type="button"
                     aria-label={`View diff for ${file.path}`}
                     aria-pressed={file === openFile}
-                    title={file.original ? `Renamed from ${file.original.path}` : undefined}
+                    title={file.original ? `Renamed from ${file.original.path}` : file.path}
                     onClick={() => onOpen(file)}
                   >
-                    {file.path}
+                    {name}
                   </button>
-                </li>
-              ))}
-            </ul>
+                </>
+              )}
+            </ChangedFiles>
           ) : <p className="muted">No file changed.</p>}
         </section>
       )}

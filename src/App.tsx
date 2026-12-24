@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type CSSProperties, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type FolderRow, folderBytes } from "./changed-files";
+import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
 import { cloneDestination, cloneFolderName } from "./clone";
 import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict-blocks";
 import { ConflictResolver } from "./ConflictResolver";
@@ -490,6 +492,12 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [selectedDiff, setSelectedDiff] = useState<{ path: string; pathBytes: number[]; group: StatusGroup } | null>(null);
   // Opening a diff selects its file alone; Ctrl and Shift clicks select more files to stage or unstage together.
   const [fileSelection, setFileSelection] = useState<FileSelection | null>(null);
+  // Issue #65: a list or a tree, the filter of each list, the folders folded.
+  const fileLists = useFileLists();
+  const localFiles = {
+    staged: useFileList(fileLists, "staged", repository?.status.staged),
+    unstaged: useFileList(fileLists, "unstaged", repository?.status.unstaged),
+  };
   const [fileDiff, setFileDiff] = useState<FileDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
@@ -776,6 +784,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setActivity(`Opened ${opened.name} on ${opened.branch}`);
       resetHistoryPaging();
       setHistoryFilter("");
+      fileLists.reset();
       statusRefreshRef.current++;
       setStatusError(null);
       setRevealError(null);
@@ -1794,16 +1803,19 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
   }
 
-  // Stages, unstages or discards the file of a row, the files selected in a list or, with `all`, every change: also the
-  // ones that a truncated list leaves out.
-  async function changeFiles(action: keyof typeof FILE_ACTIONS, entries: StatusEntry[], all = false) {
+  // Stages, unstages or discards the file of a row, the files selected in a list or, with `all`, every change, in a folder
+  // or not: also the ones that a truncated list leaves out.
+  async function changeFiles(action: keyof typeof FILE_ACTIONS, entries: StatusEntry[], all: boolean | FolderRow<StatusEntry> = false) {
     const { command, group, next, words: [running, done] } = FILE_ACTIONS[action];
-    const what = all && repository?.status.truncated ? "all files" : entries.length === 1 ? entries[0].path : `${entries.length} files`;
+    const folder = typeof all === "object" && all;
+    const truncated = all && repository?.status.truncated;
+    const what = entries.length === 1 && !truncated ? entries[0].path
+      : `${truncated ? "all" : entries.length} files${folder ? ` of ${folder.folder}` : ""}`;
     const files = entries.map((entry) => entry.path_bytes);
-    const index = repository?.status[group].findIndex((entry) => samePathBytes(entry.path_bytes, files[0])) ?? 0;
+    const index = localFiles[group].visible.findIndex((entry) => samePathBytes(entry.path_bytes, files[0]));
     const targetPath = repository?.path;
     let failure = null as string | null;
-    await changeStatus(command, { action, files: all ? "all" : { listed: files } }, files, next, [`${running} ${what}…`, `${done} ${what}`], () => {
+    await changeStatus(command, { action, files: folder ? { folder: folderBytes(folder) } : all ? "all" : { listed: files } }, files, next, [`${running} ${what}…`, `${done} ${what}`], () => {
       // The entry leaves its list: keep the focus on the same row of that list, which now holds the next entry. After
       // several, the message box takes it: a second Enter must not act on the files that are left.
       if (all || entries.length > 1) return null;
@@ -2348,6 +2360,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     onDelete={(opener) => openStashDialog(opener, selectedStash)}
                   />
                 )}
+                lists={fileLists}
                 openFile={commitFile}
                 onOpen={setCommitFile}
                 onClose={() => {
@@ -2428,16 +2441,22 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
                   const selectable = entries.filter(isPlainChange);
                   const isSelected = (entry: StatusEntry) => fileSelection?.group === group && fileSelection.keys.has(fileKey(entry.path_bytes));
-                  const selected = selectable.filter(isSelected);
+                  // What the filter or a folded folder hides is not acted on as selected.
+                  const list = localFiles[group];
+                  const visible = list.visible.filter(isPlainChange);
+                  const selected = visible.filter(isSelected);
                   const several = selected.length > 1;
+                  const filtered = list.matches < list.total;
+                  const alsoHidden = filtered ? ", also those that the filter hides" : "";
                   const discardable = (several ? selected : selectable).filter((entry) => isDiscardable(group, entry));
-                  const discardLabel = several ? `Discard the changes of the selected files (${discardable.length})` : `Discard all ${group} changes`;
+                  const discardLabel = several ? `Discard the changes of the selected files (${discardable.length})` : `Discard all ${group} changes${alsoHidden}`;
                   const { truncated } = repository.status;
                   return (
                     <section className="status-pane" aria-label={`${title} changes`} key={group}>
                       <div className="status-heading">
                         <h2>{title} <span className="status-count">{entries.length}</span></h2>
                         <span className="status-actions">
+                          <FileListButtons list={list} />
                           {group === "unstaged" && stashable && (
                             <button
                               className="status-action"
@@ -2458,7 +2477,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                             aria-label={`${discardLabel}…`}
                             title={discardBlocked ?? `${discardLabel}…`}
                             onClick={() => askDiscard({ action: group, entries: discardable, all: !several && truncated })}
-                            disabled={changingStatus || committing || !!discardBlocked || !(discardable.length || (truncated && !several))}
+                            disabled={changingStatus || committing || !!discardBlocked || !(discardable.length || (truncated && !several)) || (filtered && !list.matches)}
                           >
                             <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
                               <path d="M6 2.5 2.5 6 6 9.5M2.5 6H10a3.75 3.75 0 0 1 0 7.5H6.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
@@ -2467,18 +2486,32 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                           <button
                             className="status-action"
                             type="button"
+                            title={filtered && !several ? `${verb} all changes${alsoHidden}` : undefined}
                             onClick={() => void changeFiles(action, several ? selected : selectable, !several)}
-                            disabled={changingStatus || committing || !(selectable.length || truncated)}
+                            disabled={changingStatus || committing || !(selectable.length || truncated) || (filtered && !list.matches)}
                           >
-                            {several ? `${verb} ${selected.length} files` : `${verb} all`}
+                            {several ? `${verb} ${selected.length} files` : `${verb} all${filtered && !truncated ? ` ${selectable.length}` : ""}`}
                           </button>
                         </span>
                       </div>
                       {entries.length ? (
-                        <ul>
-                          {entries.map((entry) => (
-                            <li key={`${entry.kind}-${fileKey(entry.path_bytes)}`}>
-                              <span className={`status-kind status-${entry.kind}`}>{entry.kind}</span>
+                        <ChangedFiles
+                          list={list}
+                          folderActions={(folder) => (
+                            <FolderButtons
+                              folder={folder}
+                              files={folder.files.filter(isPlainChange)}
+                              verb={verb}
+                              truncated={truncated}
+                              busy={changingStatus || committing}
+                              onChange={(files) => void changeFiles(action, files, folder)}
+                              onReveal={() => void revealInFileManager(folder.folder, folderBytes(folder))}
+                            />
+                          )}
+                        >
+                          {(entry, name) => (
+                            <>
+                              <FileKind kind={entry.kind} tree={list.tree} />
                               <button
                                 id={`diff-${group}-${fileKey(entry.path_bytes)}`}
                                 className="commit-target-button status-file"
@@ -2488,7 +2521,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                 title={entry.path}
                                 onClick={({ ctrlKey, metaKey, shiftKey }) => {
                                   if (ctrlKey || metaKey || shiftKey) {
-                                    const keys = selectable.map(({ path_bytes }) => fileKey(path_bytes));
+                                    const keys = visible.map(({ path_bytes }) => fileKey(path_bytes));
                                     setFileSelection((current) => selectFile(current, group, keys, fileKey(entry.path_bytes), shiftKey));
                                   } else {
                                     setFileSelection(null);
@@ -2496,21 +2529,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                   }
                                 }}
                               >
-                                <code>{entry.path}</code>
+                                <code>{name}</code>
                               </button>
                               <span className="status-actions">
-                                <button
-                                  className="status-action"
-                                  type="button"
-                                  aria-label={`Show ${entry.path} in file explorer`}
-                                  title="Show in file explorer"
-                                  onClick={() => void revealInFileManager(entry.path, entry.path_bytes)}
-                                >
-                                  {/* A folder icon: a text label would leave the path almost no room in the column. */}
-                                  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-                                    <path d="M1.5 3h4.5l1.5 1.5h7v8.5h-13z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
-                                  </svg>
-                                </button>
+                                <RevealButton path={entry.path} onReveal={() => void revealInFileManager(entry.path, entry.path_bytes)} />
                                 {group === "staged" ? (
                                   <button
                                     data-group={group}
@@ -2535,9 +2557,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                   </button>
                                 )}
                               </span>
-                            </li>
-                          ))}
-                        </ul>
+                            </>
+                          )}
+                        </ChangedFiles>
                       ) : <p className="muted">No changes.</p>}
                     </section>
                   );
