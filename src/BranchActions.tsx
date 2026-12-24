@@ -5,15 +5,12 @@ import {
   type BranchAction,
   type BranchInput,
   type BranchRequest,
-  COMMIT_ACTIONS,
-  type Commit as HistoryCommit,
   type Head,
   type Lost,
   type Snapshot,
   actionBlocker,
   aheadBehindText,
   branchActions,
-  commitBlocker,
   configText,
   hasConfig,
   shortId,
@@ -36,7 +33,7 @@ export type BranchPrompt = BranchRequest & BranchInput & {
 type OnAction = (action: BranchAction, event: MouseEvent<HTMLButtonElement>) => void;
 
 /** Each action, disabled with its reason when there is one. */
-function ActionButtons({ actions, blocker, busy, onAction }: {
+export function ActionButtons({ actions, blocker, busy, onAction }: {
   actions: BranchAction[];
   blocker: (action: BranchAction) => string | null;
   busy: boolean;
@@ -58,11 +55,6 @@ function ActionButtons({ actions, blocker, busy, onAction }: {
       ))}
     </div>
   );
-}
-
-/** What the commit shown in place of the local changes offers (issue #60). */
-export function CommitButtons({ commit, head, busy, onAction }: { commit: HistoryCommit; head: Head; busy: boolean; onAction: OnAction }) {
-  return <ActionButtons actions={COMMIT_ACTIONS} blocker={(action) => commitBlocker(action, commit, head)} busy={busy} onAction={onAction} />;
 }
 
 /** Shown under the selected branch of the sidebar: its state and every action. */

@@ -9,8 +9,9 @@ import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict
 import { ConflictResolver } from "./ConflictResolver";
 import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
 import { showModal } from "./dialog";
-import { type BranchPrompt, BranchDetails, BranchDialog, CommitButtons } from "./BranchActions";
+import { ActionButtons, type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
 import {
+  COMMIT_ACTIONS,
   type Branch,
   type BranchAction,
   type Branches,
@@ -20,6 +21,7 @@ import {
   actionBlocker,
   branchBadges,
   branchMutation,
+  commitBlocker,
   createRequestGuard,
   defaultUpstream,
   headMoved,
@@ -2354,9 +2356,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     onDelete={(opener) => openStashDialog(opener, selectedStash)}
                   />
                 ) : commit && (
-                  <CommitButtons
-                    commit={commit}
-                    head={repository.status.head}
+                  <ActionButtons
+                    actions={COMMIT_ACTIONS}
+                    blocker={(action) => commitBlocker(action, commit, repository.status.head)}
                     busy={branchBusy}
                     onAction={(action, event) => openBranchDialog(action, null, event.currentTarget, commit)}
                   />

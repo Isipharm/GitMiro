@@ -43,21 +43,16 @@ pub(crate) fn act(
         return Err("There is no commit yet. Nothing was changed".to_owned());
     }
     match action {
-        Action::Detach => return branches::detach(root, &state, id),
-        Action::CherryPick => return merge::pick(root, id, false),
-        Action::Revert => return merge::pick(root, id, true),
-        Action::Soft | Action::Mixed | Action::Hard => {}
-    }
-    // The token does not cover the other branches nor the tags, which may have gone since.
-    if lost(root, id)?.commit_count != lost_commits {
-        return Err(
+        Action::Detach => branches::detach(root, &state, id),
+        Action::CherryPick => merge::pick(root, id, false),
+        Action::Revert => merge::pick(root, id, true),
+        // The token does not cover the other branches nor the tags, which may have gone since.
+        _ if lost(root, id)?.commit_count != lost_commits => Err(
             "Other commits would be left behind than those shown. Nothing was changed".to_owned(),
-        );
-    }
-    match action {
+        ),
         Action::Soft => reset(root, id, "--soft"),
         Action::Mixed => reset(root, id, "--mixed"),
-        _ => reset_files(root, id),
+        Action::Hard => reset_files(root, id),
     }
 }
 
