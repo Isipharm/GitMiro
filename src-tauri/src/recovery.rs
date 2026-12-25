@@ -1398,7 +1398,11 @@ impl Outcome {
         let command = self.command.as_deref().unwrap_or("not run");
         let mut lines = vec![format!("{command}: {:?}", self.kind)];
         lines.extend(self.refusal.iter().map(|refusal| refusal.message.clone()));
-        lines.extend(self.details.iter().map(|detail| format!("{detail:?}")));
+        lines.extend(self.details.iter().map(|detail| match detail {
+            // Not as `{:?}`: the log would not find what Git printed under its escapes.
+            Detail::ReadbackFailed { message } | Detail::NotPutBack { message } => message.clone(),
+            detail => format!("{detail:?}"),
+        }));
         lines.extend([self.stdout.clone(), self.stderr.clone()]);
         Some(lines.join("\n"))
     }

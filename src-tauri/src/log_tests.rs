@@ -4,7 +4,7 @@ use crate::{
     GIT_CLONE_STALL_TIMEOUT, HistoryRefs, branches, clone_repository_to,
     clone_tests::{git_without_credential_helpers, local_server},
     history_search,
-    recovery::{self, Action},
+    recovery::{self, Action, Detail},
     regression_tests::{TempRepo, commit_changes},
     test_dirs::TempDir,
 };
@@ -187,20 +187,30 @@ fn an_action_that_git_refuses_is_a_failure() {
     let finish = || {
         let mut pending = None;
         let action = Action::Continue;
-        let token = recovery::prepare(&repo.path, action, &mut pending)?.token;
-        let token = token.unwrap_or_default();
+        let prepared = recovery::prepare(&repo.path, action, &mut pending).unwrap();
+        let token = prepared.token.unwrap_or_default();
         let limit = action.timeout();
-        let outcome = recovery::confirm(&repo.path, action, &token, None, &mut pending, limit);
+        recovery::confirm(&repo.path, action, &token, None, &mut pending, limit)
+    };
+    let lost = || Detail::NotPutBack {
+        message: "a.txt: say \"hunter2\"".to_owned(),
+    };
+    hook(&repo, "pre-commit", "echo 'say \"hunter2\"'; exit 1");
+    let (_, log) = logged(|| {
+        let mut outcome = finish();
+        outcome.details.push(lost());
         outcome.failure().map_or(Ok(()), Err)
-    };
-    hook(&repo, "pre-commit", "echo hunter2; exit 1");
-    let [said] = &logged(finish).1[..] else {
-        panic!("one line");
-    };
-    let why = r#"git merge --continue: Stopped\nHookRejected { hook: \"pre-commit\" }\nGitRefused"#;
-    assert!(said.contains(why) && !said.contains("hunter2"), "{said}");
+    });
+    let why = r#""git merge --continue: Stopped\nHookRejected { hook: \"pre-commit\" }\nGitRefused\na.txt: …""#;
+    let said = format!(r#"Could not | "C:/repo" | {why} (lines of output left out: 2)"#);
+    assert_eq!(log, [said]);
+
     hook(&repo, "pre-commit", "exit 0");
-    assert!(logged(finish).1.is_empty());
+    let mut done = finish();
+    assert_eq!(done.failure(), None);
+    // It went through, but a local file did not come back.
+    done.details.push(lost());
+    assert!(done.failure().is_some());
 }
 
 #[test]
