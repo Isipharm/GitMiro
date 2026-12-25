@@ -1,5 +1,6 @@
 # Issue #72: the installer, on a machine of the CI only. It takes the place of the last Kotlin GitMiro as the updater of that app
-# starts it, then of itself; it brings WebView2 when it is missing; it leaves alone what was there; and it goes away.
+# starts it, then of itself; it brings WebView2 when it is missing; the Kotlin one can come back; it leaves alone what was there;
+# and it goes away.
 # Usage: pwsh docs/issue-72/installer.ps1 Output/GitMiro_Windows_Installer_<version>.exe
 param([Parameter(Mandatory)] [string] $Installer)
 
@@ -72,6 +73,12 @@ Check 'it takes its own place while it runs, and starts once' ($exit -eq 0 -and 
 Check 'it brings WebView2 when it is missing' ($log -match 'WebView2Setup\.exe' -and $log -match 'Process exit code: 0') "WebView2 $known, then $((Get-ItemProperty $webview -ErrorAction Ignore).pv)"
 if ($known) { Set-ItemProperty $webview pv $known }
 if ($script:failed) { $log.Substring([Math]::Max(0, $log.Length - 6000)) }
+
+# Should a release go wrong.
+$exit = Complete-Setup (Start-Setup "$work\$old" '/SILENT', '/SP-')
+Check 'the Kotlin GitMiro can take its place back, and starts' ($exit -eq 0 -and (Test-Path "$folder\runtime") -and (Wait-For { Get-Running })) "exit $exit, $(Get-Files)"
+$exit = Complete-Setup (Start-Setup $Installer '/SILENT', '/SP-')
+Check 'and give it again' ($exit -eq 0 -and (Get-Files) -eq 'GitMiro.exe licenses unins000.dat unins000.exe') "exit $exit, $(Get-Files)"
 
 function Uninstall([string] $folder) {
   Get-Process GitMiro -ErrorAction Ignore | Stop-Process -Force
