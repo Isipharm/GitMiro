@@ -9,7 +9,7 @@ use std::{
     process::{Child, Command, Output, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -2394,6 +2394,8 @@ struct AppState(Arc<AppStateInner>);
 #[derive(Default)]
 struct AppStateInner {
     open_root: Mutex<Option<String>>,
+    /// How many times the page asked for a repository to open, or to read again.
+    openings: AtomicU64,
     /// Serializes index and COMMIT_EDITMSG writers (stage, unstage, resolve, commit, draft saves).
     mutation: Mutex<()>,
     /// Set by `cancel_clone`, cleared when a clone starts.
@@ -2436,6 +2438,7 @@ async fn open_repository(
     path: String,
 ) -> Result<RepositorySummary, String> {
     let state = state.inner().clone();
+    let opening = state.0.openings.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
         let summary = repository_summary(Path::new(&path))?;
         let _mutation = state
@@ -2444,6 +2447,10 @@ async fn open_repository(
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         no_repository_switch_running(&state)?;
+        // Another one was asked for meanwhile: it is the open one, even if this read, begun by a refresh, ends after its own.
+        if state.0.openings.load(Ordering::SeqCst) != opening {
+            return Ok(summary);
+        }
         // summary.path is the root Git reported; reusing it saves a Git spawn.
         let previous = state
             .0
