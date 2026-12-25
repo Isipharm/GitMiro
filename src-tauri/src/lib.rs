@@ -26,8 +26,10 @@ mod conflict_side;
 mod credentials;
 mod discard;
 mod fetch;
+mod file_history;
 mod file_version;
 mod hidden;
+mod history_search;
 mod interactive_rebase;
 mod merge;
 mod operation;
@@ -44,6 +46,8 @@ mod tags;
 const MAX_GIT_STDOUT_BYTES: usize = 512 * 1024;
 const MAX_GIT_STDERR_BYTES: usize = 16 * 1024;
 const COMMIT_PAGE_SIZE: usize = 500;
+/// How far back `load_more_commits` goes at once, as in the page, which draws a row for each commit (issue #64).
+const MAX_LISTED_COMMITS: usize = 20_000;
 const MAX_GRAPH_LANES: usize = 4096;
 /// Reference listings grow with the repository (about 100 bytes per ref), so they get a larger cap than diffs.
 const MAX_HISTORY_REFS_BYTES: usize = 16 * 1024 * 1024;
@@ -427,6 +431,8 @@ enum Stop<'a> {
     After(Duration),
     /// No time limit: only when the flag is set (a clone the user cancels).
     WhenSet(&'a AtomicBool),
+    /// Whichever comes first: a reading that the page may no longer wait for (issue #64).
+    AfterOrWhenSet(Duration, &'a AtomicBool),
 }
 
 /// The error of a command that the user stopped, with its Cancel button or that of a question it asked.
@@ -482,13 +488,18 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
         }
         let stopped = match stop {
             _ if cancelled => Some(CANCELLED.to_owned()),
-            Stop::After(timeout) if started.elapsed().saturating_sub(waited) >= timeout => {
+            Stop::After(timeout) | Stop::AfterOrWhenSet(timeout, _)
+                if started.elapsed().saturating_sub(waited) >= timeout =>
+            {
                 Some(format!(
                     "Git did not finish within {} seconds and was stopped",
                     timeout.as_secs()
                 ))
             }
             Stop::WhenSet(flag) if flag.load(Ordering::Relaxed) => Some(CANCELLED.to_owned()),
+            Stop::AfterOrWhenSet(_, flag) if flag.load(Ordering::Relaxed) => {
+                Some("This reading was stopped".to_owned())
+            }
             _ => None,
         };
         match child.try_wait() {
@@ -2288,21 +2299,16 @@ fn is_object_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn commit_page(
-    path: &Path,
-    history_refs: &HistoryRefs,
-    skip: usize,
-    graph_state: GraphState,
-) -> Result<CommitPage, String> {
-    let stashes = &history_refs.stashes;
+/// The commits that the history starts from, as `git log --stdin` reads them; nothing when there are none.
+fn history_revisions(history_refs: &HistoryRefs) -> Result<Vec<u8>, String> {
     let tips: Vec<&str> = history_refs
         .tips
         .iter()
-        .chain(stashes.iter().map(|stash| &stash.id))
+        .chain(history_refs.stashes.iter().map(|stash| &stash.id))
         .map(String::as_str)
         .collect();
     if tips.is_empty() {
-        return Ok(page_commits(Vec::new(), graph_state, skip, stashes));
+        return Ok(Vec::new());
     }
     let known_tips: BTreeSet<&str> = history_refs.tips.iter().map(String::as_str).collect();
     if tips.iter().any(|tip| !is_object_id(tip))
@@ -2316,15 +2322,35 @@ fn commit_page(
     {
         return Err("Invalid history commit ID".to_owned());
     }
-
-    let skip_arg = format!("--skip={skip}");
-    let limit_arg = format!("--max-count={}", COMMIT_PAGE_SIZE + 1);
     let revisions = tips.join("\n");
     if revisions.len() > MAX_HISTORY_REFS_BYTES {
         return Err("Too many history references".to_owned());
     }
     let mut revisions = revisions.into_bytes();
     revisions.push(b'\n');
+    Ok(revisions)
+}
+
+/// The commits after the first `skip` ones: a page, or as many as it takes to reach the one at the place `until`.
+fn commit_page(
+    path: &Path,
+    history_refs: &HistoryRefs,
+    skip: usize,
+    until: Option<usize>,
+    graph_state: GraphState,
+) -> Result<CommitPage, String> {
+    let stashes = &history_refs.stashes;
+    let pages = until.map_or(1, |until| {
+        until.min(MAX_LISTED_COMMITS).saturating_sub(skip) / COMMIT_PAGE_SIZE + 1
+    });
+    let size = pages * COMMIT_PAGE_SIZE;
+    let revisions = history_revisions(history_refs)?;
+    if revisions.is_empty() {
+        return Ok(page_commits(Vec::new(), size, graph_state, skip, stashes));
+    }
+
+    let skip_arg = format!("--skip={skip}");
+    let limit_arg = format!("--max-count={}", size + 1);
     let args = [
         "log",
         "--stdin",
@@ -2339,6 +2365,7 @@ fn commit_page(
         git_in(path, &args),
         Collect {
             input: Some(&revisions),
+            stdout_limit: pages * MAX_GIT_STDOUT_BYTES,
             ..Collect::default()
         },
     )?;
@@ -2351,7 +2378,7 @@ fn commit_page(
             .cloned()
             .collect();
     }
-    Ok(page_commits(commits, graph_state, skip, stashes))
+    Ok(page_commits(commits, size, graph_state, skip, stashes))
 }
 
 fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
@@ -2366,7 +2393,7 @@ fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
     };
     let history_refs = history_refs(root, history_head.as_deref())?;
     Ok(RepositorySummary {
-        page: commit_page(root, &history_refs, 0, GraphState::default())?,
+        page: commit_page(root, &history_refs, 0, None, GraphState::default())?,
         path: root.display().to_string(),
         name: root
             .file_name()
@@ -2382,15 +2409,16 @@ fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
     })
 }
 
-/// `commits` start after the first `skip` ones, and hold one more than a page when there are others.
+/// `commits` start after the first `skip` ones, and hold one more than `size` when there are others.
 fn page_commits(
     mut commits: Vec<Commit>,
+    size: usize,
     mut graph_state: GraphState,
     skip: usize,
     stashes: &[stash::Stash],
 ) -> CommitPage {
-    let has_more_commits = commits.len() > COMMIT_PAGE_SIZE;
-    commits.truncate(COMMIT_PAGE_SIZE);
+    let has_more_commits = commits.len() > size;
+    commits.truncate(size);
     let next_skip = skip + commits.len();
     // A stash is one node on the commit it was made on: the commits of its index and of its new files are not shown.
     for stash in stashes {
@@ -2429,9 +2457,18 @@ struct AppStateInner {
     pending_push: Mutex<push::Pending>,
     /// The Continue, Skip or Abort waiting for its confirmation (GM-110): one at a time, replaced by the next one.
     pending_recovery: Mutex<Option<recovery::Pending>>,
+    /// The long readings in progress, by the number the page gave them: once set, the flag stops Git (issue #64).
+    readings: Mutex<BTreeMap<u32, Arc<AtomicBool>>>,
 }
 
 impl AppState {
+    /// The flag that stops a long reading, made by whichever comes first: the reading, or what stops it.
+    fn stop_of_reading(&self, reading: u32) -> Arc<AtomicBool> {
+        let readings = self.0.readings.lock();
+        let mut readings = readings.unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(readings.entry(reading).or_default())
+    }
+
     /// Resolves `path` to its repository root and requires it to be the open repository.
     fn open_root(&self, path: &str) -> Result<String, String> {
         let open = self
@@ -2824,12 +2861,14 @@ async fn apply_diff_selection(
     .await
 }
 
+/// The next commits of the history: a page, or all those down to the place `until`.
 #[tauri::command]
 async fn load_more_commits(
     state: tauri::State<'_, AppState>,
     path: String,
     history_refs: HistoryRefs,
     skip: usize,
+    until: Option<usize>,
     graph_state: GraphState,
 ) -> Result<CommitPage, String> {
     validate_graph_state(&graph_state)?;
@@ -2838,7 +2877,103 @@ async fn load_more_commits(
         path,
         false,
         "Could not read repository",
-        move |root| commit_page(root, &history_refs, skip, graph_state),
+        move |root| commit_page(root, &history_refs, skip, until, graph_state),
+    )
+    .await
+}
+
+/// `in_open_repository` for a reading that can be long: `stop_reading` stops it, by the number `reading` that the page
+/// chose, once what waited for it is gone.
+async fn long_reading<T: Send + 'static>(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    reading: u32,
+    failure: &'static str,
+    action: impl FnOnce(&Path, &AtomicBool) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let app = state.inner().clone();
+    let stop = app.stop_of_reading(reading);
+    let result = in_open_repository(state, path, false, failure, move |root| action(root, &stop));
+    let result = result.await;
+    let readings = app.0.readings.lock();
+    readings
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&reading);
+    result
+}
+
+#[tauri::command]
+fn stop_reading(state: tauri::State<'_, AppState>, reading: u32) {
+    state
+        .stop_of_reading(reading)
+        .store(true, Ordering::Relaxed);
+}
+
+/// The commits of the history that hold `text`, in its order; only those of the branch at `tip`, if any (issue #64).
+#[tauri::command]
+async fn search_history(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    history_refs: HistoryRefs,
+    text: String,
+    tip: Option<String>,
+    reading: u32,
+) -> Result<history_search::SearchResults, String> {
+    long_reading(
+        state,
+        path,
+        reading,
+        "Could not search the history",
+        move |root, stop| history_search::search(root, &history_refs, &text, tip.as_deref(), stop),
+    )
+    .await
+}
+
+/// Who last changed each line of a file: of the one on disk, or of its version in a commit. `null` when the one on disk is
+/// still as it was for `known`, the `stamp` of an earlier answer (issue #64).
+#[tauri::command]
+async fn blame_file(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    path_bytes: Vec<u8>,
+    commit_id: Option<String>,
+    known: Option<String>,
+    reading: u32,
+) -> Result<Option<file_history::Blame>, String> {
+    long_reading(
+        state,
+        path,
+        reading,
+        "Could not read the blame",
+        move |root, stop| {
+            file_history::blame(
+                root,
+                &path_bytes,
+                commit_id.as_deref(),
+                known.as_deref(),
+                stop,
+            )
+        },
+    )
+    .await
+}
+
+/// The last `count` versions of a file in the history of the commits `tips` (issue #64).
+#[tauri::command]
+async fn get_file_versions(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    path_bytes: Vec<u8>,
+    tips: Vec<String>,
+    count: usize,
+    reading: u32,
+) -> Result<file_history::FileVersions, String> {
+    long_reading(
+        state,
+        path,
+        reading,
+        "Could not read the history of the file",
+        move |root, stop| file_history::versions(root, &path_bytes, &tips, count, stop),
     )
     .await
 }
@@ -3913,6 +4048,10 @@ pub fn run() {
             cancel_clone,
             answer_credential,
             load_more_commits,
+            search_history,
+            blame_file,
+            get_file_versions,
+            stop_reading,
             refresh_repository_status,
             persist_commit_message,
             commit_repository,
@@ -4663,6 +4802,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
 
         let first_page = page_commits(
             vec![commit("merge", &["left", "right"])],
+            COMMIT_PAGE_SIZE,
             GraphState::default(),
             0,
             &[],
@@ -4675,6 +4815,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
 
         let second_page = page_commits(
             vec![commit("left", &["right"]), commit("right", &[])],
+            COMMIT_PAGE_SIZE,
             first_page.graph_state,
             first_page.next_skip,
             &[],
@@ -4705,12 +4846,12 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
                 .collect()
         };
 
-        let page = page_commits(commits(COMMIT_PAGE_SIZE + 1), GraphState::default(), 0, &[]);
+        let page = page_commits(commits(3), 2, GraphState::default(), 0, &[]);
 
-        assert_eq!(page.commits.len(), COMMIT_PAGE_SIZE);
+        assert_eq!(page.commits.len(), 2);
         assert!(page.has_more_commits);
-        assert_eq!(page.next_skip, COMMIT_PAGE_SIZE);
-        let last = page_commits(commits(COMMIT_PAGE_SIZE), GraphState::default(), 0, &[]);
+        assert_eq!(page.next_skip, 2);
+        let last = page_commits(commits(2), 2, GraphState::default(), 0, &[]);
         assert!(!last.has_more_commits);
     }
 
@@ -4777,7 +4918,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
             references: Vec::new(),
             stashes: Vec::new(),
         };
-        let page = commit_page(&path, &refs, 0, GraphState::default()).unwrap();
+        let page = commit_page(&path, &refs, 0, None, GraphState::default()).unwrap();
 
         let _ = fs::remove_dir_all(&path);
         assert_eq!(page.commits.len(), 1);
@@ -4822,7 +4963,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
 
         let head = history_head(&path).unwrap().unwrap();
         let refs = history_refs(&path, Some(&head)).unwrap();
-        let page = commit_page(&path, &refs, 0, GraphState::default()).unwrap();
+        let page = commit_page(&path, &refs, 0, None, GraphState::default()).unwrap();
         let subjects = page
             .commits
             .iter()
@@ -5323,7 +5464,7 @@ mod regression_tests {
 
         let refs = history_refs(&repo.path, Some(&head)).unwrap();
         assert_eq!(refs.references.len(), 3501, "3500 tags plus main");
-        let page = commit_page(&repo.path, &refs, 0, Default::default()).unwrap();
+        let page = commit_page(&repo.path, &refs, 0, None, Default::default()).unwrap();
         assert_eq!(page.commits.len(), 1);
         assert_eq!(page.commits[0].references.len(), 3501);
     }
@@ -5570,7 +5711,7 @@ exit 1
 
         commit_message_metadata(&repo.path).unwrap();
         let refs = history_refs(&repo.path, None).unwrap();
-        commit_page(&repo.path, &refs, 0, Default::default()).unwrap();
+        commit_page(&repo.path, &refs, 0, None, Default::default()).unwrap();
 
         assert!(
             !marker.exists(),
