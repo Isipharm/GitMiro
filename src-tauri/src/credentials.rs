@@ -219,18 +219,21 @@ pub(crate) fn forget() {
 
 /// A command ended with `errors`: keeps the answers it was given for the next ones, or forgets them if they were refused.
 pub(crate) fn settle(answers: Answers, errors: &[u8]) {
-    if !settings::current().cache_credentials_in_memory {
+    let settings = settings::current();
+    if !settings.cache_credentials_in_memory {
         return;
     }
     let errors = String::from_utf8_lossy(errors);
+    let has = |known: &[&str]| known.iter().any(|error| errors.contains(error));
+    let by_proxy = has(&crate::PROXY_AUTH_ERRORS);
     // Not found: a server hides a repository from an account that has no right on it. The last two are of Git LFS.
-    let refused = ["' not found", "object not found", "Authorization error"]
-        .iter()
-        .chain(&crate::PROXY_AUTH_ERRORS)
-        .chain(&crate::CLONE_AUTH_ERRORS)
-        .any(|error| errors.contains(error));
+    let by_server = has(&crate::CLONE_AUTH_ERRORS)
+        || has(&["' not found", "object not found", "Authorization error"]);
+    let proxy = network::proxy(&settings).map(|(proxy, _)| proxy);
     let mut kept = lock(&KEPT);
     for (name, given) in answers.into_iter().filter(|(_, given)| given.lasts) {
+        // The proxy that led to a server is not the one that refused.
+        let refused = by_proxy || by_server && Some(&name) != proxy.as_ref();
         if refused || given.refused {
             kept.remove(&name);
         } else {

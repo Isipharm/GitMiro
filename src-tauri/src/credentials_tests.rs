@@ -186,6 +186,8 @@ fn the_password_of_the_proxy_is_asked_for_kept_and_forgotten_once_refused() {
     assert_eq!(asked[0]["kind"], "proxy");
     assert_eq!(asked[0]["target"], proxy);
     assert_eq!(asked[0]["username"], "tester");
+    let missing = list("http://server.invalid/missing.git");
+    assert!(stderr_text(&missing).contains("' not found"));
     assert!(list("http://server.invalid/r.git").status.success());
     assert_eq!(shown(&proxy).len(), 1);
 
