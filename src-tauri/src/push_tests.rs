@@ -758,7 +758,8 @@ fn client_hook_and_server_refusals_do_not_advance_the_remote() {
     let (result, log) = push(&token);
     assert_eq!(result["outcome"], "hook_rejected", "{result}");
     assert!(
-        log.len() == 1 && log[0].contains("\"'origin' refs/heads/main: HookRejected"),
+        log.len() == 1
+            && log[0].contains(r"The pre-push hook failed\n'origin' refs/heads/main: HookRejected"),
         "{log:?}"
     );
     std::fs::remove_file(pre_push).unwrap();
@@ -892,7 +893,11 @@ fn interrupt_push(
     ready: &Path,
 ) -> serde_json::Value {
     let report = std::thread::scope(|scope| {
-        let push = scope.spawn(|| session.push(repo, token, None).unwrap());
+        let push = scope.spawn(|| {
+            let (report, log) = logged(|| session.push(repo, token, None));
+            assert!(log.is_empty(), "{log:?}");
+            report.unwrap()
+        });
         let deadline = std::time::Instant::now() + Duration::from_secs(40);
         while !ready.is_file() && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(25));

@@ -1,5 +1,7 @@
 //! Issue #71: what the log says of a failure, and what it never says. The words come from real commands on throwaway repositories.
-use super::{FILE, MAX_BYTES, MAX_CHARS, OLD_FILE, append, described, line, masked, watched};
+use super::{
+    FILE, Failed, MAX_BYTES, MAX_CHARS, OLD_FILE, append, cause, described, line, masked, watched,
+};
 use crate::{
     GIT_CLONE_STALL_TIMEOUT, HistoryRefs, branches, clone_repository_to,
     clone_tests::{git_without_credential_helpers, local_server},
@@ -13,6 +15,7 @@ use std::{
     fmt::Display,
     fs,
     path::Path,
+    process::ExitStatus,
     sync::atomic::AtomicBool,
     time::{Duration, Instant},
 };
@@ -56,17 +59,18 @@ fn the_words_of_a_hook_stay_out() {
     repo.write("a.txt", "token = hunter2\n");
     repo.git(&["add", "a.txt"]);
     let commit = || commit_changes(&repo.path, "My message", false, None, false);
-    // As a hook that looks for secrets, with the line of the file.
-    let secret = "echo a.txt: token = hunter2; echo 'fatal secret' >&2; exit 1";
+    // As a hook that looks for secrets, with the line of the file. It can speak as Git does.
+    let secret = "echo a.txt: token = hunter2; echo 'error: a.txt: hunter2' >&2; exit 1";
     hook(&repo, "pre-commit", secret);
-    let left_out = r#"Could not | "C:/repo" | "" (lines of output left out: 2)"#;
-    assert_eq!(logged(commit).1, [left_out]);
+    let left_out = |hook| {
+        format!(r#"Could not | "C:/repo" | "The {hook} hook failed" (lines of output left out: 2)"#)
+    };
+    assert_eq!(logged(commit).1, [left_out("pre-commit")]);
     // As one that checks the message.
     hook(&repo, "pre-commit", "exit 0");
     let message = "cat \"$1\"; echo 'error: too long' >&2; exit 1";
     hook(&repo, "commit-msg", message);
-    let said = r#"Could not | "C:/repo" | "error: too long" (lines of output left out: 1)"#;
-    assert_eq!(logged(commit).1, [said]);
+    assert_eq!(logged(commit).1, [left_out("commit-msg")]);
     hook(&repo, "commit-msg", "exit 0");
     assert!(logged(commit).1.is_empty());
 
@@ -77,9 +81,30 @@ fn the_words_of_a_hook_stay_out() {
     let id = repo.text(&["rev-parse", "HEAD"]);
     let switch = || branches::checkout(&repo.path, "refs/heads/other", &id, &token);
     // The third line is the notice of Git: "Switched to branch 'other'".
-    let said = "Switched to 'other', but Git reported an error afterwards: …";
+    let said = r"The post-checkout hook failed\nSwitched to 'other', but Git reported an error afterwards: …";
     let said = format!(r#"Could not | "C:/repo" | "{said}" (lines of output left out: 3)"#);
     assert_eq!(logged(switch).1, [said]);
+}
+
+fn failed(printed: &str) -> Failed {
+    Failed {
+        status: ExitStatus::default(),
+        printed: printed.to_owned(),
+        hooks: Vec::new(),
+    }
+}
+
+#[test]
+fn what_git_did_not_print_itself_stays_out() {
+    // The `@` of the folder must not change what is looked for.
+    let helper = "key=hunter2 see https://help.example/x";
+    let error = format!("{helper}; remove the partial clone in D:/me@work/r");
+    let (said, left_out) = cause(&error, &[failed(helper)]);
+    assert_eq!(said, "…; remove the partial clone in D:/me@work/r");
+    assert_eq!(left_out, 1);
+    // Nothing is left of it: how Git ended is better than no cause.
+    let (said, left_out) = cause("hunter2", &[failed("hunter2")]);
+    assert!(said.starts_with("Git failed with exit ") && left_out == 1);
 }
 
 #[test]
@@ -118,8 +143,8 @@ fn a_failure_is_one_short_line() {
     let error =
         "Not 'a\u{1b}[31m\u{202e}b'\r\nfatal: \"é\"\nerror: could not apply 123... My message";
     let text = described("Could not", Path::new("C:/dépôt\n2026"), error).unwrap();
-    let cause = r#""Not 'a\u{1b}[31m\u{202e}b'\nfatal: \"é\"\nerror: could not apply 123...""#;
-    assert_eq!(text, format!(r#"Could not | "C:/dépôt\n2026" | {cause}"#));
+    let said = r#""Not 'a\u{1b}[31m\u{202e}b'\nfatal: \"é\"\nerror: could not apply 123...""#;
+    assert_eq!(text, format!(r#"Could not | "C:/dépôt\n2026" | {said}"#));
 
     let long = "é\0".repeat(100_000);
     let text = described("Could not", Path::new(&long), &long).unwrap();
@@ -129,7 +154,7 @@ fn a_failure_is_one_short_line() {
         .map(|id| format!("file {id}\nerror: {id}\n"))
         .collect();
     let started = Instant::now();
-    assert_eq!(super::cause(&said, std::slice::from_ref(&said)).1, 50_000);
+    assert_eq!(cause(&said, &[failed(&said)]).1, 50_000);
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "{:?}",
@@ -201,7 +226,8 @@ fn an_action_that_git_refuses_is_a_failure() {
         outcome.details.push(lost());
         outcome.failure().map_or(Ok(()), Err)
     });
-    let why = r#""git merge --continue: Stopped\nHookRejected { hook: \"pre-commit\" }\nGitRefused\na.txt: …""#;
+    let why =
+        r#""The pre-commit hook failed\ngit merge --continue: Stopped\nGitRefused\na.txt: …""#;
     let said = format!(r#"Could not | "C:/repo" | {why} (lines of output left out: 2)"#);
     assert_eq!(log, [said]);
 

@@ -3,8 +3,8 @@
 //!
 //! One line per failure: the operation, its repository and the cause. Nothing else of the repository belongs there. What a Git
 //! command prints is also what its hooks, its filters and the servers print, which can be the content of a file, the message of
-//! a commit or a secret: of all this, the log only keeps the lines that start as the errors of Git do. The rest of an error is
-//! the words of GitMiro, which name files, branches and remotes.
+//! a commit or a secret: of all this, the log only keeps the lines that start as the errors of Git do, and none when a hook made
+//! the command fail. The rest of an error is the words of GitMiro, which name files, branches and remotes.
 //!
 //! One thread writes the lines: a slow disk delays no operation, and a line that cannot be written is lost without a word.
 
@@ -16,8 +16,9 @@ use std::{
     fmt::Display,
     fs::{self, OpenOptions},
     io::{self, Write},
+    panic,
     path::{Path, PathBuf},
-    process::Output,
+    process::{ExitStatus, Output},
     sync::{OnceLock, mpsc},
     thread,
     time::{SystemTime, UNIX_EPOCH},
@@ -29,9 +30,16 @@ const FILE: &str = "gitmiro.log";
 const OLD_FILE: &str = "gitmiro.old.log";
 const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_CHARS: usize = 1000;
-/// How an error starts that comes from Git, or from what it signs and connects with. The last one: a ref that a push did not
-/// update, with the reason.
-const ERRORS: [&str; 5] = ["fatal: ", "error: ", "gpg: ", "ssh: ", "!\t"];
+/// How an error starts that comes from Git, or from what it signs, connects and downloads large files with. The last one: a ref
+/// that a push did not update, with the reason.
+const ERRORS: [&str; 6] = [
+    "fatal: ",
+    "error: ",
+    "gpg: ",
+    "ssh: ",
+    "Error downloading object: ",
+    "!\t",
+];
 /// How GitMiro ends an error that is no failure: the user stopped the operation, or nobody waits for this reading any more.
 const STOPPED: [&str; 5] = [
     "cancelled",
@@ -49,9 +57,17 @@ struct Log {
 /// Not set in the Rust tests: nothing is written there.
 static LOG: OnceLock<Log> = OnceLock::new();
 
+/// A Git command that failed.
+struct Failed {
+    status: ExitStatus,
+    printed: String,
+    /// The hooks that made it fail.
+    hooks: Vec<String>,
+}
+
 thread_local! {
-    /// What the Git commands that failed printed, since the operation of this thread started; `None` outside of one.
-    static PRINTED: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    /// Since the operation of this thread started; `None` outside of one.
+    static FAILED: RefCell<Option<Vec<Failed>>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn start(app: &AppHandle) {
@@ -65,6 +81,18 @@ pub(crate) fn start(app: &AppHandle) {
     });
     let version = &app.package_info().version;
     let _ = lines.send(line("INFO", &format!("GitMiro {version} starting")));
+    // A bug of GitMiro, which closes it: this line cannot wait for the thread. It only says where, as the message can hold
+    // anything.
+    let (target, print) = (folder.clone(), panic::take_hook());
+    panic::set_hook(Box::new(move |panic| {
+        if let Some(place) = panic.location() {
+            let _ = append(
+                &target,
+                &line("ERROR", &format!("GitMiro failed at {place}")),
+            );
+        }
+        print(panic);
+    }));
     let _ = LOG.set(Log { folder, lines });
 }
 
@@ -98,7 +126,7 @@ where
 {
     tauri::async_runtime::spawn_blocking(move || watched(failure, &repository, action))
         .await
-        .unwrap_or_else(|error| Err(format!("{failure}: {error}").into()))
+        .unwrap_or_else(|_| Err(failure.to_owned().into())) // it panicked, which `start` logs
 }
 
 fn watched<T, E: Display>(
@@ -106,12 +134,12 @@ fn watched<T, E: Display>(
     repository: &str,
     action: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, E> {
-    PRINTED.set(Some(Vec::new()));
+    FAILED.set(Some(Vec::new()));
     let result = action();
     if let Err(error) = &result {
         failed(failure, Path::new(repository), &error.to_string());
     }
-    PRINTED.set(None);
+    FAILED.set(None);
     result
 }
 
@@ -129,24 +157,40 @@ pub(crate) fn failed(failure: &str, repository: &Path, error: &str) {
 
 /// Remembers what a Git command that failed printed, to know it again in the error of the operation.
 pub(crate) fn remember(output: &Output) {
-    PRINTED.with_borrow_mut(|printed| {
-        if let Some(printed) = printed {
-            let text = [&output.stdout[..], b"\n", &output.stderr].concat();
-            printed.push(String::from_utf8_lossy(&text).into_owned());
+    FAILED.with_borrow_mut(|failed| {
+        if let Some(failed) = failed {
+            let printed = [&output.stdout[..], b"\n", &output.stderr].concat();
+            failed.push(Failed {
+                status: output.status,
+                printed: String::from_utf8_lossy(&printed).into_owned(),
+                hooks: Vec::new(),
+            });
+        }
+    });
+}
+
+/// These hooks made the last Git command that failed do so: the log names them, and keeps nothing of what it printed.
+pub(crate) fn hooks_failed(hooks: &[String]) {
+    FAILED.with_borrow_mut(|failed| {
+        if let Some(last) = failed.iter_mut().flatten().last() {
+            last.hooks = hooks.to_vec();
         }
     });
 }
 
 /// What the last Git command that failed printed, for an outcome that does not tell it.
 pub(crate) fn last_printed() -> String {
-    PRINTED.with_borrow(|printed| printed.iter().flatten().last().cloned().unwrap_or_default())
+    FAILED.with_borrow(|failed| {
+        let last = failed.iter().flatten().last();
+        last.map(|last| last.printed.clone()).unwrap_or_default()
+    })
 }
 
 /// The failure in one line, or `None` when it is none. `{:?}` puts in quotes what comes from outside, and escapes the line breaks
 /// and the characters that do not show.
 fn described(failure: &str, repository: &Path, error: &str) -> Option<String> {
     let (cause, left_out) =
-        PRINTED.with_borrow(|printed| cause(error, printed.as_deref().unwrap_or_default()));
+        FAILED.with_borrow(|failed| cause(error, failed.as_deref().unwrap_or_default()));
     // Git says it, among its own errors, of a commit that the user did not want to sign.
     let unsigned = error.contains(askpass::CANCELLED);
     let last = cause.lines().last().unwrap_or_default();
@@ -165,27 +209,40 @@ fn is_error(line: &str) -> bool {
     ERRORS.iter().any(|start| line.starts_with(start))
 }
 
-/// `error` without the lines of `printed` that do not start as the errors of Git do, and the number of these lines.
-fn cause(error: &str, printed: &[String]) -> (String, usize) {
-    let lines = |text: &str| -> Vec<String> {
-        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-        lines.map(masked).collect()
-    };
-    let printed = printed.iter().flat_map(|text| lines(text));
-    let others: HashSet<_> = printed.filter(|line| !is_error(line)).collect();
-    // The first one and the last one are often inside a sentence of GitMiro. A shorter one is no secret, and could be any word.
-    let mut inside: Vec<_> = others.iter().filter(|other| other.len() > 3).collect();
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().map(str::trim).filter(|line| !line.is_empty())
+}
+
+/// `error` with the hooks of the commands that `failed`, without what these printed that is not from Git, and the number of
+/// lines left out.
+fn cause(error: &str, failed: &[Failed]) -> (String, usize) {
+    let printed = failed.iter().flat_map(|Failed { printed, hooks, .. }| {
+        lines(printed).filter(|line| !hooks.is_empty() || !is_error(line))
+    });
+    let others: HashSet<_> = printed.collect();
+    // The first one and the last one are often inside a sentence of GitMiro, which may have hidden the passwords of their URLs.
+    // A shorter one is no secret, and could be any word.
+    let inside = others.iter().filter(|other| other.len() > 3);
+    let inside = inside.flat_map(|other| [(*other).to_owned(), remotes::redact_text(other, &[])]);
+    let mut inside: Vec<_> = inside.collect();
     inside.sort_by_key(|other| Reverse(other.len())); // one can be a part of another one
-    let (mut kept, mut left_out) = (Vec::new(), 0);
-    for mut line in lines(error) {
-        if others.contains(&line) {
+    let others: HashSet<_> = others.into_iter().map(masked).collect();
+
+    let hooks = failed.iter().flat_map(|failed| &failed.hooks);
+    let mut kept: Vec<_> = hooks
+        .map(|hook| format!("The {hook} hook failed"))
+        .collect();
+    let mut left_out = 0;
+    for line in lines(error) {
+        if others.contains(&masked(line)) {
             left_out += 1;
             continue;
         }
+        let mut line = line.to_owned();
         if !is_error(&line) {
             for other in &inside {
-                if line.contains(*other) {
-                    line = line.replace(*other, "…");
+                if line.contains(other) {
+                    line = line.replace(other, "…");
                     left_out += 1;
                 }
             }
@@ -194,7 +251,10 @@ fn cause(error: &str, printed: &[String]) -> (String, usize) {
         if let Some(at) = line.find("... ") {
             line.truncate(at + 3);
         }
-        kept.push(line);
+        kept.push(masked(&line));
+    }
+    if let (true, Some(last)) = (kept.is_empty(), failed.last()) {
+        kept.push(format!("Git failed with {}", last.status));
     }
     (kept.join("\n"), left_out)
 }

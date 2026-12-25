@@ -14,7 +14,7 @@ use crate::{
     branches::{fingerprint, os_path},
     collect_output,
     credentials::Session,
-    display_git_path, execute_ok, git_in, hidden, history_head, is_object_id,
+    display_git_path, execute_ok, git_in, hidden, history_head, is_object_id, log,
     operation::{
         self, Backend, CommitRef, Conflict, Files, Notice, Operation, OperationState, RebaseStop,
     },
@@ -26,7 +26,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Command, Output, Stdio},
     time::Duration,
 };
 
@@ -1450,10 +1450,13 @@ impl Outcome {
         let command = self.command.as_deref().unwrap_or("not run");
         let mut lines = vec![format!("{command}: {:?}", self.kind)];
         lines.extend(self.refusal.iter().map(|refusal| refusal.message.clone()));
-        lines.extend(self.details.iter().map(|detail| match detail {
+        lines.extend(self.details.iter().filter_map(|detail| match detail {
+            Detail::HookRejected { .. } => None, // `TraceFile` told the log
             // Not as `{:?}`: the log would not find what Git printed under its escapes.
-            Detail::ReadbackFailed { message } | Detail::NotPutBack { message } => message.clone(),
-            detail => format!("{detail:?}"),
+            Detail::ReadbackFailed { message } | Detail::NotPutBack { message } => {
+                Some(message.clone())
+            }
+            detail => Some(format!("{detail:?}")),
         }));
         lines.extend([self.stdout.clone(), self.stderr.clone()]);
         Some(lines.join("\n"))
@@ -1538,9 +1541,33 @@ fn write_message(path: &Path, message: Option<&[u8]>) -> Result<(), String> {
 
 /// What Git's trace2 events say about the hooks and signing programs it ran.
 #[derive(Debug, Default, PartialEq)]
-struct Trace {
+pub(crate) struct Trace {
     failed_hooks: Vec<String>,
     signing_failed: bool,
+}
+
+/// Where Git writes its trace2 events while a command runs.
+pub(crate) struct TraceFile(PathBuf);
+
+impl TraceFile {
+    pub(crate) fn of(command: &mut Command) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("gitmiro-gm110-{}.json", uuid::Uuid::new_v4()));
+        command.env("GIT_TRACE2_EVENT", &path);
+        Self(path)
+    }
+
+    /// What it says once the command `ran`. The log is told which hooks made it fail (issue #71).
+    pub(crate) fn read(self, ran: &Result<(Output, bool), String>) -> Trace {
+        let trace = fs::File::open(&self.0)
+            .map(|file| parse_trace(io::BufReader::new(io::Read::take(file, MAX_TRACE))))
+            .unwrap_or_default();
+        let _ = fs::remove_file(&self.0);
+        if matches!(ran, Ok((output, _)) if !output.status.success()) {
+            log::hooks_failed(&trace.failed_hooks);
+        }
+        trace
+    }
 }
 
 /// Reads the events line by line: a line that is not valid JSON (cut at the size limit, foreign) is skipped, and
@@ -1609,8 +1636,6 @@ fn run(
     hashes: bool,
     timeout: Duration,
 ) -> Result<Run, String> {
-    let trace_path =
-        std::env::temp_dir().join(format!("gitmiro-gm110-{}.json", uuid::Uuid::new_v4()));
     // A10: only the demonstrated per-call settings; options already recorded by Git for the operation are left alone.
     let mut args = vec![
         "-c",
@@ -1630,8 +1655,8 @@ fn run(
         .env("GIT_EDITOR", ":")
         .env("GIT_SEQUENCE_EDITOR", ":")
         .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_TRACE2_EVENT", &trace_path)
         .stdin(Stdio::null());
+    let trace = TraceFile::of(&mut command);
     let prompts = Session::open(&mut command, false);
     let mut child = command
         .spawn()
@@ -1644,10 +1669,7 @@ fn run(
             ..Collect::default()
         },
     );
-    let trace = fs::File::open(&trace_path)
-        .map(|file| parse_trace(io::BufReader::new(io::Read::take(file, MAX_TRACE))))
-        .unwrap_or_default();
-    let _ = fs::remove_file(&trace_path);
+    let trace = trace.read(&collected);
     Ok(match collected {
         Ok((output, _)) => Run {
             exit_code: output.status.code(),

@@ -629,7 +629,14 @@ fn execute(mut command: Command, options: Collect) -> Result<(Output, bool), Str
 fn execute_asking(mut command: Command, options: Collect) -> Result<(Output, bool), String> {
     let remote = matches!(options.stop, Stop::WhenSet(_));
     let prompts = credentials::Session::open(&mut command, remote);
-    execute(command, Collect { prompts, ..options })
+    // Its hooks that failed, for the log. Not of a command that reaches a server: before 2.44, Git writes the passwords of the
+    // URLs in its trace.
+    let trace = (!remote).then(|| recovery::TraceFile::of(&mut command));
+    let ran = execute(command, Collect { prompts, ..options });
+    if let Some(trace) = trace {
+        trace.read(&ran);
+    }
+    ran
 }
 
 /// The output of a Git that succeeded; otherwise its error output is the error.

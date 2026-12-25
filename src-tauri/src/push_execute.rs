@@ -68,10 +68,10 @@ impl PushReport {
             | Outcome::NonFastForward
             | Outcome::HookRejected
             | Outcome::ServerRejected => vec![format!("{:?}", self.outcome), log::last_printed()],
-            Outcome::RemoteUnknown => {
-                let reason = self.unknown_reason.as_ref();
-                vec![format!("RemoteUnknown: {reason:?}"), log::last_printed()]
-            }
+            Outcome::RemoteUnknown => match &self.unknown_reason {
+                Some(UnknownReason::Cancelled) => Vec::new(), // no failure: the user did it
+                reason => vec![format!("RemoteUnknown: {reason:?}"), log::last_printed()],
+            },
             _ => Vec::new(),
         };
         lines.extend(self.tags.iter().filter_map(|tag| {
@@ -79,8 +79,8 @@ impl PushReport {
             Some(format!("tag '{}': {refused}", tag.name))
         }));
         for update in [&self.tracking, &self.upstream].into_iter().flatten() {
-            if let LocalUpdate::Unconfirmed { message } = update {
-                lines.extend([(*message).to_owned(), log::last_printed()]);
+            if let LocalUpdate::Unconfirmed { message, error } = update {
+                lines.extend([(*message).to_owned(), error.clone()]);
             }
         }
         let Target {
@@ -103,10 +103,21 @@ struct PushedTag {
 #[derive(Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum LocalUpdate {
-    Updated { refname: String },
-    Unchanged { refname: String },
-    Skipped { message: &'static str },
-    Unconfirmed { message: &'static str },
+    Updated {
+        refname: String,
+    },
+    Unchanged {
+        refname: String,
+    },
+    Skipped {
+        message: &'static str,
+    },
+    Unconfirmed {
+        message: &'static str,
+        /// For the log.
+        #[serde(skip)]
+        error: String,
+    },
 }
 
 pub(super) struct Recovery {
@@ -307,6 +318,7 @@ fn run(
             let outcome = if output.is_some_and(|output| !output.status.success())
                 && hook_refusal.is_file()
             {
+                log::hooks_failed(&["pre-push".to_owned()]);
                 Outcome::HookRejected
             } else {
                 Outcome::RemoteUnknown
@@ -580,14 +592,18 @@ fn update_local(
     let id = &intent.target.source_id;
     let old = before.unwrap_or_else(|| "0".repeat(id.len()));
     let update = if &old == id {
-        matches!(tracking_id(root, tracking), Ok(Some(current)) if current == *id)
+        match tracking_id(root, tracking) {
+            Ok(Some(current)) if current == *id => Ok(()),
+            _ => Err(String::new()),
+        }
     } else {
         let command = git_in(root, &["update-ref", "--no-deref", tracking, id, &old]);
-        execute_ok(command, Collect::default()).is_ok()
+        execute_ok(command, Collect::default()).map(drop)
     };
-    if !update {
+    if let Err(error) = update {
         report.tracking = Some(LocalUpdate::Unconfirmed {
             message: "Could not confirm the local tracking ref update",
+            error,
         });
         if intent.request.set_upstream {
             report.upstream = Some(skipped("The local tracking ref was not confirmed"));
@@ -631,7 +647,7 @@ fn update_local(
     command
         .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_NO_LAZY_FETCH", "1");
-    let written = execute_ok(command, Collect::default()).is_ok();
+    let written = execute_ok(command, Collect::default());
     let matches_target = || {
         source(root).is_ok_and(|(current, actual, upstream)| {
             current == intent.target.source_ref
@@ -648,13 +664,14 @@ fn update_local(
                     .eq([Some(intent.request.destination.as_str())])
         })
     };
-    report.upstream = Some(if written && matches_target() {
+    report.upstream = Some(if written.is_ok() && matches_target() {
         LocalUpdate::Updated {
             refname: tracking.clone(),
         }
     } else {
         LocalUpdate::Unconfirmed {
             message: "Could not confirm the upstream configuration",
+            error: written.err().unwrap_or_default(),
         }
     });
 }

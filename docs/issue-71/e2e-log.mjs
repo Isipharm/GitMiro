@@ -37,7 +37,7 @@ async function lines(count) {
 }
 const slashed = (path) => path.replaceAll("\\", "/"), quoted = (path) => JSON.stringify(path);
 const hook = (repo, name, script) => write(repo, `.git/hooks/${name}`, `#!/bin/sh\n${script}\n`);
-const LOOK_FOR_SECRETS = `echo "a.txt: password = ${SECRET}"; echo 'A secret is about to be committed' >&2; exit 1`;
+const LOOK_FOR_SECRETS = `echo "a.txt: password = ${SECRET}"; echo "error: a secret is about to be committed: ${SECRET}" >&2; exit 1`;
 const COMMIT = button(".commit-composer", "Commit staged changes"), REFUSED = ".commit-composer [role=alert]";
 /** Commits what is staged, and returns why it could not be done. */
 async function refusedCommit() { await click(COMMIT); await wait(`document.querySelector('${REFUSED}')&&!${COMMIT}.disabled`); return flat(await text(REFUSED)); }
@@ -77,7 +77,7 @@ async function failuresGroup() {
   write(repo, "b.txt", "b\n"); git(repo, "add", "b.txt"); hook(repo, "pre-commit", LOOK_FOR_SECRETS);
   await openRepository(repo); await type("commit-message", "The message of the commit");
   const shown = await refusedCommit(), refused = await lines(1);
-  check("a commit that a hook refuses: the page has the words of the hook, not the log", shown.includes(SECRET) && head(repo) === mine && refused === `ERROR Could not create commit | ${here} | "" (lines of output left out: 2)`, `${shown} / ${refused}`);
+  check("a commit that a hook refuses: the page has the words of the hook, not the log", shown.includes(SECRET) && head(repo) === mine && refused === `ERROR Could not create commit | ${here} | "The pre-commit hook failed" (lines of output left out: 2)`, `${shown} / ${refused}`);
   hook(repo, "pre-commit", "exit 0"); await committed();
   check("a commit that is made leaves no line", head(repo) !== mine && await lines(0) === "");
 
@@ -98,7 +98,7 @@ async function failuresGroup() {
   check("a merge that stops on conflicts is no failure", /conflict/i.test(await banner()) && await lines(0) === "", flat(await banner()));
   write(repo, "a.txt", "both\n"); git(repo, "add", "a.txt"); hook(repo, "pre-commit", LOOK_FOR_SECRETS); await openRepository(repo);
   const stopped = await act("continue"), kept = await lines(1);
-  check("its end is one when a hook refuses it", kept.startsWith(`ERROR Could not continue the operation | ${here} | "git merge --continue: Stopped\\n`) && kept.includes("HookRejected") && !kept.includes(SECRET), `${stopped} / ${kept}`);
+  check("its end is one when a hook refuses it", kept === `ERROR Could not continue the operation | ${here} | "The pre-commit hook failed\\ngit merge --continue: Stopped\\nGitRefused" (lines of output left out: 2)`, `${stopped} / ${kept}`);
 
   for (const name of ["direct", "missing"]) git(repo, "remote", "add", name, name === "direct" ? `http://me:${SECRET}@127.0.0.1:1/r.git?token=${SECRET}` : join(work, "missing.git"));
   await openRepository(repo); await click(button(".remotes-group > .branch-actions", "Fetch all…")); await click(button(DIALOG, "Fetch")); await wait("document.getElementById('fetch-summary')");
