@@ -1,5 +1,4 @@
-// Issue #69: the submodules in the sidebar, what the selected one offers, the dialogs that add or delete one, and the way back
-// from one of them to the repository that holds it.
+// Issue #69: the submodules in the sidebar, what the selected one offers, and the dialogs that add or delete one.
 import { invoke } from "@tauri-apps/api/core";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { cloneFolderName } from "./clone";
@@ -39,7 +38,6 @@ type Run = { text: string; cancelling: boolean };
 /** The sections above may push the panel out of sight. Stable, so React calls it only when the panel mounts. */
 const bringIntoView = (panel: HTMLElement | null) => panel?.scrollIntoView({ block: "nearest" });
 
-/** Mounted again for each repository that is opened. */
 export function SubmoduleActions({ path, submodules: { read, reload }, changes, busy, bring, onNetwork, onStep, onFinished, onFocus, onOpen }: {
   path: string;
   submodules: ReturnType<typeof useSubmodules>;
@@ -141,7 +139,7 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
       () => void change([{ text: `${doing} ${place}…`, action }], `Submodule ${place} ${done}`);
     return [
       ...initialized ? [
-        { label: "Open", title: "Show it in place of this repository", start: () => onOpen(place) },
+        { label: "Open", title: "Show it in another tab", start: () => onOpen(place) },
         { label: "Update", title: "Go back to the recorded commit, with the submodules inside it", blocker: conflict, start: step("Updating", { update: { path: path_bytes } }, "updated") },
         {
           label: "Synchronize",
@@ -346,18 +344,5 @@ function DeleteDialog({ path, submodule, run, errors, onCancel, onDelete }: Dial
         </footer>
       </form>
     </dialog>
-  );
-}
-
-/** Only in a submodule. Mounted again for each repository that is opened. */
-export function BackToParent({ path, busy, onOpen }: { path: string; busy: boolean; onOpen: (parent: string) => void }) {
-  const [parent, setParent] = useState<string | null>(null);
-  useEffect(() => {
-    invoke<string | null>("parent_repository", { path }).then(setParent, () => {}); // only the button is missing
-  }, []);
-  return parent && (
-    <button className="button button-secondary" type="button" title={`This repository is a submodule of ${parent}`} disabled={busy} onClick={() => onOpen(parent)}>
-      Back to {parent.split(/[\\/]/).pop()}
-    </button>
   );
 }

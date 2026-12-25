@@ -7,12 +7,6 @@ export type Step = { id: string; action: StepAction; message: string; newMessage
 
 export const subject = ({ message }: Step) => message.split("\n", 1)[0] || "(no message)";
 
-/** The steps, with the one at `from` moved to `to`. */
-export function moved(steps: Step[], from: number, to: number): Step[] {
-  const others = steps.filter((_, index) => index !== from);
-  return [...others.slice(0, to), steps[from], ...others.slice(to)];
-}
-
 /** Whether a commit before `index` stays, which a squash or a fixup can go into. */
 export const canJoin = (steps: Step[], index: number) => steps.slice(0, index).some(({ action }) => action !== "drop");
 
