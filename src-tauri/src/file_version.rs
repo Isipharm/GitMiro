@@ -2,8 +2,8 @@
 //! open in another application. Nothing here writes to the repository, but the object that Git LFS downloads on demand.
 
 use crate::{
-    Collect, discard::standing, execute, git_in, git_text, is_object_id, read_blob, reveal,
-    stderr_text,
+    CANCELLED, Collect, credentials::Session, discard::standing, execute, git_in, git_text,
+    is_object_id, read_blob, reveal, stderr_text,
 };
 use std::{
     fs,
@@ -63,7 +63,10 @@ pub(crate) fn image(
     download: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     let bytes = match id {
-        Some(id) if is_object_id(id) => from_git(git_in(root, &["cat-file", "blob", id]), None)?,
+        Some(id) if is_object_id(id) => {
+            let command = git_in(root, &["cat-file", "blob", id]);
+            from_git(command, Collect::default())?
+        }
         Some(_) => return Err("Invalid object ID".to_owned()),
         None => {
             // No link is entered on the way, and what is not a plain file may have no end.
@@ -109,7 +112,18 @@ pub(crate) fn image(
         ],
     );
     command.env_remove("GIT_LFS_SKIP_SMUDGE");
-    let downloaded = from_git(command, Some(&bytes))?;
+    let options = Collect {
+        prompts: Session::open(&mut command, true),
+        input: Some(&bytes),
+        ..Collect::default()
+    };
+    let downloaded = from_git(command, options).map_err(|error| {
+        if error == CANCELLED {
+            "The download was cancelled".to_owned()
+        } else {
+            error
+        }
+    })?;
     // It gives the pointer back when `lfs.skipdownloaderrors` hides a failure.
     if lfs_object(&downloaded).is_some() {
         return Err("Git LFS could not download this version".to_owned());
@@ -117,15 +131,14 @@ pub(crate) fn image(
     Ok(Some(downloaded))
 }
 
-fn from_git(command: Command, input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+fn from_git(command: Command, options: Collect) -> Result<Vec<u8>, String> {
     let (output, truncated) = execute(
         command,
         Collect {
-            input,
             allow_truncated_stdout: true,
             kill_on_truncated_stdout: true,
             stdout_limit: MAX_IMAGE_BYTES,
-            ..Collect::default()
+            ..options
         },
     )?;
     if truncated {

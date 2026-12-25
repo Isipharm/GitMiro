@@ -21,7 +21,7 @@ mkdirSync(shots, { recursive: true });
 const { work, gitConfig, webviewData, cleanup } = createWorkDir();
 console.log(`work directory: ${work}`);
 const env = { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
-delete env.GIT_ASKPASS;
+env.GIT_ASKPASS = "false"; // or GitMiro asks for the password of the remote `auth` (issue #67)
 
 const freePort = () => new Promise((resolve, reject) => {
   const server = createServer().once("error", reject).listen(0, "127.0.0.1", () => {
