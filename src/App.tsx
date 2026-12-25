@@ -69,6 +69,7 @@ import { SyncActions } from "./SyncActions";
 import { TabBar, TabPage, inTabBar } from "./TabBar";
 import { type Tabs, closeTab, holdRepository, keepTabs, nameOf, openTab, readTabs, selectTab, stepTab } from "./tabs";
 import { TagActions } from "./TagActions";
+import { Updates } from "./UpdateCheck";
 import type { CheckoutPreparation } from "./tag-actions";
 import {
   type FetchPrompt,
@@ -3095,6 +3096,7 @@ function App() {
           />
         )}
         <p className="activity" role="status" ref={setStatusLine} />
+        <Updates />
         <SettingsButton onSaved={() => say("Settings saved")} />
       </header>
       {/* In the order the tabs were made: a page that moves in the document loses the focus and how far it is scrolled. */}

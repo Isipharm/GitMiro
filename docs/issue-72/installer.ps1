@@ -26,12 +26,12 @@ function Start-Setup([string] $file, [string[]] $options) {
   $setup
 }
 function Complete-Setup($setup) {
-  if (-not $setup.WaitForExit(300000)) { $setup.Kill($true); return 'did not end' }
+  if (-not $setup.WaitForExit(120000)) { $setup.Kill($true); return 'did not end' }
   $setup.ExitCode
 }
 function Get-Installed { Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction Ignore | Where-Object DisplayName -like 'GitMiro*' }
 function Get-Running { Get-Process GitMiro -ErrorAction Ignore | Where-Object Path -eq "$folder\GitMiro.exe" }
-function Get-Files { (Get-ChildItem $folder -Name | Sort-Object) -join ' ' }
+function Get-Files { (Get-ChildItem $folder -Name -ErrorAction Ignore | Sort-Object) -join ' ' }
 
 # The last Kotlin GitMiro, with a repository in a tab: Java writes `/A` for `A`, and `//` for `\`.
 git init --quiet "$work\kept"
@@ -42,7 +42,8 @@ $key.SetValue('latest/Repositories/Tabs/Opened', $encoded)
 $old = "GitMiro_Windows_Installer_$kotlin.exe"
 foreach ($name in $old, "$old.sha256") { Invoke-WebRequest "https://github.com/Isipharm/GitMiro/releases/download/v$kotlin/$name" -OutFile "$work\$name" }
 if ((Get-FileHash "$work\$old").Hash -ne (Get-Content "$work\$old.sha256").Split(' ')[0]) { throw 'The download is not the release' }
-$exit = Complete-Setup (Start-Setup "$work\$old" '/VERYSILENT', '/SP-', '/TASKS=desktopicon')
+# An administrator is asked for whom, the first time.
+$exit = Complete-Setup (Start-Setup "$work\$old" '/VERYSILENT', '/SP-', '/CURRENTUSER', '/TASKS=desktopicon')
 Check "the Kotlin GitMiro is there, and runs" ($exit -eq 0 -and (Test-Path "$folder\runtime") -and (Wait-For { Get-Running })) "exit $exit, $(Get-Files)"
 
 # Its updater starts the installer, then stops the application.
@@ -82,7 +83,7 @@ Check 'the uninstaller leaves nothing' ((Uninstall $folder) -and -not (Test-Path
 $own = "$work\own"
 New-Item -ItemType Directory "$own\app", "$own\runtime" | Out-Null
 'kept' | Set-Content "$own\app\kept.txt"
-$exit = Complete-Setup (Start-Setup $Installer '/VERYSILENT', '/SP-', "/DIR=$own")
+$exit = Complete-Setup (Start-Setup $Installer '/VERYSILENT', '/SP-', '/CURRENTUSER', "/DIR=$own")
 Check 'it only replaces what is of GitMiro' ($exit -eq 0 -and (Test-Path "$own\GitMiro.exe") -and (Test-Path "$own\app\kept.txt") -and (Test-Path "$own\runtime")) "exit $exit"
 Check 'and only removes that' ((Uninstall $own) -and (Test-Path "$own\app\kept.txt") -and -not (Test-Path "$own\GitMiro.exe"))
 

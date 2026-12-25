@@ -2579,3 +2579,41 @@ button.blame-commit:focus-visible {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* Issue #72: the version of GitMiro, and a newer one. */
+.updates {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.updates-version {
+  font-family: "Geist Mono", ui-monospace, Consolas, monospace;
+}
+
+.updates-check {
+  padding: 0 4px;
+  border: 0;
+  color: inherit;
+  background: none;
+  font-size: 15px;
+}
+
+.updates-changes {
+  max-height: 45vh;
+  overflow: auto;
+}
+
+.updates-changes h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.updates-changes section p {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
