@@ -1,6 +1,6 @@
 // Issue #66, Windows E2E: what an editor or a terminal changes shows by itself, on a real Tauri executable and real Git
 // repositories (harness of GM-112). The page is never told that its window got the focus, unless a check says so.
-// Usage: node docs/issue-66/e2e-auto-refresh.mjs <exe> <out-dir> [files|refs|operations|quiet|bursts|still|busy|limits|measures]
+// Usage: node docs/issue-66/e2e-auto-refresh.mjs <exe> <out-dir> [files|refs|operations|quiet|bursts|still|views|busy|limits|measures]
 // `measures` needs GITMIRO_BIG, a repository of 50,000 files where `target/` is ignored.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -277,6 +277,53 @@ async function stillGroup() {
   await shows("the file committed in a terminal: its diff closes", () => git(repo, "commit", "-q", "-m", "Long", "long.txt"), "document.querySelector('.commit-history')");
 }
 
+/** The views in which the user reads one file: its blame, its versions, and the search in the history (issue #64). */
+async function viewsGroup() {
+  const lines = Array.from({ length: 600 }, (_, number) => `line ${number}`), file = (list) => `${list.join("\n")}\n`;
+  const second = lines.map((line, number) => number % 10 === 5 ? `${line} changed` : line);
+  const repo = create("project", { "long.txt": file(lines) });
+  commit(repo, "Second", { "long.txt": file(second) });
+  write(repo, "long.txt", file([...second, "the end"]));
+  await openCalm(repo);
+  const VIEW = ".blame-view .diff-hunks", FOCUSED = "document.activeElement.closest('.blame-block')?.querySelector('.diff-text').textContent";
+  const line = () => ev(`const top=document.querySelector('${VIEW}').getBoundingClientRect().top,line=[...document.querySelectorAll('${VIEW} .diff-line')].find((line)=>line.getBoundingClientRect().top>=top);
+    return [line.querySelector('.diff-text').textContent,line.getBoundingClientRect().top-top]`);
+  const blamed = (what) => `[...document.querySelectorAll('${VIEW} .diff-text')].some((line)=>line.textContent===${JSON.stringify(what)})`;
+
+  await click(named("Blame long.txt")); await wait(blamed("line 3")); await calm();
+  await scrollTo(VIEW, 6000); await wait(blamed("line 330"));
+  await ev(`[...document.querySelectorAll('${VIEW} .blame-commit')].find((commit)=>commit.closest('.blame-block').querySelector('.diff-text').textContent==='line 336').focus({preventScroll:true})`);
+  // The page notes whenever it shows no line.
+  await ev(`window.flashes=0;new MutationObserver(()=>{if(!document.querySelector('${VIEW} .diff-line'))window.flashes++}).observe(document.querySelector('.blame-view'),{childList:true,subtree:true})`);
+  let before = [await line(), await ev(`return ${FOCUSED}`)], from = ipc.length;
+  write(repo, "long.txt", file([...lines.slice(0, 50).map((line) => `new ${line}`), ...second, "the end"]));
+  for (const end = Date.now() + 60000; Date.now() < end && !ipc.slice(from).some((call) => call.name === "blame_file" && call.end); await sleep(50)) { /* not yet */ }
+  await calm(700);
+  const after = [await line(), await ev(`return ${FOCUSED}`)];
+  await scrollTo(VIEW, 0);
+  check("a file edited again, whose status stays the same: its blame follows", await wait(blamed("new line 3")), asked(from));
+  check("the lines in sight stay where they are", after[0][0] === before[0][0] && Math.abs(after[0][1] - before[0][1]) < 2, `${before[0]} / ${after[0]}`);
+  check("so does the focus", after[1] === before[1], `${before[1]} / ${after[1]}`);
+  check("the blame never went away", await ev("return window.flashes") === 0, await ev("return window.flashes"));
+  await click(id("blame-close"));
+
+  git(repo, "commit", "-q", "-am", "Third"); await wait(first("Third")); await calm();
+  await click("document.querySelectorAll('.commit-list .commit-subject')[0]"); await click(named("History of long.txt"));
+  const version = "document.querySelector('.version-list [aria-pressed=true]')?.textContent", versions = "document.querySelectorAll('.version-list .commit-subject').length";
+  await wait(`${versions}===3&&document.querySelector('.file-history .diff-line')`); await calm();
+  await ev("document.querySelector('.file-history .diff-hunks').mark='same'");
+  await shows("a commit made in a terminal: the file has one version more", () => commit(repo, "Fourth", { "long.txt": file(second) }), `${versions}===4`);
+  check("the one being read stays, with its diff", await ev(`return ${version}`) === "Third" && await ev("return document.querySelector('.file-history .diff-hunks').mark") === "same", await ev(`return ${version}`));
+  await escape(); await escape();
+
+  await click(named("Search commits")); await cdp("Input.insertText", { text: "r" }); await wait("/^1 of 2/.test(document.querySelector('.history-search .status-count').textContent)");
+  await key("Enter", "Enter", 13); await wait("/^2 of 2/.test(document.querySelector('.history-search .status-count').textContent)"); await calm();
+  const shown = "document.querySelector('.commit-found-shown .commit-subject')?.textContent", was = await ev(`return ${shown}`);
+  await shows("a commit made while a search is open is searched too", () => git(repo, "commit", "-q", "--allow-empty", "-m", "Another"), "/^3 of 3/.test(document.querySelector('.history-search .status-count').textContent)");
+  check("the search stays on its result, and the focus in its field", await ev(`return ${shown}`) === was && await ev("return document.activeElement.id+document.activeElement.value") === "history-searchr", `${was} / ${await ev(`return ${shown}`)}`);
+  await untouched();
+}
+
 /** The user is in the middle of something. */
 async function busyGroup() {
   const names = Array.from({ length: 20 }, (_, number) => `file ${10 + number}.txt`);
@@ -426,4 +473,4 @@ async function measuresGroup() {
   rmSync(join(repo, "burst"), { recursive: true });
 }
 
-await main(fileURLToPath(import.meta.url), { files: filesGroup, refs: refsGroup, operations: operationsGroup, quiet: quietGroup, bursts: burstsGroup, still: stillGroup, busy: busyGroup, limits: limitsGroup, measures: measuresGroup });
+await main(fileURLToPath(import.meta.url), { files: filesGroup, refs: refsGroup, operations: operationsGroup, quiet: quietGroup, bursts: burstsGroup, still: stillGroup, views: viewsGroup, busy: busyGroup, limits: limitsGroup, measures: measuresGroup });
