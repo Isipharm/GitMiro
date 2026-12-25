@@ -109,20 +109,26 @@ pub(crate) fn raw_status(record: &[u8]) -> Option<u8> {
     record.rsplit(|byte| *byte == b' ').next()?.first().copied()
 }
 
-/// The file of a `--raw` record; `original` is the path a rename (`R<similarity>`) took away.
+/// The file of a `--raw` record; `original` is the path a rename (`R<similarity>`) took away, or the one of the file that a
+/// new one is a copy of (`C<similarity>`).
 pub(crate) fn changed_file(
     record: &[u8],
     path: &[u8],
     original: Option<&[u8]>,
 ) -> Option<ChangedFile> {
     let kind = match raw_status(record)? {
-        b'A' => StatusKind::Added,
+        b'A' | b'C' => StatusKind::Added,
         b'D' => StatusKind::Removed,
         b'R' => StatusKind::Renamed,
         _ => StatusKind::Modified,
     };
     let mut entry = status_entry(path, kind);
-    entry.submodule = record.windows(6).any(|mode| mode == b"160000");
+    // The modes come first, one for each parent and one for the commit: a blob id may hold the same digits.
+    let parents = record.iter().take_while(|byte| **byte == b':').count();
+    entry.submodule = record[parents..]
+        .split(|byte| *byte == b' ')
+        .take(parents + 1)
+        .any(|mode| mode == b"160000");
     Some(ChangedFile {
         entry,
         original: original.map(|path| status_entry(path, StatusKind::Removed)),

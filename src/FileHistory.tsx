@@ -1,7 +1,8 @@
 // The versions of a file (issue #64), the newest first, and what each one changed in it. As in the Kotlin app, they take the
 // room of the whole repository: the list, then the diff. Also the buttons that open them, and the blame, from a list of files.
 import { type KeyboardEvent, useEffect, useState } from "react";
-import type { ChangedFile } from "./CommitDetails";
+import { flushSync } from "react-dom";
+import { type ChangedFile, origin } from "./CommitDetails";
 import { CommitFileDiff } from "./DiffView";
 import { startReading } from "./reading";
 
@@ -22,9 +23,14 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
   useEffect(() => {
     setLoading(true);
     setError(null);
-    return startReading<FileVersions>("get_file_versions", { path: repository, pathBytes, tips, count }, (found) => {
-      setFound(found);
-      setLoading(false);
+    return startReading<FileVersions>("get_file_versions", { path: repository, pathBytes, tips, count }, (next) => {
+      // The button goes down with the list, or away: the first version it brought takes the focus.
+      const from = document.activeElement?.id === "file-history-more" && found?.versions.length;
+      flushSync(() => {
+        setFound(next);
+        setLoading(false);
+      });
+      if (from) document.querySelectorAll<HTMLElement>(".version-list button")[from]?.focus();
     }, (error) => {
       setError(error);
       setLoading(false);
@@ -54,7 +60,7 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
         </div>
       </header>
       {error && <p className="error-message diff-note" role="alert">{error}</p>}
-      {found && !shown && !found.has_more && <p className="muted diff-note">No commit changed this file.</p>}
+      {found && !shown && !found.has_more && <p className="muted diff-note">No commit changed a file of this name.</p>}
       {found && (shown || found.has_more) && (
         <div className="file-versions">
           <ol className="version-list" onKeyDown={moveFocus}>
@@ -64,13 +70,13 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
                 <span className="muted">{author} · {new Date(date).toLocaleString()}</span>
                 <span className="muted">
                   <code>{id.slice(0, 7)}</code>
-                  {file.kind !== "modified" && ` · ${file.original ? `renamed from ${file.original.path}` : file.kind}`}
+                  {file.kind !== "modified" && ` · ${origin(file) ?? file.kind}`}
                 </span>
               </li>
             ))}
             {found.has_more && (
               <li>
-                <button className="button button-secondary" type="button" disabled={loading} onClick={() => setCount(count + PAGE)}>
+                <button id="file-history-more" className="button button-secondary" type="button" aria-disabled={loading} onClick={() => !loading && setCount(count + PAGE)}>
                   {loading ? "Loading…" : "Load older versions"}
                 </button>
               </li>

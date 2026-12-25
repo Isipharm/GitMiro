@@ -8,6 +8,9 @@ type GitPath = { path: string; path_bytes: number[] };
 /** A file the commit changed; `original` is the path a rename took away, `commit` the one that holds a new file of a stash. */
 export type ChangedFile = GitPath & { kind: "added" | "modified" | "removed" | "renamed"; submodule: boolean; original: GitPath | null; commit?: string };
 
+/** What a renamed file was called or, in the history of a file, which goes through copies, the file it is a copy of. */
+export const origin = ({ kind, original }: ChangedFile) => original && `${kind === "renamed" ? "renamed" : "copied"} from ${original.path}`;
+
 type Details = {
   id: string;
   parents: string[];

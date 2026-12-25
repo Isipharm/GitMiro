@@ -61,7 +61,7 @@ pub(crate) fn blame(
             .symlink_metadata()
             .map_err(|error| format!("Could not read this file: {error}"))?;
         if item.len() > MAX_BYTES as u64 {
-            return Err(too_large());
+            return Err(too_large("This file"));
         }
         let changed = item
             .modified()
@@ -82,7 +82,7 @@ pub(crate) fn blame(
             .args(&revision)
             .arg("--")
             .arg(git_path_os_string(path_bytes)?);
-        read(command, stop)
+        read(command, "The blame of this file", stop)
     };
     let mut output = run(&[])?;
     if !output.status.success() {
@@ -107,7 +107,7 @@ pub(crate) fn blame(
     }))
 }
 
-fn read(command: std::process::Command, stop: &AtomicBool) -> Result<Output, String> {
+fn read(command: std::process::Command, what: &str, stop: &AtomicBool) -> Result<Output, String> {
     let (output, truncated) = execute(
         command,
         Collect {
@@ -119,14 +119,14 @@ fn read(command: std::process::Command, stop: &AtomicBool) -> Result<Output, Str
         },
     )?;
     if truncated {
-        Err(too_large())
+        Err(too_large(what))
     } else {
         Ok(output)
     }
 }
 
-fn too_large() -> String {
-    format!("This file is too large: more than {} MiB", MAX_BYTES >> 20)
+fn too_large(what: &str) -> String {
+    format!("{what} is too large: more than {} MiB", MAX_BYTES >> 20)
 }
 
 /// Each line comes as `<commit id> <its number then> <its number now>`, the description of the commit the first time that it
@@ -231,7 +231,7 @@ pub(crate) fn versions(
         command.arg(revision(tip)?);
     }
     command.arg("--").arg(git_path_os_string(path_bytes)?);
-    let output = read(command, stop)?;
+    let output = read(command, "The history of this file", stop)?;
     if !output.status.success() {
         return Err(stderr_text(&output));
     }
@@ -269,11 +269,12 @@ fn parse_versions(output: &[u8], path_bytes: &[u8]) -> Option<(Vec<Version>, usi
             }
             // A merge has a colon, a status and a path for each parent; the changes of a commit are those made to the first one.
             let parents = record.iter().take_while(|byte| **byte == b':').count();
-            let renamed = raw_status(record)? == b'R';
+            // --follow goes on with the file that a new one is a copy of.
+            let has_former = matches!(raw_status(record)?, b'R' | b'C');
             let formers = if parents > 1 {
                 parents
             } else {
-                usize::from(renamed)
+                usize::from(has_former)
             };
             let mut paths = Vec::new();
             for _ in 0..=formers {
@@ -287,7 +288,7 @@ fn parse_versions(output: &[u8], path_bytes: &[u8]) -> Option<(Vec<Version>, usi
             if file.is_some() || !names.contains(&path) && names.iter().any(below) {
                 continue;
             }
-            file = changed_file(record, path, renamed.then(|| paths[0]));
+            file = changed_file(record, path, has_former.then(|| paths[0]));
             for name in paths {
                 if !names.contains(&name) {
                     names.push(name);

@@ -44,6 +44,8 @@ mod tags;
 const MAX_GIT_STDOUT_BYTES: usize = 512 * 1024;
 const MAX_GIT_STDERR_BYTES: usize = 16 * 1024;
 const COMMIT_PAGE_SIZE: usize = 500;
+/// How far back `load_more_commits` goes at once, as in the page, which draws a row for each commit (issue #64).
+const MAX_LISTED_COMMITS: usize = 20_000;
 const MAX_GRAPH_LANES: usize = 4096;
 /// Reference listings grow with the repository (about 100 bytes per ref), so they get a larger cap than diffs.
 const MAX_HISTORY_REFS_BYTES: usize = 16 * 1024 * 1024;
@@ -2307,15 +2309,17 @@ fn commit_page(
     graph_state: GraphState,
 ) -> Result<CommitPage, String> {
     let stashes = &history_refs.stashes;
-    let pages = until.map_or(1, |until| until.saturating_sub(skip) / COMMIT_PAGE_SIZE + 1);
-    let size = pages.saturating_mul(COMMIT_PAGE_SIZE);
+    let pages = until.map_or(1, |until| {
+        until.min(MAX_LISTED_COMMITS).saturating_sub(skip) / COMMIT_PAGE_SIZE + 1
+    });
+    let size = pages * COMMIT_PAGE_SIZE;
     let revisions = history_revisions(history_refs)?;
     if revisions.is_empty() {
         return Ok(page_commits(Vec::new(), size, graph_state, skip, stashes));
     }
 
     let skip_arg = format!("--skip={skip}");
-    let limit_arg = format!("--max-count={}", size.saturating_add(1));
+    let limit_arg = format!("--max-count={}", size + 1);
     let args = [
         "log",
         "--stdin",
@@ -2330,7 +2334,7 @@ fn commit_page(
         git_in(path, &args),
         Collect {
             input: Some(&revisions),
-            stdout_limit: pages.saturating_mul(MAX_GIT_STDOUT_BYTES),
+            stdout_limit: pages * MAX_GIT_STDOUT_BYTES,
             ..Collect::default()
         },
     )?;
@@ -2427,6 +2431,13 @@ struct AppStateInner {
 }
 
 impl AppState {
+    /// The flag that stops a long reading, made by whichever comes first: the reading, or what stops it.
+    fn stop_of_reading(&self, reading: u32) -> Arc<AtomicBool> {
+        let readings = self.0.readings.lock();
+        let mut readings = readings.unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(readings.entry(reading).or_default())
+    }
+
     /// Resolves `path` to its repository root and requires it to be the open repository.
     fn open_root(&self, path: &str) -> Result<String, String> {
         let open = self
@@ -2835,29 +2846,21 @@ async fn long_reading<T: Send + 'static>(
     action: impl FnOnce(&Path, &AtomicBool) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let app = state.inner().clone();
-    let readings = || {
-        app.0
-            .readings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    };
-    let stop = Arc::new(AtomicBool::new(false));
-    readings().insert(reading, Arc::clone(&stop));
+    let stop = app.stop_of_reading(reading);
     let result = in_open_repository(state, path, false, failure, move |root| action(root, &stop));
     let result = result.await;
-    readings().remove(&reading);
+    let readings = app.0.readings.lock();
+    readings
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&reading);
     result
 }
 
 #[tauri::command]
 fn stop_reading(state: tauri::State<'_, AppState>, reading: u32) {
-    let readings = state.0.readings.lock();
-    if let Some(stop) = readings
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&reading)
-    {
-        stop.store(true, Ordering::Relaxed);
-    }
+    state
+        .stop_of_reading(reading)
+        .store(true, Ordering::Relaxed);
 }
 
 /// The commits of the history that hold `text`, in its order; only those of the branch at `tip`, if any (issue #64).

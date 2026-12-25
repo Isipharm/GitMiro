@@ -374,6 +374,25 @@ fn lists_the_versions_of_a_file_under_the_names_it_had() {
 }
 
 #[test]
+fn a_copy_goes_on_with_the_versions_of_the_file_it_comes_from() {
+    let repo = TempRepo::new();
+    let text = "1\n2\n3\n4\n5\n";
+    let mut stream = commit("main", 1000, ADA, "Base", &file("a.txt", text));
+    stream += &commit("main", 2000, ADA, "Copy", &file("b.txt", text));
+    let edited = file("b.txt", "1\n2\n3\n4\nfive\n");
+    stream += &commit("main", 3000, ADA, "Edit", &edited);
+    import(&repo, &stream);
+    assert_eq!(
+        history(&repo, "b.txt", &["main"]),
+        [
+            "Edit: Modified b.txt",
+            "Copy: Added b.txt from a.txt",
+            "Base: Added a.txt"
+        ]
+    );
+}
+
+#[test]
 fn a_deleted_file_a_folder_in_its_place_and_a_submodule_have_a_history() {
     let repo = TempRepo::new();
     for (key, value) in commit_details::tests::HOSTILE_CONFIG {

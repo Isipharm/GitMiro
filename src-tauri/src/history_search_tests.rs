@@ -168,6 +168,8 @@ fn a_result_far_away_is_reached_in_one_reading() {
     assert_eq!(read(500, Some(999)), (500, 1000, true));
     assert_eq!(read(500, Some(1000)), (1000, 1500, true));
     assert_eq!(read(500, Some(3)), (500, 1000, true));
+    // A place that no history has is no reason to read without a limit.
+    assert_eq!(read(0, Some(usize::MAX)), (count, count, false));
 }
 
 #[test]

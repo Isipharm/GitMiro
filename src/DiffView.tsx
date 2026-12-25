@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type ReactNode, Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { ChangedFile } from "./CommitDetails";
+import { type ChangedFile, origin } from "./CommitDetails";
 import { type DiffLayout, keepLayout, parts, readLayout, sideBySide, unchangedLines, versionIds } from "./diff-layout";
 import {
   type Hunk,
@@ -422,7 +422,7 @@ export function CommitFileDiff({ path, commitId, source, file, onBack }: { path:
         {onBack && <button id="diff-back" className="button button-secondary" onClick={onBack}>Back to history</button>}
         <div>
           <h2 title={file.path}>{file.path}</h2>
-          <span>{source} {commitId.slice(0, 7)}{file.original && ` · renamed from ${file.original.path}`}</span>
+          <span>{source} {commitId.slice(0, 7)}{file.original && ` · ${origin(file)}`}</span>
         </div>
       </header>
       {error ? <p className="error-message" role="alert">{error}</p>
