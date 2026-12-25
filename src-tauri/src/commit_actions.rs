@@ -7,7 +7,7 @@ use crate::{
     execute_asking, git_in, git_text, hidden, merge,
     operation::CommitRef,
     stash::{compare, names, nothing_lost, nothing_replaced, slow, taken, unmark},
-    stderr_text, whole_status,
+    succeeded, whole_status,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path};
@@ -59,9 +59,9 @@ pub(crate) fn act(
 /// The submodules stay as they are, whatever `submodule.recurse` says.
 fn reset(root: &Path, id: &str, mode: &str) -> Result<(), String> {
     let args = ["reset", "--quiet", "--no-recurse-submodules", mode, id];
-    let (output, _) = execute_asking(git_in(root, &args), slow())?;
-    let reset = output.status.success().then_some(());
-    reset.ok_or_else(|| stderr_text(&output))
+    execute_asking(git_in(root, &args), slow())
+        .and_then(succeeded)
+        .map(drop)
 }
 
 /// The local changes were given up, but nothing else: Git writes the files of the commit over what stands in their place

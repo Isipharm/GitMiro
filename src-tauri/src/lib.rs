@@ -605,7 +605,11 @@ fn execute_asking(mut command: Command, options: Collect) -> Result<(Output, boo
 
 /// The output of a Git that succeeded; otherwise its error output is the error.
 fn execute_ok(command: Command, options: Collect) -> Result<Output, String> {
-    let (output, _) = execute(command, options)?;
+    execute(command, options).and_then(succeeded)
+}
+
+/// `execute_ok`, for what another function ran.
+fn succeeded((output, _): (Output, bool)) -> Result<Output, String> {
     if output.status.success() {
         Ok(output)
     } else {

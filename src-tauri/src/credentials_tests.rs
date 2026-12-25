@@ -2,8 +2,8 @@
 //! credential helper or a key of the user.
 use super::*;
 use crate::{
-    Collect, Stop, branches, execute_asking, fetch, file_version, git_command, push,
-    regression_tests::TempRepo, remotes, stderr_text, stdout_text, test_dirs::TempDir,
+    Collect, Stop, branches, execute_asking, fetch, file_version, git_command, interactive_rebase,
+    push, regression_tests::TempRepo, remotes, stderr_text, stdout_text, test_dirs::TempDir,
 };
 use serde_json::{Value, json};
 use std::{
@@ -483,6 +483,20 @@ fn a_commit_is_signed_with_an_ssh_key() {
     assert!(!errors.contains("incorrect passphrase"), "{errors}");
     assert_eq!(signed(&repo).len(), 3);
     assert_eq!(shown(&key).len(), 3);
+
+    // An interactive rebase: Git signs the commit that gets another message on its own, then those that it makes again.
+    let start = repo.text(&["rev-parse", "HEAD~2"]);
+    let steps = interactive_rebase::steps(&repo.path, &start).unwrap();
+    let mut steps = serde_json::to_value(steps).unwrap();
+    steps[0]["action"] = json!("reword");
+    steps[0]["message"] = json!("new");
+    let steps: Vec<_> = serde_json::from_value(steps).unwrap();
+    let token = branches::list(&repo.path).unwrap().token;
+    let typed = user(&key, &[Some("right"), Some("right")]);
+    interactive_rebase::run(&repo.path, &start, &steps, &token, false).unwrap();
+    typed.join().unwrap();
+    let log = [("three", true), ("new", true), ("one", false)];
+    assert_eq!(signed(&repo), log.map(|(name, is)| (name.to_owned(), is)));
 }
 
 /// The answers of gpg are those of GnuPG 2.4, `docs/issue-67/e2e-credentials.mjs` runs the real one.
