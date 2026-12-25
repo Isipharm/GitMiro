@@ -35,6 +35,10 @@ fn the_line_ends_the_message_once() {
             "Fix\n\nRefs: #7\nCo-authored-by: A <a@b.c>\n",
             "Fix\n\nRefs: #7\nCo-authored-by: A <a@b.c>\nSigned-off-by: Zoé <z@e.fr>\n",
         ),
+        (
+            "Fix\n\nCo-authored-by: A <a@b.c>\n(cherry picked from commit 1a2b)",
+            "Fix\n\nCo-authored-by: A <a@b.c>\n(cherry picked from commit 1a2b)\nSigned-off-by: Zoé <z@e.fr>\n",
+        ),
         // That of someone else stays.
         (
             "Fix\n\nSigned-off-by: A <a@b.c>",
@@ -44,10 +48,11 @@ fn the_line_ends_the_message_once() {
         assert_eq!(sign(message), signed);
         assert_eq!(sign(signed), signed);
     }
-    assert_eq!(
-        sign_off(true, "-- %user").sign("Fix", "Zoé", ""),
-        "Fix\n\n-- Zoé\n"
-    );
+    // Git removes the spaces at the end of a line.
+    for message in ["Fix", "Fix\n\n-- Zoé"] {
+        let signed = sign_off(true, "-- %user ").sign(message, "Zoé", "");
+        assert_eq!(signed.trim_end(), "Fix\n\n-- Zoé");
+    }
     assert_eq!(
         sign_off(false, "-- %user").sign("Fix\n", "Zoé", ""),
         "Fix\n"

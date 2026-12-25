@@ -68,16 +68,18 @@ impl SignOff {
     /// blank line, these would not be read any more.
     pub(crate) fn sign(&self, message: &str, name: &str, email: &str) -> String {
         let line = self.format.replace("%user", name).replace("%email", email);
-        let text = message.trim_end();
+        let (text, line) = (message.trim_end(), line.trim_end()); // as Git leaves them
         let done = text.is_empty() || text == line || text.ends_with(&format!("\n{line}"));
         if !self.enabled || done {
             return message.to_owned();
         }
         let trailer = |line: &str| {
-            line.split_once(": ").is_some_and(|(key, _)| {
-                key.bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            })
+            let key = line.split_once(": ").map(|(key, _)| key);
+            line.starts_with("(cherry picked from commit ")
+                || key.is_some_and(|key| {
+                    key.bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                })
         };
         let (_, last) = text.rsplit_once("\n\n").unwrap_or_default();
         let gap = if !last.is_empty() && last.lines().all(trailer) {

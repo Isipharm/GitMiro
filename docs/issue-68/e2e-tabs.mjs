@@ -89,8 +89,8 @@ async function switchGroup() {
   check("Escape did nothing to the diff of the other tab", await shows("[one] two") && await ev("return !!document.querySelector('.file-diff-view')"));
   await key("Escape", "Escape", 27);
   check("it closes the one that shows", await wait("!document.querySelector('.file-diff-view')", 5000));
-  await control("p");
-  check("Ctrl+P asks for this repository only", await wait(`document.querySelectorAll('${DIALOG}').length===1`, 5000), String(await ev(`return document.querySelectorAll('${DIALOG}').length`)));
+  await control("b"); // these repositories have no remote to push to
+  check("Ctrl+B asks for this repository only", await wait(`document.querySelectorAll('${DIALOG}').length===1`, 5000), String(await ev(`return document.querySelectorAll('${DIALOG}').length`)));
   await next(); await control("w"); await control("t"); await sleep(300);
   check("a dialog keeps the tabs as they are", await tabs() === "[one] two", await tabs());
   await escape();

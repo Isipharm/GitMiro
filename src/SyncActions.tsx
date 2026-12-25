@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type SyntheticEvent } from "react";
 import { pullSource, type Branch, type Branches, type Invoke } from "./branches";
+import { NO_REMOTE } from "./RemoteActions";
 import type { Listen, Remotes } from "./remotes";
 import { useSettings } from "./SettingsProvider";
 import { shortcutText } from "./shortcuts";
@@ -23,6 +24,7 @@ export function SyncActions({ ref, path, branches, remotes, networkBusy, locked,
   const branch = branchOf(branches);
   const source = branches && pullSource(branches);
   const noSource = typeof source === "string" ? source : null;
+  const noRemote = remotes && !remotes.remotes.length ? NO_REMOTE : null;
   const remoteNames = useMemo(() => remotes?.remotes.map(r => r.name) ?? [], [remotes]);
   const context = `${path}:${branches?.token ?? ""}:${remotes?.token ?? ""}`;
   const pushContextRef = useRef(context);
@@ -101,7 +103,7 @@ export function SyncActions({ ref, path, branches, remotes, networkBusy, locked,
       {branch.upstream?.gone && <p className="sync-warning">The tracked remote branch is missing locally. Last fetched refs do not prove current server state.</p>}
       <div className="branch-actions">
         <button className="status-action" type="button" title={noSource??shortcutText("pull")} disabled={locked||operationBusy||noSource!==null} onClick={e=>onPull(source as Branch,e.currentTarget)}>Pull… <kbd>{shortcutText("pull")}</kbd></button>
-        <button className="status-action" type="button" title={shortcutText("push")} disabled={locked||operationBusy} onClick={e=>openPush(e.currentTarget)}>Push… <kbd>{shortcutText("push")}</kbd></button>
+        <button className="status-action" type="button" title={noRemote??shortcutText("push")} disabled={locked||operationBusy||noRemote!==null} onClick={e=>openPush(e.currentTarget)}>Push… <kbd>{shortcutText("push")}</kbd></button>
       </div>
     </>}
     {push&&<dialog className="dialog branch-dialog sync-dialog" aria-labelledby="sync-push-title" ref={node=>{pushRef.current=node;if(node&&!node.open){node.showModal();node.querySelector<HTMLElement>("[data-cancel]")?.focus();}}} onCancel={onEscape}>

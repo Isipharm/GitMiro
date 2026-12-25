@@ -436,6 +436,7 @@
 .operation-dialog textarea,
 .rebase-steps textarea,
 .file-filter input,
+.reference-filter input,
 .dialog input:not([type="checkbox"], [type="radio"]) {
   width: 100%;
   min-height: 36px;
@@ -456,6 +457,7 @@
 .operation-dialog textarea:focus-visible,
 .rebase-steps textarea:focus-visible,
 .file-filter input:focus-visible,
+.reference-filter input:focus-visible,
 .dialog input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -2585,7 +2587,26 @@ button.blame-commit:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* Issue #73: the menus. The dialog has no room of its own: an event on it is one outside the menu. */
+/* Issue #73: its buttons without a box. */
+.context-menu button,
+.tool button,
+.reference-title,
+.reference-fold,
+.bottom-bar button {
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.context-menu button:focus-visible,
+.tool button:focus-visible,
+.bottom-bar button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The menus. The dialog has no room of its own: an event on it is one outside the menu. */
 .context-menu {
   right: auto;
   bottom: auto;
@@ -2625,22 +2646,13 @@ button.blame-commit:focus-visible {
   width: 100%;
   min-height: 30px;
   padding: 4px 10px;
-  border: 0;
   border-radius: 5px;
   color: inherit;
-  background: none;
-  font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 
 .context-menu button:hover {
   background: var(--surface-hover);
-}
-
-.context-menu button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
 }
 
 .context-menu .context-menu-danger {
@@ -2670,12 +2682,8 @@ button.blame-commit:focus-visible {
   align-items: center;
   gap: 6px;
   padding: 0 9px;
-  border: 0;
   border-radius: 6px;
   color: var(--ink);
-  background: none;
-  font: inherit;
-  cursor: pointer;
 }
 
 .tool button + button {
@@ -2684,11 +2692,6 @@ button.blame-commit:focus-visible {
 
 .tool button:hover:not(:disabled) {
   background: var(--surface-hover);
-}
-
-.tool button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
 }
 
 .tool button:disabled {
@@ -2730,18 +2733,11 @@ button.blame-commit:focus-visible {
 }
 
 .reference-filter input {
-  width: 100%;
   min-height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--ink);
-  background: var(--surface-window);
-  font: inherit;
+  padding-block: 0;
   font-size: 12px;
 }
 
-.reference-filter input:focus-visible,
 .reference-title:focus-visible,
 .reference-fold:focus-visible {
   outline: 2px solid var(--accent);
@@ -2754,15 +2750,11 @@ button.blame-commit:focus-visible {
   align-items: center;
   gap: 6px;
   padding: 2px 0;
-  border: 0;
   border-radius: 4px;
   color: inherit;
-  background: none;
-  font: inherit;
   letter-spacing: inherit;
   text-align: left;
   text-transform: inherit;
-  cursor: pointer;
 }
 
 .reference-title .status-count {
@@ -2776,11 +2768,8 @@ button.blame-commit:focus-visible {
 .reference-fold {
   flex: none;
   padding: 0 6px;
-  border: 0;
   border-radius: 5px;
   color: var(--ink-muted);
-  background: none;
-  cursor: pointer;
 }
 
 .reference-title:hover,
@@ -2844,22 +2833,13 @@ button.blame-commit:focus-visible {
   align-items: center;
   gap: 6px;
   padding: 0 6px;
-  border: 0;
   border-radius: 5px;
   color: var(--ink-muted);
-  background: none;
-  font: inherit;
   font-size: 11px;
-  cursor: pointer;
 }
 
 .bottom-bar button:hover {
   color: var(--ink);
-}
-
-.bottom-bar button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
 }
 
 .bottom-bar svg {

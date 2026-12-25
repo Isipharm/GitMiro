@@ -2,6 +2,7 @@
 // and the quick actions run the same commands.
 import type { MenuGroups, MenuItem } from "./menus";
 import { withShortcut } from "./shortcuts";
+import { Chevron } from "./SidePanel";
 
 export type Command = Pick<MenuItem, "run" | "blocked">;
 export type CommandName = "refresh" | "fetch" | "pull" | "pullOther" | "push" | "pushTags" | "forcePush" | "prune" | "branch" | "stash" | "stashMessage" | "popStash" | "terminal";
@@ -48,7 +49,7 @@ export function Toolbar({ commands, ahead, rebase, onMenu }: {
             disabled={menu.every((item) => item.blocked)}
             onClick={(event) => onMenu(event.currentTarget, label, [menu])}
           >
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z" /></svg>
+            <Chevron open />
           </button>
         )}
       </span>

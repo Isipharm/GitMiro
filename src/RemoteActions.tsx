@@ -18,6 +18,7 @@ import {
 import { showModal } from "./dialog";
 
 export const FETCH_RUNNING = "A fetch is running: wait for it to finish or cancel it.";
+export const NO_REMOTE = "Not available without a remote repository";
 
 /** What a remote offers, for its details and its menu, each with why it is refused. */
 export function remoteActions(remote: Remote, fetching: boolean, onAction: (action: RemoteAction, opener: HTMLElement) => void, onFetch: Run) {

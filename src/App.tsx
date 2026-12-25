@@ -65,7 +65,7 @@ import {
   runOperation,
   sidesText,
 } from "./operations";
-import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, RemoteDetails, RemoteDialog, remoteActions } from "./RemoteActions";
+import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, NO_REMOTE, RemoteDetails, RemoteDialog, remoteActions } from "./RemoteActions";
 import { Chevron, PaneEdge, Section, usePaneWidths } from "./SidePanel";
 import { type Stash, type StashAction, StashButtons, StashDialog, StashList } from "./StashActions";
 import { SubmoduleActions, useSubmodules } from "./SubmoduleActions";
@@ -1471,6 +1471,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const remoteReferences = repository?.history_refs.references.filter((reference) => reference.kind === "remote") ?? [];
   const orphanReferences = remoteReferences.filter((reference) => holds(reference.name, refFilter)
     && !remotes?.remotes.some((remote) => ownsRef(remote, `refs/remotes/${reference.name}`)));
+  const branchesOf = (remote: Remote) => remoteReferences
+    .filter(({ name }) => ownsRef(remote, `refs/remotes/${name}`) && holds(name.slice(remote.name.length + 1), refFilter));
 
   // A sidebar reference: a click filters the history, the selected branch shows its details and actions.
   function referenceItem(reference: GitReference) {
@@ -1764,13 +1766,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // Issue #73: what the toolbar, the shortcuts and the quick actions run, each with why it cannot be done now.
   const currentBranch = branches?.local.find((branch) => branch.current);
   const source = branches && pullSource(branches);
-  const network = remotes && !remotes.remotes.length ? "Not available without a remote repository" : fetching ? FETCH_RUNNING : branchBusy || !remotes;
+  const network = remotes && !remotes.remotes.length ? NO_REMOTE : fetching ? FETCH_RUNNING : branchBusy || !remotes;
   const pull = (rebase = settings.pull_with_rebase) => ({
     blocked: typeof network === "string" ? network : typeof source === "string" ? source : network || !source,
     run: (opener: HTMLElement) => openBranchDialog("pull", source as Branch, opener, undefined, rebase),
   });
-  const push = (change?: Parameters<SyncHandle["push"]>[1]) => ({
-    blocked: typeof network === "string" ? network : branches && !currentBranch ? "No branch is checked out." : network || !branches,
+  const push = (change?: Parameters<SyncHandle["push"]>[1], refusal?: string | false) => ({
+    blocked: typeof network === "string" ? network : branches && !currentBranch ? "No branch is checked out." : network || !branches || refusal,
     run: (opener: HTMLElement) => syncRef.current?.push(opener, change),
   });
   const commands: Commands = {
@@ -1780,7 +1782,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     pullOther: pull(!settings.pull_with_rebase),
     push: push(),
     pushTags: push({ tags: true }),
-    forcePush: push({ mode: "force_with_lease" }),
+    // Git has no lease on a branch that the remote does not have.
+    forcePush: push({ mode: "force_with_lease" }, (!currentBranch?.upstream || currentBranch.upstream.gone) && "This branch has no upstream to overwrite: push it first"),
     prune: { blocked: network, run: (opener) => void pruneBranches(opener) },
     branch: { blocked: branches ? actionBlocker("create", null, branches.head) ?? branchBusy : true, run: (opener) => openBranchDialog("create", null, opener) },
     stash: { blocked: nothingToStash ?? branchBusy, run: (opener) => void changeStash("push", opener) },
@@ -1824,9 +1827,15 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   }
 
   async function saveIdentities(global: Identity, local: Identity) {
-    const identities = await invoke<Identities>("save_identities", { path: repository?.path, global, local });
-    showIdentities(identities);
-    for (const page of tabs.pages.values()) page.identify(identities.global_identity);
+    const path = repository?.path;
+    const show = (identities: Identities) => {
+      showIdentities(identities);
+      for (const page of tabs.pages.values()) page.identify(identities.global_identity);
+    };
+    show(await invoke<Identities>("save_identities", { path, global, local }).catch(async (error) => {
+      show(await invoke<Identities>("read_identities", { path })); // one of them may be saved
+      throw error;
+    }));
     setActivity("Git identity saved");
   }
 
@@ -2373,7 +2382,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               <Section
                 className="remotes-group"
                 label="Remotes"
-                count={remotes?.remotes.length}
+                // The filter keeps branches, which do not show as long as this is folded.
+                count={refFilter.trim() ? orphanReferences.length + (remotes?.remotes ?? []).flatMap(branchesOf).length : remotes?.remotes.length}
                 folded
                 always={<>
                   {fetchRun?.path === repository.path && (
@@ -2462,7 +2472,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                       )}
                       {!foldedRemotes.includes(remote.name) && (
                         <ul className="remote-branches">
-                          {remoteReferences.filter(({ name }) => ownsRef(remote, `refs/remotes/${name}`) && holds(name.slice(remote.name.length + 1), refFilter)).map(referenceItem)}
+                          {branchesOf(remote).map(referenceItem)}
                         </ul>
                       )}
                     </li>

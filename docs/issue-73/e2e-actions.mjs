@@ -274,7 +274,7 @@ async function toolbar() {
   await openRepository(alone);
   const none = "(Not available without a remote repository)";
   check("without a remote, the network says why it is off", await tools() === `Fetch ${none}, Pull ${none}, Push ${none}, Prune ${none}, Branch, Stash (There is nothing to stash), Terminal`, await tools());
-  check("nor do their menus open", await ev(`return ${arrow("Pull")}.disabled&&${arrow("Push")}.disabled&&${arrow("Stash")}.disabled`));
+  check("nor do their menus open, nor does the button of the side panel", await ev(`return ${arrow("Pull")}.disabled&&${arrow("Push")}.disabled&&${arrow("Stash")}.disabled&&${button(SIDE, "Push…")}.disabled`));
 
   const { repo, push } = withRemote({ "f.txt": "1\n" });
   push("Theirs", { "theirs.txt": "1\n" }); git(repo, "fetch", "-q"); git(repo, "tag", "v1");
@@ -319,6 +319,10 @@ async function toolbar() {
   check("the buttons keep their names", await tools() === "Fetch, Pull, Push 2, Prune, Branch, Stash, Terminal", await tools());
   await shot("toolbar-narrow");
   await cdp("Emulation.clearDeviceMetricsOverride");
+  git(repo, "switch", "-q", "-c", "local"); await press("F5"); await wait("document.querySelector('.reference-item-current .reference-name')?.textContent==='local'");
+  await click(arrow("Push"));
+  await offers("a branch that was never pushed has nothing to force", "Push including tags…, !×Force push…");
+  await key("Escape", "Escape", 27); await gone();
   check("no error", await alerted() === "", await alerted());
 }
 
@@ -364,6 +368,10 @@ async function panel() {
   check("it stays when the repository is read again", await wait(row(theirs)) && await ev("return document.getElementById('reference-filter').value") === "FIX" && await names("Remotes") === "origin,origin/fix" && await focused("document.getElementById('reference-filter')"));
   await key("Escape", "Escape", 27);
   check("Escape empties it and leaves the field", await wait("document.getElementById('reference-filter').value===''") && await ev("return document.activeElement!==document.getElementById('reference-filter')") && await names("Local branches") === "feature/two,Alpha,feature/one,main,zeta");
+
+  await ev("document.getElementById('reference-filter').focus()"); await cdp("Input.insertText", { text: "e" });
+  check("the count of the remotes is then that of their branches", await wait(`${title("Local branches")}.innerText.endsWith('3')`) && await sections() === "- local branches 3, - remotes 2, + tags 0, - stashes 2, - submodules 0", await sections());
+  await key("Escape", "Escape", 27); await wait(`${title("Local branches")}.innerText.endsWith('5')`);
 
   // A fetch asked for in the toolbar shows even with its section folded.
   await click(title("Remotes")); await click(tool("Fetch")); await click(button(DIALOG, "Fetch"));
@@ -498,6 +506,12 @@ async function author_() {
   rmSync(`${gitConfig}.lock`);
   await press("Ctrl+B"); await click(SAVE);
   check("then it can be saved again", await closed() && global("user.email") === "new@example.invalid" && await author() === 'Zoé "Z" B <new@example.invalid>', await author());
+
+  // The global one is written, not that of the repository.
+  const lock = join(repo, ".git", "config.lock"); writeFileSync(lock, "");
+  await click(AUTHOR); await heading(); await type("global-email", "part@example.invalid"); await type("local-name", "Other"); await click(SAVE);
+  await wait(`/could not lock config file/.test(document.querySelector('${DIALOG} [role=alert]')?.innerText)`); rmSync(lock); await escape();
+  check("what could be saved shows, even when the rest could not", global("user.email") === "part@example.invalid" && await wait(`${AUTHOR}.innerText==='Zoé "Z" B <part@example.invalid>'`, 5000), await author());
 
   // Another tab, without an identity of its own.
   await press("Ctrl+T"); await wait("document.getElementById('open-repository')"); await ev(`window.chosen=${JSON.stringify(other)}`); await press("Ctrl+O");

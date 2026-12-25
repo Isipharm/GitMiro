@@ -1933,20 +1933,19 @@ pub(crate) fn confirm(
         }
     }
     // Issue #73: the commit is signed like any other made here.
-    let typed = message.is_some();
-    let text = message.or(preparation.message.as_deref());
-    let signed = match text.filter(|_| preparation.message_editable) {
-        Some(text) => match sign_off::sign_as_committer(root, text) {
-            Ok(signed) => Some(signed),
-            Err(error) => {
-                let message = format!("{error}. Nothing was changed");
-                return refused(action, refusal(C::Unverifiable, message));
-            }
-        },
-        None => None,
+    let (typed, proposed) = (message.is_some(), preparation.message.as_deref());
+    let text = message
+        .or(proposed)
+        .filter(|_| preparation.message_editable);
+    let signed = text.map(|text| sign_off::sign_as_committer(root, text));
+    let signed = match signed.transpose() {
+        Ok(signed) => signed,
+        Err(error) => {
+            let message = format!("{error}. Nothing was changed");
+            return refused(action, refusal(C::Unverifiable, message));
+        }
     };
-    let signed = signed.as_deref();
-    let message = signed.filter(|signed| Some(*signed) != preparation.message.as_deref());
+    let message = signed.as_deref().filter(|signed| Some(*signed) != proposed);
     // Some of its letters could not be read: written back like this, they would be lost.
     if !typed && message.is_some_and(|message| message.contains('\u{FFFD}')) {
         return refused(
