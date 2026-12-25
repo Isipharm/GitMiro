@@ -1142,8 +1142,8 @@ fn waits_for_the_mutation_lock_and_blocks_remote_changes_while_it_runs() {
     assert_eq!(outcomes(&report), [("origin", Outcome::Fetched)]);
 
     // While a fetch holds its slot, add, edit and remove are refused (lib.rs checks it under the mutation lock).
-    let app = crate::AppState::default();
-    let running = app.0.fetches.start("op").unwrap();
+    let app = crate::Repository::default();
+    let running = app.fetches.start("op").unwrap();
     assert!(
         crate::no_fetch_running(&app)
             .unwrap_err()
@@ -1163,13 +1163,13 @@ fn a_fetch_and_a_remote_change_started_together_never_both_go_through() {
     let silent = format!("http://127.0.0.1:{}/x.git", local_server(None));
     repo.git(&["remote", "add", "origin", &silent]);
     for round in 0..8 {
-        let app = crate::AppState::default();
+        let app = crate::Repository::default();
         let shown = token(&repo);
         let barrier = std::sync::Barrier::new(2);
         let (fetched, added) = thread::scope(|scope| {
             let fetcher = scope.spawn(|| {
                 barrier.wait();
-                let running = app.0.fetches.start("op")?;
+                let running = app.fetches.start("op")?;
                 fetch(
                     &repo.path,
                     &shown,
@@ -1178,7 +1178,7 @@ fn a_fetch_and_a_remote_change_started_together_never_both_go_through() {
                     "op",
                     &Context {
                         git: git_without_credential_helpers,
-                        mutation: &app.0.mutation,
+                        mutation: &app.mutation,
                         cancel: &running.cancel,
                         stall: STALL,
                     },
@@ -1188,7 +1188,7 @@ fn a_fetch_and_a_remote_change_started_together_never_both_go_through() {
             let adder = scope.spawn(|| {
                 barrier.wait();
                 let added = {
-                    let _mutation = app.0.mutation.lock().unwrap();
+                    let _mutation = app.mutation.lock().unwrap();
                     crate::no_fetch_running(&app).and_then(|()| {
                         crate::remotes::add(
                             &repo.path,
@@ -1199,7 +1199,7 @@ fn a_fetch_and_a_remote_change_started_together_never_both_go_through() {
                         )
                     })
                 };
-                app.0.fetches.cancel("op");
+                app.fetches.cancel("op");
                 added
             });
             (fetcher.join().unwrap(), adder.join().unwrap())
@@ -1211,7 +1211,7 @@ fn a_fetch_and_a_remote_change_started_together_never_both_go_through() {
             }
             _ => panic!("round {round}: fetch {fetched:?}, add {added:?}"),
         }
-        assert!(!app.0.fetches.is_running() && app.0.mutation.try_lock().is_ok());
+        assert!(!app.fetches.is_running() && app.mutation.try_lock().is_ok());
     }
 }
 

@@ -32,7 +32,7 @@ await send("Accessibility.enable");
 await send("Page.enable");
 await waitFor("document.body");
 const big = join(fixtures, "big");
-await ev(`localStorage.setItem('gitmiro.recentRepositories', ${JSON.stringify(JSON.stringify([big]))}); location.reload();`);
+await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', ${JSON.stringify(JSON.stringify([big]))}); location.reload();`);
 await sleep(600);
 await waitFor("document.querySelector('.recent-repository')");
 

@@ -439,7 +439,7 @@ export async function runOperation<Summary>(invoke: Invoke, path: string, prompt
   const attempt = <T>(command: string, commandArgs: Record<string, unknown>) =>
     invoke<T>(command, commandArgs).then((value) => ({ value, error: null }), (error) => ({ value: null, error: String(error) }));
   const { value: outcome, error } = await attempt<Outcome>("confirm_operation_action", args);
-  const { value: summary, error: reloadError } = await attempt<Summary>("open_repository", { path });
+  const { value: summary, error: reloadError } = await attempt<Summary>("read_repository", { path });
   const { value: branches, error: branchesError } = await attempt<Branches>("list_branches", { path });
   return { outcome, error, summary, reloadError, branches, branchesError };
 }

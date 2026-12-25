@@ -234,7 +234,7 @@ try {
   await launch();
   check("v1 settings: dark applied at startup", (await ev("return document.documentElement.dataset.theme")) === "dark");
   check("v1 settings: loading leaves the file untouched", readFileSync(settingsFile, "utf8") === v1);
-  await ev(`localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(repo)}, "C:\\\\gm81\\\\kept-recent"]))`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(repo)}, "C:\\\\gm81\\\\kept-recent"]))`);
   await send("Page.reload");
   await waitFor("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");

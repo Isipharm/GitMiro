@@ -70,7 +70,8 @@ async function dialogGroup() {
   check("they are there after a restart", await value("terminal_path") === "wt" && await text(STATUS) === "No changes");
   await escape();
   writeFileSync(FILE, JSON.stringify({ ...stored(), scale_ui: 42, theme: "light", surprise: "hunter2" })); await restart();
-  const notice = await ev("return document.querySelector('.activity').innerText");
+  await wait("document.querySelector('.activity').innerText");
+  const notice = await text(".activity");
   check("a value that cannot be used only loses itself", /scale_ui, \[unknown name\]/.test(notice) && !/hunter2|42/.test(notice) && await ev("return document.documentElement.dataset.theme") === "light", notice);
   await openSettings("Tools"); await shot("notice"); await type("terminal_path", "pwsh"); await save();
   const kept = readdirSync(DATA).find((name) => name.startsWith("settings.invalid-"));
@@ -203,7 +204,7 @@ async function gitGroup() {
   await clickOn(button(DIALOG, "Normal push")); check("unless it is changed", await text(`${DIALOG} h2`) === "Push branch"); await escape();
   git(repo, "switch", "-qc", "new"); await openRepository(repo); await clickOn(PUSH); await wait(`document.querySelector('${DIALOG} h2')`);
   check("a branch that the remote does not have starts with a normal one", await text(`${DIALOG} h2`) === "Push branch"); await escape();
-  await clickOn(button(".repository-toolbar", "Clone"));
+  await clickOn("document.querySelector('.tab-new')"); await clickOn(button(".welcome-panel", "Clone"));
   check("a clone goes to the folder of the settings", await ev(`return ${id("clone-parent")}.value`) === work); await escape();
 }
 

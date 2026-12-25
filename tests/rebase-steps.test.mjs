@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canJoin, moved, planned, sentSteps, stepsBlocker, subject } from "../src/rebase-steps.ts";
+import { moved } from "../src/drag.ts";
+import { canJoin, planned, sentSteps, stepsBlocker, subject } from "../src/rebase-steps.ts";
 
 const steps = ["One\n\nBody\n", "Two\n", ""].map((message, index) => ({ id: String(index + 1).repeat(40), action: "pick", message }));
 const as = (...actions) => steps.map((step, index) => ({ ...step, action: actions[index] }));
