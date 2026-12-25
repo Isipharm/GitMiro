@@ -3,7 +3,15 @@
 // And the selection of several files to stage or unstage (issue #54).
 
 export type StatusGroup = "staged" | "unstaged";
-export type StatusEntry = { path: string; path_bytes: number[]; kind: "added" | "modified" | "removed" | "conflicting"; submodule: boolean };
+export type StatusEntry = {
+  path: string;
+  path_bytes: number[];
+  kind: "added" | "modified" | "removed" | "conflicting";
+  submodule: boolean;
+  /** For a submodule: it is at another commit than the recorded one, or its own files changed. */
+  other_commit: boolean;
+  changed_inside: boolean;
+};
 export type DiffLine = { kind: "context" | "added" | "removed"; text: string; no_newline: boolean };
 export type Hunk = { old_start: number; new_start: number; lines: DiffLine[] };
 export type HunkSelection = { hunk: number; lines: number[] };
