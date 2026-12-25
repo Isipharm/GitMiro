@@ -1474,6 +1474,10 @@ button.blame-commit:focus-visible {
   overflow: hidden;
 }
 
+.commit-refs:not(:empty) {
+  padding-right: 6px;
+}
+
 .ref-chip {
   max-width: 180px;
   overflow: hidden;
@@ -1821,7 +1825,7 @@ button.blame-commit:focus-visible {
 }
 
 .setting .amend-option ~ p {
-  padding-left: 25px; /* under the text of the box */
+  padding-left: 28px; /* under the text of the box */
 }
 
 .settings-dialog select,

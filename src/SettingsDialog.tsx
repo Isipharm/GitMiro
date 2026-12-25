@@ -171,7 +171,7 @@ function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: ()
       <fieldset>
         <legend>Dates</legend>
         {flag("date_format_use_default", "Use the format of the system", `Such as ${formatDate(now, { ...draft, date_format_use_default: true }, "full")}`)}
-        {line("date_format_custom_format", "Custom format", `${custom ? `Such as ${custom}. ` : custom === null ? "This is not a date format. " : ""
+        {line("date_format_custom_format", "Custom format", `${custom ? `Such as ${custom}. ` : custom === null && !problem ? "This is not a date format. " : ""
           }d is the day, M the month, y the year and E the day of the week, as in EEE dd MMM yyyy. Other words go between quotes.`, draft.date_format_use_default)}
         {flag("date_format_is_24h", "24-hour time", "17:30 rather than 05:30 PM, with a custom format.", draft.date_format_use_default)}
         {flag("date_format_use_relative", "Say Today and Yesterday", "Instead of the date.")}
@@ -199,7 +199,7 @@ function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: ()
       <fieldset>
         <legend>Proxy</legend>
         {flag("use_proxy", "Use a proxy", "For the remotes reached over HTTP or HTTPS, not over SSH. Without it, the configuration of Git decides.")}
-        {choice("proxy_type", "Type", [["http", "HTTP"], ["socks", "SOCKS 5"]], "The proxy finds the address of the remote.", !draft.use_proxy)}
+        {choice("proxy_type", "Type", [["http", "HTTP"], ["socks", "SOCKS 5"]], "What the proxy itself speaks, whatever the address of the remote.", !draft.use_proxy)}
         {line("proxy_host_name", "Host name", "Its name or its address, such as proxy.example", !draft.use_proxy)}
         <div className="setting">
           <label htmlFor="proxy_port_number">Port</label>

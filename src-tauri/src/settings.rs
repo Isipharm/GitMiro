@@ -434,7 +434,7 @@ pub(crate) fn load(dir: &Path) -> LoadedSettings {
         Stored::Invalid(settings, reason) => LoadedSettings::new(
             settings,
             Some(format!(
-                "{reason}. Default settings are used instead; the file is kept under another name on the next save."
+                "{reason}. The defaults are used instead; the file is kept under another name on the next save."
             )),
         ),
         Stored::Locked(reason) => LoadedSettings::defaults(reason),

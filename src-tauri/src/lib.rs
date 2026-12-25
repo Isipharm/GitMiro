@@ -1973,7 +1973,7 @@ fn network_error(output: &Output, command: &str) -> String {
     }
     if PROXY_AUTH_ERRORS.iter().any(|error| detail.contains(error)) {
         return format!(
-            "Authentication failed: the proxy refused the user name or the password. Its user name is in the settings\n{detail}"
+            "Authentication failed: the proxy refused the user name or the password, or was given none: check the settings, then try again\n{detail}"
         );
     }
     if CLONE_AUTH_ERRORS.iter().any(|error| detail.contains(error)) {
