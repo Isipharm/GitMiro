@@ -61,7 +61,7 @@ pub(crate) struct PushReport {
 }
 
 impl PushReport {
-    /// What the remote does not have after this push, or may not have, and why, for the log.
+    /// For the log: what the remote does not have after this push, or may not have, and what failed here once it has it.
     fn failure(&self) -> Option<String> {
         let mut lines = match self.outcome {
             Outcome::LeaseStale
@@ -78,6 +78,11 @@ impl PushReport {
             let refused = tag.refused.as_ref()?;
             Some(format!("tag '{}': {refused}", tag.name))
         }));
+        for update in [&self.tracking, &self.upstream].into_iter().flatten() {
+            if let LocalUpdate::Unconfirmed { message } = update {
+                lines.extend([(*message).to_owned(), log::last_printed()]);
+            }
+        }
         let Target {
             remote,
             destination,

@@ -582,8 +582,15 @@ fn tracking_hook_refusal_preserves_push_success_and_skips_upstream() {
     let mut request = request("refs/heads/topic", Mode::Normal);
     request.set_upstream = true;
     let token = session.confirmation(&repo, request.clone());
-    let result = session.push(&repo, &token, None).unwrap();
+    let (result, log) = logged(|| session.push(&repo, &token, None));
+    let result = result.unwrap();
     assert_eq!(result["outcome"], "published", "{result}");
+    assert!(
+        log.len() == 1
+            && log[0].contains("Could not confirm the local tracking ref update")
+            && log[0].contains("aborted by"),
+        "{log:?}"
+    );
     assert_eq!(result["tracking"]["state"], "unconfirmed");
     assert_eq!(result["upstream"]["state"], "skipped");
     assert_eq!(
@@ -604,8 +611,15 @@ fn tracking_hook_refusal_preserves_push_success_and_skips_upstream() {
     );
     request.destination = "refs/heads/topic-lock".to_owned();
     let token = session.confirmation(&repo, request);
-    let result = session.push(&repo, &token, None).unwrap();
+    let (result, log) = logged(|| session.push(&repo, &token, None));
+    let result = result.unwrap();
     assert_eq!(result["outcome"], "published");
+    assert!(
+        log.len() == 1
+            && log[0].contains("Could not confirm the upstream configuration")
+            && log[0].contains("could not lock config file"),
+        "{log:?}"
+    );
     assert_eq!(result["tracking"]["state"], "updated");
     assert_eq!(result["upstream"]["state"], "unconfirmed");
     assert!(
