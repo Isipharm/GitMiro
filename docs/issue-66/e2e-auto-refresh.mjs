@@ -119,6 +119,10 @@ async function operationsGroup() {
   await openCalm(repo);
   await shows("a merge that stops on a conflict: its banner", () => run(repo, ["merge", "theirs"]), bannerSays("1 conflict"));
   await shot("merge-in-a-terminal");
+  // A command that waits for its editor holds the index.
+  const lock = join(repo, ".git", "index.lock"), held = bannerSays("index.lock exists");
+  writeFileSync(lock, ""); await gainFocus(); await wait(held); await calm();
+  await shows("the end of a lock that the return to the window had shown", () => rmSync(lock), `!(${held})`);
   await click(id("operation-resolve")); await click(button(".conflict-block-actions", "Incoming")); await click(button(".conflict-result", "Edit result"));
   await wait("document.activeElement.className==='conflict-edit'"); await cdp("Input.insertText", { text: "by hand" });
   const resolution = "const {value,selectionStart}=document.activeElement;return value+'|'+selectionStart", typed = await ev(resolution);
@@ -343,7 +347,11 @@ async function limitsGroup() {
   await shows("a commit", () => git(linked, "commit", "-q", "-m", "In the worktree"), first("In the worktree"));
   await shows("a branch made from the other worktree", () => git(repo, "branch", "there"), branch("there"));
 
-  // Another repository takes its place.
+  // Another repository takes its place, whichever is read first: a refresh of the one before may still run.
+  const wrong = await ev(`const call=window.__TAURI_INTERNALS__.invoke,[before,after]=${JSON.stringify([linked, other])};let wrong=0;
+    for(let round=0;round<6;round++){const late=call('open_repository',{path:before});await new Promise((done)=>setTimeout(done,20));await Promise.all([late,call('open_repository',{path:after})]);
+      await call('refresh_repository_status',{path:after}).catch(()=>wrong++)}return wrong`);
+  check("the last repository asked for is the open one", wrong === 0, `${wrong} of 6 rounds went wrong`);
   await openCalm(repo);
   const from = ipc.length;
   write(linked, "a.txt", "nobody looks\n"); await sleep(2000);
