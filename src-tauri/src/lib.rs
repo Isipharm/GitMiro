@@ -28,6 +28,7 @@ mod file_history;
 mod file_version;
 mod hidden;
 mod history_search;
+mod interactive_rebase;
 mod merge;
 mod operation;
 mod pull;
@@ -3121,6 +3122,24 @@ async fn reset_losses(
     .await
 }
 
+/// What deleting the remote branch `refname`, shown at `expected_id`, would lose (issue #61).
+#[tauri::command]
+async fn remote_branch_losses(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+    expected_id: String,
+) -> Result<commit_actions::Lost, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read what would be lost",
+        move |root| commit_actions::lost_with(root, &refname, &expected_id),
+    )
+    .await
+}
+
 /// Rebases the current branch onto the branch `refname`, unless it no longer points to `expected_id` or the repository no
 /// longer reads as it did for `token` (issue #58). Conflicts leave the rebase in progress: this is not an error.
 #[tauri::command]
@@ -3139,6 +3158,51 @@ async fn rebase_branch(
         "Could not rebase the branch",
         move |root| {
             let autostash_kept = merge::rebase(root, &refname, &expected_id, &token, autostash)?;
+            Ok(RepositorySummary {
+                autostash_kept,
+                ..repository_summary(root)?
+            })
+        },
+    )
+    .await
+}
+
+/// The commits that `interactive_rebase` makes again onto the commit `commit_id`, all picked (issue #62).
+#[tauri::command]
+async fn interactive_rebase_steps(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    commit_id: String,
+) -> Result<Vec<interactive_rebase::Step>, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not list the commits",
+        move |root| interactive_rebase::steps(root, &commit_id),
+    )
+    .await
+}
+
+/// Makes these commits again onto the commit `commit_id`, in this order and as each step says, unless the repository no
+/// longer reads as it did for `token` (issue #62). A stop, on conflicts or to edit a commit, is not an error.
+#[tauri::command]
+async fn interactive_rebase(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    commit_id: String,
+    steps: Vec<interactive_rebase::Step>,
+    token: String,
+    autostash: bool,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not rebase the commits",
+        move |root| {
+            let autostash_kept =
+                interactive_rebase::run(root, &commit_id, &steps, &token, autostash)?;
             Ok(RepositorySummary {
                 autostash_kept,
                 ..repository_summary(root)?
@@ -3234,6 +3298,27 @@ async fn delete_branch(
         "Could not delete the branch",
         move |root| {
             branches::delete(root, &refname, &expected_id, &token)?;
+            repository_summary(root)
+        },
+    )
+    .await
+}
+
+/// Deletes these local branches with their commits, whose branch on a remote is gone (issue #61).
+#[tauri::command]
+async fn delete_gone_branches(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    branches: Vec<branches::Shown>,
+    token: String,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not delete the branches",
+        move |root| {
+            branches::delete_gone(root, &branches, &token)?;
             repository_summary(root)
         },
     )
@@ -3789,6 +3874,33 @@ async fn pull_branch(
     .map_err(|error| format!("Could not pull the branch: {error}"))?
 }
 
+/// Deletes on its remote the branch that `refname` follows, unless it no longer is at `expected_id` there (issue #61). Other
+/// writers wait for it, and `cancel_fetch` names it by `operation_id`, as for a push.
+#[tauri::command]
+async fn delete_remote_branch(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+    expected_id: String,
+    operation_id: String,
+) -> Result<RepositorySummary, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let running = state.0.fetches.start_push(&operation_id)?;
+        let root = state.open_root(&path)?;
+        let root = Path::new(&root);
+        push::delete(
+            root,
+            &refname,
+            &expected_id,
+            &sync_context(&state, &running),
+        )?;
+        repository_summary(root)
+    })
+    .await
+    .map_err(|error| format!("Could not delete the remote branch: {error}"))?
+}
+
 fn sync_context<'a>(state: &'a AppState, running: &'a fetch::Running) -> fetch::Context<'a> {
     fetch::Context {
         git: git_command,
@@ -3903,12 +4015,17 @@ pub fn run() {
             checkout_branch,
             merge_branch,
             rebase_branch,
+            interactive_rebase_steps,
+            interactive_rebase,
             commit_action,
             reset_losses,
+            remote_branch_losses,
             create_branch,
             create_tracking_branch,
             rename_branch,
             delete_branch,
+            delete_gone_branches,
+            delete_remote_branch,
             set_branch_upstream,
             list_remotes,
             add_remote,

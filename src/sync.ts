@@ -11,7 +11,9 @@ export type PushTarget = {
 export type PushPreview = PushTarget & { preview_token: string; remote_state: "unknown" };
 export type RemoteRef = { state: "present"; id: string } | { state: "absent" };
 export type PushGraph = { remote_is_ancestor: boolean | null; outgoing_count: number; outgoing_ids: string[]; lost_count: number; lost_ids: string[]; total_count: number };
-export type PushObservation = PushTarget & { operation_id: string; remote_state: RemoteRef; preparation:
+/** The local tags that a push creates on the remote, and those that it leaves as they are there: it has another object. */
+export type PushTags = { new: string[]; different: string[] };
+export type PushObservation = PushTarget & { operation_id: string; remote_state: RemoteRef; tags: PushTags; preparation:
   | { state: "confirmable"; confirmation_token: string; graph: PushGraph }
   | { state: "security_refusal"; message: string; graph: PushGraph | null } };
 export type PushConfirmation = PushTarget & { remote_state: RemoteRef; graph: PushGraph };
@@ -19,12 +21,13 @@ export type PushReport = PushTarget & {
   operation_id: string; expected_remote: RemoteRef; outcome: string; unknown_reason: string | null; verification_token: string | null;
   tracking: { state: string; refname?: string; message?: string } | null;
   upstream: { state: string; refname?: string; message?: string } | null;
+  tags: { name: string; refused: string | null }[];
 };
 export type RemoteCheck = PushTarget & { operation_id: string; expected_remote: RemoteRef; remote_state: RemoteRef; comparison: string };
 export type PushProgress = { operation_id: string; phase: "preparing" | "transferring" | "updating_local_state" | "finished"; cancellable: boolean };
 export const newSyncOperationId = () => `sync-${Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("")}`;
-export function pushLocalPreviewArgs(path: string, remote: string, destination: string, mode: PushMode, setUpstream: boolean) {
-  return { path, request: { remote, destination: destination.startsWith("refs/heads/") ? destination : `refs/heads/${destination}`, mode, set_upstream: setUpstream } };
+export function pushLocalPreviewArgs(path: string, remote: string, destination: string, mode: PushMode, setUpstream: boolean, tags: boolean) {
+  return { path, request: { remote, destination: destination.startsWith("refs/heads/") ? destination : `refs/heads/${destination}`, mode, set_upstream: setUpstream, tags } };
 }
 export function phaseText(event: PushProgress) {
   return event.phase === "preparing" ? "Preparing the confirmed push…"
