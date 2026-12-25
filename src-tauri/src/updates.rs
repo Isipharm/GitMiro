@@ -6,7 +6,6 @@
 use crate::{Collect, Stop, collect_output, network, reveal, settings, succeeded};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    fs,
     path::Path,
     process::{Command, Stdio},
     time::Duration,
@@ -67,10 +66,17 @@ pub(crate) fn show(version: &str) -> Result<(), String> {
 /// it. The caller closes GitMiro, unless it `is_busy`: then nothing starts.
 #[cfg(windows)]
 pub(crate) fn install(version: &str, is_busy: &dyn Fn() -> bool) -> Result<(), String> {
+    use std::fs;
     const BUSY: &str =
         "GitMiro is still working on a repository: install the update once it is done";
     if !is_newer(version) {
         return Err("This version is not newer than the one that runs".to_owned());
+    }
+    let program = std::env::current_exe().map_err(|error| error.to_string())?;
+    if !program.with_file_name("unins000.exe").exists() {
+        let portable =
+            "This copy of GitMiro was not installed: get the new one with « Open on GitHub »";
+        return Err(portable.to_owned());
     }
     if is_busy() {
         return Err(BUSY.to_owned());

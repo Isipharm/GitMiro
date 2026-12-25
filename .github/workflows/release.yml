@@ -40,6 +40,9 @@ jobs:
           if ((Get-Content src-tauri/Cargo.toml -Raw) -notmatch "(?m)^version = `"$([regex]::Escape($env:VERSION))`"") {
             throw "Version $env:VERSION is not that of src-tauri/Cargo.toml"
           }
+          # The files of a release would be replaced by those of other sources, and nobody would be offered them
+          $released = git ls-remote origin "refs/tags/v$env:VERSION"
+          if ($released -and -not $released.StartsWith($env:GITHUB_SHA)) { throw "v$env:VERSION is already released: raise the version" }
 
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v6

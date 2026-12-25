@@ -123,4 +123,5 @@ changed, so it can be installed again and go on as it was. Both formats were che
 - Not taken: the password of the proxy, which Git asks for; the scale, which was there that of the screen and of the user at
   once; `push_with_lease`, since a forced push always has the lease here; and what this GitMiro has no setting for.
 - A value that cannot be used gives the default for this one only, and a notice names it.
-- A GitMiro that has already opened a repository on this computer, as with `npm run tauri dev`, keeps its own list and tabs.
+- Its theme is the dark one when it wrote none: that is its default, and not the one here.
+- The lists are read once: after its first start, this GitMiro keeps its own. A build of `npm run tauri dev` has its own too.

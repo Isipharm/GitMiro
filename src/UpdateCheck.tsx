@@ -27,6 +27,7 @@ export function Updates() {
   }, []);
 
   async function check() {
+    if (checking) return;
     setAnswer({ text: "Checking…", why: "" });
     try {
       const found = await findNewer();
@@ -45,7 +46,7 @@ export function Updates() {
       {newer ? (
         <button className="button button-primary" type="button" onClick={() => setShown(newer)}>Update {newer} available</button>
       ) : (
-        <button className="updates-check" type="button" aria-label="Check for updates" title="Check for updates" disabled={checking} onClick={() => void check()}>↻</button>
+        <button className="updates-check" type="button" aria-label="Check for updates" title="Check for updates" aria-disabled={checking} onClick={() => void check()}>↻</button>
       )}
       {/* Not with the look of the bar. */}
       {shown && createPortal(<UpdateDialog version={shown} running={running} onClose={() => setShown(null)} />, document.body)}
@@ -60,7 +61,7 @@ function UpdateDialog({ version, running, onClose }: { version: string; running:
   const [downloading, setDownloading] = useState(false);
   const say = (error: unknown) => setError(String(error));
 
-  useEffect(() => void invoke<Release[]>("list_changes").then(setReleases, say), []);
+  useEffect(() => void invoke<Release[]>("list_changes").then(setReleases, (error) => { setReleases([]); say(error); }), []);
 
   async function install() {
     setError(null);
@@ -94,15 +95,15 @@ function UpdateDialog({ version, running, onClose }: { version: string; running:
               <p>{changesText(body)}</p>
             </section>
           ))}
-          {!releases && !error && <p className="muted">Loading the changes…</p>}
+          {!releases && <p className="muted">Loading the changes…</p>}
           {releases?.length === 0 && <p className="muted">No release notes found.</p>}
         </div>
         {error && <p className="error-message" role="alert">{error}</p>}
         <footer>
           <button className="button button-secondary" type="button" onClick={() => void invoke("show_release", { version }).catch(say)}>Open on GitHub</button>
-          <button className="button button-secondary" type="button" data-cancel disabled={downloading} onClick={onClose}>Later</button>
+          <button className="button button-secondary" type="button" data-cancel data-first disabled={downloading} onClick={onClose}>Later</button>
           {navigator.platform.startsWith("Win") && (
-            <button className="button button-primary" type="submit" data-first disabled={downloading}>{downloading ? "Downloading…" : "Download and install"}</button>
+            <button className="button button-primary" type="submit" disabled={downloading}>{downloading ? "Downloading…" : "Download and install"}</button>
           )}
         </footer>
       </form>

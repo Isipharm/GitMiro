@@ -6,7 +6,12 @@
 //! preferences of Java, in the registry.
 
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+const RECENT: &str = "last/Opened/Repositories/List";
 
 /// Its settings, under its names. Those that this app has too mean the same (`settings.rs`), but for the scale: there, it was
 /// that of the screen and of the user at once. It is a decimal number, which is not read.
@@ -24,6 +29,11 @@ pub(crate) fn settings() -> BTreeMap<String, Value> {
             ("proxy_type", _) => *value = if *value == 2 { "socks" } else { "http" }.into(),
             _ => (),
         }
+    }
+    // The default of its theme, which it does not write, is not the one of this app.
+    if !settings.is_empty() || preference(RECENT).is_some() {
+        let theme = settings.entry("theme".to_owned());
+        theme.or_insert("dark".into());
     }
     settings
 }
@@ -46,10 +56,7 @@ pub(crate) fn page_storage() -> BTreeMap<&'static str, String> {
             "gitmiro.changedFilesAsTree",
             is("show_changes_as_tree", true.into()).into(),
         ),
-        (
-            "gitmiro.recentRepositories",
-            repositories("last/Opened/Repositories/List").into(),
-        ),
+        ("gitmiro.recentRepositories", repositories(RECENT).into()),
         (
             "gitmiro.tabs",
             json!({
@@ -144,22 +151,31 @@ fn number(message: &mut &[u8]) -> Option<u64> {
     None
 }
 
-/// The paths of a list of repositories, as Git writes them. A tab may name the Git folder.
+/// The paths of a list of repositories.
 fn repositories(name: &str) -> Vec<String> {
     let list = preference(name).unwrap_or_default();
     let paths: Vec<Option<String>> = serde_json::from_str(&list).unwrap_or_default();
-    let paths = paths
-        .into_iter()
-        .flatten()
-        .map(|path| path.replace('\\', "/"));
-    paths
-        .map(|path| path.strip_suffix("/.git").unwrap_or(&path).to_owned())
-        .collect()
+    paths.iter().flatten().map(|path| work_tree(path)).collect()
+}
+
+/// The folder of a repository, as Git writes it. A tab may name its Git folder; that of a linked worktree says where this one is.
+fn work_tree(path: &str) -> String {
+    let mut path = path.replace('\\', "/");
+    if path.contains("/.git/worktrees/")
+        && let Ok(git_file) = std::fs::read_to_string(format!("{path}/gitdir"))
+    {
+        let git_file = Path::new(&path).join(git_file.trim()); // it may be relative
+        path = git_file.to_string_lossy().replace('\\', "/");
+    }
+    path.strip_suffix("/.git").unwrap_or(&path).to_owned()
 }
 
 /// A preference that the Kotlin GitMiro gave to Java, by the name that it has in the registry.
 fn preference(name: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    if cfg!(test) {
+        return None; // those of the user
+    }
     let key = r"Software\JavaSoft\Prefs\gitmiro/Config".to_owned();
     // The end-to-end tests have their own: nothing of the user. A release does not read it.
     #[cfg(debug_assertions)]
@@ -212,7 +228,7 @@ fn decoded(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{decoded, entries};
+    use super::{decoded, entries, work_tree};
     use serde_json::json;
 
     /// A `Value`, as the DataStore library writes it, under its name.
@@ -258,6 +274,24 @@ mod tests {
         ] {
             assert!(entries(bytes).is_none());
         }
+    }
+
+    #[test]
+    fn a_tab_on_a_git_folder_opens_its_work_tree() {
+        assert_eq!(work_tree(r"D:\one"), "D:/one");
+        assert_eq!(work_tree(r"D:\one\.git"), "D:/one");
+        let folder = std::env::temp_dir().join(format!("gitmiro-kotlin-{}", uuid::Uuid::new_v4()));
+        let linked = folder.join(".git").join("worktrees").join("linked");
+        std::fs::create_dir_all(&linked).unwrap();
+        for git_file in ["D:/one/.claude/worktrees/linked/.git\n", "../linked/.git\n"] {
+            std::fs::write(linked.join("gitdir"), git_file).unwrap();
+            let found = work_tree(linked.to_str().unwrap());
+            assert!(
+                found.ends_with(git_file.trim_end_matches("/.git\n")),
+                "{found}"
+            );
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

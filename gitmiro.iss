@@ -25,8 +25,6 @@ DefaultDirName={autopf}\{#MyAppName}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 DisableProgramGroupPage=yes
-; WebView2 may leave files to remove at the next restart, which nothing waits for
-RestartIfNeededByRun=no
 Compression=lzma
 OutputBaseFilename={#MyAppName}_Windows_Installer_{#MyAppVersion}
 SetupIconFile=assets\icons\icon.ico
@@ -48,15 +46,12 @@ Type: filesandordirs; Name: "{app}\app"; Check: ReplacesKotlin
 Source: "{#MyAppBuild}"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}\licenses"; DestName: "GitMiro-LICENSE.txt"; Flags: ignoreversion
 Source: "assets\fonts\OFL.txt"; DestDir: "{app}\licenses"; DestName: "Geist-OFL.txt"; Flags: ignoreversion
-; What draws the window. Windows 11 has it, and Windows 10 once it is up to date
-Source: "https://go.microsoft.com/fwlink/p/?LinkId=2124703"; DestDir: "{tmp}"; DestName: "WebView2Setup.exe"; ExternalSize: 1_700_000; Flags: external download ignoreversion deleteafterinstall; Check: NeedsWebView2
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{tmp}\WebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing WebView2..."; Check: NeedsWebView2
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall
 
 [Code]
@@ -75,4 +70,25 @@ begin
   if not RegQueryStringValue(HKLM32, Key, 'pv', Version) then
     RegQueryStringValue(HKCU, Key, 'pv', Version);
   Result := (Version = '') or (Version = '0.0.0.0');
+end;
+
+// WebView2 draws the window: Windows 11 has it, and Windows 10 once it is up to date. It comes before anything is replaced,
+// since GitMiro does not start without it.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+  Reason: String;
+begin
+  Result := '';
+  if not NeedsWebView2 then
+    Exit;
+  try
+    DownloadTemporaryFile('https://go.microsoft.com/fwlink/p/?LinkId=2124703', 'WebView2Setup.exe', '', nil);
+    Exec(ExpandConstant('{tmp}\WebView2Setup.exe'), '/silent /install', '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code);
+    Reason := Format('its setup ended with the code %d', [Code]);
+  except
+    Reason := GetExceptionMessage;
+  end;
+  if NeedsWebView2 then
+    Result := 'GitMiro needs WebView2, which could not be installed: ' + Reason;
 end;

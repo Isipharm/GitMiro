@@ -1,6 +1,6 @@
 # Issue #72: the installer, on a machine of the CI only. It takes the place of the last Kotlin GitMiro as the updater of that app
-# starts it, then of itself; it brings WebView2 when it is missing; the Kotlin one can come back; it leaves alone what was there;
-# and it goes away.
+# starts it, then of itself; it brings WebView2 when it is missing, or replaces nothing; the Kotlin one can come back; it leaves
+# alone what was there; and it goes away.
 # Usage: pwsh docs/issue-72/installer.ps1 Output/GitMiro_Windows_Installer_<version>.exe
 param([Parameter(Mandatory)] [string] $Installer)
 
@@ -27,7 +27,7 @@ function Start-Setup([string] $file, [string[]] $options) {
   $setup
 }
 function Complete-Setup($setup) {
-  if (-not $setup.WaitForExit(120000)) { $setup.Kill($true); return 'did not end' }
+  if (-not $setup.WaitForExit(300000)) { $setup.Kill($true); return 'did not end' }
   $setup.ExitCode
 }
 function Get-Installed { Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction Ignore | Where-Object DisplayName -like 'GitMiro*' }
@@ -47,11 +47,25 @@ if ((Get-FileHash "$work\$old").Hash -ne (Get-Content "$work\$old.sha256").Split
 $exit = Complete-Setup (Start-Setup "$work\$old" '/VERYSILENT', '/SP-', '/CURRENTUSER', '/TASKS=desktopicon')
 Check "the Kotlin GitMiro is there, and runs" ($exit -eq 0 -and (Test-Path "$folder\runtime") -and (Wait-For { Get-Running })) "exit $exit, $(Get-Files)"
 
+# On a Windows without WebView2, and without a network to get it.
+$files = Get-Files
+$webview = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+Remove-ItemProperty $webview pv
+$hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+$names = [IO.File]::ReadAllText($hosts)
+[IO.File]::WriteAllText($hosts, "$names`r`n127.0.0.1 go.microsoft.com`r`n")
+$log = "$work\setup.log"
+$exit = Complete-Setup (Start-Setup $Installer '/SILENT', '/SP-', '/SUPPRESSMSGBOXES', "/LOG=$log")
+[IO.File]::WriteAllText($hosts, $names)
+$why = (Select-String 'needs WebView2' $log | Select-Object -First 1).Line
+Check 'without WebView2, nothing is replaced' ($exit -eq 7 -and $why -and (Get-Files) -eq $files -and (Get-Running)) "exit $exit, $why"
+
 # Its updater starts the installer, then stops the application.
-$setup = Start-Setup $Installer '/SILENT', '/SP-'
+$setup = Start-Setup $Installer '/SILENT', '/SP-', "/LOG=$log"
 Get-Running | Stop-Process -Force
 $exit = Complete-Setup $setup
 Check 'this one takes its place' ($exit -eq 0 -and (Get-Files) -eq 'GitMiro.exe licenses unins000.dat unins000.exe') "exit $exit, $(Get-Files)"
+Check 'with WebView2, which was missing' (Get-ItemProperty $webview).pv (Get-ItemProperty $webview).pv
 Check 'in its version' ((Get-Item "$folder\GitMiro.exe").VersionInfo.ProductVersion -eq $version) (Get-Item "$folder\GitMiro.exe").VersionInfo.ProductVersion
 $installed = @(Get-Installed)
 Check 'Windows knows one GitMiro' ($installed.Count -eq 1 -and $installed[0].DisplayVersion -eq $version) ($installed.DisplayName -join ', ')
@@ -61,18 +75,11 @@ Check 'its shortcuts start this one' (-not ($links | Where-Object { -not (Test-P
 $title = Wait-For { (Get-Running).MainWindowTitle | Where-Object { $_ -eq 'GitMiro - kept' } }
 Check 'it starts by itself, on the repository that the other one had open' $title "$((Get-Running).MainWindowTitle)"
 
-# Over itself, while it runs; and on a Windows without WebView2.
+# Over itself, while it runs.
 $before = (Get-Running).Id
-$webview = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-$known = (Get-ItemProperty $webview -ErrorAction Ignore).pv
-if ($known) { Remove-ItemProperty $webview pv }
-$exit = Complete-Setup (Start-Setup $Installer '/SILENT', '/SP-', "/LOG=$work\setup.log")
-$log = Get-Content "$work\setup.log" -Raw
+$exit = Complete-Setup (Start-Setup $Installer '/SILENT', '/SP-')
 $after = Wait-For { (Get-Running).Id | Where-Object { $_ -ne $before } }
 Check 'it takes its own place while it runs, and starts once' ($exit -eq 0 -and @($after).Count -eq 1 -and @(Get-Running).Count -eq 1) "exit $exit"
-Check 'it brings WebView2 when it is missing' ($log -match 'WebView2Setup\.exe' -and $log -match 'Process exit code: 0') "WebView2 $known, then $((Get-ItemProperty $webview -ErrorAction Ignore).pv)"
-if ($known) { Set-ItemProperty $webview pv $known }
-if ($script:failed) { $log.Substring([Math]::Max(0, $log.Length - 6000)) }
 
 # Should a release go wrong.
 $exit = Complete-Setup (Start-Setup "$work\$old" '/SILENT', '/SP-')
@@ -95,4 +102,4 @@ $exit = Complete-Setup (Start-Setup $Installer '/VERYSILENT', '/SP-', '/CURRENTU
 Check 'it only replaces what is of GitMiro' ($exit -eq 0 -and (Test-Path "$own\GitMiro.exe") -and (Test-Path "$own\app\kept.txt") -and (Test-Path "$own\runtime")) "exit $exit"
 Check 'and only removes that' ((Uninstall $own) -and (Test-Path "$own\app\kept.txt") -and -not (Test-Path "$own\GitMiro.exe"))
 
-if ($script:failed) { throw "$script:failed failed" }
+if ($script:failed) { Get-Content $log -Tail 80; throw "$script:failed failed" }

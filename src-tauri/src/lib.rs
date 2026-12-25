@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError, TryLockError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -2623,11 +2623,12 @@ impl AppState {
     }
 
     /// Whether something runs that would be cut if GitMiro closed now.
+    #[cfg(windows)]
     fn is_busy(&self) -> bool {
         self.open().values().any(|repository| {
             let changing = matches!(
                 repository.mutation.try_lock(),
-                Err(TryLockError::WouldBlock)
+                Err(std::sync::TryLockError::WouldBlock)
             );
             changing || repository.fetches.is_running()
         })

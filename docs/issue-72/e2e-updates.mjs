@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DIALOG, app, button, cdp, check, clickOn as click, closed, create, env, escape, ev, flat, focusOn, git, key, launch, main, quit, shot, sleep, text, type, wait, webviewData, work, write } from "../gm112/harness.mjs";
 
@@ -28,19 +28,19 @@ const java = (text) => text.replace(/[\\A-Z]|[^\0-\x7f]/g, (letter) => letter ==
 
 async function takeoverGroup() {
   const one = create("one", { "src/f.txt": "1\n" }), two = create("two é", { "g.txt": "1\n" }), gone = join(work, "Gone");
-  write(one, "src/f.txt", "2\n");
+  write(one, "src/f.txt", "2\n"); git(one, "worktree", "add", "-q", join(work, "linked"));
   const key = `Software\\GitMiro-e2e-${process.pid}`, stored = () => readFileSync(KOTLIN, "base64") + reg("query", `HKCU\\${key}`);
   const store = (name, value) => reg("add", `HKCU\\${key}`, "/v", name, "/t", "REG_SZ", "/d", java(value), "/f");
   env.GITMIRO_KOTLIN_KEY = key;
   await quit(); rmSync(webviewData, { recursive: true, force: true, maxRetries: 40 }); mkdirSync(DATA, { recursive: true });
   try {
-    kotlin({ theme: "dark", swap_status_panes: true, proxy_port_number: 8080, proxy_host_password: "gm72-secret", diff_text_view: "split", diff_display_full_file: true, show_changes_as_tree: true, unknown: "x" });
-    store("last/Opened/Repositories/List", JSON.stringify([two, gone, one])); store("latest/Repositories/Tabs/Opened", JSON.stringify([one, `${two}\\.git`])); store("latest/Repository/Tab/Selected", "1");
+    kotlin({ swap_status_panes: true, proxy_port_number: 8080, proxy_host_password: "gm72-secret", diff_text_view: "split", diff_display_full_file: true, show_changes_as_tree: true, unknown: "x" });
+    store("last/Opened/Repositories/List", JSON.stringify([two, gone, one])); store("latest/Repositories/Tabs/Opened", JSON.stringify([one, `${two}\\.git`, `${one}\\.git\\worktrees\\linked`])); store("latest/Repository/Tab/Selected", "1");
     const before = stored();
     await launch();
-    check("at the first start, the tabs of the Kotlin GitMiro are there, on the one it showed", await shows("one [two é]") && await title("two é"), await tabs());
+    check("at the first start, the tabs of the Kotlin GitMiro are there, on the one it showed", await shows("one [two é] linked") && await title("two é"), await tabs());
     const { settings, notice } = await invoke("load_settings");
-    check("so are its settings", settings.theme === "dark" && settings.swap_status_panes === true && settings.proxy_port_number === 8080 && notice === null && await ev("return document.documentElement.dataset.theme") === "dark", JSON.stringify([settings.theme, settings.swap_status_panes, settings.proxy_port_number, notice]));
+    check("so are its settings, and its theme, which it does not write when it is the dark one", settings.theme === "dark" && settings.swap_status_panes === true && settings.proxy_port_number === 8080 && notice === null && await ev("return document.documentElement.dataset.theme") === "dark", JSON.stringify([settings.theme, settings.swap_status_panes, settings.proxy_port_number, notice]));
     const page = await ev("return JSON.stringify(localStorage)");
     check("and its views", JSON.parse(page)["gitmiro.diffLayout"] === '{"split":true,"whole":true}' && JSON.parse(page)["gitmiro.changedFilesAsTree"] === "true", page);
     check("the password of its proxy is left where it is", !(page + JSON.stringify(settings)).includes("gm72-secret") && readdirSync(DATA, { recursive: true }).every((name) => name === "kotlin.preferences_pb" || !/\.(json|log)$/.test(name) || !readFileSync(join(DATA, name), "utf8").includes("gm72-secret")));
@@ -53,7 +53,7 @@ async function takeoverGroup() {
     await click(`[...document.querySelectorAll('.tab-bar [role=tab]')][0]`); await title("one"); await sleep(500);
     await invoke("save_settings", { settings: { ...settings, theme: "light" } });
     await quit(); kotlin({ theme: "dark_blue" }); store("latest/Repositories/Tabs/Opened", "[]"); await launch();
-    check("at the next start, it goes on with its own", await shows("[one] two é") && (await invoke("load_settings")).settings.theme === "light", await tabs());
+    check("at the next start, it goes on with its own", await shows("[one] two é linked") && (await invoke("load_settings")).settings.theme === "light", await tabs());
   } finally { reg("delete", `HKCU\\${key}`, "/f"); }
 }
 
@@ -84,18 +84,19 @@ async function updateGroup() {
   await once(server, "listening");
   env.GITMIRO_UPDATE_SERVER = `http://127.0.0.1:${server.address().port}`;
   env.TEMP = env.TMP = work; // where the installer goes
+  const uninstaller = join(dirname(process.argv[2]), "unins000.exe"); rmSync(uninstaller, { force: true });
   const downloads = () => readdirSync(work).filter((name) => name.startsWith("gitmiro-update-"));
   const repo = create("repo", { "f.txt": "1\n" });
   await quit(); await launch();
 
   check("the version shows, and nothing is offered", await wait(`document.querySelector('${UPDATES}').innerText.includes(${JSON.stringify(`v${running}`)})`) && !await ev(`return !!${OFFER}`), await text(UPDATES));
-  await click(CHECK); check("it is up to date", await said("Up to date"), await text(UPDATES));
+  await click(CHECK); check("it is up to date, and the focus is still on the button", await said("Up to date") && await ev(`return document.activeElement===${CHECK}`), await text(UPDATES));
   works = false; await click(CHECK);
   check("a check that fails says why", await said("Check failed") && /503/.test(await ev(`return document.querySelector('${UPDATES} [role=status]').title`)), await ev(`return document.querySelector('${UPDATES} [role=status]').title`));
   works = true; latest = "2.0.5"; await click(CHECK); check("an older one is not offered", await said("Up to date"), await text(UPDATES));
   latest = "99.1.0/../../evil"; await click(CHECK); check("nor what is no version", await said("Up to date"), await text(UPDATES));
   latest = "99.1.0"; await click(CHECK);
-  check("a newer one is offered at once", await wait(`document.querySelector('${DIALOG}')`, 15000) && await focusOn("Download and install"), flat(await text(DIALOG)));
+  check("a newer one is offered at once", await wait(`document.querySelector('${DIALOG}')`, 15000) && await focusOn("Later"), flat(await text(DIALOG)));
   await escape(); await closed();
 
   await quit(); await launch();
@@ -105,8 +106,12 @@ async function updateGroup() {
   const offered = flat(await text(DIALOG));
   check("the changes since this one are listed", offered === `Version 99.1.0 is available You are on ${running}. Here is what changed since then. v99.1.0 • feat(app): something new (#12) v99.0.0 No details. Open on GitHub Later Download and install`, offered);
   await shot("update");
+  const refused = (why) => wait(`${why}.test(document.querySelector('${DIALOG} [role=alert]')?.textContent)`, 15000);
   await click(button(`${DIALOG} footer`, "Download"));
-  check("a release without an installer says so, and GitMiro goes on", await wait(`document.querySelector('${DIALOG} [role=alert]')`, 15000) && /404/.test(await text(`${DIALOG} [role=alert]`)) && await wait(`!${button(`${DIALOG} footer`, "Download")}.disabled`) && !downloads().length, await text(`${DIALOG} [role=alert]`));
+  check("a copy that was not installed is not replaced", await refused(/was not installed/) && !downloads().length, await text(`${DIALOG} [role=alert]`));
+  writeFileSync(uninstaller, ""); // as if the installer had put this one there
+  await click(button(`${DIALOG} footer`, "Download"));
+  check("a release without an installer says so, and GitMiro goes on", await refused(/404/) && await wait(`!${button(`${DIALOG} footer`, "Download")}.disabled`) && !downloads().length, await text(`${DIALOG} [role=alert]`));
   await escape(); await closed();
 
   // Not while Git works.
@@ -117,7 +122,7 @@ async function updateGroup() {
   await click(button(".commit-composer", "Commit")); await wait("document.querySelector('.activity').innerText==='Committing…'");
   let send; held = new Promise((resolve) => { send = resolve; });
   await wait(OFFER); await shot("bar"); await click(OFFER); await wait(`${button(`${DIALOG} footer`, "Download")}`); await click(button(`${DIALOG} footer`, "Download"));
-  check("nothing is installed while Git works", await wait(`document.querySelector('${DIALOG} [role=alert]')`, 15000) && /still working/.test(await text(`${DIALOG} [role=alert]`)) && !downloads().length, await text(`${DIALOG} [role=alert]`));
+  check("nothing is installed while Git works", await refused(/still working/) && !downloads().length, await text(`${DIALOG} [role=alert]`));
   writeFileSync(join(work, "go"), ""); await wait("/^Committed/.test(document.querySelector('.activity').innerText)", 20000);
 
   await click(button(`${DIALOG} footer`, "Download"));
@@ -127,7 +132,7 @@ async function updateGroup() {
   for (const end = Date.now() + 10000; !started() && Date.now() < end;) await sleep(100);
   check("then GitMiro closes, and the installer starts", app.exitCode === 0 && started() === `/SILENT /SP- in ${join(work, folder)}`, app.exitCode === null ? await text(DIALOG) : started());
   check("nothing of the user was asked with", asked.every((request) => !request.includes("repo\"") && !request.includes(work) && /"user-agent":"curl\/[\d.]+"/.test(request) && !/cookie|authorization|referer/i.test(request)), asked[0]);
-  server.closeAllConnections(); server.close();
+  server.closeAllConnections(); server.close(); rmSync(uninstaller);
 }
 
 await main(fileURLToPath(import.meta.url), { takeover: takeoverGroup, update: updateGroup });
