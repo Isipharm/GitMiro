@@ -67,7 +67,8 @@ $known = (Get-ItemProperty $webview -ErrorAction Ignore).pv
 if ($known) { Remove-ItemProperty $webview pv }
 $exit = Complete-Setup (Start-Setup $Installer '/SILENT', '/SP-', "/LOG=$work\setup.log")
 $log = Get-Content "$work\setup.log" -Raw
-Check 'it takes its own place while it runs' ($exit -eq 0 -and (Wait-For { (Get-Running).Id | Where-Object { $_ -ne $before } })) "exit $exit"
+$after = Wait-For { (Get-Running).Id | Where-Object { $_ -ne $before } }
+Check 'it takes its own place while it runs, and starts once' ($exit -eq 0 -and @($after).Count -eq 1 -and @(Get-Running).Count -eq 1) "exit $exit"
 Check 'it brings WebView2 when it is missing' ($log -match 'WebView2Setup\.exe' -and $log -match 'Process exit code: 0') "WebView2 $known, then $((Get-ItemProperty $webview -ErrorAction Ignore).pv)"
 if ($known) { Set-ItemProperty $webview pv $known }
 if ($script:failed) { $log.Substring([Math]::Max(0, $log.Length - 6000)) }

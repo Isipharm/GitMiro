@@ -11,8 +11,16 @@ its renames, shows staged and unstaged changes, lists changed files by path or a
 of folders and searches them, stages and unstages one, several or all files, or a folder, shows a diff in one column or side
 by side, with the whole file if asked and its syntax colors, shows an image before and after, resolves a conflict by keeping
 a whole side, commits or amends staged changes, and manages submodules: clones with them, adds, updates and deletes them, and
-opens one as a repository. What an editor or a terminal changes shows by itself, and a log keeps the operations that failed. It
-is not released yet.
+opens one as a repository. What an editor or a terminal changes shows by itself, and a log keeps the operations that failed.
+
+## Install
+
+Windows: each release has an installer (for you only, no administrator rights needed) and a portable ZIP, on the
+[releases page](https://github.com/Isipharm/GitMiro/releases). The app says when there is a newer version, and installs it.
+
+The releases up to 2.0.5 are those of the Kotlin app; this one starts at 3.0.0, which is not released yet. Its installer takes
+the place of the Kotlin app, and it starts with the
+[settings, the repositories and the tabs](docs/gm77-settings-storage.md#from-the-kotlin-gitmiro-issue-72) of that app.
 
 ## Repositories
 

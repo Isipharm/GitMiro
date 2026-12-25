@@ -25,6 +25,8 @@ DefaultDirName={autopf}\{#MyAppName}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 DisableProgramGroupPage=yes
+; WebView2 may leave files to remove at the next restart, which nothing waits for
+RestartIfNeededByRun=no
 Compression=lzma
 OutputBaseFilename={#MyAppName}_Windows_Installer_{#MyAppVersion}
 SetupIconFile=assets\icons\icon.ico

@@ -39,6 +39,7 @@ src-tauri/        Rust backend (src/lib.rs: Tauri commands and Git CLI calls), t
 tests/            frontend tests (node:test, run with --experimental-strip-types)
 assets/fonts/     Geist Regular and SemiBold (Git LFS) + OFL.txt
 assets/icons/     app icons used by the Tauri bundle
+gitmiro.iss       the Windows installer (Inno Setup)
 docs/             ADR-001, GM-66 benchmark report and scripts (docs/perf/gm66/)
 .impeccable/      design tool config and decision mocks
 ```
@@ -52,7 +53,8 @@ npm ci
 npm test                       # frontend tests
 npm run build                  # tsc + Vite build into dist/
 npm run tauri dev              # run the app
-npm run tauri build            # release build and installers (MSI + NSIS on Windows)
+npm run tauri build            # release build, and the packages on macOS and Linux
+ISCC.exe gitmiro.iss           # Windows: then the installer, in Output/. Never run it where someone uses GitMiro
 ```
 
 ```bash
@@ -86,9 +88,12 @@ it (protocol in `docs/perf/gm66-benchmark-report.md`).
 
 `.github/workflows/build_with_tests.yml` runs only on non-draft pull requests to `main` and `feat/rust-port` (not on
 branch pushes, merges or docs-only changes), to save GitHub Actions minutes: open the PR as a draft while work is in
-progress. The Windows job runs the frontend tests, `cargo fmt`, `clippy`, `cargo test` and builds the MSI/NSIS
-installers. Linux and macOS jobs build their packages; they do not run the tests, so run `npm test` and
-`cargo clippy`/`cargo test` locally on macOS. There is no release workflow yet: do not publish releases.
+progress. The Windows job runs the frontend tests, `cargo fmt`, `clippy`, `cargo test`, builds the installer and tries it
+over the last Kotlin release (`docs/issue-72/installer.ps1`). Linux and macOS jobs build their packages; they do not run the
+tests, so run `npm test` and `cargo clippy`/`cargo test` locally on macOS.
+
+`.github/workflows/release.yml` publishes a release. Never run it: that is for the owner, since every installed GitMiro, the
+Kotlin ones included, offers what it publishes. How it works is in [DEVELOPMENT.md](DEVELOPMENT.md#release).
 
 ## Continuous execution
 
