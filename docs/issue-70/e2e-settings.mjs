@@ -283,7 +283,7 @@ async function networkGroup() {
 
   git(repo, "remote", "set-url", "origin", `https://${NAME}/project.git`); commitId = news(); await openRepository(repo); await start();
   const unknown = await fetched();
-  check("a certificate that nobody vouches for is refused", !has(commitId) && /certificate/i.test(unknown), unknown);
+  check("a certificate that nobody vouches for is refused", !has(commitId) && /SEC_E_UNTRUSTED_ROOT|certificate/.test(unknown), unknown); // Windows says it in its language
   await openSettings("Network"); await set("verify_ssl", false); await shot("security"); await save(); await start(); const trusted = await fetched();
   check("unless the settings do not verify it", has(commitId) && passed.at(-1) === `connect ${NAME}:443`, trusted);
 

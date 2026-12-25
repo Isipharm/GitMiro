@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 import { formatDate, formatPattern } from "./dates";
+import { showAndGiveBack } from "./dialog";
 import { SCALES, type Settings, findProblem, toSave } from "./settings";
 import { useWindowSettings } from "./SettingsProvider";
 import { parseKotlinTheme } from "./theme";
@@ -12,12 +13,6 @@ import { ThemeFields } from "./ThemeSettings";
 /** The settings whose value is a `T`. */
 type Of<T> = { [K in keyof Settings]: Settings[K] extends T ? K : never }[keyof Settings];
 type Section = "User interface" | "Git" | "Network" | "Tools";
-
-/** Closed by hand when React removes it: the browser then gives the focus back to the button that opened it. */
-function show(dialog: HTMLDialogElement) {
-  dialog.showModal();
-  return () => dialog.close();
-}
 
 /** The button that opens them. */
 export function SettingsButton({ onSaved }: { onSaved: () => void }) {
@@ -233,7 +228,7 @@ function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: ()
 
   return (
     // Escape presses Cancel (App's key handler).
-    <dialog className="dialog settings-dialog" aria-labelledby="settings-title" ref={show}>
+    <dialog className="dialog settings-dialog" aria-labelledby="settings-title" ref={showAndGiveBack}>
       <form
         noValidate
         onSubmit={(event) => {

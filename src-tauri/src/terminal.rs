@@ -74,65 +74,38 @@ fn find(application: &str) -> Option<PathBuf> {
     Some(application.into())
 }
 
-/// In a console of its own if it needs one. Not with the standard library: it would give the program the input and the output
+/// As a double click does: in a console of its own if it needs one. The standard library would give it the input and the output
 /// of GitMiro, when it has some, in place of those of this console.
 #[cfg(windows)]
 fn start(program: &Path, folder: &Path) -> io::Result<()> {
-    use std::{ffi::OsString, os::windows::ffi::OsStrExt, ptr::null};
-    use windows_sys::Win32::{
-        Foundation::CloseHandle,
-        System::Threading::{
-            CREATE_NEW_CONSOLE, CreateProcessW, PROCESS_INFORMATION, STARTF_USESHOWWINDOW,
-            STARTUPINFOW,
-        },
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt, ptr::null};
+    use windows_sys::Win32::UI::{
+        Shell::ShellExecuteW,
+        WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL},
     };
-    let mut line = OsString::from("\"");
-    line.push(program); // it exists: no `"` in it
-    line.push("\"");
+    let wide = |text: &OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
     // Windows Terminal opens in the folder of its profile unless it is told otherwise.
-    if program
+    let is_wt = program
         .file_stem()
-        .is_some_and(|name| name.eq_ignore_ascii_case("wt"))
-    {
-        line.push(" -d .");
-    }
-    let wide = |text: &std::ffi::OsStr| text.encode_wide().chain([0]).collect::<Vec<u16>>();
-    let (program, mut line, mut folder) = (
-        wide(program.as_os_str()),
-        wide(&line),
-        wide(folder.as_os_str()),
-    );
-    // Git writes them the other way, and a prompt shows its folder.
-    for unit in folder.iter_mut().filter(|unit| **unit == u16::from(b'/')) {
-        *unit = u16::from(b'\\');
-    }
-    // SAFETY: plain data, whose size is given; the texts end with a zero and live until the call returns.
-    unsafe {
-        let mut startup: STARTUPINFOW = std::mem::zeroed();
-        startup.cb = size_of::<STARTUPINFOW>() as u32;
-        if cfg!(test) {
-            startup.dwFlags = STARTF_USESHOWWINDOW; // hidden, as `wShowWindow` is zero
-        }
-        let mut process: PROCESS_INFORMATION = std::mem::zeroed();
-        let started = CreateProcessW(
+        .is_some_and(|name| name.eq_ignore_ascii_case("wt"));
+    let arguments = wide(OsStr::new(if is_wt { "-d ." } else { "" }));
+    let (program, folder) = (wide(program.as_os_str()), wide(folder.as_os_str()));
+    // SAFETY: the texts end with a zero and live until the call returns.
+    let started = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            null(),
             program.as_ptr(),
-            line.as_mut_ptr(),
-            null(),
-            null(),
-            0, // it inherits no handle
-            CREATE_NEW_CONSOLE,
-            null(),
+            arguments.as_ptr(),
             folder.as_ptr(),
-            &startup,
-            &mut process,
-        );
-        if started == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
+            if cfg!(test) { SW_HIDE } else { SW_SHOWNORMAL },
+        )
+    };
+    if started as usize > 32 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
-    Ok(())
 }
 
 #[cfg(unix)]

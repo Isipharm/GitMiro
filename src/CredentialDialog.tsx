@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
+import { showAndGiveBack } from "./dialog";
 
 type Question = {
   id: number;
@@ -34,13 +35,6 @@ const TEXTS: Record<Question["kind"], { title: string; intro: string; label?: st
   other: { title: "OpenSSH needs an answer", intro: "It asks:", label: "Answer", refusal: "This answer was refused. Try again." },
 };
 
-/** Closed by hand when React removes it: the browser then gives the focus back to where it was. */
-function show(dialog: HTMLDialogElement) {
-  dialog.showModal();
-  dialog.querySelector<HTMLElement>("[data-first]")?.focus();
-  return () => dialog.close();
-}
-
 /** Escape presses Cancel. */
 function CredentialDialog({ question, onClose }: { question: Question; onClose: () => void }) {
   const { id, kind, target, username } = question;
@@ -63,7 +57,7 @@ function CredentialDialog({ question, onClose }: { question: Question; onClose: 
   }
 
   return (
-    <dialog className="dialog branch-dialog" aria-labelledby="credential-title" aria-describedby="credential-body" ref={show}>
+    <dialog className="dialog branch-dialog" aria-labelledby="credential-title" aria-describedby="credential-body" ref={showAndGiveBack}>
       <form onSubmit={(event) => { event.preventDefault(); void answer(label ? secretRef.current?.value : "yes"); }}>
         <h2 id="credential-title">{title}</h2>
         <div id="credential-body" className="conflict-confirm">
