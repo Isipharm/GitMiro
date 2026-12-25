@@ -75,16 +75,35 @@ test("nothing is read while the user is in the middle of something, then it is",
   assert.equal(shown.started, 2);
 });
 
-test("a read that fails waits for the next change", async (t) => {
+test("a read is done once, even if it says that it covers less", async (t) => {
   const { shown, auto, wait } = page(t);
   auto.changed(1);
   wait(0);
   await shown.end(true, 0);
   wait(60_000);
   assert.equal(shown.started, 1);
+});
+
+test("a read that fails is done again a few times, each time later, then once for each change", async (t) => {
+  const { shown, auto, wait } = page(t);
+  auto.changed(1);
+  wait(0);
+  for (let tries = 1; tries < 5; tries++) {
+    await shown.end(false);
+    wait(LOOK_AGAIN * tries - 1);
+    assert.equal(shown.started, tries);
+    wait(1);
+    assert.equal(shown.started, tries + 1);
+  }
+  await shown.end(false);
+  wait(600_000);
+  assert.equal(shown.started, 5);
+
   auto.changed(2);
   wait(0);
-  assert.equal(shown.started, 2);
+  await shown.end(false);
+  wait(600_000);
+  assert.equal(shown.started, 6);
 });
 
 test("a slow repository that keeps changing rests as long as it took to read", async (t) => {
@@ -107,13 +126,16 @@ test("a slow repository that keeps changing rests as long as it took to read", a
   assert.equal(shown.started, 3);
 });
 
-test("nothing is read for a repository that was closed", async (t) => {
+test("nothing is read for a repository that was closed, not even after the read that was running", async (t) => {
   const { shown, auto, wait } = page(t);
   auto.changed(1);
-  auto.stop();
+  wait(0);
   auto.changed(2);
+  auto.stop();
+  await shown.end(true, 1);
+  auto.changed(3);
   wait(60_000);
-  assert.equal(shown.started, 0);
+  assert.equal(shown.started, 1);
 });
 
 test("a button of the mouse is held until any event says it is not", () => {
@@ -124,11 +146,6 @@ test("a button of the mouse is held until any event says it is not", () => {
   send("pointerdown", 1);
   assert.equal(held(), true);
   send("pointermove", 0); // released on the scroll bar
-  assert.equal(held(), false);
-  send("dragstart");
-  send("pointercancel", 0); // the pointer says nothing more during a drag
-  assert.equal(held(), true);
-  send("dragend");
   assert.equal(held(), false);
   send("pointerdown", 1);
   send("blur");

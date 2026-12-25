@@ -327,12 +327,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const loadMoreFailedRef = useRef(false);
   const repositoryPathRef = useRef<string | null>(null);
   const repositoryRef = useRef<RepositorySummary | null>(null);
-  // The operation at the last full read. A later status may already show another step: until a full read shows it too, each
-  // focus asks for one, since a second focus can drop the read the first one started.
-  const readOperationRef = useRef("");
-  // The same for the references and for the remotes (`refs` and `remotes` of a status).
-  const readRefsRef = useRef("");
-  const readRemotesRef = useRef("");
+  // The status of the last full read. A later one may already show another step of the operation, or other references: until
+  // a full read shows them too, each focus asks for one, since a second focus can drop the read the first one started.
+  const readStatusRef = useRef<RepositoryStatus | null>(null);
   // The `seen` of the last status that showed nothing new, and how many reads of the repository are running.
   const seenRef = useRef(0);
   const readingRef = useRef(0);
@@ -449,7 +446,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     };
   }, [repository?.path]);
 
-  // Issue #66: what an editor or a terminal changes shows without coming back to the window.
+  // Issue #66: what an editor or a terminal changes shows without coming back to the window. The watch starts again when the
+  // index is shown as locked: it only tells the end of a lock that was there when it started.
   useEffect(() => {
     if (!repository) return;
     let active = true;
@@ -475,7 +473,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       active = false;
       refresh.stop();
     };
-  }, [openGeneration]);
+  }, [openGeneration, repository?.status.operation.index_locked]);
 
   // A clone error takes the focus: that announces it (a live region as well would read it twice), and a held Enter
   // cannot resubmit the form from there.
@@ -630,9 +628,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setIdentityPrompt(null);
       setRepositoryEpoch((epoch) => epoch + 1);
       setRepository(opened);
-      readOperationRef.current = operationKey(opened.status.operation);
-      readRefsRef.current = opened.status.refs;
-      readRemotesRef.current = opened.status.remotes;
+      readStatusRef.current = opened.status;
       // Branch answers still pending belong to the repository shown before, even when it is this one reopened.
       branchGuard.setRepository(opened.path);
       operationGuard.setRepository(opened.path);
@@ -762,15 +758,12 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   // it; the errors stay, and the open diff only changes if it is another one.
   function showSummary(updated: RepositorySummary, headMayHaveMoved = true, quiet = false) {
     const shown = repositoryRef.current;
-    const newStep = readOperationRef.current !== operationKey(updated.status.operation);
+    const read = readStatusRef.current;
+    const newStep = !!read && operationKey(read.operation) !== operationKey(updated.status.operation);
     const moved = shown?.path === updated.path && (headMoved(shown, updated.status.head) || newStep);
     setRepository(updated);
-    readOperationRef.current = operationKey(updated.status.operation);
-    readRefsRef.current = updated.status.refs;
-    if (readRemotesRef.current !== updated.status.remotes) {
-      readRemotesRef.current = updated.status.remotes;
-      void loadRemotes(updated.path);
-    }
+    readStatusRef.current = updated.status;
+    if (read?.remotes !== updated.status.remotes) void loadRemotes(updated.path);
     // An amend targets the HEAD commit it was ticked on: a branch action or a terminal may have moved HEAD to another one.
     if (headMayHaveMoved || moved) {
       setIsAmend(false);
@@ -1088,7 +1081,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   // Whether the history and the lists shown are no longer those of `status`: a terminal moved HEAD, changed a branch, a tag,
   // a stash or a remote, or started, moved or ended an operation.
   function outdated(shown: RepositorySummary, status: RepositoryStatus) {
-    return headMoved(shown, status.head) || readOperationRef.current !== operationKey(status.operation) || readRefsRef.current !== status.refs;
+    const read = readStatusRef.current;
+    return headMoved(shown, status.head) || !read || operationKey(read.operation) !== operationKey(status.operation) || read.refs !== status.refs;
   }
 
   // Shows what was read again without an action of the user: the rows in sight and the focus stay where they are.
@@ -1099,7 +1093,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
 
   // Reads the repository again after a fetch or a remote removal (remote-tracking refs changed) or a change made in a
   // terminal, keeping the draft, filter, diff, and amend unless HEAD may have moved. Skipped while another action runs: that
-  // action reads it again itself. False when it was not shown (see `refreshStatusAndDiff` for `quiet`).
+  // action reads it again itself. False when it is not shown (see `refreshStatusAndDiff`, also for `quiet`).
   async function reloadRepository(path: string, headMayHaveMoved = false, quiet = false) {
     if (changingStatusRef.current || committingRef.current || openingRef.current) return false;
     const refreshId = ++statusRefreshRef.current;
@@ -1107,18 +1101,21 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     readingRef.current++;
     try {
       let updated = await invoke<RepositorySummary>("open_repository", { path });
-      // As far back as the history shown: the reader keeps their place in it.
+      // As far back as the history shown: the reader keeps their place in it. A page that fails is left to "Load older commits".
       while (current() && updated.has_more_commits && updated.next_skip < (repositoryRef.current?.next_skip ?? 0)) {
-        updated = withPage(updated, await readNextPage(updated));
+        const page = await readNextPage(updated).catch(() => null);
+        if (!page) break;
+        updated = withPage(updated, page);
       }
       if (!current() || (quiet && busy())) return false;
       showInPlace(() => showSummary(updated, headMayHaveMoved, quiet));
+      return true;
     } catch (error) {
       if (current() && !quiet) setError(`Could not read the repository again: ${error}. Open it again to see its state.`);
+      return false;
     } finally {
       readingRef.current--;
     }
-    return true;
   }
 
   function openRemoteDialog(action: RemoteAction, name: string | null, opener: HTMLElement | null) {
@@ -1626,8 +1623,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
 
   // Re-reads the status, then the open diff: on window focus, from Reload diff after an error, and when something changed on
   // disk. That last one has no `onError`: it is quiet, leaves the errors shown, and gives up when the user has started
-  // something meanwhile (false: it is to be done again). Only refs, setters and the repository path are used, so the
-  // effects' copies of this function stay valid.
+  // something meanwhile. False when it failed or gave up: it is to be done again. Only refs, setters and the repository path
+  // are used, so the effects' copies of this function stay valid.
   async function refreshStatusAndDiff(onError?: (message: string) => void) {
     if (!repository || changingStatusRef.current || committingRef.current) return false;
     const targetPath = repository.path;
@@ -1646,12 +1643,13 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
         return await reloadRepository(targetPath, false, !onError);
       }
       refreshOpenDiff(status);
+      return true;
     } catch (error) {
       if (refreshId === statusRefreshRef.current) onError?.(String(error));
+      return false;
     } finally {
       readingRef.current--;
     }
-    return true;
   }
 
   // Runs a stage, unstage or resolve command on `files`, then shows the new status; a diff open on one of them

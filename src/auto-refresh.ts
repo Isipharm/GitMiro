@@ -3,10 +3,12 @@
 
 /** How long to wait before another try, while the user is in the middle of something. */
 export const LOOK_AGAIN = 500;
+/** How many times a change is read when it fails, each time a little later: Git may stumble on a file that another one holds. */
+const TRIES = 5;
 
 /**
- * `refresh` reads the repository again and shows it; false when something came in between, to try again later. `blocked`:
- * the user is in the middle of something. `seen`: the last change that what is shown covers, whoever asked for it.
+ * `refresh` reads the repository again and shows it; false when it failed or something came in between. `blocked`: the user
+ * is in the middle of something. `seen`: the last change that what is shown covers, whoever asked for it.
  */
 export function createAutoRefresh({ refresh, blocked, seen }: {
   refresh: () => Promise<boolean>;
@@ -14,11 +16,13 @@ export function createAutoRefresh({ refresh, blocked, seen }: {
   seen: () => number;
 }) {
   let last = 0;
+  let tries = 0;
   let running = false;
+  let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const plan = (delay: number) => {
-    if (!running) timer ??= setTimeout(run, delay);
+    if (!running && !stopped) timer ??= setTimeout(run, delay);
   };
 
   async function run() {
@@ -30,10 +34,11 @@ export function createAutoRefresh({ refresh, blocked, seen }: {
     running = true;
     const settled = await refresh();
     running = false;
-    // A read that failed is not tried again: the next change does it, or the user who comes back to the window.
-    if (settled && last === change) last = 0;
+    tries = settled ? 0 : tries + 1;
+    // Shown, or left to the next change and to the user who comes back to the window.
+    if (last === change && (settled || tries >= TRIES)) last = 0;
     // It changed again meanwhile, maybe all the time: a repository that is slow to read rests as long as it took.
-    if (last > seen()) plan(settled ? Date.now() - start : LOOK_AGAIN);
+    if (last > seen()) plan(settled ? Date.now() - start : LOOK_AGAIN * tries);
   }
 
   return {
@@ -44,23 +49,20 @@ export function createAutoRefresh({ refresh, blocked, seen }: {
     },
     stop() {
       clearTimeout(timer);
-      running = true;
+      stopped = true;
     },
   };
 }
 
-/** Whether a button of the mouse is held on the page, or something is dragged over it. */
+/** Whether a button of the mouse is held on the page. */
 export function trackHold(page: EventTarget): () => boolean {
   let held = false;
-  let dragged = false;
   // Every event of the pointer tells: none says that the button was released on a scroll bar or out of the window.
   for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
     page.addEventListener(type, (event) => { held = (event as PointerEvent).buttons > 0; }, true);
   }
-  page.addEventListener("dragstart", () => { dragged = true; }, true);
-  page.addEventListener("dragend", () => { dragged = false; }, true);
-  page.addEventListener("blur", () => { held = dragged = false; });
-  return () => held || dragged;
+  page.addEventListener("blur", () => { held = false; });
+  return () => held;
 }
 
 /** Whether two reads of the status show the same thing. */
