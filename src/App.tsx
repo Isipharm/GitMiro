@@ -36,6 +36,7 @@ import {
   defaultUpstream,
   headMoved,
   headText,
+  pullSource,
   readSnapshot,
   runBranchMutation,
   startedBy,
@@ -70,6 +71,7 @@ import { type SyncHandle, SyncActions } from "./SyncActions";
 import { TabBar, TabPage } from "./TabBar";
 import { type Tabs, closeTab, holdRepository, keepTabs, nameOf, openTab, readTabs, selectTab, stepTab } from "./tabs";
 import { type TagHandle, TagActions } from "./TagActions";
+import { type Commands, Toolbar } from "./Toolbar";
 import type { CheckoutPreparation } from "./tag-actions";
 import { type MenuGroups, branchMenu, commitFileMenu, commitMenu, copyPaths, fileMenu, systemPath } from "./menus";
 import {
@@ -996,7 +998,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   }
 
   // Opens a confirmation and reads the branches again for it: the dialog shows, and sends back, that read only.
-  function openBranchDialog(action: BranchAction, branch: Branch | null, opener: HTMLElement | null, commit?: BranchPrompt["commit"]) {
+  function openBranchDialog(action: BranchAction, branch: Branch | null, opener: HTMLElement | null, commit?: BranchPrompt["commit"], rebase = settings.pull_with_rebase) {
     branchOpenerRef.current = opener;
     void readBranchPrompt({
       action,
@@ -1009,7 +1011,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       name: action === "rename" && branch ? branch.name : action === "track" && branch ? trackingName(branch) : "",
       target: "",
       fastForward: settings.fast_forward_merge,
-      rebase: settings.pull_with_rebase,
+      rebase,
       autostash: settings.auto_stash_on_merge,
       reset: "mixed",
       kept: [],
@@ -1579,6 +1581,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const stashable = !!repository && (repository.status.truncated
     || [...repository.status.staged, ...repository.status.unstaged].some((entry) => isDiscardable("unstaged", entry)));
 
+  const nothingToStash = stashBlocked ?? (stashable ? undefined : "There is nothing to stash");
+
   function openStashDialog(opener: HTMLElement, stash?: Stash) {
     stashOpenerRef.current = opener;
     setStashPrompt({ stash });
@@ -1590,6 +1594,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     event.stopPropagation(); // the branches of a remote are in its row
     (event.target as Element).closest("li")?.querySelector("button")?.focus({ preventScroll: true });
     if (groups.flat().some(Boolean)) setMenu({ label, groups, x: event.clientX, y: event.clientY });
+  }
+
+  function openMenuUnder(button: HTMLElement, label: string, groups: MenuGroups) {
+    const { left, bottom } = button.getBoundingClientRect();
+    button.focus(); // a click does not do it on macOS
+    setMenu({ label, groups, x: left, y: bottom + 2 });
   }
 
   /** `what`: how the status line calls it, when not by itself. */
@@ -1708,6 +1718,43 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       onCopy: () => void copy(commit.id),
     }));
   }
+
+  async function refresh() {
+    if (!repository) return;
+    const { path } = repository;
+    setActivity("Reading the repository again…");
+    void loadRemotes(path);
+    void loadBranches(path);
+    if (await reloadRepository(path)) setActivity("Repository read again");
+  }
+
+  // Issue #73: what the toolbar, the shortcuts and the quick actions run, each with why it cannot be done now.
+  const currentBranch = branches?.local.find((branch) => branch.current);
+  const source = branches && pullSource(branches);
+  const network = remotes && !remotes.remotes.length ? "Not available without a remote repository" : fetching ? FETCH_RUNNING : branchBusy || !remotes;
+  const pull = (rebase = settings.pull_with_rebase) => ({
+    blocked: typeof network === "string" ? network : typeof source === "string" ? source : network || !source,
+    run: (opener: HTMLElement) => openBranchDialog("pull", source as Branch, opener, undefined, rebase),
+  });
+  const push = (change?: Parameters<SyncHandle["push"]>[1]) => ({
+    blocked: typeof network === "string" ? network : branches && !currentBranch ? "No branch is checked out." : network || !branches,
+    run: (opener: HTMLElement) => syncRef.current?.push(opener, change),
+  });
+  const commands: Commands = {
+    refresh: { blocked: branchBusy || fetching, run: () => void refresh() },
+    fetch: { blocked: network, run: (opener) => openFetchDialog(null, opener) },
+    pull: pull(),
+    pullOther: pull(!settings.pull_with_rebase),
+    push: push(),
+    pushTags: push({ tags: true }),
+    forcePush: push({ mode: "force_with_lease" }),
+    prune: { blocked: network, run: (opener) => void pruneBranches(opener) },
+    branch: { blocked: branches ? actionBlocker("create", null, branches.head) ?? branchBusy : true, run: (opener) => openBranchDialog("create", null, opener) },
+    stash: { blocked: nothingToStash ?? branchBusy, run: (opener) => void changeStash("push", opener) },
+    stashMessage: { blocked: nothingToStash ?? branchBusy, run: openStashDialog },
+    popStash: { blocked: stashBlocked ?? (stashes.length ? branchBusy : "There is no stash"), run: (opener) => void changeStash("pop", opener, stashes[0]) },
+    terminal: { run: () => void openTerminal(repository?.path ?? "") },
+  };
 
   const readNextPage = ({ path, history_refs: historyRefs, next_skip: skip, graph_state: graphState }: RepositorySummary, until?: number) =>
     invoke<CommitPage>("load_more_commits", { path, historyRefs, skip, until, graphState });
@@ -2157,11 +2204,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               </div>
               <span className="branch-label">{repository.branch}</span>
             </div>
-            <div className="actions">
-              <button className="button button-secondary" title="Open a terminal in the folder of the repository" onClick={() => void openTerminal(repository.path)}>
-                Terminal
-              </button>
-            </div>
+            <Toolbar commands={commands} ahead={currentBranch?.upstream?.ahead ?? 0} rebase={settings.pull_with_rebase} onMenu={openMenuUnder} />
           </header>
           {/* A selected commit hides the column where the last three show. */}
           {[error, ...(historyTargetCommit ? [commitError, statusError, revealError] : [])].map((message, index) => message && (
@@ -2346,7 +2389,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 stashes={stashes}
                 selected={selectedStash}
                 busy={branchBusy}
-                blocked={stashBlocked ?? (stashable ? undefined : "There is nothing to stash")}
+                blocked={nothingToStash}
                 onSelect={(stash) => {
                   selectCommit(stash?.id ?? null);
                   setActivity(stash ? `Showing stash ${stash.message}` : "");
