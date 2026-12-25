@@ -65,9 +65,12 @@ async function statesGroup() {
   const fixture = traced(), started = () => traced() - fixture;
   await openRepository(plain); await wait(`/No submodule/.test(document.querySelector('${SIDE}')?.innerText)`);
   check("a repository without submodules says so, and starts no Git for them", flat(await text(SIDE)) === "SUBMODULES Add submodule… No submodule." && started() === 0, `${flat(await text(SIDE))} / ${started()}`);
+  const from = ipc.length, reads = () => ipc.slice(from).filter(({ name, end }) => name === "list_submodules" && end !== null).length;
   await openRepository(repo);
   check("each submodule is listed with its state", await lists(`${LIB} not initialized,tool not initialized`), await items());
-  check("two processes read them", started() === 2, String(started()));
+  // The page reads the repository once more when it starts to follow what changes on disk (issue #66).
+  for (const end = Date.now() + 20000; reads() < 2 && Date.now() < end; await sleep(50)) { /* not yet */ }
+  check("two processes read them, each time", started() === 2 * reads(), `${started()} for ${reads()} readings`);
 
   await select(LIB);
   const shown = flat(await text(DETAILS));
