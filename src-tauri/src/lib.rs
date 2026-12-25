@@ -2612,6 +2612,8 @@ async fn watch_repository(
         "Could not watch the repository",
         move |root| {
             let mut watch = app.0.watch.lock().unwrap_or_else(PoisonError::into_inner);
+            // A watch can be long to start: another repository may have been opened meanwhile.
+            app.open_root(&root.to_string_lossy())?;
             *watch = None; // that of the repository open before
             let tell = move |number| {
                 let _ = on_change.send(number);
