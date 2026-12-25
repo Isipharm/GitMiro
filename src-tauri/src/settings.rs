@@ -365,7 +365,7 @@ fn read_fields(file: BTreeMap<String, Value>) -> (Settings, Vec<String>) {
         match serde_json::from_value::<Settings>(tried) {
             Ok(read) if read.check().is_ok() => settings = read,
             _ if known => refused.push(name),
-            _ => refused.push("one that it does not know".to_owned()), // the file could hold anything
+            _ => refused.push("[unknown name]".to_owned()), // the file could hold anything
         }
     }
     (settings, refused)
@@ -672,7 +672,7 @@ pub(crate) mod tests {
         };
         assert_eq!(loaded.settings, expected);
         let notice = loaded.notice.unwrap();
-        let refused = "cannot use: custom_theme, proxy_host_name, one that it does not know, proxy_port_number, \
+        let refused = "cannot use: custom_theme, proxy_host_name, [unknown name], proxy_port_number, \
                        pull_with_rebase, scale_ui, use_proxy. The defaults are used";
         assert!(notice.contains(refused), "{notice}");
 

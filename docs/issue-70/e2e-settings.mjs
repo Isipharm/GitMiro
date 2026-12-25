@@ -71,7 +71,7 @@ async function dialogGroup() {
   await escape();
   writeFileSync(FILE, JSON.stringify({ ...stored(), scale_ui: 42, theme: "light", surprise: "hunter2" })); await restart();
   const notice = await ev("return document.querySelector('.activity').innerText");
-  check("a value that cannot be used only loses itself", /scale_ui, one that it does not know/.test(notice) && !/hunter2|42/.test(notice) && await ev("return document.documentElement.dataset.theme") === "light", notice);
+  check("a value that cannot be used only loses itself", /scale_ui, \[unknown name\]/.test(notice) && !/hunter2|42/.test(notice) && await ev("return document.documentElement.dataset.theme") === "light", notice);
   await openSettings("Tools"); await shot("notice"); await type("terminal_path", "pwsh"); await save();
   const kept = readdirSync(DATA).find((name) => name.startsWith("settings.invalid-"));
   check("the next save keeps the file aside", !!kept && readFileSync(join(DATA, kept), "utf8").includes("hunter2") && stored().scale_ui === 100 && stored().terminal_path === "pwsh", kept);
