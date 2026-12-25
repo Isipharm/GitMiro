@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { startGitServer } from "../gm112/git-server.mjs";
 import { DIALOG, askBranch, box, button, cdp, check, click, clickOn, closed, commit, content, create, env, escape, ev, flat, focusOn, git, gitConfig, head, id, key, last, launch, main, on, openRepository, quit, run, said, shot, sleep, text, theme, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
-const DATA = join(work, "data"), FILE = join(DATA, "settings.json");
+const DATA = env.GITMIRO_DATA_DIR, FILE = join(DATA, "settings.json");
 const stored = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : null;
 const SETTINGS = button(".titlebar", "Settings"), SAVE = button(".settings-dialog footer", "Save"), STATUS = ".settings-dialog footer [role=status]";
 const section = (name) => clickOn(button(".settings-body nav", name));
@@ -32,7 +32,7 @@ async function mouse(expression) {
 }
 
 async function dialogGroup() {
-  check("the first launch writes nothing", !existsSync(DATA) && await ev("return document.querySelector('.activity').innerText") === "");
+  check("the first launch writes nothing", !existsSync(FILE) && await ev("return document.querySelector('.activity').innerText") === "");
   const width = await ev("return innerWidth"); await openSettings();
   check("the dialog opens on its first section, without anything to save", await shown() === "User interface" && await focusOn("User interface") && await text(STATUS) === "No changes" && await ev(`return ${SAVE}.disabled`));
   for (let step = 0; step < 4; step++) await tab();
@@ -45,19 +45,19 @@ async function dialogGroup() {
   await theme("dark"); await section("User interface"); await set("theme-mode", "light");
   check("a theme shows at once", await wait("document.documentElement.dataset.theme==='light'") && await text(STATUS) === "Unsaved changes");
   await set("scale_ui", "150"); await escape();
-  check("Escape puts back what was saved, and writes nothing", await wait("document.documentElement.dataset.theme==='dark'") && !existsSync(DATA) && await ev("return innerWidth") === width);
+  check("Escape puts back what was saved, and writes nothing", await wait("document.documentElement.dataset.theme==='dark'") && !existsSync(FILE) && await ev("return innerWidth") === width);
   check("the focus is back on the button", await focusOn("Settings"));
   await openSettings();
   check("the dialog starts again from what is saved", await value("theme-mode") === "system" && await value("scale_ui") === "100" && await text(STATUS) === "No changes");
 
   await set("date_format_use_default", false); await type("date_format_custom_format", "dd MMM HH"); await section("Git"); await clickOn(SAVE);
   const pattern = flat(await text(".settings-pane [role=alert]"));
-  check("a setting that cannot be used is shown, wherever it is", await shown() === "User interface" && await focusOn("date_format_custom_format") && /not a date format/.test(pattern) && !existsSync(DATA), pattern);
+  check("a setting that cannot be used is shown, wherever it is", await shown() === "User interface" && await focusOn("date_format_custom_format") && /not a date format/.test(pattern) && !existsSync(FILE), pattern);
   await shot("date-problem");
   await type("date_format_custom_format", "EEE d MMMM yyyy");
   check("the message goes once it is changed", !await ev("return !!document.querySelector('.settings-pane [role=alert]')"));
   await section("Network"); await set("use_proxy", true); await clickOn(SAVE);
-  check("a proxy needs a host name", await focusOn("proxy_host_name") && !existsSync(DATA), flat(await text(".settings-pane [role=alert]")));
+  check("a proxy needs a host name", await focusOn("proxy_host_name") && !existsSync(FILE), flat(await text(".settings-pane [role=alert]")));
   await type("proxy_host_name", "proxy.example:8080"); await key("Enter", "Enter", 13, { text: "\r" });
   check("without its port", await wait("document.querySelector('.settings-pane [role=alert]')") && await value("proxy_host_name") === "proxy.example:8080");
   await shot("proxy-problem");

@@ -1,5 +1,5 @@
 // Issue #71, Windows E2E: each operation that fails leaves one line in the log, without what the hooks print nor the secrets of
-// the URLs, and « Logs » shows the file. On a real Tauri executable and real Git repositories (harness of GM-112), with a debug
+// the URLs, and the settings show the file. On a real Tauri executable and real Git repositories (harness of GM-112), with a debug
 // build: a release one ignores the folder of the run and writes in the log of the user.
 // No window of Explorer opens: a program of the same name, next to the executable, takes its place and notes what it was asked.
 // Usage: node docs/issue-71/e2e-log.mjs <debug-exe> <out-dir> [failures|folder]
@@ -8,7 +8,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, act, askBranch, banner, button, cdp, check, clickOn as click, commit, create, ev, flat, git, head, key, main, openRepository, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
+import { DIALOG, act, askBranch, banner, button, cdp, check, clickOn as click, commit, create, escape, ev, flat, git, head, key, main, openRepository, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
 const SECRET = "hunter2", FULL = 1024 * 1024, { version } = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
 const folder = join(work, "app"), logs = join(work, "app-data", "logs"), log = join(logs, "gitmiro.log"), noted = join(folder, "noted.txt");
@@ -111,7 +111,8 @@ async function failuresGroup() {
 }
 
 async function folderGroup() {
-  const LOGS = button(".titlebar", "Logs"), DONE = "Showing the logs in the file explorer", repo = create("project", { "a.txt": "base\n" });
+  const LOGS = button(".settings-dialog", "Open the logs folder"), repo = create("project", { "a.txt": "base\n" });
+  const tools = async () => { await click(button(".titlebar", "Settings")); await click(button(".settings-dialog nav", "Tools")); };
   /** What Explorer was asked to show. */
   const shown = async () => {
     for (const end = Date.now() + 15000; !existsSync(noted) && Date.now() < end;) await sleep(100);
@@ -120,25 +121,25 @@ async function folderGroup() {
     return line.replace(/^"?explorer\.exe"? /, "");
   };
   write(repo, "b.txt", "b\n"); git(repo, "add", "b.txt"); hook(repo, "pre-commit", LOOK_FOR_SECRETS);
-  await openRepository(repo); await click(LOGS);
+  await openRepository(repo); await tools(); await click(LOGS);
   const selected = await shown();
-  check("« Logs » shows the file in its folder", await said(DONE) && selected === `/select,"${log}"`, selected);
+  check("the settings show the file in its folder", selected === `/select,"${log}"`, selected);
   await shot("logs");
 
   rmSync(logs, { recursive: true });
   await ev(`${LOGS}.focus()`); await key("Enter", "Enter", 13, { text: "\r" });
   const opened = await shown();
   check("deleted, the folder is made again, with the keyboard too", existsSync(logs) && opened === `"${logs}"`, opened);
-  rmSync(logs, { recursive: true }); read = 0; await type("commit-message", "Two");
+  await escape(); rmSync(logs, { recursive: true }); read = 0; await type("commit-message", "Two");
   check("and so is the file, by the next failure", (await refusedCommit()).includes(SECRET) && /^ERROR Could not create commit \|.*$/.test(await lines(1)));
 
   rmSync(logs, { recursive: true }); writeFileSync(logs, "");
   const again = await refusedCommit(), first = head(repo);
   hook(repo, "pre-commit", "exit 0"); await committed();
   check("a log that cannot be written prevents nothing", again.includes(SECRET) && head(repo) !== first && readFileSync(logs, "utf8") === "");
-  await click(LOGS); await wait("/^Could not/.test(document.querySelector('.activity').innerText)");
-  const why = await text(".activity");
-  check("« Logs » then says why", why.startsWith(`Could not show the logs: Could not create ${logs}: `) && !existsSync(noted), why);
+  await tools(); await click(LOGS); await wait("document.querySelector('.settings-dialog [role=alert]')");
+  const why = await text(".settings-dialog [role=alert]");
+  check("the settings then say why", why.startsWith(`Could not show the logs: Could not create ${logs}: `) && !existsSync(noted), why);
   await shot("logs-refused");
   untouched();
 }

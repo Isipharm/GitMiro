@@ -110,7 +110,6 @@ import { FileHistory, FileHistoryButtons } from "./FileHistory";
 import { reachableCommitIds } from "./history-filter";
 import { HistorySearch, useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
-import { LogsButton } from "./LogsButton";
 import { startReading } from "./reading";
 import { isNearEnd } from "./scroll";
 import { SettingsButton } from "./SettingsDialog";
@@ -1964,7 +1963,6 @@ function App() {
       <header className="titlebar" data-tauri-drag-region>
         <span className="wordmark">GitMiro</span>
         <p className="activity" role="status">{activity}</p>
-        <LogsButton onSaid={setActivity} />
         <SettingsButton onSaved={() => setActivity("Settings saved")} />
       </header>
       {repository ? (

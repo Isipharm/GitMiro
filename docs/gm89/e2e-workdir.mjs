@@ -6,8 +6,8 @@ import { join } from "node:path";
 
 export const WORK_PREFIX = "gitmiro-gm89-";
 
-/** Creates the run's directory with its empty Git config and the WebView2 profile path inside it. The application writes its
- * log there too, not in the folder of the user: a debug build does so for this variable (issue #71). */
+/** Creates the run's directory with its empty Git config and the WebView2 profile path inside it. The application keeps its
+ * settings and its log there too, not in the folders of the user: a debug build does so for this variable (issues #70, #71). */
 export function createWorkDir() {
   const work = mkdtempSync(join(tmpdir(), WORK_PREFIX));
   const gitConfig = join(work, "empty-gitconfig");

@@ -94,6 +94,15 @@ function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: ()
     }
   }
 
+  async function showLogs() {
+    setError(null);
+    try {
+      await invoke("show_logs");
+    } catch (error) {
+      setError(`Could not show the logs: ${error}`);
+    }
+  }
+
   /** What the control of a setting is, and says. */
   const field = (name: keyof Settings, disabled = false) => ({
     id: name,
@@ -218,12 +227,19 @@ function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: ()
         {flag("verify_ssl", "Verify the certificates of the servers (SSL)", "Without it, anyone on the way can read your passwords and change what you receive. With it, the configuration of Git decides.")}
       </fieldset>
     </>,
-    Tools: (
+    Tools: <>
       <fieldset>
         <legend>Terminal</legend>
         {line("terminal_path", "Terminal", "What the Terminal button of a repository opens: a whole path, or the name of a program of the PATH such as wt. Empty, it is Windows PowerShell, or the usual one of macOS and Linux.", false, () => void browse("terminal_path"))}
       </fieldset>
-    ),
+      <fieldset>
+        <legend>Logs</legend>
+        <div className="setting">
+          <button className="button button-secondary" type="button" aria-describedby="logs-hint" onClick={() => void showLogs()}>Open the logs folder</button>
+          <p id="logs-hint" className="muted">What failed, when and in which repository, without what the hooks print. It stays on this computer.</p>
+        </div>
+      </fieldset>
+    </>,
   };
 
   return (
