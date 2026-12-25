@@ -1,6 +1,6 @@
 // Issue #66, Windows E2E: what an editor or a terminal changes shows by itself, on a real Tauri executable and real Git
 // repositories (harness of GM-112). The page is never told that its window got the focus, unless a check says so.
-// Usage: node docs/issue-66/e2e-auto-refresh.mjs <exe> <out-dir> [files|refs|operations|quiet|bursts|still|views|busy|limits|measures]
+// Usage: node docs/issue-66/e2e-auto-refresh.mjs <exe> <out-dir> [files|refs|operations|submodules|quiet|bursts|still|views|busy|limits|measures]
 // `measures` needs GITMIRO_BIG, a repository of 50,000 files where `target/` is ignored.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -133,6 +133,20 @@ async function operationsGroup() {
   await shows("a rebase that stops", () => run(repo, ["rebase", "theirs"]), bannerSays("[Rr]ebas"));
   await shows("the rebase that goes on, to its end", () => { write(repo, "a.txt", "both\n"); git(repo, "add", "a.txt"); git(repo, "rebase", "--continue"); }, `!document.querySelector('.operation-banner')&&${first("Ours")}`);
 
+  await untouched();
+}
+
+/** The submodules: their list, and what changes inside one of them. */
+async function submodulesGroup() {
+  const library = create("library", { "lib.txt": "lib\n" }), repo = create("project", { "a.txt": "a\n" });
+  const listed = (item) => `[...document.querySelectorAll('#submodules .reference-item')].map((item)=>item.innerText.replace(/\\s+/g,' ').trim()).join()===${JSON.stringify(item)}`;
+  await openCalm(repo);
+  await shows("git submodule add", () => git(repo, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", library, "lib"), listed("lib"));
+  git(repo, "commit", "-q", "-m", "With a submodule"); await calm();
+  await shows("a file changed in the submodule", () => write(repo, "lib/lib.txt", "changed\n"), listed("lib changed"));
+  await shows("a commit in the submodule", () => git(join(repo, "lib"), "commit", "-q", "-a", "-m", "In the submodule"), listed("lib other commit"));
+  await shows("git submodule update", () => git(repo, "submodule", "--quiet", "update", "lib"), listed("lib"));
+  await shows("git submodule deinit", () => git(repo, "submodule", "--quiet", "deinit", "-f", "lib"), listed("lib not initialized"));
   await untouched();
 }
 
@@ -477,4 +491,4 @@ async function measuresGroup() {
   rmSync(join(repo, "burst"), { recursive: true });
 }
 
-await main(fileURLToPath(import.meta.url), { files: filesGroup, refs: refsGroup, operations: operationsGroup, quiet: quietGroup, bursts: burstsGroup, still: stillGroup, views: viewsGroup, busy: busyGroup, limits: limitsGroup, measures: measuresGroup });
+await main(fileURLToPath(import.meta.url), { files: filesGroup, refs: refsGroup, operations: operationsGroup, submodules: submodulesGroup, quiet: quietGroup, bursts: burstsGroup, still: stillGroup, views: viewsGroup, busy: busyGroup, limits: limitsGroup, measures: measuresGroup });
