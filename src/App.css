@@ -1772,9 +1772,17 @@ button.blame-commit:focus-visible {
   width: min(720px, calc(100% - 48px));
 }
 
+/* Always of the same height, whatever the section: a message takes its room from the settings. */
+.settings-dialog form {
+  display: flex;
+  height: min(620px, calc(100vh - 80px));
+  flex-direction: column;
+}
+
 .settings-body {
   display: grid;
-  height: min(520px, calc(100vh - 220px));
+  min-height: 0;
+  flex: 1;
   grid-template-columns: 140px minmax(0, 1fr);
   gap: 18px;
 }
@@ -1849,9 +1857,12 @@ button.blame-commit:focus-visible {
 
 /* At a large scale the window has little room: the sections go above, and all scrolls together. */
 @media (max-width: 640px), (max-height: 460px) {
+  .settings-dialog form {
+    height: auto;
+  }
+
   .settings-body {
     display: block;
-    height: auto;
   }
 
   .settings-body nav {

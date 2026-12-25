@@ -211,7 +211,7 @@ function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: ()
           />
           {about("proxy_port_number", "Often 8080 or 3128, and 1080 for SOCKS.")}
         </div>
-        {flag("proxy_use_auth", "It asks for a user name and a password", "The password is not kept here: GitMiro asks for it when Git needs it.", !draft.use_proxy)}
+        {flag("proxy_use_auth", "It asks for a user name and a password", "The password is not kept here: GitMiro asks for it when Git needs it. Git LFS never asks for one: such a proxy refuses its files.", !draft.use_proxy)}
         {line("proxy_host_user", "User name", "Asked for with the password if it is empty.", !draft.use_proxy || !draft.proxy_use_auth)}
       </fieldset>
       <fieldset>

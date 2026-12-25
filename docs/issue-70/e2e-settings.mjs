@@ -79,6 +79,7 @@ async function dialogGroup() {
   await openSettings("Tools"); await type("terminal_path", "wt"); await clickOn(SAVE); await wait("document.querySelector('.settings-dialog [role=alert]')");
   const refused = flat(await text(".settings-dialog [role=alert]"));
   check("the file of a newer version stays, and the dialog keeps what was typed", /newer GitMiro/.test(refused) && readFileSync(FILE, "utf8") === newer && await value("terminal_path") === "wt", refused);
+  check("the messages leave the buttons where they are", await ev("const d=document.querySelector('.settings-dialog');return d.scrollHeight<=d.clientHeight")); await shot("not-saved");
 }
 
 /** A commit of that day, by that author. */
@@ -132,10 +133,12 @@ async function interfaceGroup() {
   await openSettings("User interface"); await set("scale_ui", "150"); await save();
   check("the scale is that of the window", await wait(`Math.abs(innerWidth*1.5-${width})<3`), `${width} -> ${await ev("return innerWidth")}`);
   await restart(); await openRepository(repo);
-  check("it stays after a restart", await wait(`Math.abs(innerWidth*1.5-${width})<3`)); await shot("scale-150");
+  check("it stays after a restart", await wait(`Math.abs(innerWidth*1.5-${width})<3`));
+  check("the page has its room, and no more", await ev("return document.documentElement.scrollWidth<=innerWidth")); await shot("scale-150");
   await openSettings("User interface"); await set("scale_ui", "300"); await save(); await wait(`Math.abs(innerWidth*3-${width})<4`);
-  await clickOn(SETTINGS); await wait("document.querySelector('.settings-dialog[open]')"); await shot("scale-300");
-  const reach = (expression) => ev(`const e=${expression};e.scrollIntoView();const r=e.getBoundingClientRect();return r.top>=-1&&r.left>=-1&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1`);
+  const inside = (expression) => ev(`const r=${expression}.getBoundingClientRect();return r.top>=-1&&r.left>=-1&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1`);
+  check("the settings are at hand at 300 %", await inside(SETTINGS)); await clickOn(SETTINGS); await wait("document.querySelector('.settings-dialog[open]')"); await shot("scale-300");
+  const reach = async (expression) => { await ev(`${expression}.scrollIntoView()`); return inside(expression); };
   check("the dialog can still be used at 300 %", await reach(button(".settings-body nav", "Tools")) && await reach(id("scale_ui")) && await reach(SAVE) && await ev("const d=document.querySelector('.settings-dialog');return d.scrollWidth<=d.clientWidth+1"));
   await set("scale_ui", "100"); await save(); check("and the scale put back", await wait(`innerWidth===${width}`));
 }

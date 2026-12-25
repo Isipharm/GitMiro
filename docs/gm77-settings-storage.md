@@ -105,7 +105,8 @@ thing:
   so GitMiro asks the user, and remembers it like the others, in memory only (issue #67).
 - The proxy and the verification go to Git with each command that may reach a server, as `GIT_CONFIG_*` variables: nothing is
   written in the configuration of the user, and what it says of one server or one remote still wins. They hold for the
-  remotes over HTTP and HTTPS, Git LFS included, not for SSH.
+  remotes over HTTP and HTTPS, their submodules and Git LFS, not for SSH. Git LFS never asks for the password of a proxy (tried
+  with 3.8.1): through one that needs a password, it only goes with a `http.<url>.proxy` of the user that holds it.
 
 ## Import of Kotlin GitMiro preferences: not implemented (blocked)
 

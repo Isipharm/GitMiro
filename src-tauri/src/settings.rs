@@ -673,7 +673,7 @@ pub(crate) mod tests {
         assert_eq!(loaded.settings, expected);
         let notice = loaded.notice.unwrap();
         let refused = "cannot use: custom_theme, proxy_host_name, one that it does not know, proxy_port_number, \
-                       pull_with_rebase, scale_ui, use_proxy. Default";
+                       pull_with_rebase, scale_ui, use_proxy. The defaults are used";
         assert!(notice.contains(refused), "{notice}");
 
         save(dir, &loaded.settings).unwrap();
