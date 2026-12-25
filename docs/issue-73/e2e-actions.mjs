@@ -471,7 +471,7 @@ async function shortcuts() {
   check("no error", await alerted() === "", await alerted());
 }
 
-const AUTHOR = "document.querySelector('.bottom-bar button')", ACTIONS = "document.querySelector('.bottom-bar button:last-child')";
+const AUTHOR = "document.querySelector('.bottom-bar button')", ACTIONS = "document.querySelector('.bottom-bar [title=\"Additional actions\"]')";
 const author = () => text(".bottom-bar button");
 const SAVE = button(DIALOG, "Save");
 const values = () => ev(`return [...document.querySelectorAll('${DIALOG} input:not([type=checkbox])')].map((e)=>e.value||'('+e.placeholder+')').join(', ')`);
