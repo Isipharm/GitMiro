@@ -56,7 +56,7 @@ impl Action {
     }
 }
 
-/// The largest commit message GitMiro writes to `MERGE_MSG` for Continue.
+/// The largest commit message GitMiro writes for Continue.
 const MAX_MESSAGE: usize = 1024 * 1024;
 /// The largest trace2 event file read after an action (line by line; a cut last line is ignored).
 const MAX_TRACE: u64 = 64 * 1024 * 1024;
@@ -827,10 +827,9 @@ fn assess_operation(
     collisions(root, observed, &writes, out)
 }
 
-/// A boolean of `config -z --list` as Git reads it: the last value wins, a bare key (no `\n`) is true, an empty
-/// value false, a number true unless zero.
-fn config_bool(config: &[u8], key: &str) -> bool {
-    let value = config
+/// The value of `key` in `config -z --list`, in lower case: the last one wins, and a bare key (no `\n`) has none.
+fn config_value(config: &[u8], key: &str) -> Option<Option<String>> {
+    config
         .split(|byte| *byte == 0)
         .map(String::from_utf8_lossy)
         .filter_map(|entry| match entry.split_once('\n') {
@@ -839,8 +838,12 @@ fn config_bool(config: &[u8], key: &str) -> bool {
                 .then(|| Some(value.to_ascii_lowercase())),
             None => entry.eq_ignore_ascii_case(key).then_some(None),
         })
-        .next_back();
-    match value {
+        .next_back()
+}
+
+/// A boolean of `config -z --list` as Git reads it: a bare key is true, an empty value false, a number true unless zero.
+fn config_bool(config: &[u8], key: &str) -> bool {
+    match config_value(config, key) {
         None => false,
         Some(None) => true,
         Some(Some(value)) => match value.as_str() {
@@ -1178,7 +1181,7 @@ pub(crate) struct Preparation {
     pub(crate) operation: OperationState,
     /// The native command Rust will run, for display only.
     pub(crate) command: Option<String>,
-    /// The message Git will use (MERGE_MSG, or the rebase step's message).
+    /// The message Git will use (MERGE_MSG, or the rebase step's message), without its comments.
     pub(crate) message: Option<String>,
     /// Continue of a merge, cherry-pick or revert sequence: the page may send another message.
     pub(crate) message_editable: bool,
@@ -1205,13 +1208,45 @@ fn kind_name(operation: &Operation) -> Option<&'static str> {
     })
 }
 
-fn proposed_message(operation: &Operation) -> Option<String> {
-    match operation {
-        Operation::Merge { message, .. } => message.clone(),
-        Operation::Rebase(rebase) => rebase.message.clone(),
-        Operation::CherryPick(pick) | Operation::Revert(pick) => pick.message.clone(),
-        _ => None,
-    }
+/// The message that Git keeps for the commit, without the comments it adds.
+fn proposed_message(root: &Path, observed: &Observed) -> Result<Option<String>, String> {
+    let (message, commit) = match &observed.state.operation {
+        Operation::Merge { message, .. } => (message, None),
+        Operation::Rebase(rebase) => (&rebase.message, rebase.current.as_ref()),
+        Operation::CherryPick(pick) => (&pick.message, pick.current.as_ref()),
+        Operation::Revert(pick) => (&pick.message, None),
+        _ => return Ok(None),
+    };
+    let Some(message) = message.as_deref().filter(|_| hash_comments(observed)) else {
+        return Ok(message.clone());
+    };
+    // The lines of the commit made again are no comments, even those that start with `#`.
+    let own = match commit {
+        Some(commit) => {
+            let args = ["log", "-1", "--encoding=UTF-8", "--format=%B", &commit.id];
+            String::from_utf8_lossy(&read(root, &args)?).into_owned()
+        }
+        None => String::new(),
+    };
+    let own = own.trim_matches('\n');
+    let (own, added) = match message.strip_prefix(own) {
+        Some(added) => (own, added),
+        None => ("", message),
+    };
+    let added = added.split_inclusive('\n');
+    let added: String = added.filter(|line| !line.starts_with('#')).collect();
+    let text = format!("{own}{added}");
+    let text = text.trim_matches('\n');
+    Ok((!text.is_empty()).then(|| format!("{text}\n")))
+}
+
+/// Whether the comments of Git in the message start with `#`: the user may have set something else, or GitMiro (issue #62).
+fn hash_comments(observed: &Observed) -> bool {
+    let Snapshot { files, config, .. } = &observed.snapshot;
+    let mut set = ["core.commentChar", "core.commentString"]
+        .into_iter()
+        .filter_map(|key| config_value(config, key).flatten());
+    !files.hashes() && set.all(|value| value == "#" || value == "auto")
 }
 
 /// Only when Continue makes the commit itself: after a manual commit in a sequence there is no message to write (GM-112).
@@ -1259,7 +1294,7 @@ fn evaluate(root: &Path, action: Action) -> Result<(Preparation, Option<Observed
         head: observed.snapshot.head.clone(),
         head_ref: observed.snapshot.head_ref.clone(),
         command: kind_name(&state.operation).map(|kind| format!("git {kind} {}", action.flag())),
-        message: proposed_message(&state.operation),
+        message: proposed_message(root, &observed)?,
         message_editable: message_editable(&state.operation, action),
         level,
         effects: assessment.effects,
@@ -1416,12 +1451,9 @@ fn ref_id(refs: &[u8], name: &str) -> Option<String> {
         .map(|id| String::from_utf8_lossy(id).into_owned())
 }
 
-/// Checks a message the page sends for Continue: text Git can use as is (no NUL, not only comments or blanks).
+/// Checks a message the page sends for Continue: text Git can use as is (no NUL, not only blanks).
 fn checked_message(message: &str) -> Result<(), Refusal> {
-    let meaningful = message
-        .lines()
-        .any(|line| !line.starts_with('#') && !line.trim().is_empty());
-    if message.len() > MAX_MESSAGE || message.contains('\0') || !meaningful {
+    if message.len() > MAX_MESSAGE || message.contains('\0') || message.trim().is_empty() {
         return Err(refusal(
             RefusalCode::InvalidMessage,
             "The commit message is empty, too long or holds a NUL",
@@ -1430,23 +1462,28 @@ fn checked_message(message: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Writes MERGE_MSG, or removes it for `None`, only when it is a regular file or absent (never through a link); the
+/// Writes the message of an operation, or removes it for `None`, only if it is a regular file or absent (never a link); the
 /// snapshot already proved its content is what the preparation read.
 fn write_message(path: &Path, message: Option<&[u8]>) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if !metadata.is_file() => {
-            return Err("MERGE_MSG is not a regular file".to_owned());
+            return Err("The saved message is not a regular file".to_owned());
         }
         Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound && message.is_none() => return Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("MERGE_MSG cannot be read ({})", error.kind())),
+        Err(error) => {
+            return Err(format!(
+                "The saved message cannot be read ({})",
+                error.kind()
+            ));
+        }
     }
     match message {
         Some(message) => fs::write(path, message),
         None => fs::remove_file(path),
     }
-    .map_err(|error| format!("MERGE_MSG cannot be written ({})", error.kind()))
+    .map_err(|error| format!("The saved message cannot be written ({})", error.kind()))
 }
 
 /// What Git's trace2 events say about the hooks and signing programs it ran.
@@ -1729,7 +1766,7 @@ fn classify(
     (OutcomeKind::Unknown, details)
 }
 
-/// Git did not run after GitMiro wrote the edited message: puts MERGE_MSG back as the preparation read it. Refused when
+/// Git did not run after GitMiro wrote the message: puts it back as the preparation read it. Refused when
 /// that worked (nothing changed); otherwise the written message is the one change, reported as such.
 fn message_not_used(
     action: Action,
@@ -1827,18 +1864,34 @@ pub(crate) fn confirm(
     let command = format!("git {kind} {}", action.flag());
     let mut details = Vec::new();
     let mut before = before;
-    // MERGE_MSG as the preparation read it, put back if Git cannot run after GitMiro wrote the edited message.
+    let (file, path) = if kind == "rebase" {
+        let state = before.snapshot.paths.get("rebase-merge");
+        ("rebase-merge/message", state.join("message"))
+    } else {
+        (
+            "MERGE_MSG",
+            before.snapshot.paths.get("MERGE_MSG").to_owned(),
+        )
+    };
+    // Issue #94: Git would remove the lines that start with `#` with its comments. The message is then written without these,
+    // and the next ones start with something else. A message that is not UTF-8 is left to Git.
+    let text = message.or(preparation.message.as_deref());
+    let kept = text.filter(|text| {
+        let hashes = text.lines().any(|line| line.starts_with('#'));
+        action == Action::Continue && hashes && !text.contains('\u{FFFD}') && hash_comments(&before)
+    });
+    let hashes = kept.is_some() || before.snapshot.files.hashes();
+    // The message as the preparation read it, put back if Git cannot run after GitMiro wrote another one.
     let mut written: Option<(PathBuf, Option<Vec<u8>>)> = None;
-    if let Some(message) = message {
-        let path = before.snapshot.paths.get("MERGE_MSG").to_owned();
-        let original = match before.snapshot.files.bytes("MERGE_MSG") {
+    if let Some(text) = message.or(kept) {
+        let original = match before.snapshot.files.bytes(file) {
             Ok(original) => original.map(<[u8]>::to_vec),
             Err(error) => {
-                let message = format!("MERGE_MSG {error}. Nothing was changed");
+                let message = format!("{file} {error}. Nothing was changed");
                 return refused(action, refusal(C::Unverifiable, message));
             }
         };
-        if let Err(error) = write_message(&path, Some(message.as_bytes())) {
+        if let Err(error) = write_message(&path, Some(text.as_bytes())) {
             return refused(
                 action,
                 refusal(C::Unverifiable, format!("{error}. Nothing was changed")),
@@ -1853,11 +1906,12 @@ pub(crate) fn confirm(
                 return message_not_used(action, written, refusal(C::Unverifiable, error), &before);
             }
         }
-        details.push(Detail::MessageWritten);
+        if message.is_some() {
+            details.push(Detail::MessageWritten);
+        }
     }
     let mut ran = None;
     let kept = hidden::kept(root, |_| {
-        let hashes = before.snapshot.files.hashes();
         ran = Some(run(root, kind, action, hashes, timeout)?);
         Ok(())
     });

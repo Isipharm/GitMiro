@@ -2021,7 +2021,7 @@ fn commit_message_metadata(path: &Path) -> Result<CommitMetadata, String> {
     let merging = paths.merging();
     // Lossy: a message written by another tool in a legacy encoding must not block opening the repository.
     let draft = match fs::read(commit_message_path(&paths)) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Ok(bytes) => operation::message_text(&bytes),
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(format!("Could not read commit message: {error}")),
     };

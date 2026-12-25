@@ -312,7 +312,7 @@ fn merge_continue_commits_the_resolution() {
 fn merge_continue_uses_a_checked_message() {
     let repo = start_merge();
     resolve(&repo);
-    for bad in ["", "# only a comment\n\n", "a\0b"] {
+    for bad in ["", " \n\n", "a\0b"] {
         let (preparation, mut pending) = ready(&repo, Action::Continue);
         let outcome = confirm(
             &repo.path,
@@ -1106,6 +1106,93 @@ fn a_linked_merge_msg_is_never_followed() {
     let preparation = refused_with(&repo, Action::Continue, RefusalCode::Unknown);
     assert!(preparation.token.is_none());
     assert_eq!(fs::read_to_string(&target).unwrap(), "outside\n");
+}
+
+// Issue #94: Git takes the lines of a message that start with `#` for its comments.
+
+const HASHES: &str = "#4 Four\n\n# Why\nBecause";
+
+/// `side` then has a commit with this message, and a commit « Five »: both conflict with `main`.
+fn hash_side() -> TempRepo {
+    let repo = fx();
+    repo.git(&["switch", "--quiet", "side"]);
+    repo.commit_file("a.txt", "four\n", HASHES);
+    repo.commit_file("a.txt", "five\n", "Five");
+    repo.git(&["switch", "--quiet", "main"]);
+    repo
+}
+
+/// Continues with `text` in the conflicting file: the message shown before, then the one of the commit.
+fn continue_with(repo: &TempRepo, text: &str, message: Option<&str>) -> (String, String) {
+    repo.write("a.txt", text);
+    repo.git(&["add", "a.txt"]);
+    let action = Action::Continue;
+    let (shown, mut pending) = ready(repo, action);
+    let (token, timeout) = (shown.token.unwrap(), action.timeout());
+    let outcome = confirm(&repo.path, action, &token, message, &mut pending, timeout);
+    let written = outcome.details.contains(&Detail::MessageWritten);
+    assert_eq!(written, message.is_some(), "{outcome:?}");
+    let shown = shown.message.unwrap_or_default().trim().to_owned();
+    let committed = repo.text(&["log", "-1", "--format=%B"]).trim().to_owned();
+    (shown, committed)
+}
+
+fn hash_lines_of_a_commit_stay(start: &[&str]) {
+    let repo = hash_side();
+    stop(&repo, &[], start);
+    for expected in [HASHES, "Five"] {
+        let (shown, committed) = continue_with(&repo, expected, None);
+        assert_eq!((shown.as_str(), committed.as_str()), (expected, expected));
+    }
+    assert_eq!(operation(&repo).operation, Operation::None);
+    // The next commit does not start with this message.
+    let draft = crate::commit_message_metadata(&repo.path).unwrap().draft;
+    assert_eq!(draft, "");
+}
+
+#[test]
+fn a_cherry_pick_keeps_the_hash_lines_of_a_commit() {
+    hash_lines_of_a_commit_stay(&["cherry-pick", "side~1", "side"]);
+}
+
+#[test]
+fn a_rebase_keeps_the_hash_lines_of_a_commit() {
+    hash_lines_of_a_commit_stay(&["rebase", "--merge", "main", "side"]);
+}
+
+#[test]
+fn typed_hash_lines_stay() {
+    for start in [&["merge", "topic"][..], &["revert", "--no-edit", "main~3"]] {
+        let repo = fx();
+        stop(&repo, &[], start);
+        assert_eq!(continue_with(&repo, "typed\n", Some(HASHES)).1, HASHES);
+    }
+    // The comments of Git start with something else from the second stop on.
+    let repo = hash_side();
+    stop(&repo, &[], &["cherry-pick", "side~1", "side"]);
+    for text in ["#1", "#2"] {
+        assert_eq!(continue_with(&repo, text, Some(text)).1, text);
+    }
+}
+
+#[test]
+fn hash_lines_are_left_to_git() {
+    // The comments of Git start with something else already.
+    let repo = hash_side();
+    repo.git(&["config", "core.commentChar", ";"]);
+    stop(&repo, &[], &["cherry-pick", "side~1"]);
+    assert_eq!(continue_with(&repo, "kept\n", None).1, HASHES);
+
+    // A message that is not UTF-8, made by another tool: Git takes it for Latin-1.
+    let repo = hash_side();
+    let mut commit = read(&repo.path, &["cat-file", "commit", "side~1"]).unwrap();
+    commit.truncate(commit.len() - HASHES.len() - 1);
+    commit.extend(b"#4\n\ncaf\xe9\n");
+    let args = ["hash-object", "-t", "commit", "-w", "--stdin"];
+    let id = read_input(&repo.path, &args, Some(&commit)).unwrap();
+    let id = String::from_utf8(id).unwrap();
+    stop(&repo, &[], &["cherry-pick", id.trim()]);
+    assert_eq!(continue_with(&repo, "latin1\n", None).1, "café");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
