@@ -545,7 +545,7 @@ fn an_addition_that_fails_changes_nothing() {
     let before = everything(repo);
     for (url, folder, reason) in [
         ("", "new", "Enter an HTTPS or SSH"),
-        (&lib, "", "outside the repository"),
+        (&lib, "", "Invalid Git path"),
         (&lib, "full", "already holds other files"),
         (&lib, "p.txt", "already holds other files"),
         (&lib, "p.txt/new", "stands in the place"),
