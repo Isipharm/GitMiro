@@ -1,8 +1,8 @@
 // The diff of one file: a status file, whose lines can be staged, unstaged or discarded, or a file of a commit, only read.
 import { invoke } from "@tauri-apps/api/core";
-import { Fragment, type ReactNode, memo, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { ChangedFile } from "./CommitDetails";
+import { type ChangedFile, origin } from "./CommitDetails";
 import { type DiffLayout, keepLayout, parts, readLayout, sideBySide, unchangedLines, versionIds } from "./diff-layout";
 import {
   type Hunk,
@@ -39,7 +39,7 @@ export type DiffFile = {
 };
 
 // A carriage return stays in the text (a CRLF blob keeps it in the index) and shows as a visible mark.
-const LineText = memo(function LineText({ tokens }: { tokens: Token[] }) {
+export const LineText = memo(function LineText({ tokens }: { tokens: Token[] }) {
   return (
     <span className="diff-text">
       {tokens.map(({ text, kind }, index) => {
@@ -169,12 +169,13 @@ function Lines({ hunk, hunkIndex = 0, path, split, controls }: { hunk: Hunk; hun
   ));
 }
 
-/** The height of `.diff-line`, and how many unchanged lines are rendered together. */
+/** The height of `.diff-line`, and how many lines of a long file are rendered together. */
 const LINE_HEIGHT = 11 * 1.7;
-const PART = 200;
+export const PART = 200;
 
-/** Unchanged lines. They only hold their place until they come near the view: a long file opens as fast as a short one. */
-const UnchangedLines = memo(function UnchangedLines({ hunk, path, split }: { hunk: Hunk; path: string; split: boolean }) {
+/** `count` lines, rendered by `children`. They only hold their place until they come near the view: a long file opens as
+ * fast as a short one. */
+export function LinesNearView({ count, children }: { count: number; children: () => ReactNode }) {
   const place = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
@@ -186,7 +187,11 @@ const UnchangedLines = memo(function UnchangedLines({ hunk, path, split }: { hun
     observer.observe(place.current!);
     return () => observer.disconnect();
   }, []);
-  return near ? <Lines hunk={hunk} path={path} split={split} /> : <div ref={place} style={{ height: hunk.lines.length * LINE_HEIGHT }} />;
+  return near ? children() : <div ref={place} style={{ height: count * LINE_HEIGHT }} />;
+}
+
+const UnchangedLines = memo(function UnchangedLines({ hunk, path, split }: { hunk: Hunk; path: string; split: boolean }) {
+  return <LinesNearView count={hunk.lines.length}>{() => <Lines hunk={hunk} path={path} split={split} />}</LinesNearView>;
 });
 
 /** Runs `update`, which changes what stands above the hunk being read, and leaves that hunk where it was, or at the top of
@@ -406,7 +411,7 @@ export function FileDiffContent({ file, diff, blocker, controls }: { file: DiffF
 }
 
 /** What a commit (`source`, in words) changed in one file. Mounted with the file as its `key`: it reads that diff once. */
-export function CommitFileDiff({ path, commitId, source, file, actions, onBack }: { path: string; commitId: string; source: string; file: ChangedFile; actions?: ReactNode; onBack: () => void }) {
+export function CommitFileDiff({ path, commitId, source, file, actions, onBack }: { path: string; commitId: string; source: string; file: ChangedFile; actions?: ReactNode; onBack?: () => void }) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -415,10 +420,10 @@ export function CommitFileDiff({ path, commitId, source, file, actions, onBack }
   return (
     <div className="file-diff-view" aria-label="File diff">
       <header className="file-diff-heading">
-        <button id="diff-back" className="button button-secondary" onClick={onBack}>Back to history</button>
+        {onBack && <button id="diff-back" className="button button-secondary" onClick={onBack}>Back to history</button>}
         <div>
           <h2 title={file.path}>{file.path}</h2>
-          <span>{source} {commitId.slice(0, 7)}{file.original && ` · renamed from ${file.original.path}`}</span>
+          <span>{source} {commitId.slice(0, 7)}{file.original && ` · ${origin(file)}`}</span>
         </div>
         {actions}
       </header>

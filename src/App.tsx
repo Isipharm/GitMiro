@@ -3,9 +3,10 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type FolderRow, folderBytes } from "./changed-files";
 import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
+import { BlameView } from "./Blame";
 import { cloneDestination, cloneFolderName } from "./clone";
 import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict-blocks";
 import { ConflictResolver } from "./ConflictResolver";
@@ -101,7 +102,11 @@ import {
   unstagesAllOfNewFile,
 } from "./diff-selection";
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
+import { FileHistory, FileHistoryButtons } from "./FileHistory";
 import { reachableCommitIds } from "./history-filter";
+import { HistorySearch, useHistorySearch } from "./HistorySearch";
+import type { SearchResults } from "./history-search";
+import { startReading } from "./reading";
 import { isNearEnd } from "./scroll";
 import { type LoadedSettings, type Settings, applyTheme, resolveTheme } from "./theme";
 import { ThemeDialog, useSystemLight } from "./ThemeSettings";
@@ -174,6 +179,8 @@ type CommitPage = Pick<RepositorySummary, "commits" | "has_more_commits" | "next
 
 const GRAPH_LANE_WIDTH = 18;
 const COMMIT_ROW_HEIGHT = 50;
+/** To show a commit, all those before it are loaded: up to this many, as in lib.rs. */
+const MAX_LISTED_COMMITS = 20_000;
 const REFERENCE_GROUPS: Array<{ kind: GitReference["kind"]; label: string }> = [
   { kind: "local", label: "Local branches" },
   { kind: "remote", label: "Remotes" },
@@ -224,6 +231,26 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
   );
 }
 
+/** Drawn again only when something in it changes: otherwise each letter typed anywhere draws all the commits loaded. */
+const CommitRow = memo(function CommitRow({ commit, className, selected, stash, colors, onSelect }: { commit: Commit; className: string; selected: boolean; stash: boolean; colors: string[]; onSelect: (id: string) => void }) {
+  return (
+    <li id={`history-commit-${commit.id}`} aria-current={selected ? "true" : undefined} className={className || undefined}>
+      <CommitGraph commit={commit} stash={stash} colors={colors} />
+      <code>{commit.id.slice(0, 7)}</code>
+      <span className="commit-refs">
+        {stash && <span className="ref-chip ref-stash">stash</span>}
+        {commit.references.map((reference) => (
+          <span className={`ref-chip ref-${reference.kind}`} key={`${reference.kind}-${reference.name}`}>
+            {reference.name}
+          </span>
+        ))}
+      </span>
+      <button type="button" className="commit-subject commit-target-button" aria-pressed={selected} onClick={() => onSelect(commit.id)}>{commit.subject}</button>
+      <span className="commit-meta">{commit.author} · {new Date(commit.date).toLocaleString()}</span>
+    </li>
+  );
+});
+
 /** What each action on whole files runs, the list the files come from, the one an open diff follows them to, its words. */
 const FILE_ACTIONS = {
   stage: { command: "stage_status_entries", group: "unstaged", next: "staged", words: ["Staging", "Staged"] },
@@ -247,6 +274,8 @@ const STASH_WORDS = {
   pop: ["Applying the stash…", "Applied the stash, then deleted it"],
   drop: ["Deleting the stash…", "Deleted the stash"],
 } as const;
+
+type FileOfCommit = { path: string; pathBytes: number[]; commitId: string | null };
 
 const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
 const RECENT_REPOSITORIES_KEY = "gitmiro.recentRepositories";
@@ -279,6 +308,12 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   // The commit whose details replace the local changes, also the default target of a new tag; then its file being read.
   const [historyTargetCommit, setHistoryTargetCommit] = useState<string | null>(null);
   const [commitFile, setCommitFile] = useState<ChangedFile | null>(null);
+  // Issue #64: the file whose blame takes the place of the history or of the diff, and the one whose versions are shown. A
+  // `commitId` is the commit it was opened from. Then the commit to bring into view in the history, however old it is; its
+  // place there, when it is not known, is asked first.
+  const [blamed, setBlamed] = useState<FileOfCommit & { minimized: boolean } | null>(null);
+  const [fileHistory, setFileHistory] = useState<FileOfCommit | null>(null);
+  const [sought, setSought] = useState<{ id: string; position?: number; focus?: boolean } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [changingStatus, setChangingStatus] = useState(false);
   const [selectedDiff, setSelectedDiff] = useState<{ path: string; pathBytes: number[]; group: StatusGroup } | null>(null);
@@ -338,6 +373,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   // Issue #56: the open stash dialog: the message of a new stash, or the deletion of this one.
   const [stashPrompt, setStashPrompt] = useState<{ stash?: Stash } | null>(null);
   const stashOpenerRef = useRef<HTMLElement | null>(null);
+  const blameOpenerRef = useRef<HTMLElement | null>(null);
+  const fileHistoryOpenerRef = useRef<HTMLElement | null>(null);
   const themeOpenerRef = useRef<HTMLElement | null>(null);
   const cloneOpenerRef = useRef<HTMLElement | null>(null);
   const cloningRef = useRef(false);
@@ -458,8 +495,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     // A control disabled in this very render still holds the focus until Chromium's next frame: it counts as lost.
     const active = document.activeElement;
     if (active && active !== document.body && !active.matches(":disabled")) return;
-    // During an operation there may be no message box: its banner is the next place to act.
-    [target(), document.getElementById("commit-message"), document.querySelector<HTMLElement>(".operation-banner button:not(:disabled)")]
+    // During an operation there may be no message box: its banner is the next place to act. Beside a commit there is none.
+    [target(), document.getElementById("commit-message"), document.querySelector<HTMLElement>(".operation-banner button:not(:disabled)"), document.querySelector<HTMLElement>(".commit-list .commit-selected button")]
       .find((element) => element?.isConnected && !element.matches(":disabled"))
       ?.focus();
   });
@@ -475,8 +512,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
         event.preventDefault();
         dialog.querySelector<HTMLButtonElement>("button[data-cancel]:not(:disabled)")?.click();
       } else if (event.key === "Escape") {
-        // Closes the open diff, else the commit details: their Back button, first in the document, does it.
-        const back = document.querySelector<HTMLElement>("#diff-back, #commit-back");
+        // Closes the search, the open diff, the blame or the history of a file, else the commit details: their Back or Close
+        // button, the first one shown in the document, does it.
+        const back = [...document.querySelectorAll<HTMLElement>("#history-search-close, #diff-back, #blame-close, #file-history-close, #commit-back")]
+          .find((button) => button.checkVisibility());
         if (!back) return setFileSelection(null);
         event.preventDefault();
         back.click();
@@ -491,10 +530,19 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
         const start = current < 0 ? (event.shiftKey ? 0 : panes.length - 1) : current;
         for (let offset = 1; offset <= panes.length; offset++) {
           const pane = panes[(start + step * offset + panes.length * offset) % panes.length];
-          const target = pane.querySelector<HTMLElement>(".reference-item-selected")
-            ?? pane.querySelector<HTMLElement>("button:not(:disabled), textarea:not(:disabled)");
+          const target = [...pane.querySelectorAll<HTMLElement>(".reference-item-selected"), ...pane.querySelectorAll<HTMLElement>("button:not(:disabled), textarea:not(:disabled)")]
+            .find((element) => element.checkVisibility());
           if (target) return target.focus(); // skip a pane with nothing to focus (no references yet)
         }
+      } else if (event.key.toLowerCase() === "f" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !dialog) {
+        // Where the history shows; elsewhere the WebView searches in the page.
+        const search = [...document.querySelectorAll<HTMLElement>("#history-search, #history-search-open")].find((element) => element.checkVisibility());
+        if (!search) return;
+        event.preventDefault();
+        if (search instanceof HTMLInputElement) {
+          search.focus();
+          search.select();
+        } else search.click();
       }
     }
     document.addEventListener("keydown", handleKey);
@@ -514,6 +562,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     loadingMoreRef.current = false;
     loadMoreFailedRef.current = false;
     setLoadingMore(false);
+    setSought(null);
   }
 
   function openClonePrompt() {
@@ -581,6 +630,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setActivity(`Opened ${opened.name} on ${opened.branch}`);
       resetHistoryPaging();
       setHistoryFilter("");
+      search.setText(undefined);
+      setBlamed(null);
+      setFileHistory(null);
       fileLists.reset();
       statusRefreshRef.current++;
       setStatusError(null);
@@ -1314,6 +1366,25 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     );
   }
 
+  /** For the row of a file: its blame, as it is on disk or in the commit `version`, and its history, with the one of the
+   * commit `from`; without it when that is undefined. */
+  function fileHistoryButtons(file: Pick<StatusEntry, "path" | "path_bytes" | "submodule"> & { kind: string }, version: string | null, from: string | null | undefined) {
+    const { path, path_bytes: pathBytes } = file;
+    return (
+      <FileHistoryButtons
+        path={path}
+        onBlame={file.kind === "removed" || file.submodule ? undefined : (opener) => {
+          blameOpenerRef.current = opener;
+          setBlamed({ path, pathBytes, commitId: version, minimized: false });
+        }}
+        onHistory={from === undefined ? undefined : (opener) => {
+          fileHistoryOpenerRef.current = opener;
+          setFileHistory({ path, pathBytes, commitId: from });
+        }}
+      />
+    );
+  }
+
   const branchReference = repository?.history_refs.references.find(
     (reference) => referenceKey(reference) === historyFilter,
   );
@@ -1330,6 +1401,51 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     const row = document.getElementById(`history-commit-${historyTargetCommit}`);
     row?.scrollIntoView({ block: "nearest" });
   }, [historyTargetCommit, !!selectedHistoryCommit, commitFile]);
+
+  // Issue #64: a result of the search is brought into view, a commit clicked in the blame is selected as well.
+  const search = useHistorySearch(repository, branchReference, historyTargetCommit, (commit) => {
+    loadMoreFailedRef.current = false;
+    setSought(commit);
+  });
+  useEffect(() => {
+    if (!sought || !repository || loadingMore) return;
+    const row = document.getElementById(`history-commit-${sought.id}`);
+    if (!row && sought.position === undefined) {
+      return startReading<SearchResults>("search_history", { path: repository.path, historyRefs: repository.history_refs, text: sought.id, tip: null }, ({ results }) => {
+        const found = results.find(({ id }) => id === sought.id);
+        setSought(found ? { ...found, focus: sought.focus } : null);
+        if (!found) setActivity(`Commit ${sought.id.slice(0, 7)} is not in the history shown`);
+      }, (error) => {
+        setSought(null);
+        setError(error);
+      });
+    }
+    if (!row && sought.position! >= MAX_LISTED_COMMITS) {
+      // So many rows would slow the page down: the details of the commit are enough, as for one that is not in the history.
+      showCommit(sought.id);
+      setActivity(`Commit ${sought.id.slice(0, 7)} is too far back to be listed: here are its details`);
+      if (sought.focus) focusTargetRef.current = () => document.getElementById("commit-back");
+      return;
+    }
+    if (!row && sought.position! >= repository.next_skip && repository.has_more_commits && !loadMoreFailedRef.current) return void loadMoreCommits(sought.position);
+    row?.scrollIntoView({ block: "center" });
+    if (sought.focus) focusTargetRef.current = () => row?.querySelector("button");
+    setSought(null);
+  }, [sought, loadingMore]);
+
+  function showBlamedCommit(id: string) {
+    // The commits that Git makes for a stash are not in the history: they lead to it.
+    const commitId = stashes.find((stash) => stash.parents.slice(1).includes(id))?.id ?? id;
+    showCommit(commitId);
+    loadMoreFailedRef.current = false;
+    setSought({ id: commitId, focus: true });
+  }
+
+  /** What opens next takes the place of the blame, which stays at hand, and of the history of a file. */
+  function leaveFileViews() {
+    setFileHistory(null);
+    setBlamed((blamed) => blamed && { ...blamed, minimized: true });
+  }
 
   const diffKeys = selectedKeys(lineSelection, fileDiff?.snapshot);
   const otherDiffGroup = (["staged", "unstaged"] as const).find((group) => selectedDiff && group !== selectedDiff.group
@@ -1355,7 +1471,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setStashPrompt({ stash });
   }
 
-  async function loadMoreCommits() {
+  /** A page, or all the commits down to the place `until`. */
+  async function loadMoreCommits(until?: number) {
     if (!repository || !repository.has_more_commits || loadingMoreRef.current) return;
     const requestId = historyRequestRef.current;
     loadingMoreRef.current = true;
@@ -1367,6 +1484,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
         path: repository.path,
         historyRefs: repository.history_refs,
         skip: repository.next_skip,
+        until,
         graphState: repository.graph_state,
       });
       if (requestId === historyRequestRef.current) {
@@ -1444,11 +1562,19 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
 
   // Shows a commit in place of the local changes, or the local changes again.
   function selectCommit(id: string | null) {
+    leaveFileViews();
+    setSought(null);
     closeFileDiff();
     setFileSelection(null);
     setCommitFile(null);
     setHistoryTargetCommit(id);
   }
+
+  // The same function for every render, for `CommitRow`: `selectCommit` only uses refs and setters.
+  const showCommit = useCallback((id: string) => {
+    selectCommit(id);
+    setActivity(`Showing commit ${id.slice(0, 7)}`);
+  }, []);
 
   function backToHistory() {
     const selection = selectedDiffRef.current;
@@ -1807,7 +1933,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               }}
             />
           )}
-          <div className="repository-layout">
+          <div className={fileHistory ? "repository-layout file-history-open" : "repository-layout"}>
             <aside className="reference-sidebar" aria-label="Repository references">
               <section className="reference-group branch-head" aria-label="HEAD">
                 <h2>HEAD</h2>
@@ -1987,7 +2113,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 onOpen={openSubmodule}
               />
             </aside>
-            <section className="history-panel" aria-label="Commit history">
+            <section className={blamed && !blamed.minimized && !fileHistory ? "history-panel blame-open" : "history-panel"} aria-label="Commit history">
               {historyTargetCommit && commitFile ? (
                 <CommitFileDiff
                   key={changedFileId(commitFile)}
@@ -2168,6 +2294,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 <>
                   <div className="commit-history-heading">
                     <h2>Commit history</h2>
+                    <HistorySearch search={search} subject={repository.commits.find(({ id }) => id === search.search?.results[search.search.current]?.id)?.subject} />
                   </div>
                   {repository.commits.length ? (
                     <div className="commit-history" onScroll={(event) => {
@@ -2176,20 +2303,15 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px` } as CSSProperties}>
                       <ol className="commit-list">
                         {repository.commits.map((commit) => (
-                          <li id={`history-commit-${commit.id}`} aria-current={historyTargetCommit === commit.id ? "true" : undefined} className={[reachableCommits && !reachableCommits.has(commit.id) ? "commit-dimmed" : "", historyTargetCommit === commit.id ? "commit-selected" : ""].filter(Boolean).join(" ") || undefined} key={commit.id}>
-                            <CommitGraph commit={commit} stash={stashIds.has(commit.id)} colors={theme.graphColors} />
-                            <code>{commit.id.slice(0, 7)}</code>
-                            <span className="commit-refs">
-                              {stashIds.has(commit.id) && <span className="ref-chip ref-stash">stash</span>}
-                              {commit.references.map((reference) => (
-                                <span className={`ref-chip ref-${reference.kind}`} key={`${reference.kind}-${reference.name}`}>
-                                  {reference.name}
-                                </span>
-                              ))}
-                            </span>
-                            <button type="button" className="commit-subject commit-target-button" aria-pressed={historyTargetCommit === commit.id} onClick={() => { selectCommit(commit.id); setActivity(`Showing commit ${commit.id.slice(0, 7)}`); }}>{commit.subject}</button>
-                            <span className="commit-meta">{commit.author} · {new Date(commit.date).toLocaleString()}</span>
-                          </li>
+                          <CommitRow
+                            commit={commit}
+                            className={[reachableCommits && !reachableCommits.has(commit.id) ? "commit-dimmed" : "", search.mark(commit.id), historyTargetCommit === commit.id ? "commit-selected" : ""].filter(Boolean).join(" ")}
+                            selected={historyTargetCommit === commit.id}
+                            stash={stashIds.has(commit.id)}
+                            colors={theme.graphColors}
+                            onSelect={showCommit}
+                            key={commit.id}
+                          />
                         ))}
                       </ol>
                     </div>
@@ -2207,6 +2329,31 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     </button>
                   )}
                 </>
+              )}
+              {blamed && (
+                <BlameView
+                  key={`${blamed.commitId} ${fileKey(blamed.pathBytes)}`}
+                  repository={repository.path}
+                  {...blamed}
+                  head={repository.history_head}
+                  status={repository.status}
+                  onCommit={showBlamedCommit}
+                  onShow={() => {
+                    focusTargetRef.current = () => document.getElementById("blame-close");
+                    setBlamed({ ...blamed, minimized: false });
+                  }}
+                  onClose={() => closeDialog(setBlamed, blameOpenerRef)}
+                />
+              )}
+              {fileHistory && (
+                <FileHistory
+                  key={fileKey(fileHistory.pathBytes)}
+                  repository={repository.path}
+                  path={fileHistory.path}
+                  pathBytes={fileHistory.pathBytes}
+                  tips={[...new Set([repository.history_head, fileHistory.commitId])].filter((id) => id !== null)}
+                  onClose={() => closeDialog(setFileHistory, fileHistoryOpenerRef)}
+                />
               )}
             </section>
             {historyTargetCommit ? (
@@ -2230,9 +2377,14 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     onAction={(action, event) => openBranchDialog(action, null, event.currentTarget, commit)}
                   />
                 )}
+                // A stash is no part of the history of a file, and its new files have none.
+                fileActions={(file) => fileHistoryButtons(file, file.commit ?? historyTargetCommit, file.commit ? undefined : selectedStash ? null : historyTargetCommit)}
                 lists={fileLists}
                 openFile={commitFile}
-                onOpen={setCommitFile}
+                onOpen={(file) => {
+                  leaveFileViews();
+                  setCommitFile(file);
+                }}
                 onClose={() => {
                   focusTargetRef.current = () => document.querySelector<HTMLElement>(`#history-commit-${historyTargetCommit} button`);
                   selectCommit(null);
@@ -2398,6 +2550,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                     setFileSelection((current) => selectFile(current, group, keys(selectable), fileKey(entry.path_bytes), shiftKey, shown));
                                   } else {
                                     setFileSelection(null);
+                                    leaveFileViews();
                                     void viewFileDiff(entry, group);
                                   }
                                 }}
@@ -2405,6 +2558,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                 <code>{name}</code>
                               </button>
                               <span className="status-actions">
+                                {entry.kind !== "added" && !entry.path.endsWith("/") && fileHistoryButtons(entry, null, null)}
                                 <RevealButton path={entry.path} onReveal={() => void revealInFileManager(entry.path, entry.path_bytes)} />
                                 {group === "staged" ? (
                                   <button

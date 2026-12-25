@@ -5,8 +5,9 @@ every Git operation runs through the Git CLI. It looked at so many Git repositor
 for short-sighted), hence the name.
 
 The rewrite is in progress. The current app opens an existing repository, shows a merge-aware commit graph across local
-branches, remote branches and tags (500 commits per page, more on scroll), filters history by local branch, shows the
-message, changed files and diffs of a commit, shows staged and unstaged changes, lists changed files by path or as a tree
+branches, remote branches and tags (500 commits per page, more on scroll), filters history by local branch, searches it by
+message, author or id, shows the message, changed files and diffs of a commit, the blame of a file and its history through
+its renames, shows staged and unstaged changes, lists changed files by path or as a tree
 of folders and searches them, stages and unstages one, several or all files, or a folder, shows a diff in one column or side
 by side, with the whole file if asked and its syntax colors, shows an image before and after, resolves a conflict by keeping
 a whole side, commits or amends staged changes, and manages submodules: clones with them, adds, updates and deletes them, and
