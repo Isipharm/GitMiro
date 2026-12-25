@@ -28,6 +28,7 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
       const from = document.activeElement?.id === "file-history-more" && found?.versions.length;
       flushSync(() => {
         setFound(next);
+        setSelected((id) => id ?? shown?.id ?? null); // the version being read, when a newer one comes above it
         setLoading(false);
       });
       if (from) document.querySelectorAll<HTMLElement>(".version-list button")[from]?.focus();

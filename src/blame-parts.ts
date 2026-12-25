@@ -12,6 +12,22 @@ export type Blame = {
 /** Consecutive lines of one commit: `count` of them from the line `from`, counted from 0. */
 export type BlameBlock = { commit: BlameCommit | null; from: number; count: number };
 
+/** Where a line of `before` is in `after`: as far as it was from the nearest line, below else above, that both hold only once. */
+export function linesMoved(before: Blame | undefined, after: Blame): (line: number) => number {
+  const linesOf = (blame?: Blame) => blame?.runs.flatMap(({ lines }) => lines) ?? [];
+  const once = (lines: string[]) => {
+    const places = new Map<string, number>();
+    lines.forEach((text, place) => places.set(text, places.has(text) ? -1 : place));
+    return places;
+  };
+  const lines = linesOf(before), was = once(lines), is = once(linesOf(after));
+  return (line) => {
+    const places = [...lines.keys()];
+    const near = [...places.slice(line), ...places.slice(0, line).reverse()].find((at) => was.get(lines[at]) === at && (is.get(lines[at]) ?? -1) >= 0);
+    return near === undefined ? line : is.get(lines[near])! + line - near;
+  };
+}
+
 /** Cuts a blame in parts of `size` lines. The lines of a commit that go on in the next part make another block there. */
 export function blameParts({ commits, runs }: Blame, size: number): BlameBlock[][] {
   const parts: BlameBlock[][] = [];
