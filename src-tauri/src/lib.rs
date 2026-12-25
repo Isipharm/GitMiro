@@ -2554,12 +2554,15 @@ async fn open_repository(
             .mutation
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        no_repository_switch_running(&state)?;
-        // summary.path is the root Git reported; reusing it saves a Git spawn.
-        state.opened(opening, &summary.path);
-        Ok(summary)
+        // No failure for the log: the page expects it of a reading that an action overtook, and reads again after the action.
+        Ok(no_repository_switch_running(&state).map(|()| {
+            // summary.path is the root Git reported; reusing it saves a Git spawn.
+            state.opened(opening, &summary.path);
+            summary
+        }))
     })
     .await
+    .flatten()
 }
 
 /// Clones into a new folder; the page then opens it with `open_repository`. The open repository is not touched, and

@@ -65,11 +65,12 @@ async function failuresGroup() {
   let asked = 0;
   const silent = createServer(() => { asked++; }); // never answers
   await new Promise((resolve) => silent.listen(0, "127.0.0.1", resolve)); silent.unref();
-  await clone(`http://127.0.0.1:${silent.address().port}/r.git`, "cancelled");
-  for (const end = Date.now() + 60000; !asked && Date.now() < end;) await sleep(100);
+  const slow = `http://127.0.0.1:${silent.address().port}/r.git`;
+  const reached = async (count) => { for (const end = Date.now() + 60000; asked < count && Date.now() < end;) await sleep(100); return asked >= count; };
+  await clone(slow, "cancelled"); const cloning = await reached(1);
   await click(button("#clone-dialog footer", "Cancel")); await wait("/cancelled/i.test(document.getElementById('clone-error')?.innerText)");
   const cancelled = await text("#clone-error");
-  check("a cancelled clone is no failure", asked > 0 && /cancelled/i.test(cancelled) && await lines(0) === "", cancelled);
+  check("a cancelled clone is no failure", cloning && /cancelled/i.test(cancelled) && await lines(0) === "", cancelled);
 
   const { repo, bare } = withRemote({ "a.txt": "base\n" }), here = quoted(slashed(repo));
   git(repo, "switch", "-qc", "topic"); commit(repo, "Theirs", { "a.txt": "theirs\n" }); git(repo, "switch", "-q", "main"); const mine = commit(repo, "Mine", { "a.txt": "mine\n" });
@@ -79,6 +80,12 @@ async function failuresGroup() {
   check("a commit that a hook refuses: the page has the words of the hook, not the log", shown.includes(SECRET) && head(repo) === mine && refused === `ERROR Could not create commit | ${here} | "" (lines of output left out: 2)`, `${shown} / ${refused}`);
   hook(repo, "pre-commit", "exit 0"); await committed();
   check("a commit that is made leaves no line", head(repo) !== mine && await lines(0) === "");
+
+  const ask = (command, args) => ev(`return window.__TAURI_INTERNALS__.invoke('${command}',${JSON.stringify(args)}).then(()=>'done',String)`), operationId = crypto.randomUUID();
+  const adding = ask("change_submodule", { path: slashed(repo), action: { add: { url: slow, folder: "slow" } }, operationId }), before = asked;
+  const running = await reached(before + 1), overtaken = await ask("open_repository", { path: slashed(repo) });
+  await ask("cancel_fetch", { operationId }); const added = await adding;
+  check("nor does a reading that an action overtakes, nor this action, cancelled", running && /^A submodule is being changed/.test(overtaken) && /^Cancelled/.test(added) && await lines(0) === "", `${overtaken} / ${added}`);
 
   write(bare, "hooks/pre-receive", `#!/bin/sh\necho "${SECRET}" >&2; exit 1\n`);
   await click(button(".sync-group", "Push…"));
