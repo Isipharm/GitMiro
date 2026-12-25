@@ -2,10 +2,10 @@
 // real Git repositories (harness of GM-112). Clicks and keys are real events inside the page.
 // Usage: node docs/issue-64/e2e-file-history.mjs <exe> <out-dir> [search|far|blame|texts|versions]
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, branch, button, cdp, check, click, clickOn, commit, content, create, env, ev, flat, focusOn, gainFocus, git, has, ipc, key, main, openRepository, run, said, shot, sleep, text, wait, work, write } from "../gm112/harness.mjs";
+import { UNSTAGED, branch, button, cdp, check, click, clickOn, commit, content, create, env, ev, flat, focusOn, gainFocus, git, has, ipc, key, main, openRepository, run, shot, sleep, text, wait, work, write } from "../gm112/harness.mjs";
 
 // What Git runs, the app's included.
 const trace = join(work, "trace.log");
@@ -187,8 +187,8 @@ async function farGroup() {
 // The blame.
 /** The blocks shown, as `author first-last`. */
 const blame = () => ev("return [...document.querySelectorAll('.blame-block')].map((e)=>{const n=[...e.querySelectorAll('.diff-number')].map((e)=>e.textContent);return e.querySelector('.blame-commit > span:first-child, span.blame-commit').textContent+' '+(n.length>1?n[0]+'-'+n.at(-1):n[0])}).join()");
-const blameLines = () => ev("return [...document.querySelectorAll('.blame-line .diff-text')].map((e)=>e.textContent)");
-const blameOf = async (path) => await wait(`document.querySelector('.blame-view h2')?.textContent===${JSON.stringify(path)}&&!/Reading the blame/.test(document.querySelector('.blame-view').innerText)&&!document.querySelector('.blame-view .diff-hunks-content:not(:has(.blame-line))')`, 30000);
+const blameLines = () => ev("return [...document.querySelectorAll('.blame-view .diff-text')].map((e)=>e.textContent)");
+const blameOf = async (path) => await wait(`document.querySelector('.blame-view h2')?.textContent===${JSON.stringify(path)}&&!/Reading the blame/.test(document.querySelector('.blame-view').innerText)&&!document.querySelector('.blame-view .diff-hunks-content:not(:has(.diff-line))')`, 30000);
 const commitOf = (author) => `[...document.querySelectorAll('.blame-commit')].find((e)=>e.innerText.startsWith(${JSON.stringify(author)}))`;
 const bar = () => shows("document.querySelector('.blame-bar')");
 const CODE = Array.from({ length: 60 }, (_, index) => `export const value${index + 1} = ${index + 1}; // number ${index + 1}`);
@@ -216,7 +216,7 @@ async function blameGroup() {
   await mouse(open);
   check("the blame takes the place of the history, not that of the changes", await blameOf("src/order.ts") && !await shows("document.querySelector('.commit-list')") && await shows(`document.querySelector(${JSON.stringify(UNSTAGED)})`) && /Blame of the local file/.test(await text(".blame-view header")));
   check("each line has its commit, through the rename; those of the disk have none", await blame() === "Ada Lovelace 1-4,Émile Zola 5-6,Ada Lovelace 7-11,Uncommitted change 12,Ada Lovelace 13-39,Grace Hopper 40,Ada Lovelace 41-60,Uncommitted change 61", await blame());
-  check("the text is that of the file, with its colors", JSON.stringify(await blameLines()) === JSON.stringify(content(repo, "src/order.ts").split("\n")) && await has(".blame-line .syntax-keyword"));
+  check("the text is that of the file, with its colors", JSON.stringify(await blameLines()) === JSON.stringify(content(repo, "src/order.ts").split("\n")) && await has(".blame-view .syntax-keyword"));
   check("a commit says its author, its date, its id and its subject", flat(await ev(`return ${commitOf(ZOLA)}.innerText`)).startsWith(`${ZOLA} `) && (await ev(`return ${commitOf(ZOLA)}.innerText`)).includes(id("Say it in words").slice(0, 7)) && /Say it in words/.test(await ev(`return ${commitOf(ZOLA)}.innerText`)), flat(await ev(`return ${commitOf(ZOLA)}.innerText`)));
   check("and to a screen reader, the lines too", /^Lines 5 to 6: Say it in words, by Émile Zola, .*Show commit [0-9a-f]{7}$/.test(await ev(`return ${commitOf(ZOLA)}.getAttribute('aria-label')`)), await ev(`return ${commitOf(ZOLA)}.getAttribute('aria-label')`));
   await shot("blame");
@@ -227,13 +227,13 @@ async function blameGroup() {
   const ran = traced().slice(already);
   check("a window that gets the focus blames nothing again, and nothing moves", /status/.test(ran) && !/blame/.test(ran) && await ev("return document.querySelector('.blame-view .diff-hunks').scrollTop===200&&document.querySelector('.blame-block').marked"));
   write(repo, "src/order.ts", fileOf(changedLines(third, [12, "// twelve, not committed"], [13, "// saved in an editor"]))); await gainFocus();
-  check("a file saved in an editor is read again", await wait("[...document.querySelectorAll('.blame-line')].some((e)=>/saved in an editor/.test(e.textContent))") && (await blame()).includes("Uncommitted change 12-13,"), await blame());
+  check("a file saved in an editor is read again", await wait("[...document.querySelectorAll('.blame-view .diff-line')].some((e)=>/saved in an editor/.test(e.textContent))") && (await blame()).includes("Uncommitted change 12-13,"), await blame());
 
   // The history of a file over its blame.
   await ev("document.querySelector('.blame-view .diff-hunks').scrollTop=200"); await mouse(named("History of src/order.ts", UNSTAGED));
   check("the history of the file opens over the blame", await historyOf("src/order.ts") && await shows("document.querySelector('.version-list li')") && await wait("document.querySelector('.file-history .diff-line')?.checkVisibility()", 10000) && !await shows("document.querySelector('.blame-view')"));
   await escape();
-  check("which comes back when it closes, where it was", await shows("document.querySelector('.blame-line')") && await ev("return document.querySelector('.blame-view .diff-hunks').scrollTop") === 200 && await focused() === "History of src/order.ts", await focused());
+  check("which comes back when it closes, where it was", await shows("document.querySelector('.blame-view .diff-line')") && await ev("return document.querySelector('.blame-view .diff-hunks').scrollTop") === 200 && await focused() === "History of src/order.ts", await focused());
 
   // To the commit, and back.
   await ev("document.querySelector('.blame-view .diff-hunks').scrollTop=0");
@@ -242,8 +242,8 @@ async function blameGroup() {
   check("a click leads to the commit in the history: selected, in view, with the focus", await wait(`document.activeElement===${row(said_)}?.querySelector('button')`, 10000) && await inside(row(said_), ".commit-history") && await wait("document.querySelector('.commit-details h2')?.innerText.includes('Say it in words')"), await focused());
   check("a bar is left of the blame", await bar() && flat(await text(".blame-bar")) === "Blame of src/order.ts Show Close blame", flat(await text(".blame-bar")));
   await shot("blame-minimized");
-  await ev("document.querySelector('.blame-view .diff-hunks')"); await mouse(button(".blame-bar", "Show"));
-  check("Show brings it back", await shows("document.querySelector('.blame-line')") && !await has(".blame-bar") && await focused() === "blame-close", await focused());
+  await mouse(button(".blame-bar", "Show"));
+  check("Show brings it back", await shows("document.querySelector('.blame-view .diff-line')") && !await has(".blame-bar") && await focused() === "blame-close", await focused());
   await ev(`${commitOf(GRACE)}.scrollIntoView({block:'center'})`); await sleep(200);
   const top = await ev("return document.querySelector('.blame-view .diff-hunks').scrollTop");
   await mouse(commitOf(GRACE)); await wait("document.querySelector('.commit-details h2')?.innerText.includes('Forty')");
@@ -251,7 +251,7 @@ async function blameGroup() {
   check("the bar stays under a diff", await bar() && await shows("document.querySelector('.file-diff-view')"));
   await shot("blame-under-diff");
   await mouse(button(".blame-bar", "Show"));
-  check("the blame comes back as it was left", await shows("document.querySelector('.blame-line')") && await ev("return document.querySelector('.blame-view .diff-hunks').scrollTop") === top && !await shows("document.querySelector('.file-diff-view')"), `${top}, then ${await ev("return document.querySelector('.blame-view .diff-hunks').scrollTop")}`);
+  check("the blame comes back as it was left", await shows("document.querySelector('.blame-view .diff-line')") && await ev("return document.querySelector('.blame-view .diff-hunks').scrollTop") === top && !await shows("document.querySelector('.file-diff-view')"), `${top}, then ${await ev("return document.querySelector('.blame-view .diff-hunks').scrollTop")}`);
   await escape();
   check("Escape closes the blame, then the diff, then the commit", !await has(".blame-view") && await shows("document.querySelector('.file-diff-view')"));
   await escape(); await wait("!document.querySelector('.file-diff-view')"); await escape(); await wait("document.getElementById('commit-message')");
@@ -301,7 +301,7 @@ async function textsGroup() {
   check("a line of 300 000 characters", (await blameLines())[0].length === long.length && await ev("const e=document.querySelector('.blame-cell').getBoundingClientRect(),v=document.querySelector('.blame-view').getBoundingClientRect();return e.left>=v.left&&e.width<300"), `${Date.now() - started} ms`);
   await ev("new PerformanceObserver((list)=>{window.longest=Math.max(window.longest||0,...list.getEntries().map((e)=>e.duration))}).observe({type:'longtask'})"); await sleep(300); await ev("window.longest=0");
   started = Date.now(); await open("many.ts"); const time = Date.now() - started; await sleep(300);
-  const rendered = await ev("return document.querySelectorAll('.blame-line').length");
+  const rendered = await ev("return document.querySelectorAll('.blame-view .diff-line').length");
   check("20 000 lines open without a freeze", rendered > 0 && rendered < 3000 && await ev("return window.longest||0") < 1000, `${time} ms, longest task ${Math.round(await ev("return window.longest||0"))} ms, ${rendered} lines rendered`);
   await ev("window.longest=0;const v=document.querySelector('.blame-view .diff-hunks');v.scrollTop=v.scrollHeight"); await sleep(500); await ev("const v=document.querySelector('.blame-view .diff-hunks');v.scrollTop=v.scrollHeight"); await sleep(300);
   check("its last line is there", (await blameLines()).at(-1) === "// last" && await ev("return window.longest||0") < 1000, `${(await blameLines()).at(-1)}, longest task ${Math.round(await ev("return window.longest||0"))} ms`);
@@ -350,9 +350,7 @@ async function versionsGroup() {
   check("its versions, the newest first, through the rename and the merge", await versions() === "Edit in the middle,Merge the side,Rename and edit | renamed from old name.txt,On the side,Base | added" && /^docs\/new\.txt 5 versions$/.test(flat(await text(".file-history > header > div"))), `${await versions()} / ${flat(await text(".file-history > header > div"))}`);
   check("the newest one is shown, with what it changed", await wait("document.querySelector('.file-history .diff-line')") && /-\s?line 6,\+\s?six/.test(await diffLines()), await diffLines());
   await shot("file-history");
-  await ev(`${version("Edit in the middle")}.focus()`); await key("ArrowDown", "ArrowDown", 40); await key("ArrowDown", "ArrowDown", 40);
-  check("the arrows go through the list", await focused() === "Rename and edit", await focused());
-  await key("Enter", "Enter", 13, { text: "\r" });
+  await ev(`${version("Rename and edit")}.focus()`); await key("Enter", "Enter", 13, { text: "\r" });
   check("Enter shows a version: the rename, and what it changed", await wait("/renamed from old name\\.txt/.test(document.querySelector('.file-history .file-diff-view header')?.innerText)&&document.querySelector('.file-history .diff-line')") && await focused() === "Rename and edit" && (await diffLines()).includes("one"), `${await diffHeading()} / ${await diffLines()}`);
   await mouse(version("On the side"));
   check("a version under its former name", await wait("document.querySelector('.file-history .file-diff-view h2')?.textContent==='old name.txt'&&document.querySelector('.file-history .diff-line')") && (await diffHeading()).includes(id("On the side").slice(0, 7)) && (await diffLines()).includes("twelve"), await diffHeading());

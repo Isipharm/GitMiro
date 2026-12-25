@@ -30,7 +30,7 @@ const Block = memo(function Block({ blocks, tokens }: { blocks: BlameBlock[]; to
         </div>
         <div>
           {tokens.slice(from, from + count).map((line, index) => (
-            <div className="blame-line" key={index}>
+            <div className="diff-line" key={index}>
               <span className="diff-number">{from + index + 1}</span>
               <LineText tokens={line} />
             </div>

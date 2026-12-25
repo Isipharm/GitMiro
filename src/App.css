@@ -505,7 +505,8 @@
 }
 
 .blame-bar code,
-.blame-commit code {
+.blame-commit code,
+.version-list code {
   font-family: "Geist Mono", monospace;
   font-size: 11px;
 }
@@ -573,12 +574,9 @@ button.blame-commit:focus-visible {
   grid-column: 1 / -1;
 }
 
-.blame-line {
-  display: grid;
+.blame-view .diff-line {
   grid-template-columns: calc(6ch + 8px) auto;
   gap: 8px;
-  color: var(--ink);
-  font: 11px/1.7 "Geist Mono", monospace;
 }
 
 .file-versions {
@@ -611,11 +609,6 @@ button.blame-commit:focus-visible {
 
 .version-list .commit-subject {
   grid-area: auto; /* not its place in the rows of the history */
-}
-
-.version-list .commit-selected {
-  background: var(--surface-hover);
-  box-shadow: inset 3px 0 var(--accent);
 }
 
 .version-list .muted {
@@ -1429,7 +1422,8 @@ button.blame-commit:focus-visible {
   contain-intrinsic-size: auto 50px;
 }
 
-.commit-list li.commit-selected {
+.commit-list li.commit-selected,
+.version-list .commit-selected {
   background: var(--surface-hover);
   outline: 1px solid var(--accent);
   outline-offset: -1px;

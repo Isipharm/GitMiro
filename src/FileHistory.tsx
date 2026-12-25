@@ -1,6 +1,6 @@
 // The versions of a file (issue #64), the newest first, and what each one changed in it. As in the Kotlin app, they take the
 // room of the whole repository: the list, then the diff. Also the buttons that open them, and the blame, from a list of files.
-import { type KeyboardEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { type ChangedFile, origin } from "./CommitDetails";
 import { CommitFileDiff } from "./DiffView";
@@ -39,15 +39,6 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
   // What opened it is hidden with the list it is in.
   useEffect(() => document.getElementById("file-history-close")?.focus(), []);
 
-  function moveFocus(event: KeyboardEvent<HTMLOListElement>) {
-    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    const buttons = [...event.currentTarget.querySelectorAll("button")];
-    const next = step && buttons[buttons.indexOf(event.target as HTMLButtonElement) + step];
-    if (!next) return;
-    event.preventDefault(); // the list would scroll as well
-    next.focus();
-  }
-
   return (
     <section className="file-history" aria-label={`History of ${path}`}>
       <header className="file-diff-heading">
@@ -63,7 +54,7 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
       {found && !shown && !found.has_more && <p className="muted diff-note">No commit changed a file of this name.</p>}
       {found && (shown || found.has_more) && (
         <div className="file-versions">
-          <ol className="version-list" onKeyDown={moveFocus}>
+          <ol className="version-list">
             {found.versions.map(({ id, author, date, subject, file }) => (
               <li className={id === shown?.id ? "commit-selected" : undefined} key={id}>
                 <button className="commit-target-button commit-subject" type="button" aria-pressed={id === shown?.id} title={subject} onClick={() => setSelected(id)}>{subject}</button>
