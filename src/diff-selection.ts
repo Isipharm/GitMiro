@@ -12,6 +12,23 @@ export type StatusEntry = {
   other_commit: boolean;
   changed_inside: boolean;
 };
+
+/** A conflict is settled on its own, a nested repository (final slash) is none of our business. */
+export const isPlainChange = ({ kind, path }: StatusEntry) => kind !== "conflicting" && !path.endsWith("/");
+/** Unstaged changes of a submodule are in its folder, which nothing here touches. */
+export const isDiscardable = (group: StatusGroup, entry: StatusEntry) => isPlainChange(entry) && (group === "staged" || !entry.submodule);
+/** What the user can give up of one file: its changes in this list, then the file itself. */
+export function fileDiscards(group: StatusGroup, entry: StatusEntry) {
+  const discards: Array<StatusGroup | "delete"> = [];
+  if (!isDiscardable(group, entry)) return discards;
+  if (group === "staged" || entry.kind !== "added") discards.push(group);
+  if (group === "unstaged" && entry.kind !== "removed") discards.push("delete");
+  return discards;
+}
+/** Staging a submodule records its commit: there is nothing to stage while it is the same. */
+export const stageBlocker = ({ kind, other_commit, changed_inside }: StatusEntry) =>
+  kind === "modified" && changed_inside && !other_commit ? "Commit its changes in the submodule first" : undefined;
+
 export type DiffLine = { kind: "context" | "added" | "removed"; text: string; no_newline: boolean };
 export type Hunk = { old_start: number; new_start: number; lines: DiffLine[] };
 export type HunkSelection = { hunk: number; lines: number[] };

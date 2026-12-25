@@ -3,13 +3,15 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { type FolderRow, folderBytes } from "./changed-files";
 import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
 import { BlameView } from "./Blame";
 import { cloneDestination, cloneFolderName } from "./clone";
 import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict-blocks";
 import { ConflictResolver } from "./ConflictResolver";
+import { type Menu, ContextMenu } from "./ContextMenu";
 import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
 import { Credentials } from "./CredentialDialog";
 import { showModal } from "./dialog";
@@ -58,17 +60,19 @@ import {
   runOperation,
   sidesText,
 } from "./operations";
-import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, RemoteDetails, RemoteDialog } from "./RemoteActions";
+import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, RemoteDetails, RemoteDialog, remoteActions } from "./RemoteActions";
 import { type Stash, type StashAction, StashButtons, StashDialog, StashList } from "./StashActions";
 import { BackToParent, SubmoduleActions, useSubmodules } from "./SubmoduleActions";
-import { SyncActions } from "./SyncActions";
-import { TagActions } from "./TagActions";
+import { type SyncHandle, SyncActions } from "./SyncActions";
+import { type TagHandle, TagActions } from "./TagActions";
 import type { CheckoutPreparation } from "./tag-actions";
+import { type MenuGroups, branchMenu, commitFileMenu, commitMenu, copyPaths, fileMenu, systemPath } from "./menus";
 import {
   type FetchPrompt,
   type FetchReport,
   type FetchRun,
   type Listen,
+  type Remote,
   type RemoteAction,
   type Remotes,
   applyProgress,
@@ -92,12 +96,16 @@ import {
   type StatusEntry,
   type StatusGroup,
   diffGroupAfterChange,
+  fileDiscards,
   fileKey,
+  isDiscardable,
+  isPlainChange,
   keepsShownDiff,
   samePathBytes,
   selectFile,
   selectedKeys,
   selectionBlocker,
+  stageBlocker,
   toggleLine,
   unstagesAllOfNewFile,
 } from "./diff-selection";
@@ -240,7 +248,7 @@ const CommitRow = memo(function CommitRow({ commit, className, selected, stash, 
       <span className="commit-refs">
         {stash && <span className="ref-chip ref-stash">stash</span>}
         {commit.references.map((reference) => (
-          <span className={`ref-chip ref-${reference.kind}`} key={`${reference.kind}-${reference.name}`}>
+          <span className={`ref-chip ref-${reference.kind}`} data-reference={referenceKey(reference)} key={`${reference.kind}-${reference.name}`}>
             {reference.name}
           </span>
         ))}
@@ -259,13 +267,6 @@ const FILE_ACTIONS = {
   unstaged: { command: "discard_status_entries", group: "unstaged", next: "staged", words: ["Discarding the changes of", "Discarded the changes of"] },
   delete: { command: "discard_status_entries", group: "unstaged", next: "unstaged", words: ["Deleting", "Deleted"] },
 } as const;
-
-/** A conflict is settled on its own, a nested repository (final slash) is none of our business. */
-const isPlainChange = ({ kind, path }: StatusEntry) => kind !== "conflicting" && !path.endsWith("/");
-/** Unstaged changes of a submodule are in its folder, which nothing here touches. */
-const isDiscardable = (group: StatusGroup, entry: StatusEntry) => isPlainChange(entry) && (group === "staged" || !entry.submodule);
-/** Staging a submodule records its commit: there is nothing to stage while it is the same. */
-const isOnlyInside = ({ kind, other_commit, changed_inside }: StatusEntry) => kind === "modified" && changed_inside && !other_commit;
 
 /** What a stash action says while it runs, then once done. */
 const STASH_WORDS = {
@@ -377,6 +378,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const fileHistoryOpenerRef = useRef<HTMLElement | null>(null);
   const themeOpenerRef = useRef<HTMLElement | null>(null);
   const cloneOpenerRef = useRef<HTMLElement | null>(null);
+  // Issue #73: the open menu, and what the menus call in the sections that keep their own state.
+  const [menu, setMenu] = useState<Menu | null>(null);
+  const syncRef = useRef<SyncHandle>(null);
+  const tagsRef = useRef<TagHandle>(null);
   const cloningRef = useRef(false);
   const focusTargetRef = useRef<(() => HTMLElement | null | undefined) | null>(null);
   const changingStatusRef = useRef(false);
@@ -689,6 +694,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   function clearPersistTimer() {
     if (commitPersistTimerRef.current !== null) window.clearTimeout(commitPersistTimerRef.current);
     commitPersistTimerRef.current = null;
+  }
+
+  function changeAmend(amend: boolean) {
+    setIsAmend(amend);
+    if (amend && repository && !commitMessage) setCommitMessage(amendMessage(repository.commit)); // nothing typed: not saved
   }
 
   // The commit an amend rewrites: its message is saved for that commit, never as the draft of a new one.
@@ -1368,22 +1378,24 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
 
   /** For the row of a file: its blame, as it is on disk or in the commit `version`, and its history, with the one of the
    * commit `from`; without it when that is undefined. */
-  function fileHistoryButtons(file: Pick<StatusEntry, "path" | "path_bytes" | "submodule"> & { kind: string }, version: string | null, from: string | null | undefined) {
+  function fileHistoryActions(file: Pick<StatusEntry, "path" | "path_bytes" | "submodule"> & { kind: string }, version: string | null, from: string | null | undefined) {
     const { path, path_bytes: pathBytes } = file;
-    return (
-      <FileHistoryButtons
-        path={path}
-        onBlame={file.kind === "removed" || file.submodule ? undefined : (opener) => {
-          blameOpenerRef.current = opener;
-          setBlamed({ path, pathBytes, commitId: version, minimized: false });
-        }}
-        onHistory={from === undefined ? undefined : (opener) => {
-          fileHistoryOpenerRef.current = opener;
-          setFileHistory({ path, pathBytes, commitId: from });
-        }}
-      />
-    );
+    return {
+      onBlame: file.kind === "removed" || file.submodule ? undefined : (opener: HTMLElement) => {
+        blameOpenerRef.current = opener;
+        setBlamed({ path, pathBytes, commitId: version, minimized: false });
+      },
+      onHistory: from === undefined ? undefined : (opener: HTMLElement) => {
+        fileHistoryOpenerRef.current = opener;
+        setFileHistory({ path, pathBytes, commitId: from });
+      },
+    };
   }
+  /** Nothing for a new file, nor for a nested repository. */
+  const localFileHistory = (entry: StatusEntry) => entry.kind === "added" || entry.path.endsWith("/") ? {} : fileHistoryActions(entry, null, null);
+  // A stash is no part of the history of a file, and its new files have none.
+  const commitFileHistory = (file: ChangedFile) =>
+    fileHistoryActions(file, file.commit ?? historyTargetCommit, file.commit ? undefined : selectedStash ? null : historyTargetCommit);
 
   const branchReference = repository?.history_refs.references.find(
     (reference) => referenceKey(reference) === historyFilter,
@@ -1469,6 +1481,87 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   function openStashDialog(opener: HTMLElement, stash?: Stash) {
     stashOpenerRef.current = opener;
     setStashPrompt({ stash });
+  }
+
+  /** On a row, which gets the focus: it comes back there, and what is chosen goes on from there. */
+  function openMenu(event: MouseEvent, label: string, groups: MenuGroups) {
+    event.preventDefault();
+    event.stopPropagation(); // the branches of a remote are in its row
+    (event.target as Element).closest("li")?.querySelector("button")?.focus({ preventScroll: true });
+    if (groups.flat().some(Boolean)) setMenu({ label, groups, x: event.clientX, y: event.clientY });
+  }
+
+  /** `what`: how the status line calls it, when not by itself. */
+  async function copy(text: string, what = `"${text}"`) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setActivity(`${what} copied to clipboard`);
+    } catch (error) {
+      setError(`Could not copy ${what}: ${error}`);
+    }
+  }
+
+  function copyFilePaths(files: Array<Pick<StatusEntry, "path_bytes">>, absolute: boolean) {
+    if (!repository) return;
+    const names = files.map(({ path_bytes }) => new TextDecoder().decode(new Uint8Array(path_bytes))); // `path` is escaped, to be shown
+    void copy(names.map((name) => absolute ? systemPath(repository.path, name) : name).join("\n"), names.length > 1 ? `${names.length} paths` : undefined);
+  }
+
+  const actionsOfRemote = (remote: Remote) =>
+    remoteActions(remote, fetching, (action, opener) => openRemoteDialog(action, remote.name, opener), (opener) => openFetchDialog(remote.name, opener));
+
+  function remoteMenu(remote: Remote): MenuGroups {
+    const [fetch, edit, remove] = actionsOfRemote(remote).map((action) => ({ ...action, blocked: action.blocked ?? branchBusy }));
+    return [[edit, { ...remove, danger: true }], [fetch]];
+  }
+
+  const stashMenu = (stash: Stash): MenuGroups => [[
+    { label: "Apply", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("apply", opener, stash) },
+    { label: "Pop", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, stash) },
+    { label: "Delete…", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, stash) },
+  ]];
+
+  /** Nothing until the branches or the tags are read. */
+  function referenceMenu(reference: GitReference): MenuGroups {
+    if (reference.kind === "tag") return tagsRef.current?.menu(reference.name) ?? [];
+    const branch = branchByKey.get(referenceKey(reference));
+    if (!branch || !branches) return [];
+    const remote = remotes?.remotes.find((remote) => ownsRef(remote, branch.refname));
+    return branchMenu(branch, branches.head, {
+      busy: branchBusy,
+      fetching: fetching ? FETCH_RUNNING : undefined,
+      onAction: (action, opener) => openBranchDialog(action, branch, opener),
+      onPush: (opener) => syncRef.current?.push(opener, { remote: remote?.name ?? "", destination: branch.name.slice((remote?.name.length ?? -1) + 1) }),
+      onCopy: () => void copy(reference.kind === "remote" ? trackingName(branch) : branch.name),
+    });
+  }
+
+  /** The one of the branch or of the tag under the pointer, else that of the stash or of the commit of the row. */
+  function openHistoryMenu(event: MouseEvent) {
+    const row = (event.target as Element).closest("li");
+    const commit = repository?.commits.find(({ id }) => row?.id === `history-commit-${id}`);
+    if (!repository || !commit) return;
+    // The button of a commit covers its whole row, the names of the branches too.
+    const chip = document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.matches("[data-reference]"));
+    const reference = commit.references.find((reference) => referenceKey(reference) === chip?.getAttribute("data-reference"));
+    const stash = stashes.find(({ id }) => id === commit.id);
+    const { head, staged, unstaged } = repository.status;
+    if (reference) openMenu(event, reference.name, referenceMenu(reference));
+    else if (stash) openMenu(event, stash.message, stashMenu(stash));
+    else openMenu(event, commit.subject, commitMenu(commit, head, {
+      busy: branchBusy,
+      fetching: fetching ? FETCH_RUNNING : undefined,
+      onAmend: commit.id === repository.history_head && compose.mode === "commit" && !staged.length && !unstaged.length ? () => {
+        flushSync(() => {
+          selectCommit(null);
+          changeAmend(true);
+        });
+        document.getElementById("commit-message")?.focus();
+      } : undefined,
+      onAction: (action, opener) => openBranchDialog(action, null, opener, commit),
+      onTag: (opener) => tagsRef.current?.create(commit.id, opener),
+      onCopy: () => void copy(commit.id),
+    }));
   }
 
   /** A page, or all the commits down to the place `until`. */
@@ -2416,11 +2509,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     <input
                       type="checkbox"
                       checked={amending}
-                      onChange={(event) => {
-                        const amend = event.target.checked;
-                        setIsAmend(amend);
-                        if (amend && !commitMessage) setCommitMessage(amendMessage(repository.commit)); // nothing typed: not saved
-                      }}
+                      onChange={(event) => changeAmend(event.target.checked)}
                       disabled={committing}
                     />
                     Amend previous commit
