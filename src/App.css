@@ -203,7 +203,8 @@
   color: var(--error);
 }
 
-.dialog .error-message {
+.dialog .error-message,
+.fetch-panel .error-message {
   white-space: pre-line; /* clone errors carry Git's lines */
 }
 
