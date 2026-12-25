@@ -2,9 +2,17 @@
 //! credential helper or a key of the user.
 use super::*;
 use crate::{
-    Collect, ConflictSide, Stop, branches, conflict_blocks::tests::conflicted, conflict_side,
-    execute_asking, fetch, file_version, git_command, interactive_rebase, log::tests::logged, push,
-    regression_tests::TempRepo, remotes, stderr_text, stdout_text, tags, test_dirs::TempDir,
+    Collect, ConflictSide, Stop, branches,
+    conflict_blocks::tests::conflicted,
+    conflict_side, execute_asking, fetch, file_version, git_command, interactive_rebase,
+    log::tests::logged,
+    network::tests::proxied,
+    network_error, push,
+    regression_tests::TempRepo,
+    remotes,
+    settings::{ProxyType, Settings},
+    stderr_text, stdout_text, tags,
+    test_dirs::TempDir,
 };
 use serde_json::{Value, json};
 use std::{
@@ -73,7 +81,8 @@ fn user(about: &str, answers: &[Option<&'static str>]) -> JoinHandle<Vec<Value>>
     thread::spawn(move || {
         let answered = answers.into_iter().enumerate().map(|(index, secret)| {
             let question = until(&about, || shown(&about).get(before + index).cloned());
-            let username = (question["kind"] == "http").then(|| "tester".to_owned());
+            let signs_in = question["kind"] == "http" || question["kind"] == "proxy";
+            let username = signs_in.then(|| "tester".to_owned());
             let given = secret.map(|secret| Answer {
                 username,
                 secret: secret.to_owned(),
@@ -123,7 +132,7 @@ fn local(mut command: Command, args: &[&str]) -> Output {
     execute_asking(command, Collect::default()).unwrap().0
 }
 
-/// A Git server that only lets in what `allowed` holds, an `Authorization` header.
+/// A Git server that only lets in what `allowed` holds, an `Authorization` header. Also a proxy, in front of itself.
 fn server(allowed: &Arc<Mutex<&'static str>>) -> u16 {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -132,11 +141,14 @@ fn server(allowed: &Arc<Mutex<&'static str>>) -> u16 {
         for stream in listener.incoming().flatten() {
             let lines = BufReader::new(&stream).lines().map_while(Result::ok);
             let request: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+            let proxied = request[0].contains(" http://") || request[0].starts_with("CONNECT ");
             let (status, body) = if !request.iter().any(|line| line == *lock(&allowed)) {
-                (
-                    "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"T\"",
-                    String::new(),
-                )
+                let refusal = if proxied {
+                    "407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"T\""
+                } else {
+                    "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"T\""
+                };
+                (refusal, String::new())
             } else if request[0].contains("/r.git/info/refs") {
                 ("200 OK", format!("{}\trefs/heads/main\n", "1".repeat(40)))
             } else {
@@ -156,6 +168,97 @@ fn server(allowed: &Arc<Mutex<&'static str>>) -> u16 {
 }
 const RIGHT: &str = "Authorization: Basic dGVzdGVyOnJpZ2h0";
 const NEWER: &str = "Authorization: Basic dGVzdGVyOm5ld2Vy";
+
+/// Issue #70: Git asks for the password of the proxy of the settings before it reaches any server.
+#[test]
+fn the_password_of_the_proxy_is_asked_for_kept_and_forgotten_once_refused() {
+    let home = TempDir::new("gh70-proxy");
+    let allowed = Arc::new(Mutex::new("Proxy-Authorization: Basic dGVzdGVyOnJpZ2h0"));
+    let port = server(&allowed);
+    let (proxy, cancel) = (format!("http://127.0.0.1:{port}"), AtomicBool::new(false));
+    let settings = proxied(ProxyType::Http, "127.0.0.1", port, Some("tester"));
+    let list = |url: &str| remote(git(&home.0), &["ls-remote", url], &cancel).unwrap();
+
+    // Only the proxy knows this server.
+    let typed = user(&proxy, &[Some("right")]);
+    let listed = list("http://server.invalid/r.git");
+    assert!(listed.status.success(), "{}", stderr_text(&listed));
+    let asked = typed.join().unwrap();
+    assert_eq!(asked[0]["kind"], "proxy");
+    assert_eq!(asked[0]["target"], proxy);
+    assert_eq!(asked[0]["username"], "tester");
+    let missing = list("http://server.invalid/missing.git");
+    assert!(stderr_text(&missing).contains("' not found"));
+    assert!(list("http://server.invalid/r.git").status.success());
+    assert_eq!(shown(&proxy).len(), 1);
+
+    // Refused, by both ways through a proxy: it says so, and asks the next time.
+    *lock(&allowed) = "nothing";
+    for (url, answers) in [
+        ("http://server.invalid/r.git", &[][..]),
+        ("https://server.invalid/r.git", &[Some("wrong")]),
+        ("https://server.invalid/r.git", &[Some("wrong")]),
+    ] {
+        let typed = user(&proxy, answers);
+        let refused = list(url);
+        assert_eq!(typed.join().unwrap().len(), answers.len());
+        let error = network_error(&refused, "fetch");
+        assert!(
+            error.starts_with("Authentication failed: the proxy refused"),
+            "{error}"
+        );
+        assert!(
+            !error.contains("wrong") && !error.contains("right"),
+            "{error}"
+        );
+    }
+    assert_eq!(shown(&proxy).len(), 3);
+
+    // Without its password, Git goes nowhere.
+    let typed = user(&proxy, &[None]);
+    assert!(
+        remote(
+            git(&home.0),
+            &["ls-remote", "http://server.invalid/r.git"],
+            &cancel
+        )
+        .is_err()
+    );
+    typed.join().unwrap();
+
+    // Another server of the same command is not the proxy.
+    crate::settings::tests::CURRENT.set(Some(Settings {
+        use_proxy: false,
+        ..settings
+    }));
+    *lock(&allowed) = RIGHT;
+    let typed = user(&proxy, &[Some("right")]);
+    assert!(list(&format!("{proxy}/r.git")).status.success());
+    assert_eq!(typed.join().unwrap()[0]["kind"], "http");
+}
+
+/// Issue #70.
+#[test]
+fn nothing_is_kept_when_the_settings_say_so() {
+    let home = TempDir::new("gh70-keep");
+    let url = format!("http://127.0.0.1:{}", server(&Arc::new(Mutex::new(RIGHT))));
+    crate::settings::tests::CURRENT.set(Some(Settings {
+        cache_credentials_in_memory: false,
+        ..Settings::default()
+    }));
+    let cancel = AtomicBool::new(false);
+    for _ in 0..2 {
+        let typed = user(&url, &[Some("right")]);
+        let listed = remote(
+            git(&home.0),
+            &["ls-remote", &format!("{url}/r.git")],
+            &cancel,
+        );
+        assert!(listed.unwrap().status.success());
+        assert_eq!(typed.join().unwrap()[0]["again"], false);
+    }
+    assert!(!lock(&KEPT).contains_key(&url));
+}
 
 #[test]
 fn a_password_is_asked_for_kept_and_forgotten_once_refused() {

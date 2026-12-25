@@ -1,28 +1,31 @@
 // Who last changed each line of a file (issue #64): of the one on disk, or of its version in a commit. It takes the place of
 // the history or of the diff. As in the Kotlin app, only a bar is left of it once something else is opened there: it comes
 // back as it was.
-import { memo, useEffect, useMemo, useState } from "react";
-import { type Blame, type BlameBlock, blameParts } from "./blame-parts";
-import { LineText, LinesNearView, PART } from "./DiffView";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { type Blame, type BlameBlock, blameParts, linesMoved } from "./blame-parts";
+import { LINE_HEIGHT, LineText, LinesNearView, PART } from "./DiffView";
 import { startReading } from "./reading";
+import { useDates } from "./SettingsProvider";
 import { type Token, highlight } from "./syntax";
 
 const Block = memo(function Block({ blocks, tokens }: { blocks: BlameBlock[]; tokens: Token[][] }) {
+  const write = useDates();
   return blocks.map(({ commit, from, count }) => {
-    const date = commit && new Date(commit.date * 1000);
+    const date = commit && commit.date * 1000;
     return (
       <div className="blame-block" key={from}>
         <div className="blame-cell">
-          {commit && date ? (
+          {commit && date !== null ? (
             <button
               className="blame-commit"
               type="button"
               data-commit={commit.id}
-              aria-label={`${count > 1 ? `Lines ${from + 1} to ${from + count}` : `Line ${from + 1}`}: ${commit.subject}, by ${commit.author}, ${date.toLocaleString()}. Show commit ${commit.id.slice(0, 7)}`}
-              title={`${commit.subject}\n${commit.author} · ${date.toLocaleString()}\nShow commit ${commit.id.slice(0, 7)} in the history`}
+              aria-label={`${count > 1 ? `Lines ${from + 1} to ${from + count}` : `Line ${from + 1}`}: ${commit.subject}, by ${commit.author}, ${write(date, "full")}. Show commit ${commit.id.slice(0, 7)}`}
+              title={`${commit.subject}\n${commit.author} · ${write(date, "full")}\nShow commit ${commit.id.slice(0, 7)} in the history`}
             >
               <span>{commit.author}</span>
-              <span>{date.toLocaleDateString()}</span>
+              <span>{write(date, "day")}</span>
               <code>{commit.id.slice(0, 7)}</code>
               {count > 1 && <span className="blame-subject">{commit.subject}</span>}
             </button>
@@ -60,6 +63,7 @@ export function BlameView({ repository, path, pathBytes, commitId, head, status,
   // A status that comes during a reading waits for its end: a long blame would never finish otherwise.
   const [reading, setReading] = useState(true);
   const [seen, setSeen] = useState(status);
+  const view = useRef<HTMLDivElement>(null);
   useEffect(() => { if (!reading) setSeen(status); }, [reading, status]);
   // Git only runs again when HEAD moved or the file on disk is no longer what `known` says. A version never changes.
   useEffect(() => {
@@ -70,7 +74,7 @@ export function BlameView({ repository, path, pathBytes, commitId, head, status,
       commitId,
       known: shown?.head === head ? shown.blame.stamp : null,
     }, (blame) => {
-      if (blame) setShown({ blame, head });
+      if (blame) follow(blame);
       setError(null);
       setReading(false);
     }, (error) => {
@@ -79,6 +83,19 @@ export function BlameView({ repository, path, pathBytes, commitId, head, status,
       setReading(false);
     });
   }, commitId ? [] : [head, seen]);
+  /** Shows a newer blame: the lines in sight stay there, and the focus on the commit of the same line. */
+  function follow(blame: Blame) {
+    const list = view.current!, { scrollTop } = list, moved = linesMoved(shown?.blame, blame);
+    const top = Math.floor(scrollTop / LINE_HEIGHT);
+    const focused = list.querySelector(".blame-block:focus-within .diff-number")?.textContent;
+    flushSync(() => setShown({ blame, head }));
+    list.scrollTop = scrollTop + (moved(top) - top) * LINE_HEIGHT;
+    if (!focused) return;
+    const number = String(moved(Number(focused) - 1) + 1);
+    const line = [...list.querySelectorAll(".diff-number")].find(({ textContent }) => textContent === number);
+    (line?.closest(".blame-block")?.querySelector("button") ?? document.getElementById("blame-close"))?.focus({ preventScroll: true });
+  }
+
   const blame = shown?.blame;
   const parts = useMemo(() => blame ? blameParts(blame, PART) : [], [blame]);
   const tokens = useMemo(() => {
@@ -103,7 +120,7 @@ export function BlameView({ repository, path, pathBytes, commitId, head, status,
           </div>
         </header>
       )}
-      <div className="diff-hunks" hidden={minimized} onClick={({ target }) => {
+      <div className="diff-hunks" ref={view} hidden={minimized} onClick={({ target }) => {
         const id = (target as Element).closest<HTMLElement>("[data-commit]")?.dataset.commit;
         if (id) onCommit(id);
       }}>

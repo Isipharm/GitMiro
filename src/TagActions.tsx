@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type CheckoutPreparation, checkoutConfirmable, checkoutHeadLabel, deleteSnapshotMatches } from "./tag-actions";
+import { useDates } from "./SettingsProvider";
 import { TagPublish } from "./TagPublish";
 
 type TagMode = "lightweight" | "annotated";
@@ -21,6 +22,7 @@ type Props = { path: string; target: string; refreshKey: string; selectedCommit:
   remotes: string[]; remotesToken: string; onNetwork: (busy: boolean) => void; onFinished: (path: string, message: string) => void };
 
 export function TagActions({ path, target, refreshKey, selectedCommit, busy, onNavigate, onChanged, onCheckout, remotes, remotesToken, onNetwork, onFinished }: Props) {
+  const write = useDates();
   const [list, setList] = useState<TagList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -48,15 +50,25 @@ export function TagActions({ path, target, refreshKey, selectedCommit, busy, onN
 
   async function reload() {
     const request = ++listRequest.current;
-    try { const result = await invoke<TagList>("list_tags", { path }); if (request === listRequest.current) { setList(result); setError(null); } }
-    catch (e) { if (request === listRequest.current) setError(String(e)); }
+    try {
+      const result = await invoke<TagList>("list_tags", { path });
+      if (request !== listRequest.current) return;
+      setList(result); setError(null);
+      // An open dialog shows its tag as it is now: only that one can be confirmed.
+      setSelected((shown) => result.tags.find((tag) => tag.refname && tag.refname === shown?.refname && tag.ref_object_id !== shown.ref_object_id) ?? shown);
+    } catch (e) { if (request === listRequest.current) setError(String(e)); }
   }
   useEffect(() => {
-    setList(null); setSelected(null); setCreateOpen(false); setConfirmDelete(false); setDeletePreparation(null); setCheckoutPreparation(null); setPublishOpen(false); setError(null); setNotice("");
+    setError(null); setNotice("");
     void reload();
     return () => { listRequest.current++; };
   }, [path, refreshKey]);
-  useEffect(() => setCheckoutFailure(null), [path]);
+  // Only for another repository: when a terminal changes the tags, their list is replaced without flashing, and an open dialog
+  // stays as the user filled it (Rust checks what it confirms).
+  useEffect(() => {
+    setList(null); setCheckoutFailure(null);
+    setSelected(null); setCreateOpen(false); setConfirmDelete(false); setDeletePreparation(null); setCheckoutPreparation(null); setPublishOpen(false);
+  }, [path]);
   useEffect(() => { createOpen ? createDialog.current?.showModal() : createDialog.current?.close(); }, [createOpen]);
   useEffect(() => { selected ? actionDialog.current?.showModal() : actionDialog.current?.close(); }, [selected]);
   useLayoutEffect(() => { if ((confirmDelete || checkoutPreparation) && !working) cancelButton.current?.focus(); }, [confirmDelete, checkoutPreparation, working]);
@@ -154,7 +166,7 @@ export function TagActions({ path, target, refreshKey, selectedCommit, busy, onN
       <form method="dialog" onSubmit={(e) => { e.preventDefault(); void create(); }}>
         <h2 id="tag-create-title">Create local tag</h2>
         <label>Tag name<input autoFocus required value={name} onChange={(e) => { setName(e.target.value); setCreatePreparation(null); }} disabled={working} /></label>
-        {selectedCommit && selectedCommit.id === commitId && <p>Selected history commit: <strong>{selectedCommit.subject}</strong> · {selectedCommit.author} · {new Date(selectedCommit.date).toLocaleString()}<br /><code>{selectedCommit.id}</code></p>}
+        {selectedCommit && selectedCommit.id === commitId && <p>Selected history commit: <strong>{selectedCommit.subject}</strong> · {selectedCommit.author} · {write(selectedCommit.date, "time")}<br /><code>{selectedCommit.id}</code></p>}
         <label>Target commit ID<input required spellCheck={false} value={commitId} onChange={(e) => { setCommitId(e.target.value); setCreatePreparation(null); }} disabled={working} /></label>
         <label>Type<select value={mode} onChange={(e) => { setMode(e.target.value as TagMode); setCreatePreparation(null); }} disabled={working}><option value="lightweight">Lightweight</option><option value="annotated">Annotated</option></select></label>
         {mode === "annotated" && <><label>Message<textarea value={message} onChange={(e) => { setMessage(e.target.value); setCreatePreparation(null); }} disabled={working} /></label><label><input type="checkbox" checked={sign} onChange={(e) => { setSign(e.target.checked); setCreatePreparation(null); }} disabled={working} /> Sign this tag</label></>}

@@ -1,9 +1,11 @@
 import "./App.css";
 import { open } from "@tauri-apps/plugin-dialog";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { createAutoRefresh, keepInPlace, nextFocus, trackHold } from "./auto-refresh";
 import { type FolderRow, folderBytes } from "./changed-files";
 import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
 import { BlameView } from "./Blame";
@@ -20,6 +22,7 @@ import {
   type Branch,
   type BranchAction,
   type Branches,
+  type GitReference,
   type Head,
   type Invoke,
   type Mutation,
@@ -27,6 +30,7 @@ import {
   branchBadges,
   branchMutation,
   commitBlocker,
+  commitLabels,
   createRequestGuard,
   defaultUpstream,
   headMoved,
@@ -109,8 +113,8 @@ import type { SearchResults } from "./history-search";
 import { LogsButton } from "./LogsButton";
 import { startReading } from "./reading";
 import { isNearEnd } from "./scroll";
-import { type LoadedSettings, type Settings, applyTheme, resolveTheme } from "./theme";
-import { ThemeDialog, useSystemLight } from "./ThemeSettings";
+import { SettingsButton } from "./SettingsDialog";
+import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
 
 type GraphState = Record<string, string>;
 
@@ -157,6 +161,11 @@ type RepositoryStatus = {
   operation: OperationState;
   /** The actions Rust offers for `operation`; their preparation can still refuse them. */
   operation_actions: Action[];
+  /** The last change on disk that this status covers (issue #66). */
+  seen: number;
+  /** Another text once a branch, a tag, a stash or a remote changed, and one for the remotes alone. */
+  refs: string;
+  remotes: string;
 };
 /** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
 type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string };
@@ -174,12 +183,10 @@ type Commit = {
   references: GitReference[];
 };
 
-type GitReference = { id: string; name: string; kind: "local" | "remote" | "tag" };
-
 type CommitPage = Pick<RepositorySummary, "commits" | "has_more_commits" | "next_skip" | "graph_state">;
 
 const GRAPH_LANE_WIDTH = 18;
-const COMMIT_ROW_HEIGHT = 50;
+const COMMIT_ROW_HEIGHT = { spaced: 50, compact: 40 };
 /** To show a commit, all those before it are loaded: up to this many, as in lib.rs. */
 const MAX_LISTED_COMMITS = 20_000;
 const REFERENCE_GROUPS: Array<{ kind: GitReference["kind"]; label: string }> = [
@@ -191,9 +198,9 @@ function referenceKey(reference: GitReference) {
   return `${reference.kind}:${reference.name}`;
 }
 
-function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean; colors: string[] }) {
+function CommitGraph({ commit, stash, colors, height }: { commit: Commit; stash: boolean; colors: string[]; height: number }) {
   const laneX = (lane: number) => GRAPH_LANE_WIDTH * (lane + 1);
-  const centerY = COMMIT_ROW_HEIGHT / 2;
+  const centerY = height / 2;
   const color = (lane: number) => colors[lane % colors.length];
 
   return (
@@ -202,10 +209,10 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
         <line x1={laneX(commit.lane)} y1="0" x2={laneX(commit.lane)} y2={centerY} stroke={color(commit.lane)} />
       )}
       {commit.passing_lanes.map((lane) => (
-        <line key={`pass-${lane}`} x1={laneX(lane)} y1="0" x2={laneX(lane)} y2={COMMIT_ROW_HEIGHT} stroke={color(lane)} />
+        <line key={`pass-${lane}`} x1={laneX(lane)} y1="0" x2={laneX(lane)} y2={height} stroke={color(lane)} />
       ))}
       {commit.parents.length > 0 && (
-        <line x1={laneX(commit.lane)} y1={centerY} x2={laneX(commit.lane)} y2={COMMIT_ROW_HEIGHT} stroke={color(commit.lane)} />
+        <line x1={laneX(commit.lane)} y1={centerY} x2={laneX(commit.lane)} y2={height} stroke={color(commit.lane)} />
       )}
       {commit.forking_off_lanes.map((lane) => (
         <path
@@ -217,7 +224,7 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
       {commit.merging_lanes.map((lane) => (
         <path
           key={`merge-${lane}`}
-          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY + 14}, ${laneX(lane)} ${COMMIT_ROW_HEIGHT - 14}, ${laneX(lane)} ${COMMIT_ROW_HEIGHT}`}
+          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY + 14}, ${laneX(lane)} ${height - 14}, ${laneX(lane)} ${height}`}
           stroke={color(lane)}
         />
       ))}
@@ -234,20 +241,31 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
 
 /** Drawn again only when something in it changes: otherwise each letter typed anywhere draws all the commits loaded. */
 const CommitRow = memo(function CommitRow({ commit, className, selected, stash, colors, onSelect }: { commit: Commit; className: string; selected: boolean; stash: boolean; colors: string[]; onSelect: (id: string) => void }) {
+  const settings = useSettings();
   return (
     <li id={`history-commit-${commit.id}`} aria-current={selected ? "true" : undefined} className={className || undefined}>
-      <CommitGraph commit={commit} stash={stash} colors={colors} />
+      <CommitGraph commit={commit} stash={stash} colors={colors} height={COMMIT_ROW_HEIGHT[settings.lines_height]} />
       <code>{commit.id.slice(0, 7)}</code>
       <span className="commit-refs">
         {stash && <span className="ref-chip ref-stash">stash</span>}
-        {commit.references.map((reference) => (
-          <span className={`ref-chip ref-${reference.kind}`} key={`${reference.kind}-${reference.name}`}>
+        {commitLabels(commit.references, settings.merge_tracked_branches_in_log).map((reference) => (
+          <span
+            className={`ref-chip ref-${reference.kind}${reference.followed ? " row-tip" : ""}`}
+            title={reference.followed ? `${reference.name} is up to date with ${reference.upstream}` : undefined}
+            onClick={reference.followed ? () => onSelect(commit.id) : undefined}
+            key={`${reference.kind}-${reference.name}`}
+          >
             {reference.name}
+            {reference.followed && (
+              <svg role="img" aria-label={`and ${reference.upstream}`} viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
+                <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4a7.5 7.5 0 0 0-6.65 4.04A6 6 0 0 0 6 20h13a5 5 0 0 0 .35-9.96" />
+              </svg>
+            )}
           </span>
         ))}
       </span>
       <button type="button" className="commit-subject commit-target-button" aria-pressed={selected} onClick={() => onSelect(commit.id)}>{commit.subject}</button>
-      <span className="commit-meta">{commit.author} · {new Date(commit.date).toLocaleString()}</span>
+      <span className="commit-meta">{commit.author} · <RowDay date={commit.date} onPress={() => onSelect(commit.id)} /></span>
     </li>
   );
 });
@@ -280,6 +298,7 @@ type FileOfCommit = { path: string; pathBytes: number[]; commitId: string | null
 
 const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
 const RECENT_REPOSITORIES_KEY = "gitmiro.recentRepositories";
+const held = trackHold(window);
 
 function readRecentRepositories(): string[] {
   try {
@@ -290,13 +309,8 @@ function readRecentRepositories(): string[] {
   }
 }
 
-function App({ initialSettings }: { initialSettings: LoadedSettings }) {
-  const [settings, setSettings] = useState(initialSettings.settings);
-  // The theme the dialog shows before it is saved; null shows the saved one.
-  const [themePreview, setThemePreview] = useState<Settings | null>(null);
-  const [themeDialogOpen, setThemeDialogOpen] = useState(false);
-  const systemLight = useSystemLight();
-  const theme = useMemo(() => resolveTheme(themePreview ?? settings, systemLight), [themePreview, settings, systemLight]);
+function App() {
+  const { settings, notice, theme } = useWindowSettings();
   const [repository, setRepository] = useState<RepositorySummary | null>(null);
   const [repositoryEpoch, setRepositoryEpoch] = useState(0);
   const [recentRepositories, setRecentRepositories] = useState(readRecentRepositories);
@@ -355,16 +369,19 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [cloneError, setCloneError] = useState<string | null>(null);
   const [openGeneration, setOpenGeneration] = useState(0);
   // What the last operation is doing or did, announced politely; errors use their own role="alert" messages.
-  const [activity, setActivity] = useState(initialSettings.notice ?? "");
+  const [activity, setActivity] = useState(notice ?? "");
   const selectedDiffRef = useRef<typeof selectedDiff>(null);
   const openingRef = useRef(false);
   const loadingMoreRef = useRef(false);
   const loadMoreFailedRef = useRef(false);
   const repositoryPathRef = useRef<string | null>(null);
   const repositoryRef = useRef<RepositorySummary | null>(null);
-  // The operation at the last full read. A later status may already show another step: until a full read shows it too, each
-  // focus asks for one, since a second focus can drop the read the first one started.
-  const readOperationRef = useRef("");
+  const soughtRef = useRef(sought);
+  // The status of the last full read. A later one may already show another step of the operation, or other references: until
+  // a full read shows them too, each focus asks for one, since a second focus can drop the read the first one started.
+  const readStatusRef = useRef<RepositoryStatus | null>(null);
+  // How many reads of the repository are running.
+  const readingRef = useRef(0);
   const fileDiffRef = useRef<FileDiff | null>(null);
   const identityOpenerRef = useRef<HTMLElement | null>(null);
   const [keepSide, setKeepSide] = useState<KeepSide | null>(null);
@@ -376,7 +393,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const stashOpenerRef = useRef<HTMLElement | null>(null);
   const blameOpenerRef = useRef<HTMLElement | null>(null);
   const fileHistoryOpenerRef = useRef<HTMLElement | null>(null);
-  const themeOpenerRef = useRef<HTMLElement | null>(null);
   const cloneOpenerRef = useRef<HTMLElement | null>(null);
   const cloningRef = useRef(false);
   const focusTargetRef = useRef<(() => HTMLElement | null | undefined) | null>(null);
@@ -424,10 +440,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const draftBeforeAmendRef = useRef("");
   repositoryPathRef.current = repository?.path ?? null;
   repositoryRef.current = repository;
+  soughtRef.current = sought;
   fileDiffRef.current = fileDiff;
-
-  // Before paint, so a theme change never shows a frame of the old colors.
-  useLayoutEffect(() => applyTheme(theme), [theme]);
 
   // Only when a repository is opened: status refreshes replace `repository` and must not move the focus.
   useEffect(() => {
@@ -479,6 +493,35 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       unlisten?.();
     };
   }, [repository?.path]);
+
+  // Issue #66: what an editor or a terminal changes shows without coming back to the window. The watch starts again when the
+  // index is shown as locked: it only tells the end of a lock that was there when it started.
+  useEffect(() => {
+    if (!repository) return;
+    let active = true;
+    const refresh = createAutoRefresh({
+      refresh: () => refreshStatusAndDiff(),
+      blocked: () => readingRef.current > 0 || busy(),
+      // Nothing is covered while the history and the lists are still to be read again.
+      seen: () => {
+        const shown = repositoryRef.current;
+        return !shown || outdated(shown, shown.status) ? 0 : shown.status.seen;
+      },
+    });
+    const unwatched = (reason: string) => {
+      if (active) setActivity(`${reason}. Changes made elsewhere show when you come back to this window`);
+    };
+    const onChange = new Channel<number | null>((change) => {
+      if (change === null) unwatched("This repository can no longer be watched");
+      else refresh.changed(change);
+    });
+    invoke("watch_repository", { path: repository.path, onChange })
+      .catch((error) => unwatched(`This repository cannot be watched (${String(error).replace(/\.$/, "")})`));
+    return () => {
+      active = false;
+      refresh.stop();
+    };
+  }, [openGeneration, repository?.status.operation.index_locked]);
 
   // A clone error takes the focus: that announces it (a live region as well would read it twice), and a held Enter
   // cannot resubmit the form from there.
@@ -569,7 +612,17 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   function openClonePrompt() {
     cloneOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setCloneError(null);
-    setClonePrompt({ source: "", parent: "", folder: "", submodules: true });
+    setClonePrompt({ source: "", parent: settings.clone_default_directory, folder: "", submodules: true });
+  }
+
+  async function openTerminal(path: string) {
+    setError(null);
+    try {
+      await invoke("open_terminal", { path });
+      setActivity("Opened a terminal");
+    } catch (error) {
+      setError(String(error));
+    }
   }
 
   async function chooseCloneParent() {
@@ -650,7 +703,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setIdentityPrompt(null);
       setRepositoryEpoch((epoch) => epoch + 1);
       setRepository(opened);
-      readOperationRef.current = operationKey(opened.status.operation);
+      readStatusRef.current = opened.status;
       // Branch answers still pending belong to the repository shown before, even when it is this one reopened.
       branchGuard.setRepository(opened.path);
       operationGuard.setRepository(opened.path);
@@ -778,13 +831,16 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   }
 
   // Shows a summary read after a commit or a branch action, keeping what the user was doing: the commit draft, the
-  // history filter while its reference still exists, and the open diff, which follows its file.
-  function showSummary(updated: RepositorySummary, headMayHaveMoved = true) {
+  // history filter while its reference still exists, and the open diff, which follows its file. `quiet`: nobody asked for
+  // it; the errors stay, and the open diff only changes if it is another one.
+  function showSummary(updated: RepositorySummary, headMayHaveMoved = true, quiet = false) {
     const shown = repositoryRef.current;
-    const moved = shown?.path === updated.path
-      && (headMoved(shown, updated.status.head) || readOperationRef.current !== operationKey(updated.status.operation));
+    const read = readStatusRef.current;
+    const newStep = !!read && operationKey(read.operation) !== operationKey(updated.status.operation);
+    const moved = shown?.path === updated.path && (headMoved(shown, updated.status.head) || newStep);
     setRepository(updated);
-    readOperationRef.current = operationKey(updated.status.operation);
+    readStatusRef.current = updated.status;
+    if (read?.remotes !== updated.status.remotes) void loadRemotes(updated.path);
     // An amend targets the HEAD commit it was ticked on: a branch action or a terminal may have moved HEAD to another one.
     if (headMayHaveMoved || moved) {
       setIsAmend(false);
@@ -800,16 +856,20 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
     // The history and status were replaced: earlier errors no longer apply either.
     resetHistoryPaging();
-    setError(null);
-    setStatusError(updated.autostash_kept
-      ? `Your local changes could not be put back as they were: they stay in the stash.${updated.status.operation.conflicts.length ? " Resolve and stage the conflicts." : ""}`
-      : null);
+    if (!quiet) {
+      setError(null);
+      setStatusError(updated.autostash_kept
+        ? `Your local changes could not be put back as they were: they stay in the stash.${updated.status.operation.conflicts.length ? " Resolve and stage the conflicts." : ""}`
+        : null);
+    }
     setHistoryFilter((filter) => updated.history_refs.references.some((reference) => referenceKey(reference) === filter) ? filter : "");
     // A stash deleted since is no commit of the history either.
     const listed = (summary: RepositorySummary | null, id: string | null) => summary?.history_refs.stashes.some((stash) => stash.id === id);
     setHistoryTargetCommit((id) => listed(shown, id) && !listed(updated, id) ? null : id);
     const selection = selectedDiffRef.current;
-    if (selection) {
+    // A conflict of another step is read in full, with its blocks.
+    if (quiet && !(newStep && fileDiffRef.current?.kind === "conflict")) refreshOpenDiff(updated.status);
+    else if (selection) {
       const entry = updated.status[selection.group].find((candidate) => samePathBytes(candidate.path_bytes, selection.pathBytes));
       if (entry) void viewFileDiff(entry, selection.group);
       else closeFileDiff();
@@ -923,9 +983,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       error: null,
       name: action === "rename" && branch ? branch.name : action === "track" && branch ? trackingName(branch) : "",
       target: "",
-      fastForward: true,
-      rebase: false,
-      autostash: true,
+      fastForward: settings.fast_forward_merge,
+      rebase: settings.pull_with_rebase,
+      autostash: settings.auto_stash_on_merge,
       reset: "mixed",
       kept: [],
       steps: [],
@@ -976,7 +1036,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     focusTargetRef.current = () => document.getElementById("branch-reload") ?? document.getElementById("branch-cancel");
     branchNetworkRef.current = mutation.args.operationId ?? null;
     const result = await runBranchMutation<RepositorySummary>(invoke as Invoke, path, mutation);
-    if (branchNetworkRef.current) void loadRemotes(path);
     branchNetworkRef.current = null;
     changingStatusRef.current = false;
     setChangingStatus(false);
@@ -1090,16 +1149,50 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
   }
 
-  // Reads the repository again after a fetch or a remote removal (remote-tracking refs changed) or an operation that
-  // moved in a terminal, keeping the draft, filter, diff, and amend unless HEAD may have moved. Skipped while another action runs: that action reads it again itself.
-  async function reloadRepository(path: string, headMayHaveMoved = false) {
-    if (changingStatusRef.current || committingRef.current || openingRef.current) return;
+  // Whether the user, or something they asked for, is in the middle of something: a change nobody asked for waits.
+  function busy() {
+    return changingStatusRef.current || committingRef.current || openingRef.current || fetchingRef.current
+      || loadingMoreRef.current || !!soughtRef.current || held() || !!document.querySelector("dialog[open]");
+  }
+
+  // Whether the history and the lists shown are no longer those of `status`: a terminal moved HEAD, changed a branch, a tag,
+  // a stash or a remote, or started, moved or ended an operation.
+  function outdated(shown: RepositorySummary, status: RepositoryStatus) {
+    const read = readStatusRef.current;
+    return headMoved(shown, status.head) || !read || operationKey(read.operation) !== operationKey(status.operation) || read.refs !== status.refs;
+  }
+
+  // Shows what was read again without an action of the user: the rows in sight and the focus stay where they are.
+  function showInPlace(show: () => void) {
+    focusTargetRef.current ??= nextFocus();
+    keepInPlace(() => flushSync(show));
+  }
+
+  // Reads the repository again after a fetch or a remote removal (remote-tracking refs changed) or a change made in a
+  // terminal, keeping the draft, filter, diff, and amend unless HEAD may have moved. Skipped while another action runs: that
+  // action reads it again itself. False when it is not shown (see `refreshStatusAndDiff`, also for `quiet`).
+  async function reloadRepository(path: string, headMayHaveMoved = false, quiet = false) {
+    if (changingStatusRef.current || committingRef.current || openingRef.current) return false;
     const refreshId = ++statusRefreshRef.current;
+    const current = () => refreshId === statusRefreshRef.current && repositoryPathRef.current === path;
+    readingRef.current++;
     try {
-      const updated = await invoke<RepositorySummary>("open_repository", { path });
-      if (refreshId === statusRefreshRef.current && repositoryPathRef.current === path) showSummary(updated, headMayHaveMoved);
+      let updated = await invoke<RepositorySummary>("open_repository", { path });
+      // As far back as the history shown: the reader keeps their place in it. What fails is left to "Load older commits".
+      const listed = repositoryRef.current?.next_skip ?? 0;
+      while (current() && updated.has_more_commits && updated.next_skip < listed) {
+        const page = await readNextPage(updated, listed - 1).catch(() => null);
+        if (!page) break;
+        updated = withPage(updated, page);
+      }
+      if (!current() || (quiet && busy())) return false;
+      showInPlace(() => showSummary(updated, headMayHaveMoved, quiet));
+      return true;
     } catch (error) {
-      if (refreshId === statusRefreshRef.current) setError(`Could not read the repository again: ${error}. Open it again to see its state.`);
+      if (current() && !quiet) setError(`Could not read the repository again: ${error}. Open it again to see its state.`);
+      return false;
+    } finally {
+      readingRef.current--;
     }
   }
 
@@ -1273,7 +1366,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   }
 
   function refreshAfterFetch(path: string) {
-    void loadRemotes(path);
     void loadBranches(path);
     void reloadRepository(path);
   }
@@ -1472,6 +1564,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setStashPrompt({ stash });
   }
 
+  const readNextPage = ({ path, history_refs: historyRefs, next_skip: skip, graph_state: graphState }: RepositorySummary, until?: number) =>
+    invoke<CommitPage>("load_more_commits", { path, historyRefs, skip, until, graphState });
+  const withPage = (summary: RepositorySummary, page: CommitPage): RepositorySummary =>
+    ({ ...summary, ...page, commits: [...summary.commits, ...page.commits] });
+
   /** A page, or all the commits down to the place `until`. */
   async function loadMoreCommits(until?: number) {
     if (!repository || !repository.has_more_commits || loadingMoreRef.current) return;
@@ -1481,24 +1578,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setError(null);
     setActivity("Loading older commits…");
     try {
-      const page = await invoke<CommitPage>("load_more_commits", {
-        path: repository.path,
-        historyRefs: repository.history_refs,
-        skip: repository.next_skip,
-        until,
-        graphState: repository.graph_state,
-      });
+      const page = await readNextPage(repository, until);
       if (requestId === historyRequestRef.current) {
         setActivity(`Loaded ${page.commits.length} older commits`);
         setRepository((current) => current?.path === repository.path && current.history_head === repository.history_head
-          ? {
-            ...current,
-            commits: [...current.commits, ...page.commits],
-            has_more_commits: page.has_more_commits,
-            next_skip: page.next_skip,
-            graph_state: page.graph_state,
-          }
-          : current);
+          ? withPage(current, page) : current);
       }
     } catch (error) {
       if (requestId === historyRequestRef.current) {
@@ -1595,14 +1679,15 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     return group;
   }
 
-  // After a status refresh that the user did not ask for (window focus): an open diff follows its file without
+  // After a refresh that the user did not ask for (window focus, change on disk): an open diff follows its file without
   // flashing, and keeps its selection while its snapshot and hunks are unchanged. Only refs, setters and the
-  // repository path are used, so the effect's copy of this function stays valid.
+  // repository path are used, so the effects' copies of this function stay valid.
   function refreshOpenDiff(status: RepositoryStatus) {
     const current = selectedDiffRef.current;
     if (!current || !repository) return;
     if (diffGroupAfterChange(status, current.pathBytes, current.group) !== current.group) {
-      focusHunkAction(0); // a control of the closed diff may have held the focus (else the message box takes it)
+      // A control of the closed diff may have held the focus (else the message box takes it).
+      if (document.activeElement !== document.body) focusHunkAction(0);
       followFileDiff(status, current);
       return;
     }
@@ -1695,27 +1780,33 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
   }
 
-  // Re-reads the status, then the open diff: on window focus, and from Reload diff after an error. Only refs, setters
-  // and the repository path are used, so the focus effect's copy of this function stays valid.
-  async function refreshStatusAndDiff(onError: (message: string) => void) {
-    if (!repository || changingStatusRef.current || committingRef.current) return;
+  // Re-reads the status, then the open diff: on window focus, from Reload diff after an error, and when something changed on
+  // disk. That last one has no `onError`: it is quiet, leaves the errors shown, and gives up when the user has started
+  // something meanwhile. False when it failed or gave up: it is to be done again. Only refs, setters and the repository path
+  // are used, so the effects' copies of this function stay valid.
+  async function refreshStatusAndDiff(onError?: (message: string) => void) {
+    if (!repository || changingStatusRef.current || committingRef.current) return false;
     const targetPath = repository.path;
     const refreshId = ++statusRefreshRef.current;
+    readingRef.current++;
     try {
       const status = await invoke<RepositoryStatus>("refresh_repository_status", { path: targetPath });
-      if (refreshId !== statusRefreshRef.current || repositoryPathRef.current !== targetPath) return;
-      setStatusError(null);
       const shown = repositoryRef.current;
-      const moved = !!shown && (headMoved(shown, status.head) || readOperationRef.current !== operationKey(status.operation));
-      setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo);
+      if (refreshId !== statusRefreshRef.current || shown?.path !== targetPath || (!onError && busy())) return false;
+      if (onError) setStatusError(null);
+      showInPlace(() => setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo));
       setOperationPrompt((prompt) => dropStale(prompt, status));
-      // HEAD moved, or an operation started, moved or ended, in a terminal: history and branches are no longer those shown.
-      if (moved) {
+      if (outdated(shown, status)) {
         void loadBranches(targetPath);
-        void reloadRepository(targetPath, true);
-      } else refreshOpenDiff(status);
+        return await reloadRepository(targetPath, false, !onError);
+      }
+      refreshOpenDiff(status);
+      return true;
     } catch (error) {
-      if (refreshId === statusRefreshRef.current) onError(String(error));
+      if (refreshId === statusRefreshRef.current) onError?.(String(error));
+      return false;
+    } finally {
+      readingRef.current--;
     }
   }
 
@@ -1867,22 +1958,14 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   }
 
   return (
-    <main className="app-shell" aria-label="GitMiro">
+    <main className="app-shell" aria-label="GitMiro" data-lines={settings.lines_height}>
       {/* First in the document: Escape answers the first open dialog, and this one opens above the others. */}
       <Credentials />
       <header className="titlebar" data-tauri-drag-region>
         <span className="wordmark">GitMiro</span>
         <p className="activity" role="status">{activity}</p>
         <LogsButton onSaid={setActivity} />
-        <button
-          className="button button-secondary titlebar-button"
-          onClick={() => {
-            themeOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-            setThemeDialogOpen(true);
-          }}
-        >
-          Theme
-        </button>
+        <SettingsButton onSaved={() => setActivity("Settings saved")} />
       </header>
       {repository ? (
         <section className="repository-view">
@@ -1896,6 +1979,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
             </div>
             <div className="actions">
               <BackToParent key={repositoryEpoch} path={repository.path} busy={branchBusy || fetching} onOpen={(parent) => void openRepository(parent)} />
+              <button className="button button-secondary" title="Open a terminal in the folder of the repository" onClick={() => void openTerminal(repository.path)}>
+                Terminal
+              </button>
               <button className="button button-secondary" onClick={openClonePrompt} disabled={opening || changingStatus || committing || fetching}
                 title={fetching ? FETCH_RUNNING : undefined}>
                 Clone
@@ -2302,7 +2388,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     <div className="commit-history" onScroll={(event) => {
                       // The list scrolls here, not the window. After a failed page the button retries.
                       if (!loadMoreFailedRef.current && isNearEnd(event.currentTarget)) void loadMoreCommits();
-                    }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px` } as CSSProperties}>
+                    }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px`, "--commit-row": `${COMMIT_ROW_HEIGHT[settings.lines_height]}px` } as CSSProperties}>
                       <ol className="commit-list">
                         {repository.commits.map((commit) => (
                           <CommitRow
@@ -2459,7 +2545,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               {statusError && <p className="error-message" role="alert">{statusError}</p>}
               {revealError && <p className="error-message" role="alert">{revealError}</p>}
               <div className="status-panels">
-                {(["staged", "unstaged"] as const).map((group) => {
+                {(settings.swap_status_panes ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const).map((group) => {
                   const entries = repository.status[group];
                   const title = group === "staged" ? "Staged" : "Unstaged";
                   const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
@@ -2799,20 +2885,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
             </footer>
           </form>
         </dialog>
-      )}
-      {themeDialogOpen && (
-        <ThemeDialog
-          saved={settings}
-          notice={initialSettings.notice}
-          onPreview={setThemePreview}
-          onSaved={(saved) => {
-            setSettings(saved);
-            setThemePreview(null);
-            setActivity("Theme saved");
-            closeDialog(() => setThemeDialogOpen(false), themeOpenerRef);
-          }}
-          onClose={() => closeDialog(() => setThemeDialogOpen(false), themeOpenerRef)}
-        />
       )}
       {clonePrompt && (
         <dialog id="clone-dialog" className="dialog" aria-labelledby="clone-title" ref={showModal}>

@@ -7,6 +7,7 @@ import {
   branchBadges,
   branchMutation,
   commitBlocker,
+  commitLabels,
   createRequestGuard,
   defaultUpstream,
   headMoved,
@@ -421,4 +422,20 @@ test("HEAD moved in a terminal: another commit, another branch on the same commi
   const unborn = { branch: "main", history_head: null };
   assert.equal(headMoved(unborn, { state: "unborn", refname: "refs/heads/main", name: "main" }), false);
   assert.equal(headMoved(unborn, on("main")), true, "the first commit");
+});
+
+test("a branch and the remote one that it follows make one label", () => {
+  const reference = (kind, name, upstream = null) => ({ id: A, kind, name, upstream });
+  const labels = (...references) => commitLabels(references, true).map(({ name, followed }) => followed ? `${name}=` : name);
+  const origin = [reference("remote", "origin/HEAD"), reference("remote", "origin/main")];
+  assert.deepEqual(labels(reference("local", "main", "origin/main"), ...origin, reference("tag", "v1")), ["main=", "origin/HEAD", "v1"]);
+  assert.deepEqual(labels(reference("local", "feat/a", "origin/feat/a"), reference("remote", "origin/feat/a")), ["feat/a="]);
+  // On another commit, or followed by nobody: each has its own.
+  assert.deepEqual(labels(reference("local", "main", "origin/main")), ["main"]);
+  assert.deepEqual(labels(reference("local", "main"), ...origin), ["main", "origin/HEAD", "origin/main"]);
+  assert.deepEqual(labels(reference("local", "main", "origin/main"), ...origin, reference("remote", "fork/main")), ["main=", "origin/HEAD", "fork/main"]);
+  // A tag may be named as a remote branch.
+  assert.deepEqual(labels(reference("local", "main", "origin/main"), reference("tag", "origin/main")), ["main", "origin/main"]);
+  const all = [reference("local", "main", "origin/main"), ...origin];
+  assert.deepEqual(commitLabels(all, false), all);
 });

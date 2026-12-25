@@ -136,7 +136,7 @@ const MODES = ["system", "light", "dark", "dark_blue", "custom"];
 async function openThemeDialog() {
   await ev("document.querySelector('.titlebar-button').focus()");
   await press("Enter");
-  await waitFor("document.querySelector('.theme-dialog[open]')");
+  await waitFor("document.querySelector('.settings-dialog[open]')");
 }
 /** Picks a theme with the keyboard on the focused <select>, as a user would. */
 async function chooseMode(mode) {
@@ -150,7 +150,7 @@ async function typeJson(text) {
   await press("a", 2); // Ctrl+A
   await send("Input.insertText", { text });
 }
-const clickText = (text) => ev(`[...document.querySelectorAll('.theme-dialog button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).click()`);
+const clickText = (text) => ev(`[...document.querySelectorAll('.settings-dialog button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).click()`);
 
 async function views(prefix) {
   await ev("document.activeElement?.blur()");
@@ -169,8 +169,8 @@ async function saveTheme(mode) {
   await openThemeDialog();
   check(`${mode}: keyboard reaches the option`, (await chooseMode(mode)) === mode);
   await clickText("Save");
-  await waitFor("!document.querySelector('.theme-dialog')");
-  check(`${mode}: saved as version 2`, stored()?.version === 2 && stored()?.theme === mode, JSON.stringify(stored()));
+  await waitFor("!document.querySelector('.settings-dialog')");
+  check(`${mode}: saved as version 3`, stored()?.version === 3 && stored()?.theme === mode, JSON.stringify(stored()));
 }
 
 try {
@@ -196,7 +196,7 @@ try {
   check("dark applies without restart", (await base()) === "dark" && (await css("--surface")) === "#14151a");
   await views("dark");
   await saveTheme("dark_blue");
-  check("Save returns the focus to the Theme button", (await active()) === "Theme");
+  check("Save returns the focus to the Settings button", (await active()) === "Settings");
   check("dark blue surfaces are the Kotlin ones", (await css("--surface-window")) === "#10161e" && (await css("--surface")) === "#1d2630");
   await views("dark-blue");
 
@@ -233,7 +233,7 @@ try {
   await chooseMode("custom");
   await typeJson(SAVED_CUSTOM);
   await clickText("Save");
-  await waitFor("!document.querySelector('.theme-dialog')");
+  await waitFor("!document.querySelector('.settings-dialog')");
   check("custom saved with the Kotlin keys", stored()?.theme === "custom" && stored()?.custom_theme?.onBackground === "FF141F00");
   check("graph uses the theme graphColors", (await ev("return document.querySelector('.commit-graph circle, .commit-graph rect').getAttribute('fill')")) === "#d6409f");
   await views("custom");
@@ -256,15 +256,15 @@ try {
   }
   check("system leaves no Kotlin color on <html>", (await ev("return [...document.documentElement.style].filter(n => n.startsWith('--')).length")) === 0);
 
-  // 6. Keyboard: the dialog opens on the select and Tab stays inside the modal.
+  // 6. Keyboard: the dialog opens on its first section and Tab stays inside the modal.
   await openThemeDialog();
-  check("dialog opens with the focus on the theme select", (await active()) === "theme-mode");
+  check("dialog opens with the focus on its first section", (await active()) === "User interface");
   const order = [];
-  for (let i = 0; i < 3; i++) { await press("Tab"); order.push(await active()); }
-  check("Tab moves to Cancel then Save", order[0] === "Cancel" && order[1] === "Save", order.slice(0, 2).join(" > "));
+  for (let i = 0; i < 4; i++) { await press("Tab"); order.push(await active()); }
+  check("Tab moves through the sections then to the theme", order[3] === "theme-mode", order.join(" > "));
   await shot("system-dialog");
   await press("Escape");
-  check("Escape closes the dialog and returns the focus", await waitFor("!document.querySelector('.theme-dialog')") && (await active()) === "Theme");
+  check("Escape closes the dialog and returns the focus", await waitFor("!document.querySelector('.settings-dialog')") && (await active()) === "Settings");
   await quit();
 } catch (error) {
   check("driver", false, error.message);

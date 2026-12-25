@@ -247,9 +247,9 @@ async function fetchRemote(name, prune = false) {
   await ev(`${submit}.click()`);
   return await closed() && await fetchDone();
 }
-/** Shows the page in a theme through the theme dialog's preview, then cancels (nothing saved). */
+/** Shows the page in a theme through the preview of the settings, then cancels (nothing saved). */
 async function themedShot(mode, name, json = null) {
-  await ev(`${button(".titlebar", "Theme")}.click()`);
+  await ev(`${button(".titlebar", "Settings")}.click()`);
   await waitFor("document.getElementById('theme-mode')");
   await ev(`const s=document.getElementById('theme-mode'); s.value=${JSON.stringify(mode)}; s.dispatchEvent(new Event('change', { bubbles: true }))`);
   if (json) {
@@ -257,7 +257,7 @@ async function themedShot(mode, name, json = null) {
     await ev("document.getElementById('theme-json').focus()");
     await press("a", 2); // Ctrl+A
     await send("Input.insertText", { text: json });
-    await ev(`[...document.querySelectorAll('.theme-dialog button')].find(b => b.textContent.trim() === 'Preview').click()`);
+    await ev(`[...document.querySelectorAll('.settings-dialog button')].find(b => b.textContent.trim() === 'Preview').click()`);
   }
   const applied = await waitFor(json
     ? "getComputedStyle(document.documentElement).getPropertyValue('--surface-window').trim() === '#e7f2d3'"

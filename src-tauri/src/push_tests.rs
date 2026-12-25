@@ -1,5 +1,11 @@
 use super::*;
-use crate::{log::tests::logged, regression_tests::TempRepo, test_dirs::TempDir};
+use crate::{
+    log::tests::logged,
+    network::tests::proxied,
+    regression_tests::TempRepo,
+    settings::{self, ProxyType, Settings},
+    test_dirs::TempDir,
+};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -629,6 +635,43 @@ fn tracking_hook_refusal_preserves_push_success_and_skips_upstream() {
             .success()
     );
     std::fs::remove_file(repo.path.join(".git/config.lock")).unwrap();
+}
+
+/// Issue #70: Git LFS sends its files from this hook, with the configuration of the user but the network of the settings.
+#[test]
+fn the_pre_push_hook_gets_the_network_of_the_settings() {
+    let repo = TempRepo::new();
+    repo.commit_file("file", "base", "base");
+    let target = TempDir::new("gh70-hook");
+    let remote = bare(&repo, &target, "server.git");
+    repo.git(&["remote", "add", "origin", &remote]);
+    let read =
+        "git config --get-regexp '^(http.(proxy|sslverify)|gitmiro.test)$' > .git/network || :\n";
+    hook(
+        &repo.path.join(".git/hooks/pre-push"),
+        &format!("#!/bin/sh\n{read}"),
+    );
+    config(&repo, "gitmiro.test", "kept");
+    let session = Session::default();
+    let push = |branch: &str| {
+        let token = session.confirmation(
+            &repo,
+            request(&format!("refs/heads/{branch}"), Mode::Normal),
+        );
+        let result = session.push(&repo, &token, None).unwrap();
+        assert_eq!(result["outcome"], "published", "{result}");
+        std::fs::read_to_string(repo.path.join(".git/network")).unwrap()
+    };
+    assert_eq!(push("one"), "gitmiro.test kept\n");
+    let settings = proxied(ProxyType::Socks, "proxy.example", 1080, Some("me"));
+    settings::tests::CURRENT.set(Some(Settings {
+        verify_ssl: false,
+        ..settings
+    }));
+    assert_eq!(
+        push("two"),
+        "gitmiro.test kept\nhttp.proxy socks5h://me@proxy.example:1080\nhttp.sslverify false\n"
+    );
 }
 
 #[test]
