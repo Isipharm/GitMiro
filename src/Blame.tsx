@@ -57,19 +57,28 @@ export function BlameView({ repository, path, pathBytes, commitId, head, status,
 }) {
   const [shown, setShown] = useState<{ blame: Blame; head: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A status that comes during a reading waits for its end: a long blame would never finish otherwise.
+  const [reading, setReading] = useState(true);
+  const [seen, setSeen] = useState(status);
+  useEffect(() => { if (!reading) setSeen(status); }, [reading, status]);
   // Git only runs again when HEAD moved or the file on disk is no longer what `known` says. A version never changes.
-  useEffect(() => startReading<Blame | null>("blame_file", {
-    path: repository,
-    pathBytes,
-    commitId,
-    known: shown?.head === head ? shown.blame.stamp : null,
-  }, (blame) => {
-    if (blame) setShown({ blame, head });
-    setError(null);
-  }, (error) => {
-    setShown(null);
-    setError(error);
-  }), commitId ? [] : [head, status]);
+  useEffect(() => {
+    setReading(true);
+    return startReading<Blame | null>("blame_file", {
+      path: repository,
+      pathBytes,
+      commitId,
+      known: shown?.head === head ? shown.blame.stamp : null,
+    }, (blame) => {
+      if (blame) setShown({ blame, head });
+      setError(null);
+      setReading(false);
+    }, (error) => {
+      setShown(null);
+      setError(error);
+      setReading(false);
+    });
+  }, commitId ? [] : [head, seen]);
   const blame = shown?.blame;
   const parts = useMemo(() => blame ? blameParts(blame, PART) : [], [blame]);
   const tokens = useMemo(() => {

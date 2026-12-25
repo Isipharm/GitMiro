@@ -292,6 +292,12 @@ async function textsGroup() {
   await ev("window.longest=0;const v=document.querySelector('.blame-view .diff-hunks');v.scrollTop=v.scrollHeight"); await sleep(500); await ev("const v=document.querySelector('.blame-view .diff-hunks');v.scrollTop=v.scrollHeight"); await sleep(300);
   check("its last line is there", (await blameLines()).at(-1) === "// last" && await ev("return window.longest||0") < 1000, `${(await blameLines()).at(-1)}, longest task ${Math.round(await ev("return window.longest||0"))} ms`);
   check("a submodule has a history, no blame", await has("[aria-label='History of module']") && !await has("[aria-label='Blame module']"));
+  // A filter that takes its time makes a long blame.
+  git(repo, "config", "filter.slow.clean", "sleep 4; cat"); write(repo, ".gitattributes", "crlf.txt filter=slow\n");
+  const already = traced().length, blames = () => traced().slice(already).split("built-in: git blame").length - 1;
+  await mouse(named("Blame crlf.txt", UNSTAGED)); await wait("/Reading the blame/.test(document.querySelector('.blame-view').innerText)");
+  started = Date.now(); for (let times = 0; times < 3; times++) { await gainFocus(); await sleep(800); }
+  check("a window that gets the focus during a long blame does not start it again", await blameOf("crlf.txt") && (await sleep(1000), blames()) === 1, `${blames()} run, ${Date.now() - started} ms`);
   rmSync(join(repo, "latin.txt")); await mouse(named("Blame latin.txt", UNSTAGED));
   check("a file deleted meanwhile: it says why", await wait("/no longer in the working folder/.test(document.querySelector('.blame-view [role=alert]')?.innerText)"), await view());
   await shot("blame-error");
