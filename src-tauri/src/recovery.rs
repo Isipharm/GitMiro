@@ -1240,10 +1240,8 @@ fn proposed_message(root: &Path, observed: &Observed) -> Result<Option<String>, 
             _ => String::new(),
         };
         let own = own.trim_end_matches('\n');
-        let (own, added) = match message.strip_prefix(own) {
-            Some(added) => (own, added),
-            None => ("", message.as_str()),
-        };
+        let own = if message.starts_with(own) { own.len() } else { 0 };
+        let (own, added) = message.split_at(own);
         let added = added.split_inclusive('\n');
         let added: String = added.filter(|line| !line.starts_with('#')).collect();
         format!("{own}{added}")
