@@ -195,6 +195,7 @@ Dynamic (from the content, at preparation and again at confirmation):
 | unstaged tracked changes (merge-backend rebase) | Continue | g36, g60 |
 | HEAD moved at an edit stop with staged changes | Continue | g33 |
 | staged changes at an other stop (not a resolved conflict) | Continue | not demonstrated |
+| the commit would be left out, none is made yet and the next one is a squash or a fixup: it would go into the commit the rebase starts from | Continue, Skip | issue #62 |
 | path staged then modified again (`reset --merge`) | merge Abort, pick and revert Skip and Abort | am24 |
 | HEAD moved since the sequence's last step (`abort-safety`) | Abort | ac25 |
 | folder holding ignored or unlisted files where a file is written | the action | g53 |
@@ -266,6 +267,9 @@ a failure, removal of state files, of `index.lock` or of a stash, `git clean`, p
   --continue|--skip|--abort`, plus `git_command`'s own `-c core.fsmonitor=false -c log.showSignature=false`,
   `GIT_TERMINAL_PROMPT=0`, no window on Windows, stdin closed. Options Git recorded for the operation (strategy,
   signing, `--empty`, `--update-refs`, reschedule) are left alone. No implicit network: `GIT_NO_LAZY_FETCH=1`.
+- An interactive rebase GitMiro started with messages that have lines starting with `#` leaves `gitmiro-hashes` in
+  `rebase-merge` (issue #62): the command then also gets `-c core.commentChar=<U+0001>`, as at its start, so that Git
+  removes its own comments from the messages, and not these lines.
 - Editor: `GIT_EDITOR=:` and `GIT_SEQUENCE_EDITOR=:` keep Git's message (D14).
 - Hooks run; they are never bypassed. Signing runs as configured or recorded (`gpg_sign_opt`, `commit.gpgSign`); it is
   never disabled. A `signing` risk is shown when it will run (`commit.gpgSign` read as Git reads booleans: last value

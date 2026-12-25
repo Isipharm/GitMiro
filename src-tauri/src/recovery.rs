@@ -692,6 +692,28 @@ fn assess_operation(
                     unrelated_staged(root, observed, current.as_deref(), out)?;
                 }
             }
+            let left_out = out.risks.iter().any(|risk| {
+                matches!(
+                    risk,
+                    Risk::CommitSkipped { .. } | Risk::CommitMayBeDropped { .. }
+                )
+            });
+            if left_out
+                && observed.snapshot.head.as_ref() == Some(&rebase.onto.id)
+                && let Some(todo) = files.bytes("rebase-merge/git-rebase-todo")?
+                && let Some(next) = operation::commands(todo).next()
+                && let Some("squash" | "fixup") = next
+                    .split_whitespace()
+                    .next()
+                    .and_then(operation::command_name)
+            {
+                // Issue #62: Git would change the commit that the rebase starts from.
+                out.refuse(
+                    C::NotOffered,
+                    "The next commit goes into this one, and there is none before it: keep some of its changes, or abort the \
+                     rebase",
+                );
+            }
         }
         (Operation::CherryPick(pick) | Operation::Revert(pick), _) => {
             let current = pick.current.as_ref().map(|commit| commit.id.clone());
@@ -1493,21 +1515,27 @@ struct Run {
     trace: Trace,
 }
 
-fn run(root: &Path, kind: &str, action: Action, timeout: Duration) -> Result<Run, String> {
+fn run(
+    root: &Path,
+    kind: &str,
+    action: Action,
+    hashes: bool,
+    timeout: Duration,
+) -> Result<Run, String> {
     let trace_path =
         std::env::temp_dir().join(format!("gitmiro-gm110-{}.json", uuid::Uuid::new_v4()));
     // A10: only the demonstrated per-call settings; options already recorded by Git for the operation are left alone.
-    let mut command = git_in(
-        root,
-        &[
-            "-c",
-            "rerere.autoUpdate=false",
-            "-c",
-            "submodule.recurse=false",
-            kind,
-            action.flag(),
-        ],
-    );
+    let mut args = vec![
+        "-c",
+        "rerere.autoUpdate=false",
+        "-c",
+        "submodule.recurse=false",
+    ];
+    if hashes {
+        args.extend(["-c", operation::OWN_COMMENTS]);
+    }
+    args.extend([kind, action.flag()]);
+    let mut command = git_in(root, &args);
     command
         .env("GIT_EDITOR", ":")
         .env("GIT_SEQUENCE_EDITOR", ":")
@@ -1829,7 +1857,8 @@ pub(crate) fn confirm(
     }
     let mut ran = None;
     let kept = hidden::kept(root, |_| {
-        ran = Some(run(root, kind, action, timeout)?);
+        let hashes = before.snapshot.files.hashes();
+        ran = Some(run(root, kind, action, hashes, timeout)?);
         Ok(())
     });
     let Some(run) = ran else {

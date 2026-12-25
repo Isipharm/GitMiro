@@ -32,6 +32,7 @@ import {
   headText,
   readSnapshot,
   runBranchMutation,
+  startedBy,
   trackingName,
 } from "./branches";
 import { Commit, OperationBanner, OperationDialog, OperationResult } from "./OperationActions";
@@ -80,6 +81,7 @@ import {
   remoteMutation,
   runFetch,
 } from "./remotes";
+import { planned } from "./rebase-steps";
 import { type Revealed, revealMessage } from "./reveal";
 import {
   type FileSelection,
@@ -863,6 +865,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       autostash: true,
       reset: "mixed",
       kept: [],
+      steps: [],
     });
   }
 
@@ -880,6 +883,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       update({
         snapshot,
         target: prompt.target || (snapshot.branch && prompt.action === "upstream" ? defaultUpstream(snapshot.branches, snapshot.branch) : ""),
+        steps: planned(snapshot.steps ?? [], prompt.steps),
       });
     } catch (error) {
       update({ readError: String(error) });
@@ -929,15 +933,16 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
     setOperationResult(null); // that of an operation finished before
     setActivity(mutation.done);
-    const way = prompt.action !== "pull" ? prompt.action : prompt.rebase ? "rebase" : "merge";
+    const way = startedBy(prompt.action, prompt);
     if ((way === "merge" || way === "rebase" || way === "cherry-pick" || way === "revert") && result.summary) {
       const { status, history_head } = result.summary;
       const { head } = prompt.snapshot.branches;
       if (status.operation.kind === way.replace("-", "_")) {
         selectCommit(null); // the conflicts take its place
-        setActivity(`The ${prompt.action} stopped on conflicts: resolve them, then continue or abort it`);
+        const editing = status.operation.kind === "rebase" && status.operation.stop === "edit";
+        setActivity(`The ${prompt.action === "pull" ? "pull" : way} stopped ${editing ? "to edit a commit: amend it if needed" : "on conflicts: resolve them"}, then continue or abort it`);
       } else if (head.state !== "unborn" && history_head === head.id) {
-        setActivity(`Nothing to ${prompt.action}: ${way === "revert" ? "its changes are no longer there" : prompt.commit ? "its changes are already there" : "every commit is already there"}`);
+        setActivity(prompt.action === "interactive-rebase" ? "Nothing to rebase: the commits are the same" : `Nothing to ${prompt.action}: ${way === "revert" ? "its changes are no longer there" : prompt.commit ? "its changes are already there" : "every commit is already there"}`);
       }
     }
     setBranchPrompt(null);

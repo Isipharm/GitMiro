@@ -28,6 +28,7 @@ mod discard;
 mod fetch;
 mod file_version;
 mod hidden;
+mod interactive_rebase;
 mod merge;
 mod operation;
 mod pull;
@@ -3076,6 +3077,51 @@ async fn rebase_branch(
     .await
 }
 
+/// The commits that `interactive_rebase` makes again onto the commit `commit_id`, all picked (issue #62).
+#[tauri::command]
+async fn interactive_rebase_steps(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    commit_id: String,
+) -> Result<Vec<interactive_rebase::Step>, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not list the commits",
+        move |root| interactive_rebase::steps(root, &commit_id),
+    )
+    .await
+}
+
+/// Makes these commits again onto the commit `commit_id`, in this order and as each step says, unless the repository no
+/// longer reads as it did for `token` (issue #62). A stop, on conflicts or to edit a commit, is not an error.
+#[tauri::command]
+async fn interactive_rebase(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    commit_id: String,
+    steps: Vec<interactive_rebase::Step>,
+    token: String,
+    autostash: bool,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not rebase the commits",
+        move |root| {
+            let autostash_kept =
+                interactive_rebase::run(root, &commit_id, &steps, &token, autostash)?;
+            Ok(RepositorySummary {
+                autostash_kept,
+                ..repository_summary(root)?
+            })
+        },
+    )
+    .await
+}
+
 /// Creates the branch `name` on the commit `start_id` and switches to it (GM-87).
 #[tauri::command]
 async fn create_branch(
@@ -3885,6 +3931,8 @@ pub fn run() {
             checkout_branch,
             merge_branch,
             rebase_branch,
+            interactive_rebase_steps,
+            interactive_rebase,
             commit_action,
             reset_losses,
             remote_branch_losses,
