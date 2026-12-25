@@ -46,12 +46,7 @@ export function stepTab(tabs: Tabs, by: number): Tabs {
 
 /** The repositories that were open the last time, as `kept` wrote them; the one at `folder` shows if it is given. */
 export function restored(text: string | null, folder: string | null = null): Tabs {
-  let found: { paths?: unknown; selected?: unknown } | null = null;
-  try {
-    found = JSON.parse(text ?? "null");
-  } catch {
-    // Not written by GitMiro: it starts with an empty tab.
-  }
+  const found: { paths?: unknown; selected?: unknown } | null = JSON.parse(text ?? "null");
   const paths = [...Array.isArray(found?.paths) ? found.paths : [], folder].filter((path): path is string => typeof path === "string" && path !== "");
   const list = [...new Set(paths)].map(made);
   const tab = list.find(({ path }) => path === folder) ?? list[Number(found?.selected)] ?? list[0];
@@ -67,6 +62,7 @@ export function readTabs(folder: string | null): Tabs {
   try {
     return restored(localStorage.getItem(TABS_KEY), folder);
   } catch {
+    // Storage is refused, or what it holds was not written by GitMiro.
     return restored(null, folder);
   }
 }

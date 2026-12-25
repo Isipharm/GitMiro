@@ -7,6 +7,9 @@ import { type Tabs, nameOf } from "./tabs";
 /** A press that moves less than that is a click. */
 const DRAG_START = 5;
 
+/** The user goes from tab to tab with the keyboard: the page that shows leaves the focus there. */
+export const inTabBar = () => !!document.activeElement?.closest("[role=tablist]");
+
 /** The tabs of the window, in its title bar. `onClose` ends once the tab is closed, or stays. */
 export function TabBar({ tabs: { list, selected }, onSelect, onClose, onMove, onNew }: {
   tabs: Tabs;
@@ -24,10 +27,12 @@ export function TabBar({ tabs: { list, selected }, onSelect, onClose, onMove, on
     const bar = barRef.current, tab = shownTab();
     if (!bar || !tab) return;
     if (bar.contains(document.activeElement)) tab.focus();
-    // In sight from now on: the font that comes changes the width of the tabs, the window or the scale that of the bar.
-    const observer = new ResizeObserver(() => tab.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    // In sight from now on, with its cross: the font that comes changes the width of the tabs, the window or the scale that of
+    // the bar.
+    const place = tab.parentElement!;
+    const observer = new ResizeObserver(() => place.scrollIntoView({ block: "nearest", inline: "nearest" }));
     observer.observe(bar);
-    observer.observe(tab);
+    observer.observe(place);
     return () => observer.disconnect();
   }, [selected, list.length]);
 
@@ -54,9 +59,10 @@ export function TabBar({ tabs: { list, selected }, onSelect, onClose, onMove, on
     const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: list.length - 1 }[event.key];
     if (event.ctrlKey || event.metaKey || event.altKey || (to === undefined && event.key !== "Delete")) return;
     event.preventDefault();
-    // The focus stays in the bar, on the tab that takes its place.
-    if (to === undefined) void onClose(id).then(() => shownTab()?.focus());
-    else if (!list[to]) return;
+    if (to === undefined) {
+      // One tab for each press. The focus stays in the bar, on the tab that takes its place.
+      if (!event.repeat) void onClose(id).then(() => shownTab()?.focus());
+    } else if (!list[to]) return;
     else if (event.shiftKey) {
       flushSync(() => onMove(index, to));
       shownTab()?.focus(); // a tab that React moves loses it
@@ -67,12 +73,11 @@ export function TabBar({ tabs: { list, selected }, onSelect, onClose, onMove, on
     <div className="tabs">
       <div className="tab-bar" role="tablist" aria-label="Repositories" ref={barRef}
         onWheel={(event) => { event.currentTarget.scrollLeft += event.deltaY; }}
-        onPointerMove={drag} onLostPointerCapture={() => setDragged(null)}>
+        onPointerMove={drag} onPointerUp={() => { pressedRef.current = null; }} onLostPointerCapture={() => setDragged(null)}>
         {list.map(({ id, path }, index) => (
           <div
             key={id}
             className={["tab", id === selected && "tab-selected", id === dragged && "tab-dragged"].filter(Boolean).join(" ")}
-            title={path ?? undefined}
             onPointerDown={(event) => { if (event.button === 0) pressedRef.current = { id, x: event.clientX }; }}
             // The focus stays in the page, and the middle button, which closes a tab, does not start to scroll the bar.
             onMouseDown={(event) => event.preventDefault()}
@@ -85,6 +90,7 @@ export function TabBar({ tabs: { list, selected }, onSelect, onClose, onMove, on
               aria-selected={id === selected}
               aria-controls={id === selected ? `tab-page-${id}` : undefined}
               aria-keyshortcuts="Delete"
+              title={path ?? undefined}
               tabIndex={id === selected ? 0 : -1}
               onClick={() => onSelect(id)}
               onKeyDown={(event) => handleKey(event, index)}
@@ -96,7 +102,7 @@ export function TabBar({ tabs: { list, selected }, onSelect, onClose, onMove, on
           </div>
         ))}
       </div>
-      <button className="tab-new" type="button" aria-label="New tab" title="Open a repository" onClick={onNew}>+</button>
+      <button className="tab-new" type="button" aria-label="New tab" title="Open a repository" onMouseDown={(event) => event.preventDefault()} onClick={onNew}>+</button>
     </div>
   );
 }

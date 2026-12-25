@@ -66,7 +66,7 @@ import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, RemoteDetail
 import { type Stash, type StashAction, StashButtons, StashDialog, StashList } from "./StashActions";
 import { SubmoduleActions, useSubmodules } from "./SubmoduleActions";
 import { SyncActions } from "./SyncActions";
-import { TabBar, TabPage } from "./TabBar";
+import { TabBar, TabPage, inTabBar } from "./TabBar";
 import { type Tabs, closeTab, holdRepository, keepTabs, nameOf, openTab, readTabs, selectTab, stepTab } from "./tabs";
 import { TagActions } from "./TagActions";
 import type { CheckoutPreparation } from "./tag-actions";
@@ -313,8 +313,8 @@ function readRecentRepositories(): string[] {
 
 /** What the window asks of the page of a tab. */
 type Page = {
-  /** Before the tab goes. False when something still runs there, which the page says: the tab stays. */
-  close: () => Promise<boolean>;
+  /** Saves what is typed, before the tab goes. False when it has to stay, which the page explains. */
+  leave: () => Promise<boolean>;
   say: (text: string) => void;
 };
 
@@ -473,18 +473,16 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   soughtRef.current = sought;
   fileDiffRef.current = fileDiff;
 
-  useEffect(() => {
-    if (start !== null) void openRepository({ path: start, opener: null });
-  }, []);
-
   // Only when a repository is opened: status refreshes replace `repository` and must not move the focus.
   useEffect(() => {
-    if (repository) repositoryHeadingRef.current?.focus();
+    if (repository && !inTabBar()) repositoryHeadingRef.current?.focus();
   }, [repository?.path]);
 
-  // What changed while another tab was shown.
+  // What changed while another tab was shown; or its repository, as long as it could not be opened.
   useEffect(() => {
-    if (shown) void refreshStatusAndDiff();
+    if (!shown) return;
+    if (repository) void refreshStatusAndDiff();
+    else if (start !== null) void openRepository({ path: start, opener: null });
   }, [shown]);
 
   // Reaching an edit stop fills the box with the message of the commit it amends; leaving it (HEAD moved, the rebase went
@@ -1193,7 +1191,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const current = () => refreshId === statusRefreshRef.current && repositoryPathRef.current === path;
     readingRef.current++;
     try {
-      let updated = await invoke<RepositorySummary>("open_repository", { path });
+      let updated = await invoke<RepositorySummary>("read_repository", { path });
       // As far back as the history shown: the reader keeps their place in it. What fails is left to "Load older commits".
       const listed = repositoryRef.current?.next_skip ?? 0;
       while (current() && updated.has_more_commits && updated.next_skip < listed) {
@@ -1965,19 +1963,16 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     );
   }
 
-  async function close() {
+  async function leave() {
     // It could no longer be followed nor cancelled.
     if (changingStatusRef.current || committingRef.current || fetchingRef.current) {
       setActivity("Something is still running here: close this tab once it is done");
       return false;
     }
-    if (!repository) return true;
+    if (!repository || commitPersistTimerRef.current === null) return true;
+    clearPersistTimer();
     try {
-      if (commitPersistTimerRef.current !== null) {
-        clearPersistTimer();
-        await invoke("persist_commit_message", { path: repository.path, message: commitMessage, amendOf });
-      }
-      await invoke("close_repository", { path: repository.path });
+      await invoke("persist_commit_message", { path: repository.path, message: commitMessage, amendOf });
       return true;
     } catch (error) {
       setError(String(error));
@@ -1985,11 +1980,14 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     }
   }
 
-  // At each render: `close` saves the message as it is now.
+  // At each render: `leave` saves the message as it is now.
   useEffect(() => {
-    tabs.pages.set(id, { close, say: setActivity });
+    tabs.pages.set(id, { leave, say: setActivity });
     return () => void tabs.pages.delete(id);
   });
+
+  // On the welcome page. Not when the user goes from tab to tab, and the repository of this one cannot be opened.
+  const takesFocus = start === null || !inTabBar();
 
   return (
     <>
@@ -2711,7 +2709,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           <h1>Open a repository</h1>
           <p>Choose a local Git repository, clone one or start a new one, to view its branch and recent commits.</p>
           <div className="actions">
-            <button className="button button-primary" onClick={() => void openRepository()} disabled={opening} autoFocus={recentRepositories.length === 0}>
+            <button className="button button-primary" onClick={() => void openRepository()} disabled={opening} autoFocus={takesFocus && recentRepositories.length === 0}>
               {opening ? "Opening…" : "Open repository"}
             </button>
             <button className="button button-secondary" onClick={openClonePrompt} disabled={opening}>
@@ -2730,7 +2728,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               placeholder="Search recent repositories"
               value={recentFilter}
               onChange={(event) => setRecentFilter(event.target.value)}
-              autoFocus={recentRepositories.length > 0}
+              autoFocus={takesFocus && recentRepositories.length > 0}
               onKeyDown={(event) => {
                 if (event.key === "ArrowDown" && filteredRecentRepositories.length > 0) {
                   event.preventDefault();
@@ -3008,7 +3006,10 @@ function App() {
     pages: new Map(),
     hold(id, path) {
       change((tabs) => holdRepository(tabs, id, path));
-      return !!tabsRef.current?.list.some((tab) => tab.id === id);
+      const list = tabsRef.current?.list ?? [];
+      // This tab was closed meanwhile.
+      if (!list.some((tab) => tab.path === path)) void invoke("close_repository", { path });
+      return list.some((tab) => tab.id === id);
     },
     open: (path) => change((tabs) => openTab(tabs, path)),
   }));
@@ -3023,8 +3024,16 @@ function App() {
   }
 
   async function close(id: number) {
-    // One that was never shown has no page.
-    const closed = await host.pages.get(id)?.close() ?? true;
+    const page = host.pages.get(id); // none before it shows
+    const path = tabsRef.current?.list.find((tab) => tab.id === id)?.path;
+    let closed = await page?.leave() ?? true;
+    try {
+      // Whatever its page knows: Rust keeps it open when the window is loaded again.
+      if (closed && path) await invoke("close_repository", { path });
+    } catch (error) {
+      page?.say(String(error));
+      closed = false;
+    }
     flushSync(() => change((tabs) => closed ? closeTab(tabs, id) : selectTab(tabs, id))); // what keeps it is said on its page
   }
 
@@ -3038,16 +3047,18 @@ function App() {
     });
     function handleKey(event: globalThis.KeyboardEvent) {
       const { key, ctrlKey, metaKey, shiftKey, altKey, repeat } = event;
-      if (document.querySelector("dialog[open]")) return;
-      const command = (ctrlKey || metaKey) && !shiftKey && !altKey && !repeat ? key.toLowerCase() : "";
+      const command = (ctrlKey || metaKey) && !shiftKey && !altKey ? key.toLowerCase() : "";
       // Option and an arrow move by a word on macOS.
       const arrows = altKey && !ctrlKey && !metaKey && !shiftKey && !navigator.platform.startsWith("Mac");
       const step = arrows ? { ArrowLeft: -1, ArrowRight: 1 }[key] : key === "Tab" && ctrlKey && !metaKey && !altKey ? (shiftKey ? -1 : 1) : undefined;
-      if (command === "t") change((tabs) => openTab(tabs));
-      else if (command === "w" && tabsRef.current) void close(tabsRef.current.selected);
-      else if (step) change((tabs) => stepTab(tabs, step));
-      else return;
+      if (command !== "t" && command !== "w" && !step) return;
+      // Even when nothing is done here: macOS closes the window for a Cmd+W that is left to it.
       event.preventDefault();
+      if (document.querySelector("dialog[open]")) return;
+      if (step) change((tabs) => stepTab(tabs, step));
+      else if (repeat) return; // one tab for each press
+      else if (command === "t") change((tabs) => openTab(tabs));
+      else if (tabsRef.current) void close(tabsRef.current.selected);
     }
     document.addEventListener("keydown", handleKey);
     return () => document.removeEventListener("keydown", handleKey);

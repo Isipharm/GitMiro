@@ -2564,21 +2564,16 @@ impl AppState {
         repository.ok_or_else(|| "This repository is not open; open it again".to_owned())
     }
 
-    /// Opens the repository of `path`, or reads it again: what waits for a confirmation there stays (GM-103).
+    /// Opens the repository of `path`. One that is open already stays as it is, with what waits for a confirmation there.
     fn read(&self, path: &str) -> Result<RepositorySummary, String> {
-        let again = self.open().contains_key(path);
         let summary = repository_summary(Path::new(path))?;
-        // Its tab may have been closed while it was read again.
-        if !again {
-            let root = summary.path.clone();
-            let repository = || Repository {
+        let mut open = self.open();
+        open.entry(summary.path.clone()).or_insert_with_key(|root| {
+            Arc::new(Repository {
                 root: root.clone(),
                 ..Repository::default()
-            };
-            let mut open = self.open();
-            open.entry(root.clone())
-                .or_insert_with(|| Arc::new(repository()));
-        }
+            })
+        });
         Ok(summary)
     }
 
@@ -2605,6 +2600,17 @@ impl AppState {
         })
     }
 
+    /// Before `folder` is deleted: Windows would refuse it while a repository inside is watched, and its tab be left without it.
+    fn none_open_in(&self, folder: &Path) -> Result<(), String> {
+        let open = self.open();
+        let inside = open.keys().find(|root| Path::new(root).starts_with(folder));
+        inside.map_or(Ok(()), |root| {
+            Err(format!(
+                "{root} is open in a tab: close it first. Nothing was changed"
+            ))
+        })
+    }
+
     /// The operation with this id, wherever it runs. The other repositories keep it as a cancel that came first: none of
     /// them starts an operation with this id.
     fn cancel(&self, operation_id: &str) -> bool {
@@ -2627,6 +2633,22 @@ async fn open_repository(
     log::operation("Could not open the repository", folder, read).await
 }
 
+/// Reads again a repository that is open: its tab may be closed meanwhile, which this does not undo.
+#[tauri::command]
+async fn read_repository(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read the repository again",
+        repository_summary,
+    )
+    .await
+}
+
 /// No command acts on the repository at `path` any more, until it is opened again.
 #[tauri::command]
 fn close_repository(state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
@@ -2636,10 +2658,8 @@ fn close_repository(state: tauri::State<'_, AppState>, path: String) -> Result<(
 /// Makes a repository of the folder at `path`, which the page then opens. One that is there already stays as it is.
 #[tauri::command]
 async fn init_repository(path: String) -> Result<(), String> {
-    let create = {
-        let path = path.clone();
-        move || init(Path::new(&path))
-    };
+    let folder = path.clone();
+    let create = move || init(Path::new(&folder));
     log::operation("Could not create the repository", path, create).await
 }
 
@@ -2651,8 +2671,9 @@ fn init(folder: &Path) -> Result<(), String> {
     execute_ok(command, Collect::default()).map(drop)
 }
 
-/// The folder that the command line asks to open, if any. Told once: a page that is loaded again has it among its tabs.
-#[tauri::command]
+/// The folder that the command line asks to open, if any. Told once: a page that is loaded again has it among its tabs. Off
+/// the main thread: it may be on a server that does not answer.
+#[tauri::command(async)]
 fn folder_argument() -> Option<String> {
     static TOLD: AtomicBool = AtomicBool::new(false);
     if TOLD.swap(true, Ordering::Relaxed) {
@@ -4099,7 +4120,11 @@ async fn change_submodule(
         let repository = state.repository(&path)?;
         let running = repository.fetches.start_submodule(&operation_id)?;
         let context = sync_context(&repository, &running);
-        submodules::change(Path::new(&repository.root), &action, &context)
+        let root = Path::new(&repository.root);
+        if let submodules::Action::Delete { path, .. } = &action {
+            state.none_open_in(&root.join(git_path_os_string(path)?))?;
+        }
+        submodules::change(root, &action, &context)
     })
     .await
 }
@@ -4313,6 +4338,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_repository,
+            read_repository,
             close_repository,
             init_repository,
             folder_argument,
@@ -5842,7 +5868,14 @@ mod regression_tests {
         assert!(state.close(&root).unwrap_err().contains("network"));
         drop(running);
 
+        let folder = Path::new(&root).parent().unwrap();
+        let refused = state.none_open_in(folder).unwrap_err();
+        assert!(refused.contains("is open in a tab"), "{refused}");
+        assert!(state.none_open_in(Path::new(&root)).is_err());
+        assert!(state.none_open_in(&folder.join("gitmiro")).is_ok());
+
         state.close(&root).unwrap();
+        assert!(state.none_open_in(Path::new(&root)).is_ok());
         assert!(state.repository(first).is_err());
         assert!(state.repository(second).is_ok());
     }

@@ -226,9 +226,9 @@ async function mergeGroup() {
   check("hook: Git's output opens on demand, its credential masked", await wait("document.querySelector('#operation-output')") && !await ev("return document.body.textContent.includes('gm111-secret')")
     && await ev("return document.querySelector('#operation-output').textContent.includes('https://***@example.invalid')"));
   await shot("merge-hook-failed");
-  const opened = ipc.filter((name) => name === "open_repository").length;
+  const opened = ipc.filter((name) => name === "read_repository").length;
   await press("operation-refresh"); await wait(enabled("operation-refresh")); await sleep(1500);
-  check("hook: the result survives a refresh, which runs nothing again", ipc.filter((name) => name === "open_repository").length > opened && /hook/i.test(await result()) && ipc.filter((name) => name === "confirm_operation_action").length === 1);
+  check("hook: the result survives a refresh, which runs nothing again", ipc.filter((name) => name === "read_repository").length > opened && /hook/i.test(await result()) && ipc.filter((name) => name === "confirm_operation_action").length === 1);
 
   rmSync(join(repo, ".git/hooks/pre-commit"));
   await openDialog("continue");

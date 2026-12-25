@@ -59,11 +59,11 @@ async function headGroup() {
   check("commit in a terminal: the history shows it when the window gets the focus back", await wait("/Made in a terminal/.test(document.querySelector('.history-panel').innerText)", 8000));
   check("commit in a terminal: HEAD of the sidebar follows", await wait(`document.querySelector('.branch-head p')?.innerText.includes(${JSON.stringify(made.slice(0, 7))})`), flat(await headLine()));
   await sleep(500);
-  check("commit in a terminal: read again once", called("open_repository") === 1 && called("list_branches") === 1, `open_repository ${called("open_repository")}, list_branches ${called("list_branches")}`);
+  check("commit in a terminal: read again once", called("read_repository") === 1 && called("list_branches") === 1, `read_repository ${called("read_repository")}, list_branches ${called("list_branches")}`);
   check("commit in a terminal: the message being typed is kept", await draft() === "My draft");
 
   ipc.length = 0; refocus(); await sleep(2000);
-  check("focus with nothing new: one status, no reload", called("refresh_repository_status") >= 1 && called("open_repository") === 0 && called("list_branches") === 0, JSON.stringify(ipc.map((call) => call.name)));
+  check("focus with nothing new: one status, no reload", called("refresh_repository_status") >= 1 && called("read_repository") === 0 && called("list_branches") === 0, JSON.stringify(ipc.map((call) => call.name)));
 
   git(repo, "branch", "-f", "same"); git(repo, "switch", "-q", "same"); refocus();
   check("another branch on the same commit is noticed", await onBranch("same") && await wait("/On same/.test(document.querySelector('.branch-head p')?.innerText)"), flat(await headLine()));
@@ -134,7 +134,7 @@ async function headGroup() {
   const linked = join(work, "head-linked"); git(repo, "worktree", "add", "-q", "-b", "linked", linked);
   await openRepository(linked);
   commit(repo, "In the main worktree", { "a.txt": "four\n" }); ipc.length = 0; refocus(); await sleep(1500);
-  check("linked worktree: a commit in the main one does not move its HEAD", called("refresh_repository_status") >= 1 && called("open_repository") === 0 && await text(".branch-label") === "linked");
+  check("linked worktree: a commit in the main one does not move its HEAD", called("refresh_repository_status") >= 1 && called("read_repository") === 0 && await text(".branch-label") === "linked");
   commit(linked, "In the linked worktree", { "a.txt": "five\n" }); refocus();
   check("linked worktree: its own commit is noticed", await wait("/In the linked worktree/.test(document.querySelector('.history-panel').innerText)"));
 }
@@ -264,11 +264,11 @@ async function ownersGroup() {
 /** Answers held in the WebView: the order is fixed, nothing waits for a lucky millisecond. */
 async function lateGroup() {
   // Review M3: HEAD is found moved, the full read that follows is still on its way, and a staging fails meanwhile. The driver
-  // wraps the page's own `fetch`, which Tauri calls for each command, and keeps the answers of open_repository until released.
+  // wraps the page's own `fetch`, which Tauri calls for each command, and keeps the answers of read_repository until released.
   const late = create("late", { "a.txt": "one\n", "b.txt": "one\n" }); write(late, "b.txt", "changed\n");
   await openRepository(late); await type("commit-message", "After the failure");
   await ev(`const real = window.fetch; window.heldReads = 0; const released = new Promise((resolve) => window.releaseReads = resolve);
-    window.fetch = async (url, ...rest) => { const answer = await real(url, ...rest); if (String(url).endsWith("/open_repository")) { window.heldReads++; await released; } return answer; };`);
+    window.fetch = async (url, ...rest) => { const answer = await real(url, ...rest); if (String(url).endsWith("/read_repository")) { window.heldReads++; await released; } return answer; };`);
   commit(late, "Moved from a terminal", { "a.txt": "two\n" }); write(late, "b.txt", "changed again\n");
   // `commit` stages everything: b.txt is changed again above, so that there is something to stage.
   refocus();
