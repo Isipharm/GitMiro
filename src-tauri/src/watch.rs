@@ -10,7 +10,7 @@ use crate::{
 };
 use notify::{
     Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher,
-    event::{ModifyKind, RenameMode},
+    event::ModifyKind,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -169,6 +169,10 @@ struct Watched {
 
 impl Watched {
     fn begin(&mut self) -> notify::Result<()> {
+        if self.by_folder {
+            let root = self.repository.root.clone();
+            self.repository.learn(&root);
+        }
         let tops = BTreeSet::from(self.repository.folders().map(PathBuf::clone));
         for top in &tops {
             if tops
@@ -188,19 +192,16 @@ impl Watched {
 
     /// A watch for `top` and for each folder below it where something can count.
     fn watch_below(&mut self, top: &Path) -> notify::Result<()> {
-        if self.repository.in_tree(top) {
-            self.repository.learn(top);
-        }
         let mut folders = vec![top.to_owned()];
         while let Some(folder) = folders.pop() {
             if !self.repository.may_hold(&folder) {
                 continue;
             }
             if let Err(error) = self.watcher.watch(&folder, RecursiveMode::NonRecursive) {
-                if folder.exists() {
+                if fs::read_dir(&folder).is_ok() {
                     return Err(error);
                 }
-                continue; // removed meanwhile
+                continue; // removed meanwhile, or closed to the user: Git passes over it too
             }
             for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
@@ -279,15 +280,12 @@ impl Watched {
         }
         let written =
             matches!(event.kind, EventKind::Modify(kind) if !matches!(kind, ModifyKind::Name(_)));
-        let created = matches!(
-            event.kind,
-            EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(RenameMode::To))
-        );
+        let created = matches!(event.kind, EventKind::Create(_));
         for path in event.paths {
             match self.repository.change(&path) {
                 Change::Nothing => {}
                 // As `Seen::counts`: what it holds has events of its own. Windows reports this one late.
-                Change::Git { .. } if written && path.is_dir() => {}
+                Change::Git { .. } if written && is_folder(&path) => {}
                 Change::Git { rules } => {
                     let batch = Batch::open(waiting, not_before);
                     batch.certain = number;
@@ -313,7 +311,7 @@ impl Watched {
                     seen.written &= written;
                 }
             }
-            if self.by_folder && !written && !self.repository.in_tree(&path) && path.is_dir() {
+            if self.by_folder && !written && !self.repository.in_tree(&path) && is_folder(&path) {
                 self.watch_below(&path)?;
             }
         }
@@ -324,17 +322,28 @@ impl Watched {
         if !self.by_folder {
             return Ok(());
         }
+        let root = self.repository.root.clone();
+        let made = batch.paths.iter().filter(|(_, seen)| !seen.written);
+        let mut folders: Vec<_> = made.map(|(path, _)| path).collect();
+        folders.retain(|path| is_folder(path));
         if batch.rules {
-            let root = self.repository.root.clone();
-            return self.watch_below(&root);
+            folders = vec![&root];
         }
-        for (path, seen) in &batch.paths {
-            if !seen.written && path.is_dir() {
-                self.watch_below(path)?;
-            }
+        // What Git ignores there, asked once.
+        match folders[..] {
+            [] => return Ok(()),
+            [folder] => self.repository.learn(folder),
+            _ => self.repository.learn(&root),
         }
-        Ok(())
+        folders
+            .into_iter()
+            .try_for_each(|folder| self.watch_below(folder))
     }
+}
+
+/// Whether it is a folder, not a link to one: Git does not follow it.
+fn is_folder(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
 /// What the change of a path is to the page.
@@ -590,8 +599,15 @@ impl Repository {
         };
         if let Ok(output) = execute_ok(git_in(folder, &args), options) {
             let paths = output.stdout.split(|byte| *byte == 0);
-            for path in paths.filter(|path| !path.is_empty()).filter_map(os_path) {
-                self.ignored.insert(folder.join(path), true);
+            let mut paths = paths.filter(|path| !path.is_empty()).peekable();
+            while let Some(path) = paths.next() {
+                // A folder that only holds ignored files is listed too, before them, but is not ignored itself.
+                let holds_next = |next: &&[u8]| path == b"./" || next.starts_with(path);
+                if !paths.peek().is_some_and(holds_next)
+                    && let Some(path) = os_path(path)
+                {
+                    self.ignored.insert(folder.join(path), true);
+                }
             }
         }
     }

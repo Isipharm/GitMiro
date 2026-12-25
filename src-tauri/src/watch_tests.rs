@@ -11,7 +11,7 @@ use std::{
         mpsc::{Receiver, channel},
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Runs each test with one watch for everything, as on Windows and macOS, and with one for each folder, as on Linux.
@@ -32,6 +32,7 @@ both_ways!(
     git_in_a_terminal,
     a_stash_and_an_operation_in_a_terminal,
     what_does_not_count,
+    a_folder_that_only_holds_ignored_files,
     what_git_ignores_can_change,
     the_configuration_can_change_it_too,
     a_linked_worktree,
@@ -64,15 +65,15 @@ impl Page {
     fn hears(&self, what: &str, change: impl FnOnce()) {
         let before = last_event();
         change();
-        let told = self.told.recv_timeout(Duration::from_secs(60));
-        assert!(
-            matches!(told, Ok(Some(number)) if number > before),
-            "{what}: {told:?}"
-        );
+        // The change before this one may have been told in two parts: they do not count.
+        let mut told = iter::from_fn(|| self.told.recv_timeout(Duration::from_secs(60)).ok());
+        let told = told.find(|told| told.is_none_or(|number| number > before));
+        assert!(matches!(told, Some(Some(_))), "{what}: {told:?}");
     }
 
     /// Requires the page to be told nothing after `change`.
     fn hears_nothing(&self, what: &str, change: impl FnOnce()) {
+        while self.told.recv_timeout(Duration::from_secs(1)).is_ok() {}
         change();
         let told = self.told.recv_timeout(Duration::from_secs(2));
         assert!(told.is_err(), "{what}: {told:?}");
@@ -170,6 +171,20 @@ fn folders_made_after_the_opening(by_folder: bool) {
     page.hears_nothing("an ignored folder in it", || {
         repo.write("moved/in/target/y.o", "y\n");
     });
+    page.hears("two folders at once", || {
+        repo.write("one/target/y.o", &fresh());
+        repo.write("two/t.txt", &fresh());
+    });
+    page.hears("then a file in the second", || {
+        repo.write("two/t.txt", &fresh())
+    });
+    page.hears_nothing("then an ignored one in the first", || {
+        repo.write("one/target/y.o", &fresh());
+    });
+    // Windows renames no folder that holds watched ones: there is a single watch there.
+    if by_folder && cfg!(windows) {
+        return;
+    }
     page.hears("a renamed folder", || {
         fs::rename(repo.path.join("moved"), repo.path.join("again")).unwrap();
     });
@@ -264,6 +279,13 @@ fn a_stash_and_an_operation_in_a_terminal(by_folder: bool) {
 fn what_does_not_count(by_folder: bool) {
     let repo = repository();
     let path = |name: &str| repo.path.join(name);
+    // Old enough for Git to trust their dates. Else a status in a terminal also updates the index, which counts.
+    let old = SystemTime::now() - Duration::from_secs(60);
+    for name in [".gitignore", "src/a.txt", "src/b.txt", "target/keep.txt"] {
+        let file = fs::File::options().write(true).open(path(name));
+        file.unwrap().set_modified(old).unwrap();
+    }
+    repo.git(&["status"]);
     hears_none(
         &repo.path,
         by_folder,
@@ -301,6 +323,21 @@ fn what_does_not_count(by_folder: bool) {
             }),
         ],
     );
+}
+
+/// Git lists such a folder with the ignored ones, once there are too many files to ask about each of them.
+fn a_folder_that_only_holds_ignored_files(by_folder: bool) {
+    let repo = repository();
+    repo.write("logs/old/x.log", "x\n");
+    let page = Page::open(&repo.path, by_folder);
+    page.hears_nothing("many logs", || {
+        for number in 0..50 {
+            repo.write(&format!("logs/{number}.log"), &fresh());
+        }
+    });
+    page.hears("a file beside them", || {
+        repo.write("logs/old/x.txt", &fresh());
+    });
 }
 
 fn what_git_ignores_can_change(by_folder: bool) {
@@ -439,6 +476,26 @@ fn what_the_app_does_is_covered_by_the_status_it_reads(by_folder: bool) {
     });
     assert!(covered);
     // A change that comes after the read is not.
+    page.hears("an edit", || repo.write("src/a.txt", &fresh()));
+}
+
+/// On Linux, where each folder is watched for itself.
+#[cfg(unix)]
+#[test]
+fn links_and_closed_folders() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let repo = repository();
+    let elsewhere = TempDir::new("elsewhere");
+    let closed = repo.path.join("closed");
+    fs::create_dir(&closed).unwrap();
+    fs::set_permissions(&closed, PermissionsExt::from_mode(0o000)).unwrap();
+    let page = Page::open(&repo.path, true);
+    page.hears("a link to a folder", || {
+        symlink(&elsewhere.0, repo.path.join("link")).unwrap();
+    });
+    page.hears_nothing("a file behind it", || {
+        fs::write(elsewhere.0.join("x.txt"), "x\n").unwrap();
+    });
     page.hears("an edit", || repo.write("src/a.txt", &fresh()));
 }
 
