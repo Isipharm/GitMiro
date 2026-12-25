@@ -211,7 +211,8 @@
   color: var(--error);
 }
 
-.dialog .error-message {
+.dialog .error-message,
+.fetch-panel .error-message {
   white-space: pre-line; /* clone errors carry Git's lines */
 }
 
@@ -407,7 +408,8 @@
   border-right: 1px solid var(--border);
 }
 
-.reference-sidebar h2 {
+/* Not the title of a dialog that a section opens. */
+.reference-group > h2 {
   margin: 0 0 10px;
   color: var(--ink-muted);
   font-size: 11px;
