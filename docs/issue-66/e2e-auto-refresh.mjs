@@ -16,7 +16,7 @@ const processes = () => readdirSync(traces).length;
 
 const named = (label) => `document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)})`;
 const calls = (name, from = 0) => ipc.slice(from).filter((call) => call.name === name).length;
-const STATUS = "refresh_repository_status", SUMMARY = "open_repository";
+const STATUS = "refresh_repository_status", SUMMARY = "read_repository";
 /** What the page asked Rust for since `from`, in a few words. */
 const asked = (from) => Object.entries(Object.groupBy(ipc.slice(from), ({ name }) => name)).map(([name, list]) => `${list.length} ${name}`).join(", ") || "nothing";
 /** Waits until the page has asked for nothing for a while. */

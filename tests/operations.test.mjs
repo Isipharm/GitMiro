@@ -291,14 +291,14 @@ test("a confirmation runs once and the repository is read again whatever happene
     const answer = answers[command];
     return answer instanceof Error ? Promise.reject(answer.message) : Promise.resolve(answer);
   };
-  const done = await runOperation(invoke({ confirm_operation_action: outcome(), open_repository: { path: "p" }, list_branches: { local: [] } }), "p", prompt());
-  assert.deepEqual(calls.map(([command]) => command), ["confirm_operation_action", "open_repository", "list_branches"]);
+  const done = await runOperation(invoke({ confirm_operation_action: outcome(), read_repository: { path: "p" }, list_branches: { local: [] } }), "p", prompt());
+  assert.deepEqual(calls.map(([command]) => command), ["confirm_operation_action", "read_repository", "list_branches"]);
   assert.deepEqual(calls[0][1], { path: "p", action: "continue", token: "token-1", message: null });
   assert.equal(done.outcome.kind, "completed");
 
   calls.length = 0;
-  const lost = await runOperation(invoke({ confirm_operation_action: new Error("A pull is running."), open_repository: new Error("gone"), list_branches: { local: [] } }), "p", prompt());
-  assert.deepEqual(calls.map(([command]) => command), ["confirm_operation_action", "open_repository", "list_branches"], "never run again");
+  const lost = await runOperation(invoke({ confirm_operation_action: new Error("A pull is running."), read_repository: new Error("gone"), list_branches: { local: [] } }), "p", prompt());
+  assert.deepEqual(calls.map(([command]) => command), ["confirm_operation_action", "read_repository", "list_branches"], "never run again");
   assert.equal(lost.outcome, null);
   assert.equal(lost.error, "A pull is running.");
   assert.equal(lost.reloadError, "gone");

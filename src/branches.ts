@@ -358,7 +358,7 @@ export function branchMutation(action: BranchAction, { branches, branch, commit,
 }
 
 /** Runs a confirmed mutation once (never retried), then reads the repository again: from its result on success, with
- * `open_repository` after an error (the action may have partly happened), and the branches in both cases. */
+ * `read_repository` after an error (the action may have partly happened), and the branches in both cases. */
 export async function runBranchMutation<Summary>(invoke: Invoke, path: string, { command, args }: Mutation) {
   let summary: Summary | null = null;
   let error: string | null = null;
@@ -368,7 +368,7 @@ export async function runBranchMutation<Summary>(invoke: Invoke, path: string, {
   } catch (failure) {
     error = String(failure);
     try {
-      summary = await invoke<Summary>("open_repository", { path });
+      summary = await invoke<Summary>("read_repository", { path });
     } catch (failure) {
       reloadError = String(failure);
     }

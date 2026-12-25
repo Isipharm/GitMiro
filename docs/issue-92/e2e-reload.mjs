@@ -15,8 +15,8 @@ async function reload() {
   await openRepository(repo);
   await type("commit-message", "Refused"); await click(button(".commit-composer", "Commit staged changes"));
   await until(() => runs() === "start");
-  await cdp("Page.reload");
-  check("the page is loaded again while the hook of a commit runs", await wait("document.querySelector('.recent-repository')") && runs() === "start", runs());
+  await ev("window.left=true"); await cdp("Page.reload");
+  check("the page is loaded again while the hook of a commit runs", await wait("!window.left&&document.querySelector('.repository-layout')") && runs() === "start", runs());
   appendFileSync(join(repo, "go.log"), "");
   await until(() => /end/.test(runs()));
   // Without the fix, the second commit comes as soon as the first one ends.

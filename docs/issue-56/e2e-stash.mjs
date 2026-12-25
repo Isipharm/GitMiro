@@ -40,7 +40,7 @@ async function changesGroup() {
 
   await click(item(0));
   const seen = await details();
-  check("a click shows what it holds: message, changes and new files", seen.includes(`${base} GM-112 <gm112@example.invalid>`) && /Apply Pop Delete… Files changed 6 \+7 −4 Modified a\.txt Modified b\.txt Modified both\.txt Removed gone\.txt Added staged new\.txt Added folder\/new é\.txt$/i.test(seen) && !/Merge commit/.test(seen), seen);
+  check("a click shows what it holds: message, changes and new files", seen.includes(`${base} G GM-112 <gm112@example.invalid>`) && /Apply Pop Delete… Files changed 6 \+7 −4 Modified a\.txt Modified b\.txt Modified both\.txt Removed gone\.txt Added staged new\.txt Added folder\/new é\.txt$/i.test(seen) && !/Merge commit/.test(seen), seen);
   await shot("stash-details");
   await click(named("View diff for folder/new é.txt"));
   check("a new file has its diff", await wait("document.querySelectorAll('.diff-line').length===2") && /^Stash [0-9a-f]{7}$/.test(await text(".file-diff-heading span")) && /one/.test(await text(".diff-hunk")), await text(".file-diff-heading"));

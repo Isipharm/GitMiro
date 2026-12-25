@@ -16,8 +16,8 @@ tauri = "2"
 tauri-plugin-dialog = "2"
 uuid = { version = "1", features = ["v4"] }
 
-# Which OpenSSH asks (src/askpass.rs), the region (src/settings.rs), a terminal (src/terminal.rs); Tauri already builds this
-# crate.
+# Which OpenSSH asks (src/askpass.rs), the region (src/settings.rs), a terminal (src/terminal.rs), the messages of Windows
+# (src/lib.rs); Tauri already builds this crate.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Globalization",

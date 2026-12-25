@@ -578,6 +578,10 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
     };
     let (stdout, stdout_truncated) = drain(&stdout_rx, "Git output")?;
     let (mut stderr, stderr_truncated) = drain(&stderr_rx, "Git error output")?;
+    #[cfg(windows)]
+    {
+        stderr = in_utf8(&stderr);
+    }
     if let Some(answers) = answers {
         credentials::settle(answers, &stderr);
     }
@@ -698,6 +702,31 @@ fn stdout_text(output: &Output) -> String {
 
 fn stderr_text(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).trim().to_owned()
+}
+
+/// What Git says in UTF-8, with the messages of Windows that it quotes: those are in the code page of the system (issue #101).
+/// Word by word: they may follow, on the same line, a URL that `remotes::redact_text` must still find.
+#[cfg(windows)]
+fn in_utf8(stderr: &[u8]) -> Vec<u8> {
+    use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
+    let words = stderr.split_inclusive(|byte| matches!(byte, b' ' | b'\n'));
+    let read = |word: &[u8]| {
+        let error = std::str::from_utf8(word).err();
+        // It is UTF-8, or only misses its end, where it was cut.
+        if error.and_then(|error| error.error_len()).is_none() {
+            return word.to_vec();
+        }
+        let mut text = vec![0; word.len()]; // a character takes at least one byte
+        let size = word.len() as i32; // `MAX_GIT_STDERR_BYTES` at most
+        // SAFETY: `size` is that of both.
+        let length =
+            unsafe { MultiByteToWideChar(CP_ACP, 0, word.as_ptr(), size, text.as_mut_ptr(), size) };
+        match length {
+            0 => word.to_vec(), // it failed
+            length => String::from_utf16_lossy(&text[..length as usize]).into_bytes(),
+        }
+    };
+    words.flat_map(read).collect()
 }
 
 /// Stdout of a Git that succeeded, `None` when it failed silently (`--quiet` on a missing ref), else its error.
@@ -2565,21 +2594,16 @@ impl AppState {
         repository.ok_or_else(|| "This repository is not open; open it again".to_owned())
     }
 
-    /// Opens the repository of `path`, or reads it again: what waits for a confirmation there stays (GM-103).
+    /// Opens the repository of `path`. One that is open already stays as it is, with what waits for a confirmation there.
     fn read(&self, path: &str) -> Result<RepositorySummary, String> {
-        let again = self.open().contains_key(path);
         let summary = repository_summary(Path::new(path))?;
-        // Its tab may have been closed while it was read again.
-        if !again {
-            let root = summary.path.clone();
-            let repository = || Repository {
+        let mut open = self.open();
+        open.entry(summary.path.clone()).or_insert_with_key(|root| {
+            Arc::new(Repository {
                 root: root.clone(),
                 ..Repository::default()
-            };
-            let mut open = self.open();
-            open.entry(root.clone())
-                .or_insert_with(|| Arc::new(repository()));
-        }
+            })
+        });
         Ok(summary)
     }
 
@@ -2593,6 +2617,17 @@ impl AppState {
         }
         open.remove(path);
         Ok(())
+    }
+
+    /// Before `folder` is deleted: Windows would refuse it while a repository inside is watched, and its tab be left without it.
+    fn none_open_in(&self, folder: &Path) -> Result<(), String> {
+        let open = self.open();
+        let inside = open.keys().find(|root| Path::new(root).starts_with(folder));
+        inside.map_or(Ok(()), |root| {
+            Err(format!(
+                "{root} is open in a tab: close it first. Nothing was changed"
+            ))
+        })
     }
 
     /// The operation with this id, wherever it runs. The other repositories keep it as a cancel that came first: none of
@@ -2617,6 +2652,22 @@ async fn open_repository(
     log::operation("Could not open the repository", folder, read).await
 }
 
+/// Reads again a repository that is open: its tab may be closed meanwhile, which this does not undo.
+#[tauri::command]
+async fn read_repository(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read the repository again",
+        repository_summary,
+    )
+    .await
+}
+
 /// No command acts on the repository at `path` any more, until it is opened again.
 #[tauri::command]
 fn close_repository(state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
@@ -2626,10 +2677,8 @@ fn close_repository(state: tauri::State<'_, AppState>, path: String) -> Result<(
 /// Makes a repository of the folder at `path`, which the page then opens. One that is there already stays as it is.
 #[tauri::command]
 async fn init_repository(path: String) -> Result<(), String> {
-    let create = {
-        let path = path.clone();
-        move || init(Path::new(&path))
-    };
+    let folder = path.clone();
+    let create = move || init(Path::new(&folder));
     log::operation("Could not create the repository", path, create).await
 }
 
@@ -2641,8 +2690,9 @@ fn init(folder: &Path) -> Result<(), String> {
     execute_ok(command, Collect::default()).map(drop)
 }
 
-/// The folder that the command line asks to open, if any. Told once: a page that is loaded again has it among its tabs.
-#[tauri::command]
+/// The folder that the command line asks to open, if any. Told once: a page that is loaded again has it among its tabs. Off
+/// the main thread: it may be on a server that does not answer.
+#[tauri::command(async)]
 fn folder_argument() -> Option<String> {
     static TOLD: AtomicBool = AtomicBool::new(false);
     if TOLD.swap(true, Ordering::Relaxed) {
@@ -4170,7 +4220,11 @@ async fn change_submodule(
         let repository = state.repository(&path)?;
         let running = repository.fetches.start_submodule(&operation_id)?;
         let context = sync_context(&repository, &running);
-        submodules::change(Path::new(&repository.root), &action, &context)
+        let root = Path::new(&repository.root);
+        if let submodules::Action::Delete { path, .. } = &action {
+            state.none_open_in(&root.join(git_path_os_string(path)?))?;
+        }
+        submodules::change(root, &action, &context)
     })
     .await
 }
@@ -4332,6 +4386,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_repository,
+            read_repository,
             close_repository,
             init_repository,
             folder_argument,
@@ -4428,6 +4483,23 @@ mod tests {
         repository_root, repository_status, resolve_conflict_side, stage_status_paths,
         unstage_status_paths, validate_graph_state, write_commit_message,
     };
+
+    #[cfg(windows)]
+    #[test]
+    fn the_messages_of_windows_keep_their_accents() {
+        use windows_sys::Win32::Globalization::GetACP;
+        // SAFETY: it only gives a number.
+        if unsafe { GetACP() } != 1252 {
+            return; // these bytes are other letters there
+        }
+        // What Git writes itself is in UTF-8, such as the URL; the end of the last line is cut.
+        let says = r"alias.says=!printf 'fatal: https://h/voil\303\240?token=x: La cha\356ne n\222est pas approuv\351e\n\303\251\303' >&2; exit 1";
+        let error = super::git_text(&std::env::temp_dir(), &["-c", says, "says"]).unwrap_err();
+        assert_eq!(
+            error,
+            "fatal: https://h/voilà?token=x: La chaîne n’est pas approuvée\né\u{fffd}"
+        );
+    }
 
     #[test]
     fn caps_reader_output_and_reports_truncation() {
@@ -5860,7 +5932,14 @@ mod regression_tests {
         assert!(state.close(&root).unwrap_err().contains("network"));
         drop(running);
 
+        let folder = Path::new(&root).parent().unwrap();
+        let refused = state.none_open_in(folder).unwrap_err();
+        assert!(refused.contains("is open in a tab"), "{refused}");
+        assert!(state.none_open_in(Path::new(&root)).is_err());
+        assert!(state.none_open_in(&folder.join("gitmiro")).is_ok());
+
         state.close(&root).unwrap();
+        assert!(state.none_open_in(Path::new(&root)).is_ok());
         assert!(state.repository(first).is_err());
         assert!(state.repository(second).is_ok());
     }

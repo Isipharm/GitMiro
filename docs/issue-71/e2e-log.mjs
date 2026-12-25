@@ -83,9 +83,9 @@ async function failuresGroup() {
 
   const ask = (command, args) => ev(`return window.__TAURI_INTERNALS__.invoke('${command}',${JSON.stringify(args)}).then(()=>'done',String)`), operationId = crypto.randomUUID();
   const adding = ask("change_submodule", { path: slashed(repo), action: { add: { url: slow, folder: "slow" } }, operationId }), before = asked;
-  const running = await reached(before + 1), overtaken = await ask("open_repository", { path: slashed(repo) });
+  const running = await reached(before + 1), reading = await ask("open_repository", { path: slashed(repo) });
   await ask("cancel_fetch", { operationId }); const added = await adding;
-  check("nor does a reading that an action overtakes, nor this action, cancelled", running && /^A submodule is being changed/.test(overtaken) && /^Cancelled/.test(added) && await lines(0) === "", `${overtaken} / ${added}`);
+  check("nor does an action that is cancelled, nor a reading meanwhile", running && reading === "done" && /^Cancelled/.test(added) && await lines(0) === "", `${reading} / ${added}`);
 
   write(bare, "hooks/pre-receive", `#!/bin/sh\necho "${SECRET}" >&2; exit 1\n`);
   await click(button(".sync-group", "Push…"));
