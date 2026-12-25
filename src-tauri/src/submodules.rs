@@ -74,6 +74,17 @@ pub(crate) enum Action {
     },
 }
 
+impl Action {
+    pub(crate) fn failure(&self) -> &'static str {
+        match self {
+            Action::Add { .. } => "Could not add the submodule",
+            Action::Update { .. } => "Could not update the submodule",
+            Action::Sync { .. } => "Could not synchronize the submodule",
+            Action::Delete { .. } => "Could not delete the submodule",
+        }
+    }
+}
+
 /// Runs the action. A cancel applies while Git downloads.
 pub(crate) fn change(root: &Path, action: &Action, context: &Context) -> Result<(), String> {
     match action {

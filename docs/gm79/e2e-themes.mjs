@@ -67,6 +67,7 @@ async function launch() {
       ...process.env,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
       WEBVIEW2_USER_DATA_FOLDER: join(work, "webview-data"),
+      GITMIRO_DATA_DIR: join(work, "app-data"), // the log of a debug build (issue #71)
       GIT_CONFIG_GLOBAL: join(work, "empty-gitconfig"),
       GIT_CONFIG_NOSYSTEM: "1",
     },

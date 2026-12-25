@@ -3,8 +3,8 @@
 //! commit, is continued, skipped or aborted like any other (GM-110).
 
 use crate::{
-    Collect, branches, execute_asking, execute_ok, git_in, git_output, git_text, merge, operation,
-    optional_text,
+    Collect, branches, execute_asking, execute_ok, git_in, git_output, git_text, log, merge,
+    operation, optional_text,
     stash::{names, slow},
     stdout_text, succeeded,
 };
@@ -189,7 +189,10 @@ fn accepted(root: &Path, message: &str) -> Result<String, String> {
     let mut command = git_in(root, &hook);
     command.arg(file);
     let left = execute_ok(command, slow())
-        .map_err(|error| format!("The commit-msg hook refused it:\n{error}"))
+        .map_err(|error| {
+            log::hooks_failed(&["commit-msg".to_owned()]);
+            format!("The commit-msg hook refused it:\n{error}")
+        })
         .and_then(|_| fs::read_to_string(file).map_err(text));
     match draft {
         Ok(draft) => fs::write(file, draft),

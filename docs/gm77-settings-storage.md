@@ -9,7 +9,7 @@ section 4), which is not repeated here. Code: `src-tauri/src/settings.rs`, comma
 |---|---|---|---|
 | Settings | `app_config_dir()/settings.json`: Windows `%APPDATA%\com.isipharm.gitmiro`, macOS `~/Library/Application Support/com.isipharm.gitmiro`, Linux `~/.config/com.isipharm.gitmiro` | `%USERPROFILE%\gitmiro\user_prefs.preferences_pb` (DataStore protobuf) | `gitnuro` folders |
 | Recent repositories | WebView `localStorage["gitmiro.recentRepositories"]`, in the WebView data folder (Windows and Linux: `app_local_data_dir()`, `%LOCALAPPDATA%\com.isipharm.gitmiro`; macOS: WKWebView default store) | `java.util.prefs` node `gitmiroConfig` (Windows registry) | idem with `gitnuro` names |
-| Logs | none | `%LOCALAPPDATA%\gitmiro\logs\gitmiro.log` | `gitnuro.log` |
+| Logs (issue #71) | `app_log_dir()/gitmiro.log`: Windows `%LOCALAPPDATA%\com.isipharm.gitmiro\logs`, macOS `~/Library/Logs/com.isipharm.gitmiro`, Linux `~/.local/share/com.isipharm.gitmiro/logs` | `%LOCALAPPDATA%\gitmiro\logs\gitmiro.log` | `gitnuro.log` |
 | Temporary files | none | `%APPDATA%\gitmiro\tmp` | `gitnuro\tmp` |
 
 Paths are resolved by `tauri::path::PathResolver` (`app_config_dir` joins `dirs::config_dir()`, the Roaming known
@@ -17,7 +17,7 @@ folder on Windows, with the identifier; checked in the `tauri-2.12.5` and `dirs-
 another folder tree than the WebView data on Windows and Linux, and no folder named `gitmiro` or `gitnuro` is ever
 resolved, so Rust settings cannot collide with Kotlin GitMiro, Gitnuro or the recent repositories.
 
-Not created (YAGNI, no consumer today): log folder (Tauri `app_log_dir()` is reserved for it), temporary folder, cache.
+Not created (YAGNI, no consumer today): temporary folder, cache.
 
 ## Format
 
@@ -68,7 +68,7 @@ IPC (`tauri::generate_handler!`): `load_settings() -> { settings, notice, region
 A debug build keeps the file in the folder named by `GITMIRO_DATA_DIR` when it is set: the end-to-end tests never touch the
 settings of the user. A release does not read this variable.
 
-Nothing logs settings: GitMiro Rust has no log file.
+Nothing logs settings: the log only has the version of GitMiro and the Git operations that failed.
 
 ## Version 3 (issue #70)
 

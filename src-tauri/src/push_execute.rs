@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     CANCELLED, Collect, MAX_HISTORY_REFS_BYTES, Stop, branches, collect_output,
-    credentials::Session, execute_asking, execute_ok, fetch, git_in, git_output, is_object_id,
+    credentials::Session, execute_asking, execute_ok, fetch, git_in, git_output, is_object_id, log,
     network_error, remotes,
 };
 use serde::Serialize;
@@ -15,7 +15,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError, atomic::Ordering},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Outcome {
     AlreadyUpToDate,
@@ -58,6 +58,34 @@ pub(crate) struct PushReport {
     tracking: Option<LocalUpdate>,
     upstream: Option<LocalUpdate>,
     tags: Vec<PushedTag>,
+}
+
+impl PushReport {
+    /// What the remote does not have after this push, or may not have, and why, for the log.
+    fn failure(&self) -> Option<String> {
+        let mut lines = match (self.outcome, &self.unknown_reason) {
+            (_, Some(UnknownReason::Cancelled)) => Vec::new(), // no failure: the user did it
+            (_, Some(reason)) => vec![format!("RemoteUnknown: {reason:?}"), log::last_printed()],
+            (
+                Outcome::LeaseStale
+                | Outcome::NonFastForward
+                | Outcome::HookRejected
+                | Outcome::ServerRejected,
+                None,
+            ) => vec![format!("{:?}", self.outcome), log::last_printed()],
+            _ => Vec::new(),
+        };
+        lines.extend(self.tags.iter().filter_map(|tag| {
+            let refused = tag.refused.as_ref()?;
+            Some(format!("tag '{}': {refused}", tag.name))
+        }));
+        let Target {
+            remote,
+            destination,
+            ..
+        } = &self.target;
+        (!lines.is_empty()).then(|| format!("'{remote}' {destination}: {}", lines.join("\n")))
+    }
 }
 
 /// What Git says of a tag that went with the branch.
@@ -128,6 +156,9 @@ pub(crate) fn confirmed_push(
         &mut progress,
     );
     progress(Phase::Finished);
+    if let Some(cause) = result.as_ref().ok().and_then(PushReport::failure) {
+        log::failed("Could not push", root, &cause);
+    }
     result
 }
 
@@ -272,6 +303,7 @@ fn run(
             let outcome = if output.is_some_and(|output| !output.status.success())
                 && hook_refusal.is_file()
             {
+                log::hooks_failed(&["pre-push".to_owned()]);
                 Outcome::HookRejected
             } else {
                 Outcome::RemoteUnknown
@@ -545,15 +577,18 @@ fn update_local(
     let id = &intent.target.source_id;
     let old = before.unwrap_or_else(|| "0".repeat(id.len()));
     let update = if &old == id {
-        matches!(tracking_id(root, tracking), Ok(Some(current)) if current == *id)
+        match tracking_id(root, tracking) {
+            Ok(Some(current)) if current == *id => Ok(()),
+            _ => Err("It was not found at the pushed commit".to_owned()),
+        }
     } else {
         let command = git_in(root, &["update-ref", "--no-deref", tracking, id, &old]);
-        execute_ok(command, Collect::default()).is_ok()
+        execute_ok(command, Collect::default()).map(drop)
     };
-    if !update {
-        report.tracking = Some(LocalUpdate::Unconfirmed {
-            message: "Could not confirm the local tracking ref update",
-        });
+    if let Err(error) = update {
+        let message = "Could not confirm the local tracking ref update";
+        log::failed(message, root, &error);
+        report.tracking = Some(LocalUpdate::Unconfirmed { message });
         if intent.request.set_upstream {
             report.upstream = Some(skipped("The local tracking ref was not confirmed"));
         }
@@ -596,7 +631,7 @@ fn update_local(
     command
         .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_NO_LAZY_FETCH", "1");
-    let written = execute_ok(command, Collect::default()).is_ok();
+    let written = execute_ok(command, Collect::default());
     let matches_target = || {
         source(root).is_ok_and(|(current, actual, upstream)| {
             current == intent.target.source_ref
@@ -613,14 +648,16 @@ fn update_local(
                     .eq([Some(intent.request.destination.as_str())])
         })
     };
-    report.upstream = Some(if written && matches_target() {
+    report.upstream = Some(if written.is_ok() && matches_target() {
         LocalUpdate::Updated {
             refname: tracking.clone(),
         }
     } else {
-        LocalUpdate::Unconfirmed {
-            message: "Could not confirm the upstream configuration",
-        }
+        let message = "Could not confirm the upstream configuration";
+        let error = written.err();
+        let error = error.unwrap_or_else(|| "It was not found once written".to_owned());
+        log::failed(message, root, &error);
+        LocalUpdate::Unconfirmed { message }
     });
 }
 
