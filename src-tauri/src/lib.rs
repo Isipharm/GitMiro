@@ -564,8 +564,11 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
         }
     };
     let (stdout, stdout_truncated) = drain(&stdout_rx, "Git output")?;
-    let (stderr, stderr_truncated) = drain(&stderr_rx, "Git error output")?;
-    let mut stderr = in_utf8(stderr);
+    let (mut stderr, stderr_truncated) = drain(&stderr_rx, "Git error output")?;
+    #[cfg(windows)]
+    {
+        stderr = in_utf8(&stderr);
+    }
     if let Some(answers) = answers {
         credentials::settle(answers, &stderr);
     }
@@ -680,7 +683,7 @@ fn stderr_text(output: &Output) -> String {
 
 /// What Git says in UTF-8, with the messages of Windows that it quotes: those are in the code page of the system (issue #101).
 #[cfg(windows)]
-fn in_utf8(stderr: Vec<u8>) -> Vec<u8> {
+fn in_utf8(stderr: &[u8]) -> Vec<u8> {
     use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
     let lines = stderr.split_inclusive(|byte| *byte == b'\n');
     let read = |line: &[u8]| {
@@ -694,17 +697,12 @@ fn in_utf8(stderr: Vec<u8>) -> Vec<u8> {
         // SAFETY: `size` is that of both.
         let length =
             unsafe { MultiByteToWideChar(CP_ACP, 0, line.as_ptr(), size, text.as_mut_ptr(), size) };
-        match usize::try_from(length) {
-            Ok(length) if length > 0 => String::from_utf16_lossy(&text[..length]).into_bytes(),
-            _ => line.to_vec(),
+        match length {
+            0 => line.to_vec(), // it failed
+            length => String::from_utf16_lossy(&text[..length as usize]).into_bytes(),
         }
     };
     lines.flat_map(read).collect()
-}
-
-#[cfg(not(windows))]
-fn in_utf8(stderr: Vec<u8>) -> Vec<u8> {
-    stderr
 }
 
 /// Stdout of a Git that succeeded, `None` when it failed silently (`--quiet` on a missing ref), else its error.
