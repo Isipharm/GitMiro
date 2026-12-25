@@ -16,7 +16,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     hash::{DefaultHasher, Hash, Hasher},
-    io,
+    io, mem,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -250,7 +250,7 @@ impl Watched {
                         waiting = Some(batch);
                         continue;
                     }
-                    if !self.repository.root.is_dir() || self.watch_new_folders(&batch).is_err() {
+                    if !self.repository.root.is_dir() || self.update(&batch).is_err() {
                         return tell(None);
                     }
                     if let Some(number) = self.repository.last_that_counts(batch) {
@@ -272,11 +272,16 @@ impl Watched {
         not_before: Instant,
     ) -> notify::Result<()> {
         if event.need_rescan() {
-            // The system lost some events: anything may have changed.
-            self.repository.ignored.clear();
+            // The system lost some events: anything may have changed, and any folder may have been made.
             let batch = Batch::open(waiting, not_before);
             batch.certain = number;
             batch.rules = true;
+            let made = Seen {
+                number,
+                created: false,
+                written: false,
+            };
+            batch.paths.insert(self.repository.root.clone(), made);
         }
         let written =
             matches!(event.kind, EventKind::Modify(kind) if !matches!(kind, ModifyKind::Name(_)));
@@ -289,18 +294,15 @@ impl Watched {
                 Change::Git { rules } => {
                     let batch = Batch::open(waiting, not_before);
                     batch.certain = number;
-                    if rules {
-                        self.repository.ignored.clear();
-                        batch.rules = true;
-                    }
+                    batch.rules |= rules;
                 }
-                Change::Tree(path) if self.repository.ignores(&path) == Some(true) => {}
+                // Once the rules may have changed, what was known says nothing.
+                Change::Tree(path)
+                    if waiting.as_ref().is_none_or(|batch| !batch.rules)
+                        && self.repository.ignores(&path) == Some(true) => {}
                 Change::Tree(path) => {
                     let batch = Batch::open(waiting, not_before);
-                    if path.ends_with(".gitignore") {
-                        self.repository.ignored.clear();
-                        batch.rules = true;
-                    }
+                    batch.rules |= path.ends_with(".gitignore");
                     let seen = batch.paths.entry(path).or_insert(Seen {
                         number,
                         // macOS says it again of a file made a while ago.
@@ -318,25 +320,36 @@ impl Watched {
         Ok(())
     }
 
-    fn watch_new_folders(&mut self, batch: &Batch) -> notify::Result<()> {
+    /// Forgets what Git ignored if the rules may have changed. Then, where each folder has its watch: one for those made
+    /// since, and for those that Git ignored and no longer does.
+    fn update(&mut self, batch: &Batch) -> notify::Result<()> {
+        let repository = &mut self.repository;
+        let known = if batch.rules {
+            mem::take(&mut repository.ignored)
+        } else {
+            HashMap::new()
+        };
         if !self.by_folder {
             return Ok(());
         }
-        let root = self.repository.root.clone();
         let made = batch.paths.iter().filter(|(_, seen)| !seen.written);
-        let mut folders: Vec<_> = made.map(|(path, _)| path).collect();
-        folders.retain(|path| is_folder(path));
-        if batch.rules {
-            folders = vec![&root];
-        }
+        let made = made.map(|(path, _)| path).filter(|path| is_folder(path));
+        let mut folders: Vec<_> = made.cloned().collect();
         // What Git ignores there, asked once.
-        match folders[..] {
-            [] => return Ok(()),
-            [folder] => self.repository.learn(folder),
-            _ => self.repository.learn(&root),
+        match &folders[..] {
+            [] if !batch.rules => return Ok(()),
+            [folder] if !batch.rules => repository.learn(folder),
+            _ => repository.learn(&repository.root.clone()),
         }
+        let known = known.into_iter().filter(|(_, ignored)| *ignored);
+        let mut freed: Vec<_> = known.map(|(path, _)| path).collect();
+        freed.retain(|path| repository.ignores(path).is_none() && is_folder(path));
+        // The list does not say it for a repository inside this one.
+        let _ = repository.ask(&freed);
+        freed.retain(|path| repository.ignores(path) != Some(true));
+        folders.append(&mut freed);
         folders
-            .into_iter()
+            .iter()
             .try_for_each(|folder| self.watch_below(folder))
     }
 }
@@ -365,7 +378,7 @@ struct Repository {
     /// The index was locked when the page was last told: it may show it, so the end of the lock counts.
     was_locked: bool,
     /// What Git said: whether it ignores this path. An ignored folder answers for all that it holds. Forgotten when the
-    /// rules or the index change.
+    /// rules or the index change (`Watched::update`).
     // ponytail: a file that takes the name of an ignored folder (`foo/`) is taken for ignored until then, or until the user
     // comes back to the window.
     ignored: HashMap<PathBuf, bool>,
@@ -512,14 +525,14 @@ impl Repository {
                     let unknown = unknown.filter(|path| self.ignores(path).is_none());
                     let unknown: Vec<_> = unknown.take(SAMPLE).cloned().collect();
                     let answered = match questions {
-                        1 | 3 | 4 => self.ask(&unknown).is_ok(),
-                        // Ignored files all over the place: from here on their list costs less.
+                        1 => self.ask(&unknown).is_ok(),
+                        // Ignored files all over the place: their list costs less.
                         2 => {
                             let root = self.root.clone();
                             self.learn(&root);
                             true
                         }
-                        // Still more, which are gone: a status costs less than to go on.
+                        // Not in the list: not ignored, or gone. A status costs less than to go on.
                         _ => false,
                     };
                     if !answered {
@@ -555,10 +568,10 @@ impl Repository {
             if self.ignores(&repository) == Some(true) {
                 continue;
             }
-            // `./` first: a name can start with a `:`, which means something else to Git.
+            // `./` first: a name can start with a `:`, which means something else to Git. It takes the separators of Windows.
             let question = |path: &Path| {
                 let path = path.strip_prefix(&repository).unwrap_or(path);
-                [b"./", &git_bytes(path)[..]].concat()
+                [b"./", path.as_os_str().as_encoded_bytes()].concat()
             };
             let input = paths.iter().map(|path| question(path));
             let input = input.collect::<Vec<_>>().join(&0);
@@ -698,18 +711,6 @@ pub(crate) fn refs_marks(root: &Path) -> (String, String) {
         add(&head, fs::metadata(&head), &mut others);
     }
     (format!("{others:x} {remotes:x}"), format!("{remotes:x}"))
-}
-
-/// A relative path as Git takes it.
-fn git_bytes(path: &Path) -> Vec<u8> {
-    #[cfg(unix)]
-    {
-        std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec()
-    }
-    #[cfg(not(unix))]
-    {
-        path.to_string_lossy().replace('\\', "/").into_bytes()
-    }
 }
 
 #[cfg(test)]
