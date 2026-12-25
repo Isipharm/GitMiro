@@ -4,6 +4,7 @@ import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, ty
 import { pullSource, type Branch, type Branches, type Invoke } from "./branches";
 import type { Listen, Remotes } from "./remotes";
 import { useSettings } from "./SettingsProvider";
+import { shortcutText } from "./shortcuts";
 import { errorMessage, newSyncOperationId, phaseText, pushLocalPreviewArgs, runPush, shortOid, type PushConfirmation, type PushGraph, type PushMode, type PushObservation, type PushPreview, type PushProgress, type PushReport, type PushTags, type RemoteCheck } from "./sync";
 
 /** Opens the push dialog, for the menus and the toolbar; `change`: what it starts with instead of its usual values. */
@@ -26,17 +27,6 @@ export function SyncActions({ ref, path, branches, remotes, networkBusy, locked,
   const context = `${path}:${branches?.token ?? ""}:${remotes?.token ?? ""}`;
   const pushContextRef = useRef(context);
   const operationBusy = networkBusy || !!push?.operationId;
-  useEffect(() => {
-    function keys(e: KeyboardEvent) {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
-      if (document.querySelector("dialog[open]")) return;
-      const target = e.target;
-      if (target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable)) return;
-      if (e.key.toLowerCase() === "u" && !operationBusy && !locked && source && typeof source !== "string") { e.preventDefault(); onPull(source, document.activeElement as HTMLElement); }
-      if (e.key.toLowerCase() === "p" && !operationBusy && !locked && branch) { e.preventDefault(); openPush(document.activeElement as HTMLElement); }
-    }
-    document.addEventListener("keydown", keys); return () => document.removeEventListener("keydown", keys);
-  });
   useEffect(() => {
     if (!push || push.report || push.operationId || pushContextRef.current === context) return;
     pushContextRef.current = context;
@@ -110,8 +100,8 @@ export function SyncActions({ ref, path, branches, remotes, networkBusy, locked,
       {branch.upstream ? <p>Upstream <code>{branch.upstream.name}</code> · {branch.upstream.gone ? "missing" : `${branch.upstream.ahead ?? "?"} ahead / ${branch.upstream.behind ?? "?"} behind`} <span className="muted">(last fetched refs)</span></p> : <p>No upstream is configured.</p>}
       {branch.upstream?.gone && <p className="sync-warning">The tracked remote branch is missing locally. Last fetched refs do not prove current server state.</p>}
       <div className="branch-actions">
-        <button className="status-action" type="button" title={noSource??"Ctrl+U"} disabled={locked||operationBusy||noSource!==null} onClick={e=>onPull(source as Branch,e.currentTarget)}>Pull… <kbd>Ctrl+U</kbd></button>
-        <button className="status-action" type="button" title="Ctrl+P" disabled={locked||operationBusy} onClick={e=>openPush(e.currentTarget)}>Push… <kbd>Ctrl+P</kbd></button>
+        <button className="status-action" type="button" title={noSource??shortcutText("pull")} disabled={locked||operationBusy||noSource!==null} onClick={e=>onPull(source as Branch,e.currentTarget)}>Pull… <kbd>{shortcutText("pull")}</kbd></button>
+        <button className="status-action" type="button" title={shortcutText("push")} disabled={locked||operationBusy} onClick={e=>openPush(e.currentTarget)}>Push… <kbd>{shortcutText("push")}</kbd></button>
       </div>
     </>}
     {push&&<dialog className="dialog branch-dialog sync-dialog" aria-labelledby="sync-push-title" ref={node=>{pushRef.current=node;if(node&&!node.open){node.showModal();node.querySelector<HTMLElement>("[data-cancel]")?.focus();}}} onCancel={onEscape}>

@@ -127,6 +127,7 @@ import { startReading } from "./reading";
 import { isNearEnd } from "./scroll";
 import { SettingsButton } from "./SettingsDialog";
 import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
+import { shortcutOf, shortcutText } from "./shortcuts";
 
 type GraphState = Record<string, string>;
 
@@ -435,6 +436,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [foldedRemotes, setFoldedRemotes] = useState<string[]>([]);
   const [paneWidths, setPaneWidths] = usePaneWidths(shown);
   const syncRef = useRef<SyncHandle>(null);
+  const commandsRef = useRef<Commands>(null);
   const tagsRef = useRef<TagHandle>(null);
   const cloningRef = useRef(false);
   const focusTargetRef = useRef<(() => HTMLElement | null | undefined) | null>(null);
@@ -640,6 +642,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           search.focus();
           search.select();
         } else search.click();
+      } else if (!dialog && !event.repeat) {
+        const shortcut = shortcutOf(event);
+        if (shortcut === "open") document.getElementById("open-repository")?.click();
+        else if (shortcut && shortcut !== "settings") {
+          const { blocked, run } = commandsRef.current![shortcut];
+          if (!blocked) run(document.activeElement as HTMLElement);
+        }
       }
     }
     document.addEventListener("keydown", handleKey);
@@ -1766,6 +1775,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     popStash: { blocked: stashBlocked ?? (stashes.length ? branchBusy : "There is no stash"), run: (opener) => void changeStash("pop", opener, stashes[0]) },
     terminal: { run: () => void openTerminal(repository?.path ?? "") },
   };
+  commandsRef.current = commands;
 
   const readNextPage = ({ path, history_refs: historyRefs, next_skip: skip, graph_state: graphState }: RepositorySummary, until?: number) =>
     invoke<CommitPage>("load_more_commits", { path, historyRefs, skip, until, graphState });
@@ -2937,7 +2947,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           <h1>Open a repository</h1>
           <p>Choose a local Git repository, clone one or start a new one, to view its branch and recent commits.</p>
           <div className="actions">
-            <button className="button button-primary" onClick={() => void openRepository()} disabled={opening} autoFocus={recentRepositories.length === 0}>
+            <button id="open-repository" className="button button-primary" title={shortcutText("open")} onClick={() => void openRepository()} disabled={opening} autoFocus={recentRepositories.length === 0}>
               {opening ? "Opening…" : "Open repository"}
             </button>
             <button className="button button-secondary" onClick={openClonePrompt} disabled={opening}>
@@ -3266,6 +3276,7 @@ function App() {
     function handleKey(event: globalThis.KeyboardEvent) {
       const { key, ctrlKey, metaKey, shiftKey, altKey, repeat } = event;
       if (document.querySelector("dialog[open]")) return;
+      if (shortcutOf(event) === "settings") return document.getElementById("open-settings")?.click();
       const command = (ctrlKey || metaKey) && !shiftKey && !altKey && !repeat ? key.toLowerCase() : "";
       // Option and an arrow move by a word on macOS.
       const arrows = altKey && !ctrlKey && !metaKey && !shiftKey && !navigator.platform.startsWith("Mac");

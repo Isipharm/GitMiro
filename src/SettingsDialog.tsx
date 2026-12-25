@@ -7,6 +7,7 @@ import { formatDate, formatPattern } from "./dates";
 import { showAndGiveBack } from "./dialog";
 import { SCALES, type Settings, findProblem, toSave } from "./settings";
 import { useWindowSettings } from "./SettingsProvider";
+import { shortcutText } from "./shortcuts";
 import { parseKotlinTheme } from "./theme";
 import { ThemeFields } from "./ThemeSettings";
 
@@ -18,7 +19,7 @@ type Section = "User interface" | "Git" | "Network" | "Tools";
 export function SettingsButton({ onSaved }: { onSaved: () => void }) {
   const [opened, setOpened] = useState(false);
   return <>
-    <button className="button button-secondary titlebar-button" type="button" onClick={() => setOpened(true)}>Settings</button>
+    <button id="open-settings" className="button button-secondary titlebar-button" type="button" title={shortcutText("settings")} onClick={() => setOpened(true)}>Settings</button>
     {opened && <SettingsDialog onSaved={onSaved} onClose={() => setOpened(false)} />}
   </>;
 }

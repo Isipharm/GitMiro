@@ -1,10 +1,10 @@
-// Issue #73, Windows E2E: the context menus, the toolbar and the side panel, on a real Tauri executable and real Git repositories
+// Issue #73, Windows E2E: the context menus, the toolbar, the side panel and the shortcuts, on a real Tauri executable and real Git repositories
 // (harness of GM-112). Clicks and keys are real events inside the page, except on a text field: its menu is the one of the WebView,
 // which would open on the screen. The clipboard is the user's: only the text given to it is checked.
-// Usage: node docs/issue-73/e2e-actions.mjs <exe> <out-dir> [branches|commits|others|files|versions|toolbar|panel]
+// Usage: node docs/issue-73/e2e-actions.mjs <exe> <out-dir> [branches|commits|others|files|versions|toolbar|panel|shortcuts]
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, alerted, box, branch, button, cdp, check, clickOn as click, closed, commit, content, create, escape, ev, flat, gainFocus, git, has, head, key, listed, main, openRepository, run, said, shot, sleep, state, text, wait, withRemote, work, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, alerted, box, branch, button, cdp, check, clickOn as click, closed, commit, content, create, escape, ev, flat, gainFocus, git, has, head, ipc, key, listed, main, openRepository, run, said, shot, sleep, state, text, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
 const MENU = ".context-menu [role=menu]", SIDE = ".reference-sidebar";
 const item = (label) => `[...document.querySelectorAll('${MENU} button')].find((e)=>e.textContent===${JSON.stringify(label)})`;
@@ -382,4 +382,74 @@ async function panel() {
   check("no error", await alerted() === "", await alerted());
 }
 
-await main(fileURLToPath(import.meta.url), { branches, commits, others, files, versions, toolbar, panel });
+/** "Ctrl+Shift+S", held for `repeats` more. */
+async function press(keys, repeats = 0) {
+  const parts = keys.split("+"), name = parts.pop(), vk = name === "F5" ? 116 : name.charCodeAt(0);
+  const modifiers = (parts.includes("Alt") ? 1 : 0) + (parts.includes("Ctrl") ? 2 : 0) + (parts.includes("Shift") ? 8 : 0);
+  const event = { key: parts.includes("Shift") || name === "F5" ? name : name.toLowerCase(), code: name === "F5" ? name : `Key${name}`, windowsVirtualKeyCode: vk, modifiers };
+  for (let at = 0; at <= repeats; at++) await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event, autoRepeat: at > 0 });
+  await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+}
+const WEBVIEW = ["F5", "Shift+F5", "Ctrl+R", "Ctrl+Shift+R", "Ctrl+P", "Ctrl+U", "Ctrl+S"];
+/** Presses them, and gives those that the page left to the WebView. */
+async function left(keys) {
+  await ev("window.pressed=[];window.listens??=(document.addEventListener('keydown',(event)=>window.pressed.push(event.defaultPrevented?'':event.key),true),true)");
+  for (const each of keys) await press(each);
+  await wait(`window.pressed.length===${keys.length}`);
+  return ev("return window.pressed.join('')");
+}
+/** The folder that a picker gives is `window.chosen`: none ever opens on the screen. */
+const PICKER = "(()=>{const real=window.fetch;window.fetch=(url,options)=>/dialog(%7C|\\|)open$/.test(String(url))?Promise.resolve(new Response(JSON.stringify(window.chosen??null),{headers:{'Content-Type':'application/json','Tauri-Response':'ok'}})):real(url,options)})()";
+const tip = (label) => ev(`return ${tool(label)}.title`);
+
+async function shortcuts() {
+  const { repo } = withRemote({ "f.txt": "1\n" });
+  const other = create("second", { "f.txt": "1\n" });
+  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: PICKER });
+  const stashed = () => git(repo, "stash", "list", "--format=%gs").split("\n").map((name) => name.split(":")[0]).join();
+  await openRepository(repo); await wait(`!${tool("Branch")}.disabled&&!${tool("Pull")}.disabled`);
+  await ev("window.samePage=true");
+  check("the tooltip of a button has its shortcut", await tip("Pull") === "Pull current branch (Ctrl+U)" && await tip("Push") === "Push current branch changes (Ctrl+P)" && await tip("Branch") === "Create a new branch (Ctrl+B)");
+  check("unless it cannot be used: it says why", await tip("Stash") === "There is nothing to stash", await tip("Stash"));
+  write(repo, "f.txt", "2\n"); await press("F5");
+  check("F5 reads the repository again", await said("Repository read again") && await listed(UNSTAGED) === "Modified f.txt" && await ev("return window.samePage"), await listed(UNSTAGED));
+  write(repo, "g.txt", "2\n"); await press("Ctrl+R");
+  check("so does Ctrl+R", await wait(file(UNSTAGED, "g.txt")) && await ev("return window.samePage"));
+
+  await ev("document.getElementById('commit-message').focus()"); await cdp("Input.insertText", { text: "Draft" });
+  await press("Ctrl+U");
+  check("Ctrl+U asks to pull, also from a text field", await wait("document.querySelector('dialog[open] #branch-title')") && /^Pull origin\/main/.test(await heading()), await heading());
+  const calls = ipc.length;
+  check("with a dialog open they do nothing, and the WebView neither", await left([...WEBVIEW, "Ctrl+B", "Ctrl+O", "Ctrl+Shift+S", "Ctrl+Alt+S"]) === "" && await ev("return document.querySelectorAll('dialog[open]').length") === 1
+    && !ipc.slice(calls).some(({ name }) => /stash|refresh|open_repository/.test(name)) && state(repo) !== "", ipc.slice(calls).map(({ name }) => name).join());
+  await escape();
+  check("the focus and the text are back", await focused("document.getElementById('commit-message')") && await ev("return document.getElementById('commit-message').value") === "Draft");
+  await press("Ctrl+P"); check("Ctrl+P asks to push", await heading() === "Push branch", await heading()); await escape();
+  await press("Ctrl+B"); check("Ctrl+B asks for a branch", /branch/i.test(await heading()) && await wait("document.getElementById('branch-name')"), await heading()); await escape();
+  await press("Ctrl+Alt+S"); check("Ctrl+Alt+S opens the settings", await wait("document.getElementById('theme-mode')")); await escape();
+  await press("Ctrl+Shift+P"); await press("Ctrl+Shift+U"); await press("Ctrl+Shift+B"); await sleep(300);
+  check("another modifier is another shortcut", !await has(DIALOG));
+
+  await press("Ctrl+S");
+  check("Ctrl+S stashes without a message", await said("Stashed all changes") && state(repo) === "" && stashed() === "WIP on main", `${state(repo)} / ${stashed()}`);
+  await wait(`${tool("Stash")}.title==='There is nothing to stash'`); const asked = ipc.length; await press("Ctrl+S"); await sleep(300);
+  check("with nothing to stash it does nothing", !ipc.slice(asked).some(({ name }) => /stash/.test(name)) && stashed() === "WIP on main");
+  write(repo, "f.txt", "3\n"); git(repo, "stash", "push", "-q", "-u", "-m", "Second"); await gainFocus(); await wait(reference("Stashes", "On main: Second"));
+  await press("Ctrl+Shift+S", 4);
+  check("Ctrl+Shift+S pops the last one, once however long it is held", await said("Applied the stash, then deleted it") && content(repo, "f.txt") === "3\n" && stashed() === "WIP on main", stashed());
+
+  // Another tab: its repository only.
+  await press("Ctrl+T"); await wait("document.getElementById('open-repository')");
+  check("in an empty tab there is nothing to do them on", await left([...WEBVIEW, "Ctrl+B", "Ctrl+Shift+S"]) === "" && !await has(DIALOG) && await alerted() === "");
+  await ev(`window.chosen=${JSON.stringify(other)}`); await press("Ctrl+O");
+  check("Ctrl+O opens the folder that is chosen", await wait("document.querySelector('.repository-heading h1')?.textContent==='second'"));
+  await wait(`!${tool("Branch")}.disabled`); write(other, "f.txt", "other\n"); await press("F5"); await wait(file(UNSTAGED, "f.txt"));
+  const before = state(repo);
+  await press("Ctrl+S");
+  check("the shown repository is stashed, not that of the other tab", await wait(`!${file(UNSTAGED, "f.txt")}`) && state(other) === "" && state(repo) === before && before !== "", `${state(other)} / ${state(repo)}`);
+  await press("Ctrl+O"); await sleep(300);
+  check("Ctrl+O is for an empty tab", await text(".repository-heading h1") === "second");
+  check("no error", await alerted() === "", await alerted());
+}
+
+await main(fileURLToPath(import.meta.url), { branches, commits, others, files, versions, toolbar, panel, shortcuts });

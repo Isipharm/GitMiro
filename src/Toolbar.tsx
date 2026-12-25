@@ -1,6 +1,7 @@
 // Issue #73: the buttons above the history. What each one does, and why it cannot be done now, comes from the page: the shortcuts
 // and the quick actions run the same commands.
 import type { MenuGroups, MenuItem } from "./menus";
+import { withShortcut } from "./shortcuts";
 
 export type Command = Pick<MenuItem, "run" | "blocked">;
 export type CommandName = "refresh" | "fetch" | "pull" | "pullOther" | "push" | "pushTags" | "forcePush" | "prune" | "branch" | "stash" | "stashMessage" | "popStash" | "terminal";
@@ -33,7 +34,7 @@ export function Toolbar({ commands, ahead, rebase, onMenu }: {
     const { run, blocked } = commands[name];
     return (
       <span className="tool">
-        <button type="button" title={typeof blocked === "string" ? blocked : title} disabled={!!blocked} onClick={(event) => run(event.currentTarget)}>
+        <button type="button" title={typeof blocked === "string" ? blocked : blocked ? title : withShortcut(title, name)} disabled={!!blocked} onClick={(event) => run(event.currentTarget)}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">{ICONS[name]}</svg>
           <span className="tool-label">{label}</span>
           {name === "push" && ahead > 0 && <span className="tool-count" aria-label={`${ahead} ahead`}>{ahead}</span>}
