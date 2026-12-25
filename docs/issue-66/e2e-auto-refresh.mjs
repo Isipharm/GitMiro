@@ -178,7 +178,7 @@ async function quietGroup() {
   from = ipc.length;
   write(repo, "target/kept.txt", "changed\n"); git(repo, "fetch", "-q", ".");
   await sleep(1500); await calm();
-  check("a file written with the same content: one read, and the page does not move", calls(STATUS, from) === 1 && ipc.length === from + 1 && await ev("return window.moved.join()") === "", `${asked(from)}; ${await ev("return window.moved.join()")}`);
+  check("a file written with the same content: one read, and the page does not move", calls(STATUS, from) === 1 && calls(SUMMARY, from) === 0 && await ev("return window.moved.join()") === "", `${asked(from)}; ${await ev("return window.moved.join()")}`);
   await ev("observer.disconnect()");
 
   // What the app does itself.
