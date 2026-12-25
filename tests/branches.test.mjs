@@ -357,11 +357,11 @@ test("a stale token is refused once, not retried, and the repository and branche
   const stale = "The repository changed since the branches were shown (HEAD, index or working tree). Nothing was changed; reload the branches and try again";
   const { invoke, calls } = fakeInvoke({
     checkout_branch: () => Promise.reject(stale),
-    open_repository: { branch: "main" },
+    read_repository: { branch: "main" },
     list_branches: list(),
   });
   const result = await runBranchMutation(invoke, "/repo", checkout());
-  assert.deepEqual(calls.map(([command]) => command), ["checkout_branch", "open_repository", "list_branches"]);
+  assert.deepEqual(calls.map(([command]) => command), ["checkout_branch", "read_repository", "list_branches"]);
   assert.deepEqual(calls[1][1], { path: "/repo" });
   assert.equal(result.error, stale);
   assert.deepEqual(result.summary, { branch: "main" });
@@ -371,13 +371,13 @@ test("an error after a partial change reloads the repository, and a failed reloa
   const partial = "Switched to 'topic', but Git reported an error afterwards: hook failed";
   const reloaded = await runBranchMutation(fakeInvoke({
     checkout_branch: () => Promise.reject(partial),
-    open_repository: { branch: "topic" },
+    read_repository: { branch: "topic" },
     list_branches: list(),
   }).invoke, "/repo", checkout());
   assert.deepEqual([reloaded.error, reloaded.summary], [partial, { branch: "topic" }]);
   const unreadable = await runBranchMutation(fakeInvoke({
     checkout_branch: () => Promise.reject(partial),
-    open_repository: () => Promise.reject("Could not read repository"),
+    read_repository: () => Promise.reject("Could not read repository"),
     list_branches: () => Promise.reject("Could not read the branches"),
   }).invoke, "/repo", checkout());
   assert.equal(unreadable.summary, null);
