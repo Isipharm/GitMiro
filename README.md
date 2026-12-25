@@ -9,7 +9,8 @@ branches, remote branches and tags (500 commits per page, more on scroll), filte
 message, changed files and diffs of a commit, shows staged and unstaged changes, lists changed files by path or as a tree
 of folders and searches them, stages and unstages one, several or all files, or a folder, shows a diff in one column or side
 by side, with the whole file if asked and its syntax colors, shows an image before and after, resolves a conflict by keeping
-a whole side, and commits or amends staged changes. It is not released yet.
+a whole side, commits or amends staged changes, and manages submodules: clones with them, adds, updates and deletes them, and
+opens one as a repository. It is not released yet.
 
 ## Repositories
 

@@ -29,7 +29,7 @@ export const STATES = {
 };
 export type SubmoduleState = keyof typeof STATES;
 
-/** `changes` are the unstaged ones of the repository. No state: it is at the recorded commit, without changes. */
+/** `changes` are the unstaged ones of the repository. */
 export function submoduleStates({ path_bytes, name, commit, initialized }: Submodule, changes: StatusEntry[]) {
   const change = changes.find((entry) => entry.submodule && samePathBytes(entry.path_bytes, path_bytes));
   const states: Record<SubmoduleState, boolean> = {

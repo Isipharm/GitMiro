@@ -213,7 +213,8 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
               </button>
               {shown && (
                 <div className="branch-details remote-details" role="group" aria-label={`Submodule ${submodule.path}`}>
-                  {states.length ? states.map((state) => <p key={state}>{STATES[state]}</p>) : <p>It is at the recorded commit, without changes.</p>}
+                  {/* What Git shows: `.gitmodules` can ask it to ignore the changes of a submodule. */}
+                  {states.length ? states.map((state) => <p key={state}>{STATES[state]}</p>) : <p>Git shows no change in it.</p>}
                   {submodule.url && <p>URL <code>{submodule.url}</code></p>}
                   {submodule.commit && <p>Recorded commit <code title={submodule.commit}>{shortId(submodule.commit)}</code></p>}
                   <div className="branch-actions">

@@ -78,7 +78,7 @@ async function statesGroup() {
   check("nothing changed in the project, and the repository is where Git puts it", state(repo) === "" && modules(repo) === "odd/name,odd/name/modules/deep", `${state(repo)} / ${modules(repo)}`);
   check("the focus is not lost", await ev(`return document.querySelector('${SIDE}').contains(document.activeElement)`), await ev("return document.activeElement.outerHTML.slice(0,200)"));
   const settled = flat(await text(DETAILS));
-  check("the details follow", settled === `It is at the recorded commit, without changes. URL ../lib.git Recorded commit ${short(head(all.lib.repo))} Open Update Synchronize Delete…`, settled);
+  check("the details follow", settled === `Git shows no change in it. URL ../lib.git Recorded commit ${short(head(all.lib.repo))} Open Update Synchronize Delete…`, settled);
 
   // Another commit, that only the HEAD of the submodule holds.
   const inside = join(repo, "tool");

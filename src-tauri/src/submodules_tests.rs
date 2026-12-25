@@ -642,6 +642,10 @@ fn tells_what_a_deletion_loses_and_loses_nothing_else() {
     let expected = ["middle/deep", "middle/deep/new.txt", "middle/m.txt"];
     assert!(shown.files.iter().eq(expected), "{shown:?}");
     assert_eq!((shown.commits, shown.stashes), (2, 1));
+    // Also when Git is told not to show them.
+    git_in(&folder, &["config", "submodule.deep.ignore", "all"]);
+    assert!(of("middle").files.contains("middle/deep/new.txt"));
+    git_in(&folder, &["config", "--unset", "submodule.deep.ignore"]);
 
     // One more since it was shown.
     fs::write(folder.join("late.txt"), "late\n").unwrap();

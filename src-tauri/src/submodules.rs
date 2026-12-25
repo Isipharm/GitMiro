@@ -364,6 +364,7 @@ fn download(
     let known = repository.exists();
     if known {
         // Its folder was emptied, but its repository stayed: Git takes it back, and moves its HEAD.
+        // ponytail: and those of the submodules inside it, whose reflog alone may then hold a commit.
         branches::check_leaving(&repository, &branches::head(&repository)?, commit).map_err(
             |error| {
                 format!(
