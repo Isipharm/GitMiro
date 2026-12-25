@@ -18,7 +18,7 @@ use crate::{
     operation::{
         self, Backend, CommitRef, Conflict, Files, Notice, Operation, OperationState, RebaseStop,
     },
-    optional_text,
+    optional_text, sign_off,
     stash::{RAW_DIFF, written},
 };
 use serde::{Deserialize, Serialize};
@@ -1932,6 +1932,20 @@ pub(crate) fn confirm(
             return refused(action, refusal);
         }
     }
+    // Issue #73: the commit is signed like any other made here.
+    let text = message.or(preparation.message.as_deref());
+    let signed = match text.filter(|_| preparation.message_editable) {
+        Some(text) => match sign_off::sign_as_committer(root, text) {
+            Ok(signed) => Some(signed),
+            Err(error) => {
+                let message = format!("{error}. Nothing was changed");
+                return refused(action, refusal(C::Unverifiable, message));
+            }
+        },
+        None => None,
+    };
+    let signed = signed.as_deref();
+    let message = signed.filter(|signed| Some(*signed) != preparation.message.as_deref());
     let kind = kind_name(&before.state.operation).expect("an operation the matrix accepts");
     let command = format!("git {kind} {}", action.flag());
     let mut details = Vec::new();

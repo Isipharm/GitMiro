@@ -1188,6 +1188,35 @@ fn typed_hash_lines_stay() {
     }
 }
 
+/// Issue #73: once, whether or not another message is typed, and the typed one may end with it.
+#[test]
+fn the_commit_that_ends_an_operation_is_signed() {
+    let line = "Signed-off-by: GitMiro Test <gitmiro-test@example.invalid>";
+    let typed = format!("Typed\n\n{line}");
+    for (start, message) in [
+        (&["merge", "topic"][..], None),
+        (&["cherry-pick", "topic~1"], Some("Typed")),
+        (&["revert", "--no-edit", "main~3"], Some(typed.as_str())),
+    ] {
+        let repo = fx();
+        repo.git(&[
+            "config",
+            "--file",
+            ".git/gitnuro",
+            "signoff.enabled",
+            "true",
+        ]);
+        stop(&repo, &[], start);
+        resolve(&repo);
+        let (shown, _) = prep(&repo, Action::Continue);
+        let shown = shown.message.unwrap();
+        run_action(&repo, Action::Continue, message, GIT_COMMIT_TIMEOUT);
+        let message = message.map_or(shown.trim(), |_| "Typed");
+        let committed = repo.text(&["log", "-1", "--format=%B"]);
+        assert_eq!(committed, format!("{message}\n\n{line}"));
+    }
+}
+
 #[test]
 fn hash_lines_are_left_to_git() {
     // The comments of Git start with something else already.

@@ -2823,3 +2823,111 @@ button.blame-commit:focus-visible {
   outline: none;
   background: var(--accent);
 }
+
+/* Issue #73: the bottom bar and its windows. */
+.bottom-bar {
+  display: flex;
+  height: 28px;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 8px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.bottom-bar button {
+  display: flex;
+  min-width: 0;
+  height: 22px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--ink-muted);
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bottom-bar button:hover {
+  color: var(--ink);
+}
+
+.bottom-bar button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.bottom-bar svg {
+  flex: none;
+}
+
+.bottom-bar span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.identity {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr 1fr;
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.identity legend {
+  padding: 0 8px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.identity legend .muted {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.identity label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.save-dialog p.muted {
+  margin: 0;
+  font-size: 12px;
+}
+
+.quick-actions ul {
+  min-height: 160px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quick-actions li {
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.quick-actions li:hover {
+  background: var(--surface-hover);
+}
+
+.quick-actions li[aria-selected="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.quick-actions li[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}

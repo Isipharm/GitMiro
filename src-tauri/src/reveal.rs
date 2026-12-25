@@ -52,9 +52,17 @@ fn show(
         Ok(_) => Revealed::FolderOnly,
         Err(outcome) => outcome,
     };
-    let mut command = open_command(&folder);
+    open(&folder, launch).map(|()| outcome)
+}
+
+/// Opens a folder.
+pub(crate) fn open(
+    folder: &Path,
+    launch: impl Fn(&mut Command) -> io::Result<bool>,
+) -> Result<(), String> {
+    let mut command = open_command(folder);
     match launch(&mut command) {
-        Ok(true) => Ok(outcome),
+        Ok(true) => Ok(()),
         Ok(false) => Err("The file manager could not open the folder".to_owned()),
         Err(error) => Err(format!(
             "Could not start the file manager ({}): {error}",

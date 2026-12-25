@@ -9,6 +9,7 @@ import { createAutoRefresh, keepInPlace, nextFocus, trackHold } from "./auto-ref
 import { type FolderRow, type Row, folderBytes, holds } from "./changed-files";
 import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
 import { BlameView } from "./Blame";
+import { type Identities, type Identity, type SignOff, AuthorDialog, BottomBar, QuickActions, SignOffDialog } from "./BottomBar";
 import { cloneDestination, cloneFolderName } from "./clone";
 import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict-blocks";
 import { ConflictResolver } from "./ConflictResolver";
@@ -74,7 +75,7 @@ import { type Tabs, closeTab, holdRepository, keepTabs, nameOf, openTab, readTab
 import { type TagHandle, TagActions } from "./TagActions";
 import { type Commands, Toolbar } from "./Toolbar";
 import type { CheckoutPreparation } from "./tag-actions";
-import { type MenuGroups, branchMenu, commitFileMenu, commitMenu, copyPaths, fileMenu, systemPath } from "./menus";
+import { type MenuGroups, type MenuItem, branchMenu, commitFileMenu, commitMenu, copyPaths, fileMenu, systemPath } from "./menus";
 import {
   type FetchPrompt,
   type FetchReport,
@@ -148,21 +149,24 @@ type RepositorySummary = {
   autostash_kept: boolean;
 };
 
-type CommitIdentity = { name: string | null; email: string | null };
-type CommitMetadata = {
+type CommitMetadata = Identities & {
   draft: string;
   previous_message: string | null;
   /** The message left unfinished while amending this very HEAD. */
   amend_draft: string | null;
-  local_identity: CommitIdentity;
-  global_identity: CommitIdentity;
 };
 
 /** What an amend of HEAD starts from. */
 const amendMessage = (commit: CommitMetadata) => commit.amend_draft ?? commit.previous_message ?? "";
 
-function hasIdentity({ local_identity: local, global_identity: global }: CommitMetadata) {
-  return !!((local.name?.trim() || global.name?.trim()) && (local.email?.trim() || global.email?.trim()));
+/** Who makes the commits: the identity of the repository, else that of all of them. */
+function identityInUse({ local_identity: local, global_identity: global }: Identities) {
+  return { name: local.name?.trim() || global.name?.trim() || undefined, email: local.email?.trim() || global.email?.trim() || undefined };
+}
+
+function hasIdentity(commit: CommitMetadata) {
+  const { name, email } = identityInUse(commit);
+  return !!(name && email);
 }
 
 type RepositoryStatus = {
@@ -323,6 +327,10 @@ type Page = {
   /** Before the tab goes. False when something still runs there, which the page says: the tab stays. */
   close: () => Promise<boolean>;
   say: (text: string) => void;
+  /** Another page has saved the identity of all the repositories. */
+  identify: (global: Identity) => void;
+  /** On the page of an empty tab. */
+  clone: () => void;
 };
 
 /** What the page of a tab asks of the window. */
@@ -332,6 +340,8 @@ type TabHost = {
   hold: (id: number, path: string) => boolean;
   /** Shows the repository at `path` in a tab of its own. */
   open: (path: string) => void;
+  /** Asks what to clone, in a new tab. */
+  clone: () => void;
 };
 
 /**
@@ -435,6 +445,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [refFilter, setRefFilter] = useState("");
   const [foldedRemotes, setFoldedRemotes] = useState<string[]>([]);
   const [paneWidths, setPaneWidths] = usePaneWidths(shown);
+  const [barWindow, setBarWindow] = useState<{ identities: Identities } | { signOff: SignOff } | "actions" | null>(null);
   const syncRef = useRef<SyncHandle>(null);
   const commandsRef = useRef<Commands>(null);
   const tagsRef = useRef<TagHandle>(null);
@@ -1776,6 +1787,51 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     terminal: { run: () => void openTerminal(repository?.path ?? "") },
   };
   commandsRef.current = commands;
+  const quickActions: MenuItem[] = [
+    { label: "Open repository in file manager", run: () => void openFolder() },
+    { label: "Clone new repository", run: tabs.clone },
+    { label: "Refresh repository data", ...commands.refresh },
+    { label: "Signoff config", run: () => void openBarWindow("sign-off") },
+  ];
+
+  async function openFolder() {
+    setError(null);
+    try {
+      await invoke("open_repository_folder", { path: repository?.path });
+      setActivity("Opened the folder of the repository");
+    } catch (error) {
+      setError(String(error));
+    }
+  }
+
+  const showIdentities = (identities: Partial<Identities>) =>
+    setRepository((current) => current && { ...current, commit: { ...current.commit, ...identities } });
+
+  /** With what Git has now, which a terminal may have changed. */
+  async function openBarWindow(name: "author" | "sign-off") {
+    const path = repository?.path;
+    setError(null);
+    try {
+      if (name === "sign-off") return setBarWindow({ signOff: await invoke<SignOff>("read_sign_off", { path }) });
+      const identities = await invoke<Identities>("read_identities", { path });
+      showIdentities(identities);
+      setBarWindow({ identities });
+    } catch (error) {
+      setError(String(error));
+    }
+  }
+
+  async function saveIdentities(global: Identity, local: Identity) {
+    const identities = await invoke<Identities>("save_identities", { path: repository?.path, global, local });
+    showIdentities(identities);
+    for (const page of tabs.pages.values()) page.identify(identities.global_identity);
+    setActivity("Git identity saved");
+  }
+
+  async function saveSignOff(signOff: SignOff) {
+    await invoke("save_sign_off", { path: repository?.path, signOff });
+    setActivity(`Sign-off ${signOff.enabled ? "enabled" : "disabled"} for this repository`);
+  }
 
   const readNextPage = ({ path, history_refs: historyRefs, next_skip: skip, graph_state: graphState }: RepositorySummary, until?: number) =>
     invoke<CommitPage>("load_more_commits", { path, historyRefs, skip, until, graphState });
@@ -2210,7 +2266,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   // At each render: `close` saves the message as it is now.
   useEffect(() => {
-    tabs.pages.set(id, { close, say: setActivity });
+    tabs.pages.set(id, { close, say: setActivity, identify: (global_identity) => showIdentities({ global_identity }), clone: openClonePrompt });
     return () => void tabs.pages.delete(id);
   });
 
@@ -2936,6 +2992,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               </div>
             </aside>}
           </div>
+          <BottomBar {...identityInUse(repository.commit)} onAuthor={() => void openBarWindow("author")} onActions={() => setBarWindow("actions")} />
         </section>
       ) : starting ? (
         <section className="welcome-panel">
@@ -3229,6 +3286,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         </dialog>
       )}
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {barWindow === "actions" ? <QuickActions actions={quickActions} onClose={() => setBarWindow(null)} />
+        : barWindow && "signOff" in barWindow ? <SignOffDialog signOff={barWindow.signOff} onSave={saveSignOff} onClose={() => setBarWindow(null)} />
+        : barWindow && <AuthorDialog identities={barWindow.identities} onSave={saveIdentities} onClose={() => setBarWindow(null)} />}
     </>
   );
 });
@@ -3248,6 +3308,10 @@ function App() {
       return !!tabsRef.current?.list.some((tab) => tab.id === id);
     },
     open: (path) => change((tabs) => openTab(tabs, path)),
+    clone() {
+      flushSync(() => change((tabs) => openTab(tabs)));
+      host.pages.get(tabsRef.current!.selected)?.clone();
+    },
   }));
   const title = nameOf(tabs?.list.find(({ id }) => id === tabs.selected)?.path ?? null);
 

@@ -1,10 +1,11 @@
-// Issue #73, Windows E2E: the context menus, the toolbar, the side panel and the shortcuts, on a real Tauri executable and real Git repositories
-// (harness of GM-112). Clicks and keys are real events inside the page, except on a text field: its menu is the one of the WebView,
+// Issue #73, Windows E2E: the context menus, the toolbar, the side panel, the shortcuts and the bottom bar with its windows, on a
+// real Tauri executable and real Git repositories (harness of GM-112). Clicks and keys are real events inside the page, except on a text field: its menu is the one of the WebView,
 // which would open on the screen. The clipboard is the user's: only the text given to it is checked.
-// Usage: node docs/issue-73/e2e-actions.mjs <exe> <out-dir> [branches|commits|others|files|versions|toolbar|panel|shortcuts]
+// Usage: node docs/issue-73/e2e-actions.mjs <exe> <out-dir> [branches|commits|others|files|versions|toolbar|panel|shortcuts|author|actions]
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, alerted, box, branch, button, cdp, check, clickOn as click, closed, commit, content, create, escape, ev, flat, gainFocus, git, has, head, ipc, key, listed, main, openRepository, run, said, shot, sleep, state, text, wait, withRemote, work, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, alerted, box, branch, button, cdp, check, clickOn as click, closed, commit, content, create, escape, ev, flat, gainFocus, git, gitConfig, has, head, ipc, key, listed, main, openRepository, run, said, shot, sleep, state, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
 const MENU = ".context-menu [role=menu]", SIDE = ".reference-sidebar";
 const item = (label) => `[...document.querySelectorAll('${MENU} button')].find((e)=>e.textContent===${JSON.stringify(label)})`;
@@ -452,4 +453,93 @@ async function shortcuts() {
   check("no error", await alerted() === "", await alerted());
 }
 
-await main(fileURLToPath(import.meta.url), { branches, commits, others, files, versions, toolbar, panel, shortcuts });
+const AUTHOR = "document.querySelector('.bottom-bar button')", ACTIONS = "document.querySelector('.bottom-bar button:last-child')";
+const author = () => text(".bottom-bar button");
+const SAVE = button(DIALOG, "Save");
+const values = () => ev(`return [...document.querySelectorAll('${DIALOG} input:not([type=checkbox])')].map((e)=>e.value||'('+e.placeholder+')').join(', ')`);
+async function commitFromPage(repo, message) {
+  await type("commit-message", message); await click(button(".commit-composer", "Commit staged changes"));
+  await wait("/^Committed/.test(document.querySelector('.activity').innerText)");
+  return git(repo, "log", "-1", "--format=%an <%ae>%n%B");
+}
+
+async function author_() {
+  const repo = create("project", { "f.txt": "1\n" }), other = create("second", { "f.txt": "1\n" });
+  const global = (key) => git(repo, "config", "--global", "--default", "not set", key), local = (key) => git(repo, "config", "--local", "--default", "not set", key);
+  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: PICKER });
+  await openRepository(repo);
+  check("the bar tells who makes the commits", await wait(`/GM-112 <gm112@example.invalid>/.test(${AUTHOR}.innerText)`), await author());
+  git(repo, "config", "user.email", "terminal@example.invalid");
+  await click(AUTHOR);
+  check("the window shows what Git has now, also when it was changed in a terminal", await heading() === "Git identity" && await values() === "GM-112, gm112@example.invalid, (GM-112), terminal@example.invalid", await values());
+  await shot("author");
+  await type("local-name", 'Zoé "Z" B'); await type("local-email", " ");
+  const before = readFileSync(gitConfig, "utf8");
+  await click(SAVE);
+  check("an empty value goes back to the global one", await closed() && await said("Git identity saved") && local("user.name") === 'Zoé "Z" B' && local("user.email") === "not set" && await author() === 'Zoé "Z" B <gm112@example.invalid>', `${local("user.name")} ${local("user.email")} / ${await author()}`);
+  check("the global configuration is left alone, the focus is back on the bar", readFileSync(gitConfig, "utf8") === before && await focused(AUTHOR));
+  write(repo, "f.txt", "2\n"); git(repo, "add", "f.txt"); await press("F5"); await wait(file(STAGED, "f.txt"));
+  const made = await commitFromPage(repo, "Mine");
+  check("the next commit has it", made === 'Zoé "Z" B <gm112@example.invalid>\nMine', made);
+
+  // Another program holds the global configuration.
+  writeFileSync(`${gitConfig}.lock`, ""); await click(AUTHOR); await heading(); await type("global-email", "new@example.invalid"); await click(SAVE);
+  check("when it cannot be saved the window says why and keeps what is typed", await wait(`/could not lock config file/.test(document.querySelector('${DIALOG} [role=alert]')?.innerText)`) && (await values()).includes("new@example.invalid") && global("user.email") === "gm112@example.invalid", await text(`${DIALOG} [role=alert]`));
+  rmSync(`${gitConfig}.lock`);
+  await press("Ctrl+B"); await click(SAVE);
+  check("then it can be saved again", await closed() && global("user.email") === "new@example.invalid" && await author() === 'Zoé "Z" B <new@example.invalid>', await author());
+
+  // Another tab, without an identity of its own.
+  await press("Ctrl+T"); await wait("document.getElementById('open-repository')"); await ev(`window.chosen=${JSON.stringify(other)}`); await press("Ctrl+O");
+  await wait("document.querySelector('.repository-heading h1')?.textContent==='second'");
+  await click(AUTHOR); await heading(); await type("global-name", ""); await key("Delete", "Delete", 46); await type("global-email", ""); await key("Delete", "Delete", 46); await click(SAVE);
+  check("without a name or an e-mail the bar says so", await closed() && await author() === "Name not set <Email not set>" && global("user.name") === "not set", `${await author()} / ${global("user.name")}`);
+  await key("Tab", "Tab", 9, { modifiers: 10 }); await wait("document.querySelector('.repository-heading h1')?.textContent==='project'");
+  check("the other tabs follow", await author() === 'Zoé "Z" B <Email not set>', await author());
+  check("no error", await alerted() === "", await alerted());
+}
+
+const quick = () => ev("return [...document.querySelectorAll('.quick-actions li')].map((e)=>(e.getAttribute('aria-selected')==='true'?'> ':'')+e.innerText).join(', ')");
+const down = () => key("ArrowDown", "ArrowDown", 40), up = () => key("ArrowUp", "ArrowUp", 38), enter = () => key("Enter", "Enter", 13, { text: "\r" });
+
+async function quickActions() {
+  const repo = create("project", { "f.txt": "1\n" });
+  // No window of the file manager opens on the screen.
+  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: "(()=>{const real=window.fetch;window.fetch=(url,options)=>/open_repository_folder$/.test(String(url))?(window.opened=options.body,Promise.resolve(new Response('null',{headers:{'Content-Type':'application/json','Tauri-Response':'ok'}}))):real(url,options)})()" });
+  await openRepository(repo);
+  await click(ACTIONS);
+  check("the first action is selected", await quick() === "> Open repository in file manager, Clone new repository, Refresh repository data, Signoff config" && await focused("document.querySelector('.quick-actions input')"), await quick());
+  await shot("quick-actions");
+  await up(); check("the arrows stop at the ends", (await quick()).startsWith("> Open")); for (let at = 0; at < 5; at++) await down();
+  check("at the last one too", (await quick()).endsWith("> Signoff config"), await quick());
+  await cdp("Input.insertText", { text: "RE" });
+  check("the filter selects the first one it leaves", await quick() === "> Open repository in file manager, Clone new repository, Refresh repository data", await quick());
+  await cdp("Input.insertText", { text: "f" }); await enter();
+  check("Enter runs it, and does not open them again", await said("Repository read again") && await focused(ACTIONS) && !await has(DIALOG));
+  await click(ACTIONS); await cdp("Input.insertText", { text: "xyz" }); await enter();
+  check("nothing found, nothing run", await wait("document.querySelector('.quick-actions').innerText.includes('No matching action.')") && await has(".quick-actions"));
+  await escape(); check("Escape closes them", await focused(ACTIONS));
+  await click(ACTIONS); await enter();
+  check("the folder of the repository is opened", await said("Opened the folder of the repository") && JSON.parse(await ev("return typeof window.opened==='string'?window.opened:new TextDecoder().decode(window.opened)")).path === repo.replaceAll("\\", "/"), await ev("return String(window.opened)"));
+
+  await click(ACTIONS); await click("document.querySelector('.quick-actions li:last-child')");
+  check("the sign-off, off at first", await heading() === "Edit sign-off" && await values() === "Signed-off-by: %user <%email>" && !await ev(`return ${box("Enable sign-off")}.checked`), await values());
+  await shot("sign-off");
+  await click(box("Enable sign-off")); await click(SAVE);
+  check("it is enabled for the repository", await closed() && await said("Sign-off enabled for this repository") && git(repo, "config", "--file", join(repo, ".git", "gitnuro"), "--list") === "signoff.format=Signed-off-by: %user <%email>\nsignoff.enabled=true" && await focused(ACTIONS));
+  write(repo, "f.txt", "2\n"); git(repo, "add", "f.txt"); await press("F5"); await wait(file(STAGED, "f.txt"));
+  const signed = "Signed\n\nSigned-off-by: GM-112 <gm112@example.invalid>", made = await commitFromPage(repo, "Signed");
+  check("the commits are signed off", made.endsWith(signed), made);
+  await click(box_("Amend previous commit")); await wait("document.getElementById('commit-message').value.includes('Signed-off-by')"); await click(button(".commit-composer", "Amend"));
+  await wait("/^Amended/.test(document.querySelector('.activity').innerText)");
+  check("an amend does not repeat the line", git(repo, "log", "-1", "--format=%B") === signed, git(repo, "log", "-1", "--format=%B"));
+  writeFileSync(join(repo, ".git", "gitnuro"), "[signoff\n"); await click(ACTIONS); await click("document.querySelector('.quick-actions li:last-child')");
+  check("a file that cannot be read is said", await wait("/The sign-off of the repository cannot be read: .*bad config/.test(document.querySelector('[role=alert]')?.innerText)") && !await has(DIALOG), await alerted());
+
+  await click(ACTIONS); await cdp("Input.insertText", { text: "clone" }); await enter();
+  check("another repository is cloned in its own tab", await wait("document.querySelector('dialog[open] #clone-source')") && await ev("return document.querySelectorAll('.tab-bar [role=tab]').length") === 2);
+  await escape(); check("no error there", await has(".welcome-panel") && await alerted() === "", await alerted());
+}
+const box_ = (label) => `[...document.querySelectorAll('.commit-composer label')].find((e)=>e.textContent.includes(${JSON.stringify(label)}))?.querySelector('input')`;
+
+await main(fileURLToPath(import.meta.url), { branches, commits, others, files, versions, toolbar, panel, shortcuts, author: author_, actions: quickActions });
