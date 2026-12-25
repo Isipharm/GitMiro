@@ -13,7 +13,7 @@ const ARROWS = { Up: 38, Down: 40, Left: 37, Right: 39 };
 const target = (list, path) => `document.querySelector(${JSON.stringify(`${list} .commit-target-button[title=${JSON.stringify(path)}]`)})`;
 const labelled = (list, label) => `document.querySelector(${JSON.stringify(`${list} [aria-label=${JSON.stringify(label)}]`)})`;
 /** The button of the row of a file or a folder that stages or unstages it. */
-const action = (list, path) => `${target(list, path)}.closest('li').querySelector('.status-actions button:last-child')`;
+const action = (list, path) => `${target(list, path)}.closest('li').querySelector('.status-actions > button:last-child')`;
 /** The rows as they show, one a line, two spaces a level: `- src 3` for a folder, `+ src 3` once folded, `M a.txt`. */
 const rows = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>{
   const words=(e)=>e.innerText.replace(/\\s+/g,' ').trim(),row=li.querySelector('.commit-target-button'),open=row.getAttribute('aria-expanded');
