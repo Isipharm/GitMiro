@@ -48,8 +48,13 @@ export function TagActions({ path, target, refreshKey, selectedCommit, busy, onN
 
   async function reload() {
     const request = ++listRequest.current;
-    try { const result = await invoke<TagList>("list_tags", { path }); if (request === listRequest.current) { setList(result); setError(null); } }
-    catch (e) { if (request === listRequest.current) setError(String(e)); }
+    try {
+      const result = await invoke<TagList>("list_tags", { path });
+      if (request !== listRequest.current) return;
+      setList(result); setError(null);
+      // An open dialog shows its tag as it is now: only that one can be confirmed.
+      setSelected((shown) => result.tags.find((tag) => tag.refname && tag.refname === shown?.refname && tag.ref_object_id !== shown.ref_object_id) ?? shown);
+    } catch (e) { if (request === listRequest.current) setError(String(e)); }
   }
   useEffect(() => {
     setError(null); setNotice("");
