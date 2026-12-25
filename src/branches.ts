@@ -383,6 +383,20 @@ export async function runBranchMutation<Summary>(invoke: Invoke, path: string, {
   return { summary, error, reloadError, branches, branchesError };
 }
 
+/** `upstream`: the remote branch of the same name that a local one follows. */
+export type GitReference = { id: string; name: string; kind: "local" | "remote" | "tag"; upstream: string | null };
+
+/** The labels of a commit (issue #70). When `merged`, a branch and the remote one that it follows make one if both are here:
+ * `followed` is set on the local one, and the other is left out. */
+export function commitLabels(references: GitReference[], merged: boolean): Array<GitReference & { followed?: boolean }> {
+  const names = new Set(references.filter(({ kind }) => kind === "remote").map(({ name }) => name));
+  const followed = references.filter(({ upstream }) => merged && upstream && names.has(upstream));
+  const upstreams = new Set(followed.map(({ upstream }) => upstream));
+  return references
+    .filter(({ kind, name }) => kind !== "remote" || !upstreams.has(name))
+    .map((reference) => followed.includes(reference) ? { ...reference, followed: true } : reference);
+}
+
 /** Drops answers that no longer apply: any request made for another (or a reopened) repository, and, for
  * `latestWins` requests, every one but the last. */
 export function createRequestGuard() {

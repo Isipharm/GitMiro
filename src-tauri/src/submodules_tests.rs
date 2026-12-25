@@ -5,8 +5,10 @@ use crate::branches::tests::{everything, refused};
 use crate::clone_tests::{git_without_credential_helpers, local_server};
 use crate::discard::tests::{files, lists};
 use crate::fetch::Context;
+use crate::network::tests::proxied;
 use crate::regression_tests::{TempRepo, git_in};
 use crate::reveal::tests::link_outside;
+use crate::settings::{self, ProxyType};
 use crate::test_dirs::TempDir;
 use std::{
     fs,
@@ -343,6 +345,19 @@ fn a_download_that_fails_leaves_nothing() {
         })
     });
     assert!(error.contains("Cancelled. Nothing was changed"), "{error}");
+
+    // The Git that the first one starts goes through the proxy of the settings too (issue #70).
+    address("http://server.invalid/lib.git");
+    let answer = "HTTP/1.1 418 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    proxied(
+        ProxyType::Http,
+        "127.0.0.1",
+        local_server(Some(answer)),
+        None,
+    );
+    let error = refused(&clone, || update(&clone));
+    assert!(error.contains("returned error: 418"), "{error}");
+    settings::tests::CURRENT.set(None);
     address(&url(&fx.lib));
 
     // A commit that its author did not push.

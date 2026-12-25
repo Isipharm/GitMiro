@@ -4,23 +4,30 @@
 //! or written. See `docs/gm77-settings-storage.md`.
 //!
 //! Rules: loading never writes; a missing file means defaults; a file that cannot be read or that a newer GitMiro
-//! wrote is never replaced; an invalid file is kept under another name before the first save replaces it; a save
-//! writes a temporary file and renames it over the old one, so an interrupted save leaves the old file intact.
-//! Any change to `Settings` (a field, or a value of a field) must bump `CURRENT_VERSION` and migrate older files
-//! (version 1 to 2: GM-79, in `read_stored`).
+//! wrote is never replaced; a file with something invalid is kept under another name before the first save replaces it;
+//! a save writes a temporary file and renames it over the old one, so an interrupted save leaves the old file intact.
+//! Any change to `Settings` (a field, or a value of a field) must bump `CURRENT_VERSION`: an older GitMiro then leaves
+//! the file alone. An older file needs no migration as long as its fields keep their meaning: each one is read alone,
+//! over the defaults (`read_fields`).
 
+use crate::push::Mode;
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
+use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Write},
+    num::NonZeroU16,
     path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Version 2 (GM-79): Dark Blue and Custom themes, and the custom theme itself. Version 1 files are migrated on load.
-const CURRENT_VERSION: u64 = 2;
+/// Version 2 (GM-79): Dark Blue and Custom themes, and the custom theme itself. Version 3 (issue #70): all but the theme.
+const CURRENT_VERSION: u64 = 3;
 const FILE_NAME: &str = "settings.json";
+/// Longer than any path that Git can open.
+const MAX_TEXT_BYTES: usize = 4096;
 /// Kotlin GitMiro has no limit; 32 lane colors is far more than a log shows side by side. Same limit in `src/theme.ts`.
 const MAX_GRAPH_COLORS: usize = 32;
 
@@ -127,8 +134,62 @@ pub(crate) struct CustomTheme {
     graph_colors: Option<Vec<Color>>,
 }
 
-/// Every field is required: the file and the page must send the whole set (no partial update).
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+/// The space around the rows of the lists.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LinesHeight {
+    Spaced,
+    Compact,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AvatarProvider {
+    Gravatar,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ProxyType {
+    Http,
+    Socks,
+}
+
+/// Text for one line: a path, a name, a format.
+fn line<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text.len() > MAX_TEXT_BYTES || text.chars().any(char::is_control) {
+        return Err(D::Error::custom("a text is too long or not on one line"));
+    }
+    Ok(text)
+}
+
+/// A host name or an address, without anything else of a URL.
+fn host<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let host = line(deserializer)?;
+    let plain = |c: char| c.is_alphanumeric() || "-._:[]".contains(c);
+    if host.is_empty()
+        || host.chars().all(plain) && tauri::Url::parse(&format!("http://{host}:1")).is_ok()
+    {
+        return Ok(host);
+    }
+    Err(D::Error::custom("the host name of the proxy is not valid"))
+}
+
+/// In percent, as the page offers it.
+fn scale<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u16, D::Error> {
+    let scale = u16::deserialize(deserializer)?;
+    if (75..=300).contains(&scale) && scale % 25 == 0 {
+        return Ok(scale);
+    }
+    Err(D::Error::custom("the scale must be 75 to 300, by 25"))
+}
+
+/// Every field is required: the page must send the whole set (no partial update). A file may lack some (`read_fields`).
+/// Named as in the Kotlin GitMiro when they mean the same thing. No secret: the password of the proxy is asked for when
+/// Git needs it (`credentials.rs`).
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Settings {
     pub(crate) theme: Theme,
@@ -136,44 +197,110 @@ pub(crate) struct Settings {
     /// picked again. `Option::deserialize` makes the key required (serde would default a missing `Option` to `None`).
     #[serde(deserialize_with = "Option::deserialize")]
     pub(crate) custom_theme: Option<Box<CustomTheme>>, // boxed: 28 colors would make every `Settings` large
+    #[serde(deserialize_with = "scale")]
+    pub(crate) scale_ui: u16,
+    pub(crate) lines_height: LinesHeight,
+    pub(crate) avatar_provider: AvatarProvider,
+    /// The unstaged changes come first.
+    pub(crate) swap_status_panes: bool,
+    /// One label in the history for a branch and the remote one that it follows, on the same commit.
+    pub(crate) merge_tracked_branches_in_log: bool,
+    /// The system decides, not the three that follow.
+    pub(crate) date_format_use_default: bool,
+    /// A Java date pattern: the page reads it (`src/dates.ts`).
+    #[serde(deserialize_with = "line")]
+    pub(crate) date_format_custom_format: String,
+    pub(crate) date_format_is_24h: bool,
+    /// Today and Yesterday.
+    pub(crate) date_format_use_relative: bool,
+    /// Where the clone dialog starts; empty for nowhere.
+    #[serde(deserialize_with = "line")]
+    pub(crate) clone_default_directory: String,
+    // What the dialogs of a merge, a pull and a push propose first.
+    pub(crate) fast_forward_merge: bool,
+    pub(crate) auto_stash_on_merge: bool,
+    pub(crate) pull_with_rebase: bool,
+    pub(crate) push_mode: Mode,
+    /// `false`: the configuration of Git decides.
+    pub(crate) use_proxy: bool,
+    pub(crate) proxy_type: ProxyType,
+    #[serde(deserialize_with = "host")]
+    pub(crate) proxy_host_name: String,
+    pub(crate) proxy_port_number: NonZeroU16,
+    pub(crate) proxy_use_auth: bool,
+    #[serde(deserialize_with = "line")]
+    pub(crate) proxy_host_user: String,
+    /// `true`: the configuration of Git decides, which verifies unless it says otherwise.
+    pub(crate) verify_ssl: bool,
+    pub(crate) cache_credentials_in_memory: bool,
+    /// A path or the name of a program; empty for the terminal of the system.
+    #[serde(deserialize_with = "line")]
+    pub(crate) terminal_path: String,
+}
+
+/// Those of the Kotlin GitMiro (`SettingsDefaults.kt`, `DataStoreAppSettingsRepository.kt`).
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::System,
+            custom_theme: None,
+            scale_ui: 100,
+            lines_height: LinesHeight::Spaced,
+            avatar_provider: AvatarProvider::Gravatar,
+            swap_status_panes: false,
+            merge_tracked_branches_in_log: true,
+            date_format_use_default: true,
+            date_format_custom_format: "dd MMM yyyy".to_owned(),
+            date_format_is_24h: true,
+            date_format_use_relative: true,
+            clone_default_directory: String::new(),
+            fast_forward_merge: true,
+            auto_stash_on_merge: true,
+            pull_with_rebase: false,
+            push_mode: Mode::Normal,
+            use_proxy: false,
+            proxy_type: ProxyType::Http,
+            proxy_host_name: String::new(),
+            proxy_port_number: const { NonZeroU16::new(80).unwrap() },
+            proxy_use_auth: false,
+            proxy_host_user: String::new(),
+            verify_ssl: true,
+            cache_credentials_in_memory: true,
+            terminal_path: String::new(),
+        }
+    }
 }
 
 impl Settings {
+    /// What no field can tell alone.
     fn check(&self) -> Result<(), &'static str> {
         if self.theme == Theme::Custom && self.custom_theme.is_none() {
             return Err("the custom theme is selected but missing");
+        }
+        if self.use_proxy && self.proxy_host_name.is_empty() {
+            return Err("the proxy has no host name");
         }
         Ok(())
     }
 }
 
-/// Version 1 (GM-77): the theme only, with these three values.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SettingsV1 {
-    theme: ThemeV1,
+/// The settings in use, for the commands of the backend: `None` until they are loaded.
+static CURRENT: Mutex<Option<Settings>> = Mutex::new(None);
+
+pub(crate) fn current() -> Settings {
+    #[cfg(not(test))]
+    let settings = CURRENT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    // Each test has its own: they run at the same time.
+    #[cfg(test)]
+    let settings = tests::CURRENT.with_borrow(Clone::clone);
+    settings.unwrap_or_default()
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ThemeV1 {
-    System,
-    Light,
-    Dark,
-}
-
-impl From<SettingsV1> for Settings {
-    fn from(v1: SettingsV1) -> Self {
-        let theme = match v1.theme {
-            ThemeV1::System => Theme::System,
-            ThemeV1::Light => Theme::Light,
-            ThemeV1::Dark => Theme::Dark,
-        };
-        Self {
-            theme,
-            custom_theme: None,
-        }
-    }
+pub(crate) fn set_current(settings: Settings) {
+    *CURRENT.lock().unwrap_or_else(PoisonError::into_inner) = Some(settings);
 }
 
 #[derive(Debug, Serialize)]
@@ -181,15 +308,67 @@ pub(crate) struct LoadedSettings {
     pub(crate) settings: Settings,
     /// Why the defaults are shown instead of the saved settings, for the page to tell the user.
     pub(crate) notice: Option<String>,
+    /// The language and region whose formats Windows uses, which may not be those of its windows; elsewhere, the WebView knows.
+    region: Option<String>,
+}
+
+impl LoadedSettings {
+    fn new(settings: Settings, notice: Option<String>) -> Self {
+        Self {
+            settings,
+            notice,
+            region: region(),
+        }
+    }
+
+    pub(crate) fn defaults(reason: String) -> Self {
+        let notice = format!("{reason}. Default settings are used and will not be saved.");
+        Self::new(Settings::default(), Some(notice))
+    }
+}
+
+#[cfg(windows)]
+fn region() -> Option<String> {
+    use windows_sys::Win32::Globalization::GetUserDefaultLocaleName;
+    let mut name = [0; 85]; // LOCALE_NAME_MAX_LENGTH
+    // SAFETY: the size is that of the text, which is only read when the call succeeds: its length then, with the final zero.
+    let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), name.len() as i32) };
+    let name =
+        String::from_utf16(name.get(..usize::try_from(length).ok()?.checked_sub(1)?)?).ok()?;
+    // What follows is a way to sort: `es-ES_tradnl`.
+    name.split('_').next().map(str::to_owned)
+}
+
+#[cfg(not(windows))]
+fn region() -> Option<String> {
+    None
 }
 
 enum Stored {
     Missing,
     Valid(Settings),
-    /// Unparseable, truncated, or an unknown layout. Safe to keep aside and replace.
-    Invalid(String),
+    /// All or some of it cannot be used: what can be, and why. Safe to keep aside and replace.
+    Invalid(Settings, String),
     /// Written by a newer GitMiro, or unreadable: never replaced.
     Locked(String),
+}
+
+/// What can be used of a file, over the defaults, and the names of what cannot: a value edited by hand costs this value
+/// only. In the order of the names: `theme` comes after the `custom_theme` it needs, `use_proxy` after its host.
+fn read_fields(file: BTreeMap<String, Value>) -> (Settings, Vec<String>) {
+    let mut settings = Settings::default();
+    let mut refused = Vec::new();
+    for (name, value) in file {
+        let mut tried = serde_json::to_value(&settings).expect("settings are plain data");
+        let known = tried.get(&name).is_some();
+        tried[&name] = value;
+        match serde_json::from_value::<Settings>(tried) {
+            Ok(read) if read.check().is_ok() => settings = read,
+            _ if known => refused.push(name),
+            _ => refused.push("[unknown name]".to_owned()), // the file could hold anything
+        }
+    }
+    (settings, refused)
 }
 
 fn read_stored(path: &Path) -> Stored {
@@ -204,67 +383,62 @@ fn read_stored(path: &Path) -> Stored {
             ));
         }
     };
-    // Messages name a position, never the content: a hand-edited file could hold anything.
-    let invalid = |error: serde_json::Error| {
-        Stored::Invalid(format!(
-            "{} is not valid (line {}, column {})",
-            path.display(),
-            error.line(),
-            error.column()
-        ))
+    let file = path.display();
+    let mut fields: BTreeMap<String, Value> = match serde_json::from_slice(&bytes) {
+        Ok(fields) => fields,
+        // Messages name a position or a setting, never the content: a hand-edited file could hold anything.
+        Err(error) => {
+            return Stored::Invalid(
+                Settings::default(),
+                format!(
+                    "{file} is not valid (line {}, column {})",
+                    error.line(),
+                    error.column()
+                ),
+            );
+        }
     };
-    let mut value: serde_json::Value = match serde_json::from_slice(&bytes) {
-        Ok(value) => value,
-        Err(error) => return invalid(error),
-    };
-    let version = value
-        .as_object_mut()
-        .and_then(|object| object.remove("version"))
-        .and_then(|version| version.as_u64());
-    // A version 1 file is migrated in memory only: loading never writes, the next save writes version 2.
-    let parsed = match version {
-        Some(CURRENT_VERSION) => serde_json::from_value::<Settings>(value),
-        Some(1) => serde_json::from_value::<SettingsV1>(value).map(Settings::from),
+    match fields
+        .remove("version")
+        .and_then(|version| version.as_u64())
+    {
+        Some(1..=CURRENT_VERSION) => (),
         Some(version) if version > CURRENT_VERSION => {
             return Stored::Locked(format!(
-                "{} was written by a newer GitMiro (settings version {version})",
-                path.display()
+                "{file} was written by a newer GitMiro (settings version {version})"
             ));
         }
         _ => {
-            return Stored::Invalid(format!(
-                "{} has no supported settings version",
-                path.display()
-            ));
+            return Stored::Invalid(
+                Settings::default(),
+                format!("{file} has no supported settings version"),
+            );
         }
-    };
-    match parsed {
-        Ok(settings) => match settings.check() {
-            Ok(()) => Stored::Valid(settings),
-            Err(reason) => Stored::Invalid(format!("{} is not valid: {reason}", path.display())),
-        },
-        Err(error) => invalid(error),
+    }
+    let (settings, refused) = read_fields(fields);
+    if refused.is_empty() {
+        Stored::Valid(settings)
+    } else {
+        let refused = refused.join(", ");
+        Stored::Invalid(
+            settings,
+            format!("{file} has settings that GitMiro cannot use: {refused}"),
+        )
     }
 }
 
 pub(crate) fn load(dir: &Path) -> LoadedSettings {
-    let (settings, notice) = match read_stored(&dir.join(FILE_NAME)) {
-        Stored::Missing => (Settings::default(), None),
-        Stored::Valid(settings) => (settings, None),
-        Stored::Invalid(reason) => (
-            Settings::default(),
+    match read_stored(&dir.join(FILE_NAME)) {
+        Stored::Missing => LoadedSettings::new(Settings::default(), None),
+        Stored::Valid(settings) => LoadedSettings::new(settings, None),
+        Stored::Invalid(settings, reason) => LoadedSettings::new(
+            settings,
             Some(format!(
-                "{reason}. Default settings are used; the file is kept under another name on the next save."
+                "{reason}. The defaults are used instead; the file is kept under another name on the next save."
             )),
         ),
-        Stored::Locked(reason) => (
-            Settings::default(),
-            Some(format!(
-                "{reason}. Default settings are used and will not be saved."
-            )),
-        ),
-    };
-    LoadedSettings { settings, notice }
+        Stored::Locked(reason) => LoadedSettings::defaults(reason),
+    }
 }
 
 pub(crate) fn save(dir: &Path, settings: &Settings) -> Result<(), String> {
@@ -275,7 +449,7 @@ pub(crate) fn save(dir: &Path, settings: &Settings) -> Result<(), String> {
     let path = dir.join(FILE_NAME);
     match read_stored(&path) {
         Stored::Locked(reason) => return Err(format!("{reason}; settings were not saved")),
-        Stored::Invalid(_) => keep_aside(&path)?,
+        Stored::Invalid(..) => keep_aside(&path)?,
         Stored::Missing | Stored::Valid(_) => {}
     }
     let mut value = serde_json::to_value(settings).map_err(|error| error.to_string())?;
@@ -326,17 +500,31 @@ fn keep_aside(path: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{CustomTheme, FILE_NAME, Settings, Theme, load, save, temp_file_name};
-    use crate::test_dirs::TempDir;
+pub(crate) mod tests {
+    use super::{
+        CustomTheme, FILE_NAME, LinesHeight, ProxyType, Settings, Theme, load, save, temp_file_name,
+    };
+    use crate::{push::Mode, test_dirs::TempDir};
     use serde_json::{Value, json};
-    use std::fs;
+    use std::{cell::RefCell, fs};
+
+    thread_local! {
+        /// The settings that the commands of this test use.
+        pub(crate) static CURRENT: RefCell<Option<Settings>> = const { RefCell::new(None) };
+    }
 
     fn dark() -> Settings {
         Settings {
             theme: Theme::Dark,
-            custom_theme: None,
+            ..Settings::default()
         }
+    }
+
+    /// The default settings, as the page gets them, with this one changed.
+    fn page_with(name: &str, value: Value) -> Value {
+        let mut settings = serde_json::to_value(Settings::default()).unwrap();
+        settings[name] = value;
+        settings
     }
 
     /// The example of the Kotlin GitMiro README at v1.0.8 (`55969783`), with its 9-digit `onPrimary` typo fixed.
@@ -359,6 +547,7 @@ mod tests {
         Settings {
             theme: Theme::Custom,
             custom_theme: Some(serde_json::from_value(kotlin_readme_theme()).unwrap()),
+            ..Settings::default()
         }
     }
 
@@ -386,6 +575,10 @@ mod tests {
         assert_eq!(loaded.settings.theme, Theme::System);
         assert!(loaded.notice.is_none());
         assert!(!dir.exists(), "loading must not create the folder");
+        // Such as `fr-FR`.
+        let region = loaded.region.unwrap_or_default();
+        assert_eq!(cfg!(windows), region.len() >= 2, "{region}");
+        assert!(!region.contains(['_', '\0']), "{region:?}");
     }
 
     #[test]
@@ -399,9 +592,19 @@ mod tests {
         assert!(loaded.notice.is_none());
         let text = fs::read_to_string(dir.join(FILE_NAME)).unwrap();
         let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        // The defaults of the Kotlin GitMiro, under its names.
         assert_eq!(
             json,
-            json!({ "version": 2, "theme": "dark", "custom_theme": null })
+            json!({
+                "version": 3, "theme": "dark", "custom_theme": null, "scale_ui": 100, "lines_height": "spaced",
+                "avatar_provider": "gravatar", "swap_status_panes": false, "merge_tracked_branches_in_log": true,
+                "date_format_use_default": true, "date_format_custom_format": "dd MMM yyyy",
+                "date_format_is_24h": true, "date_format_use_relative": true, "clone_default_directory": "",
+                "fast_forward_merge": true, "auto_stash_on_merge": true, "pull_with_rebase": false,
+                "push_mode": "normal", "use_proxy": false, "proxy_type": "http", "proxy_host_name": "",
+                "proxy_port_number": 80, "proxy_use_auth": false, "proxy_host_user": "", "verify_ssl": true,
+                "cache_credentials_in_memory": true, "terminal_path": ""
+            })
         );
         assert_eq!(file_names(&dir), [FILE_NAME], "no temporary file left");
     }
@@ -413,11 +616,8 @@ mod tests {
             "not json hunter2",
             "",
             "{\"version\":1,\"theme\":\"hunter2\"}",
-            "{\"version\":1,\"theme\":\"dark\",\"password\":\"hunter2\"}",
-            "{\"version\":1,\"theme\":\"dark_blue\"}",
-            "{\"version\":2,\"theme\":\"dark\"}",
             "{\"version\":2,\"theme\":\"custom\",\"custom_theme\":null}",
-            "{\"version\":2,\"theme\":\"dark\",\"custom_theme\":{\"primary\":\"hunter2\"}}",
+            "{\"version\":3,\"hunter2\":true}",
             "{\"theme\":\"dark\"}",
             "{\"version\":0,\"theme\":\"dark\"}",
             "[1]",
@@ -450,11 +650,45 @@ mod tests {
         }
     }
 
+    /// A value edited by hand, or missing, costs this value only; the file is kept all the same.
+    #[test]
+    fn what_cannot_be_used_takes_its_default_alone() {
+        let root = TempDir::new("settings-partly");
+        let dir = &root.0;
+        let content = json!({
+            "version": 3, "theme": "dark", "custom_theme": { "primary": "hunter2" }, "scale_ui": 110,
+            "lines_height": "compact", "proxy_host_name": "hunter2/", "use_proxy": true, "proxy_type": "socks",
+            "proxy_port_number": 0, "proxy_host_password": "hunter2", "pull_with_rebase": "yes", "push_mode": "force_with_lease"
+        })
+        .to_string();
+        fs::write(dir.join(FILE_NAME), &content).unwrap();
+
+        let loaded = load(dir);
+        let expected = Settings {
+            lines_height: LinesHeight::Compact,
+            proxy_type: ProxyType::Socks,
+            push_mode: Mode::ForceWithLease,
+            ..dark()
+        };
+        assert_eq!(loaded.settings, expected);
+        let notice = loaded.notice.unwrap();
+        let refused = "cannot use: custom_theme, proxy_host_name, [unknown name], proxy_port_number, \
+                       pull_with_rebase, scale_ui, use_proxy. The defaults are used";
+        assert!(notice.contains(refused), "{notice}");
+
+        save(dir, &loaded.settings).unwrap();
+        assert!(load(dir).notice.is_none());
+        assert_eq!(load(dir).settings, expected);
+        let kept = file_names(dir);
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert_eq!(fs::read_to_string(dir.join(&kept[0])).unwrap(), content);
+    }
+
     #[test]
     fn a_file_from_a_newer_version_is_never_replaced() {
         let root = TempDir::new("settings-newer");
         let dir = &root.0;
-        let newer = "{\"version\":3,\"theme\":\"solarized\",\"font\":\"mono\"}";
+        let newer = "{\"version\":4,\"theme\":\"solarized\",\"font\":\"mono\"}";
         fs::write(dir.join(FILE_NAME), newer).unwrap();
 
         let loaded = load(dir);
@@ -478,7 +712,7 @@ mod tests {
 
         let light = Settings {
             theme: Theme::Light,
-            custom_theme: None,
+            ..Settings::default()
         };
         save(dir, &light).unwrap();
         assert_eq!(load(dir).settings, light);
@@ -557,42 +791,75 @@ mod tests {
 
     #[test]
     fn the_page_must_send_a_complete_known_settings_object() {
-        assert!(
-            serde_json::from_str::<Settings>("{\"theme\":\"light\",\"custom_theme\":null}").is_ok()
-        );
-        for rejected in [
-            "{}",
-            "{\"theme\":\"light\"}",
-            "{\"theme\":\"solarized\",\"custom_theme\":null}",
-            "{\"theme\":\"light\",\"custom_theme\":null,\"proxy_host_password\":\"x\"}",
+        for (name, value) in [
+            ("theme", json!("light")),
+            ("scale_ui", json!(75)),
+            ("scale_ui", json!(300)),
+            ("date_format_custom_format", json!("d MMMM 'de' yyyy")),
+            ("clone_default_directory", json!("D:\\dépôts & co")),
+            ("proxy_host_name", json!("proxy-1.example.com")),
+            ("proxy_host_name", json!("192.0.2.7")),
+            ("proxy_host_name", json!("[2001:db8::7]")),
+            ("proxy_port_number", json!(65535)),
         ] {
+            let page = page_with(name, value);
+            let settings: Settings = serde_json::from_value(page.clone()).unwrap();
+            assert_eq!(serde_json::to_value(settings).unwrap(), page);
+        }
+        for (name, value) in [
+            ("theme", json!("solarized")),
+            ("proxy_host_password", json!("x")),
+            ("scale_ui", json!(50)),
+            ("scale_ui", json!(110)),
+            ("scale_ui", json!(325)),
+            ("date_format_custom_format", json!("dd\nMM")),
+            ("terminal_path", json!("C:\\a\0b")),
+            ("terminal_path", json!("x".repeat(4097))),
+            ("proxy_host_name", json!("http://proxy")),
+            ("proxy_host_name", json!("proxy:3128")),
+            ("proxy_host_name", json!("me:secret@proxy")),
+            ("proxy_host_name", json!("proxy/path")),
+            ("proxy_host_name", json!("proxy name")),
+            ("proxy_host_name", json!("2001:db8::7")),
+            ("proxy_port_number", json!(0)),
+            ("proxy_port_number", json!(65536)),
+            ("proxy_type", json!("ftp")),
+        ] {
+            let page = page_with(name, value);
             assert!(
-                serde_json::from_str::<Settings>(rejected).is_err(),
-                "{rejected}"
+                serde_json::from_value::<Settings>(page.clone()).is_err(),
+                "{name}: {}",
+                page[name]
             );
+        }
+        for name in ["theme", "custom_theme", "terminal_path"] {
+            let mut page = page_with(name, Value::Null);
+            page.as_object_mut().unwrap().remove(name);
+            assert!(serde_json::from_value::<Settings>(page).is_err(), "{name}");
         }
     }
 
     #[test]
-    fn a_version_1_file_keeps_its_theme_and_is_migrated_on_the_next_save() {
-        for (v1, theme) in [
-            ("system", Theme::System),
-            ("light", Theme::Light),
-            ("dark", Theme::Dark),
+    fn a_file_of_version_1_or_2_keeps_its_theme_and_is_migrated_on_the_next_save() {
+        for (version, name, theme) in [
+            (1, "system", Theme::System),
+            (1, "light", Theme::Light),
+            (1, "dark", Theme::Dark),
+            (2, "dark_blue", Theme::DarkBlue),
         ] {
-            let root = TempDir::new("settings-v1");
+            let root = TempDir::new("settings-older");
             let dir = &root.0;
-            let content = format!("{{\n  \"theme\": \"{v1}\",\n  \"version\": 1\n}}\n");
+            let content = format!("{{\n  \"theme\": \"{name}\",\n  \"version\": {version}\n}}\n");
             fs::write(dir.join(FILE_NAME), &content).unwrap();
 
             let expected = Settings {
                 theme,
-                custom_theme: None,
+                ..Settings::default()
             };
             for _ in 0..2 {
                 let loaded = load(dir);
-                assert_eq!(loaded.settings, expected, "{v1}");
-                assert!(loaded.notice.is_none(), "{v1}");
+                assert_eq!(loaded.settings, expected, "{name}");
+                assert!(loaded.notice.is_none(), "{name}");
             }
             assert_eq!(
                 fs::read_to_string(dir.join(FILE_NAME)).unwrap(),
@@ -600,13 +867,13 @@ mod tests {
                 "loading must not migrate the file"
             );
 
-            // Saving what was loaded writes version 2, and a second save gives the same bytes (idempotent).
+            // Saving what was loaded writes version 3, and a second save gives the same bytes (idempotent).
             save(dir, &load(dir).settings).unwrap();
             let migrated = fs::read(dir.join(FILE_NAME)).unwrap();
             let json: Value = serde_json::from_slice(&migrated).unwrap();
             assert_eq!(
-                json,
-                json!({ "version": 2, "theme": v1, "custom_theme": null })
+                [&json["version"], &json["theme"]],
+                [&json!(3), &json!(name)]
             );
             save(dir, &load(dir).settings).unwrap();
             assert_eq!(fs::read(dir.join(FILE_NAME)).unwrap(), migrated);
@@ -614,7 +881,7 @@ mod tests {
             assert_eq!(
                 file_names(dir),
                 [FILE_NAME],
-                "a valid version 1 file is not kept aside as invalid"
+                "a valid older file is not kept aside as invalid"
             );
         }
     }
@@ -646,21 +913,25 @@ mod tests {
     }
 
     #[test]
-    fn a_custom_theme_without_its_colors_is_never_saved() {
-        let root = TempDir::new("settings-custom-missing");
+    fn a_custom_theme_without_its_colors_or_a_proxy_without_its_host_is_never_saved() {
+        let root = TempDir::new("settings-incomplete");
         let dir = &root.0;
         save(dir, &custom()).unwrap();
         let before = fs::read(dir.join(FILE_NAME)).unwrap();
-        let error = save(
-            dir,
-            &Settings {
+        for incomplete in [
+            Settings {
                 theme: Theme::Custom,
-                custom_theme: None,
+                ..Settings::default()
             },
-        )
-        .unwrap_err();
-        assert!(error.contains("not saved"), "{error}");
-        assert_eq!(fs::read(dir.join(FILE_NAME)).unwrap(), before);
+            Settings {
+                use_proxy: true,
+                ..Settings::default()
+            },
+        ] {
+            let error = save(dir, &incomplete).unwrap_err();
+            assert!(error.contains("not saved"), "{error}");
+            assert_eq!(fs::read(dir.join(FILE_NAME)).unwrap(), before);
+        }
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { pullSource, type Branch, type Branches, type Invoke } from "./branches";
 import type { Listen, Remotes } from "./remotes";
+import { useSettings } from "./SettingsProvider";
 import { errorMessage, newSyncOperationId, phaseText, pushLocalPreviewArgs, runPush, shortOid, type PushConfirmation, type PushGraph, type PushMode, type PushObservation, type PushPreview, type PushProgress, type PushReport, type PushTags, type RemoteCheck } from "./sync";
 
 type Props = { path: string; branches: Branches | null; remotes: Remotes | null; networkBusy: boolean; locked: boolean; onNetwork: (busy: boolean) => void; onFinished: (path: string, message: string) => void; onPull: (branch: Branch, opener: HTMLElement | null) => void };
@@ -12,6 +13,7 @@ function Id({ id }: { id: string | null | undefined }) { return <code className=
 
 /** Push uses only the Rust snapshots and confirmation tokens returned by its IPC commands; Pull opens the dialog of the branches. */
 export function SyncActions({ path, branches, remotes, networkBusy, locked, onNetwork, onFinished, onPull }: Props) {
+  const settings = useSettings();
   const [push, setPush] = useState<PushDialog | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const pushRef = useRef<HTMLDialogElement>(null);
@@ -46,7 +48,8 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
     if (!branch || locked || operationBusy) return;
     opener.current = from;
     pushContextRef.current = context;
-    setPush({ mode: "normal", remote: branch?.config.remote ?? "", destination: branch?.config.merge?.replace(/^refs\/heads\//, "") ?? branch?.name ?? "", setUpstream: false, tags: false, upstreamBlocked: null, local: null, observation: null, confirmation: null, typed: "", report: null, check: null, error: null, operationId: null, progress: null, cancelling: false });
+    // Git has no lease on a branch that the remote does not have.
+    setPush({ mode: branch.upstream && !branch.upstream.gone ? settings.push_mode : "normal", remote: branch?.config.remote ?? "", destination: branch?.config.merge?.replace(/^refs\/heads\//, "") ?? branch?.name ?? "", setUpstream: false, tags: false, upstreamBlocked: null, local: null, observation: null, confirmation: null, typed: "", report: null, check: null, error: null, operationId: null, progress: null, cancelling: false });
   }
   function cancelNetwork() {
     const id = push?.operationId; if (!id) return;
