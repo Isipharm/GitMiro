@@ -255,7 +255,7 @@ fn a_submodule_is_downloaded_with_those_inside_it() {
     assert!(!clone.path.join(PATH).join("a.txt").exists());
     assert_eq!(lists(&clone), [Vec::<String>::new(), vec![]]);
 
-    // One inside it cannot be downloaded: the submodule itself stays.
+    // One inside it cannot be downloaded: the submodule itself stays, and an update tries again.
     middle.git(&[
         "config",
         "--file",
@@ -269,9 +269,25 @@ fn a_submodule_is_downloaded_with_those_inside_it() {
         .git(&["commit", "--quiet", "--all", "-m", "newer"]);
     let clone = fx.clone();
     let error = run(&clone, update_of("middle")).unwrap_err();
-    assert!(error.starts_with("middle: its files are here"), "{error}");
+    let but = "middle: it is at the recorded commit, but not 'deep' inside it: ";
+    assert!(error.starts_with(but), "{error}");
     assert!(clone.path.join("middle/m.txt").exists());
     assert_eq!(lists(&clone), [Vec::<String>::new(), vec![]]);
+    let folder = clone.path.join("middle");
+    let address = ["config", "--file", ".gitmodules", "submodule.deep.url"];
+    git_in(&folder, &[&address[..], &[&url(&fx.lib)]].concat());
+    run(&clone, update_of("middle")).unwrap();
+    let deep = folder.join("deep");
+    assert!(head(&deep).starts_with("two HEAD, origin/main"));
+
+    // It is updated too, unless something would be lost.
+    commit(&deep, "only here");
+    let error = run(&clone, update_of("middle")).unwrap_err();
+    assert!(error.contains("inside it: HEAD is detached"), "{error}");
+    assert!(!error.contains("Nothing was changed"), "{error}");
+    git_in(&deep, &["branch", "kept"]);
+    run(&clone, update_of("middle")).unwrap();
+    assert!(head(&deep).starts_with("two HEAD, origin/main"));
 }
 
 #[test]
@@ -521,6 +537,11 @@ fn an_addition_that_fails_changes_nothing() {
     repo.write(".gitignore", "/ignored/\n");
     let empty = TempRepo::new();
     let empty = url(&empty);
+    fs::create_dir(repo.path.join("empty")).unwrap();
+    // The folder of a submodule that is not here is empty too.
+    let clone = fx.clone();
+    let error = refused(&clone, || add(&clone, &lib, PATH));
+    assert!(error.contains("already recorded there"), "{error}");
     let before = everything(repo);
     for (url, folder, reason) in [
         ("", "new", "Invalid empty URL"),
@@ -537,13 +558,15 @@ fn an_addition_that_fails_changes_nothing() {
         ("ext::sh -c x", "new", "Enter an HTTPS or SSH"),
         ("https://me:secret@host/lib", "new", "Remove the password"),
         // Git stops half-way.
-        (&empty, "new", "unable to checkout"),
+        (&empty, "some/where/new", "unable to checkout"),
+        (&empty, "empty", "unable to checkout"),
     ] {
         let error = add(repo, url, folder).unwrap_err();
         assert!(error.contains(reason), "{folder}: {error}");
         assert!(error.ends_with("Nothing was changed"), "{error}");
     }
     assert_eq!(everything(repo), before);
+    assert!(repo.path.join("empty").is_dir() && !repo.path.join("some").exists());
     let modules = || {
         fs::read_dir(repo.path.join(".git/modules"))
             .unwrap()
@@ -664,13 +687,20 @@ fn tells_what_a_deletion_loses_and_loses_nothing_else() {
     let elsewhere = TempDir::new("worktree");
     let worktree = elsewhere.0.join("w");
     let args = ["worktree", "add", "--quiet", "--detach"];
-    git_in(
-        &folder,
-        &[&args[..], &[worktree.to_str().unwrap()]].concat(),
-    );
+    git_in(&deep, &[&args[..], &[worktree.to_str().unwrap()]].concat());
     let error = refused(repo, || delete(repo, "middle").map(drop));
     assert!(error.contains("Another submodule or worktree"), "{error}");
-    git_in(&folder, &["worktree", "remove", worktree.to_str().unwrap()]);
+    git_in(&deep, &["worktree", "remove", worktree.to_str().unwrap()]);
+    // Its repository stays when its folder goes.
+    fs::write(deep.join("a.txt"), "stashed\n").unwrap();
+    git_in(&deep, &[&identity[..], &["stash", "--quiet"]].concat());
+    git_in(
+        &folder,
+        &["submodule", "--quiet", "deinit", "--force", "deep"],
+    );
+    fs::remove_dir(&deep).unwrap();
+    let shown = of("middle");
+    assert_eq!((shown.commits, shown.stashes), (2, 2));
     delete(repo, "middle").unwrap();
     assert!(!files(repo).keys().any(|name| name.starts_with("middle")));
 }

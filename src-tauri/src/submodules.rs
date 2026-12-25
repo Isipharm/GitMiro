@@ -15,7 +15,7 @@ use crate::{
     git_in, git_output, git_path, git_path_os_string, git_text, is_gitlink, network_error,
     operation::Paths,
     parse_status, remotes, remove_partial_clone,
-    stash::{self, names},
+    stash::names,
     validate_clone_source, whole_status,
 };
 use serde::{Deserialize, Serialize};
@@ -59,7 +59,7 @@ pub(crate) enum Action {
         url: String,
         folder: String,
     },
-    /// Goes to the recorded commit. A submodule that is not here is downloaded first, with those inside it.
+    /// Goes to the recorded commit, with the submodules inside it. One that is not here is downloaded first.
     Update {
         path: Vec<u8>,
     },
@@ -292,7 +292,27 @@ fn network(context: &Context, folder: &Path, args: &[&str], more: &[&OsStr]) -> 
     Err(format!("{meaning}{error}"))
 }
 
+/// Brings a submodule, then those inside it, until one fails. The others can be asked for once it is opened.
 fn update(root: &Path, path: &[u8], context: &Context) -> Result<(), String> {
+    bring(root, path, context)?;
+    let folder = root.join(git_path_os_string(path)?);
+    for inside in list(&folder)? {
+        // Nobody could bring one that `.gitmodules` does not describe.
+        if inside.initialized || inside.url.is_some() {
+            update(&folder, &inside.path_bytes, context).map_err(|error| {
+                format!(
+                    "it is at the recorded commit, but not '{}' inside it: {}",
+                    inside.path,
+                    error.trim_end_matches(". Nothing was changed")
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts a submodule at the recorded commit.
+fn bring(root: &Path, path: &[u8], context: &Context) -> Result<(), String> {
     let mutation = lock(context);
     let submodule = find(root, path)?;
     let commit = submodule
@@ -364,7 +384,6 @@ fn download(
     let known = repository.exists();
     if known {
         // Its folder was emptied, but its repository stayed: Git takes it back, and moves its HEAD.
-        // ponytail: and those of the submodules inside it, whose reflog alone may then hold a commit.
         branches::check_leaving(&repository, &branches::head(&repository)?, commit).map_err(
             |error| {
                 format!(
@@ -380,22 +399,10 @@ fn download(
 
     let path = git_path_os_string(&submodule.path_bytes)?;
     let args = ["--literal-pathspecs", "submodule", "--quiet", "update"];
-    let args = [&args[..], &["--init", "--checkout", "--recursive", "--"]].concat();
+    let args = [&args[..], &["--init", "--checkout", "--"]].concat();
     let Err(error) = network(context, root, &args, &[&path]) else {
         return Ok(());
     };
-    let cancelled = context.cancel.load(Ordering::Relaxed);
-    if !cancelled
-        && branches::head(&folder).is_ok_and(|head| {
-            head == Head::Detached {
-                id: commit.to_owned(),
-            }
-        })
-    {
-        return Err(format!(
-            "its files are here, but Git stopped after that: {error}"
-        ));
-    }
     let repository = (!known).then_some(repository);
     let name = (!registered.status.success()).then_some(name.as_str());
     let left = undo(root, &folder, repository.as_deref(), name);
@@ -415,6 +422,11 @@ fn undo(root: &Path, folder: &Path, repository: Option<&Path>, name: Option<&str
             return format!("Remove what is left of it in {}", created.display());
         }
     }
+    // A name can hold slashes: the folders above the repository go too, up to the first that is not empty.
+    let mut above = repository
+        .into_iter()
+        .flat_map(|place| place.ancestors().skip(1));
+    let _ = above.all(|folder| fs::remove_dir(folder).is_ok());
     "Nothing was changed".to_owned()
 }
 
@@ -455,7 +467,13 @@ fn add(root: &Path, url: &str, folder: &str, context: &Context) -> Result<(), St
     let mutation = lock(context);
     gitmodules_staged(root)?;
     let place = vacant(root, path.as_bytes())?;
-    let _ = fs::remove_dir(&place); // Git refuses even an empty folder
+    if is_gitlink(root, path.as_bytes())? {
+        return Err(
+            "A submodule is already recorded there: initialize it. Nothing was changed".to_owned(),
+        );
+    }
+    let absent = place.ancestors().take_while(|folder| !folder.exists());
+    let absent: Vec<_> = absent.collect();
     let described = described(root)?;
     let modules = git_path(root, "modules")?;
     let free = |name: &String| !described.contains_key(name) && !modules.join(name).exists();
@@ -466,6 +484,7 @@ fn add(root: &Path, url: &str, folder: &str, context: &Context) -> Result<(), St
     });
     let gitmodules = root.join(".gitmodules");
     let before = fs::read(&gitmodules).ok();
+    let _ = fs::remove_dir(&place); // Git refuses even an empty folder
     drop(mutation);
 
     let args = ["--literal-pathspecs", "submodule", "--quiet", "add"];
@@ -485,42 +504,79 @@ fn add(root: &Path, url: &str, folder: &str, context: &Context) -> Result<(), St
         };
     }
     let left = undo(root, &place, Some(&modules.join(&name)), Some(&name));
+    if absent.is_empty() {
+        let _ = fs::create_dir(&place);
+    }
+    // Those above it that Git created, unless something else is there since.
+    for folder in absent {
+        let _ = fs::remove_dir(folder);
+    }
     Err(format!("{error}. {left}"))
 }
 
 /// What deleting this submodule would lose. Changes nothing.
 pub(crate) fn losses(root: &Path, path: &[u8]) -> Result<Losses, String> {
-    let mut losses = Losses::default();
-    count(root, &find(root, path)?, "", &mut losses)?;
-    Ok(losses)
+    count(root, &find(root, path)?).map(|(losses, _)| losses)
 }
 
-fn count(
+/// What is lost with a submodule, and the repositories that go away with it.
+fn count(root: &Path, submodule: &Submodule) -> Result<(Losses, BTreeSet<PathBuf>), String> {
+    let mut losses = Losses::default();
+    let mut repositories = BTreeSet::new();
+    visit(root, submodule, "", &mut losses.files, &mut repositories)?;
+    for repository in &repositories {
+        let git = |args: &[&str]| {
+            // Its folder may be gone.
+            let args = [&["--git-dir=.", "--work-tree=."], args].concat();
+            git_text(repository, &args)
+                .map_err(|error| format!("{}: {error}", repository.display()))
+        };
+        let args = ["rev-list", "--count", "--exclude=refs/stash", "--all"];
+        let commits = git(&[&args[..], &["--not", "--remotes"]].concat())?;
+        losses.commits += commits
+            .parse::<usize>()
+            .map_err(|error| error.to_string())?;
+        losses.stashes += git(&["stash", "list"])?.lines().count();
+    }
+    Ok((losses, repositories))
+}
+
+/// Adds the changed and new files of a submodule that is here and of those inside it, and their repositories.
+fn visit(
     root: &Path,
     submodule: &Submodule,
     above: &str,
-    losses: &mut Losses,
+    files: &mut BTreeSet<String>,
+    repositories: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
     if !submodule.initialized {
         return Ok(());
     }
-    let (folder, _) = opened(root, submodule)?;
+    let (folder, repository) = opened(root, submodule)?;
     let above = format!("{above}{}/", submodule.path);
     let status = whole_status(&folder)?;
     let changed = status.staged.iter().chain(&status.unstaged);
-    let changed = changed.map(|entry| format!("{above}{}", entry.path));
-    losses.files.extend(changed);
-    let args = ["rev-list", "--count", "--exclude=refs/stash", "--all"];
-    let args = [&args[..], &["--not", "--remotes"]].concat();
-    let commits = git_text(&folder, &args)?;
-    losses.commits += commits
-        .parse::<usize>()
-        .map_err(|error| error.to_string())?;
-    losses.stashes += stash::list(&folder)?.len();
+    files.extend(changed.map(|entry| format!("{above}{}", entry.path)));
+    stored(repository, repositories);
     for inside in list(&folder)? {
-        count(&folder, &inside, &above, losses)?;
+        visit(&folder, &inside, &above, files, repositories)?;
     }
     Ok(())
+}
+
+/// Adds a repository and those that it keeps, even for submodules that are no longer in a folder.
+fn stored(repository: PathBuf, repositories: &mut BTreeSet<PathBuf>) {
+    let mut folders = vec![repository.join("modules")];
+    repositories.insert(repository);
+    while let Some(folder) = folders.pop() {
+        for item in fs::read_dir(folder).into_iter().flatten().flatten() {
+            if item.path().join("HEAD").exists() {
+                stored(item.path(), repositories);
+            } else if item.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(item.path()); // a name can hold slashes
+            }
+        }
+    }
 }
 
 /// Removes a submodule from the index, `.gitmodules` and the settings, with its folder and its repository.
@@ -532,29 +588,32 @@ fn delete(root: &Path, path: &[u8], shown: &Losses) -> Result<(), String> {
         );
     }
     gitmodules_staged(root)?;
-    let mut losses = Losses::default();
-    count(root, &submodule, "", &mut losses)?;
+    let (losses, repositories) = count(root, &submodule)?;
     if losses != *shown {
         return Err("What would be lost is not what was shown. Nothing was changed".to_owned());
     }
     let mut places = Vec::new();
     if submodule.initialized {
         let (folder, repository) = opened(root, &submodule)?;
-        places.push(folder);
         // Only from where Git puts them: it may be the worktree of a repository that has nothing to do with this one.
         let modules = git_path(root, "modules")?;
-        if repository.starts_with(&modules) && repository != modules {
-            let shared = list(root)?.iter().any(|other| {
+        let own = repository.starts_with(&modules) && repository != modules;
+        let shared = own
+            && list(root)?.iter().any(|other| {
                 let name = other.name.as_ref().filter(|_| other.path_bytes != path);
                 name.is_some_and(|name| modules.join(name).starts_with(&repository))
             });
-            let worktrees = fs::read_dir(repository.join("worktrees"));
-            if shared || worktrees.is_ok_and(|mut worktrees| worktrees.next().is_some()) {
-                return Err(format!(
-                    "Another submodule or worktree has its repository in {}. Nothing was changed",
-                    repository.display()
-                ));
-            }
+        let mut worktrees = repositories.iter().map(|place| place.join("worktrees"));
+        if shared
+            || worktrees.any(|place| fs::read_dir(place).is_ok_and(|mut all| all.next().is_some()))
+        {
+            return Err(format!(
+                "Another submodule or worktree has its repository in {}. Nothing was changed",
+                repository.display()
+            ));
+        }
+        places.push(folder);
+        if own {
             places.push(repository);
         }
     } else {

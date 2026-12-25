@@ -124,10 +124,10 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
   }
 
   useEffect(() => {
-    if (!bring || !read || brought.current) return;
+    if (!bring || !read || busy || brought.current) return;
     brought.current = true;
     initialize(absent);
-  }, [bring, read]);
+  }, [bring, read, busy]);
 
   // The button that started it is disabled now. After a clone, the focus is on the title of the repository and stays there.
   useEffect(() => {
@@ -142,7 +142,7 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
     return [
       ...initialized ? [
         { label: "Open", title: "Show it in place of this repository", start: () => onOpen(place) },
-        { label: "Update", title: "Go back to the recorded commit", blocker: conflict, start: step("Updating", { update: { path: path_bytes } }, "updated") },
+        { label: "Update", title: "Go back to the recorded commit, with the submodules inside it", blocker: conflict, start: step("Updating", { update: { path: path_bytes } }, "updated") },
         {
           label: "Synchronize",
           title: "Take the address of .gitmodules again",
