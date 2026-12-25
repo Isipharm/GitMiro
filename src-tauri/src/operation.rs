@@ -288,8 +288,18 @@ impl Files {
         oid(&self.0, name)
     }
 
+    /// Whether the comments of Git start with the character of `OWN_COMMENTS`: from the start of the rebase, or since GitMiro
+    /// continued the operation with it (issue #94).
     pub(crate) fn hashes(&self) -> bool {
+        let own = |name| {
+            let bytes = file(&self.0, name).ok().flatten().unwrap_or_default();
+            bytes
+                .split(|byte| *byte == b'\n')
+                .any(|line| line.starts_with(&[1]))
+        };
         present(&self.0, &format!("rebase-merge/{HASHES}"))
+            || own("MERGE_MSG")
+            || own("rebase-merge/message")
     }
 }
 
@@ -680,12 +690,14 @@ fn step(raw: &Raw, number_name: &str, total_name: &str) -> Result<Option<Step>, 
 }
 
 fn message(raw: &Raw, name: &str) -> Result<Option<String>, String> {
-    let text = |bytes| {
-        let text = String::from_utf8_lossy(bytes);
-        let lines = text.split_inclusive('\n');
-        lines.filter(|line| !line.starts_with('\u{1}')).collect()
-    };
-    Ok(file(raw, name)?.map(text))
+    Ok(file(raw, name)?.map(message_text))
+}
+
+/// A message in a file of Git, without the comments that start with the character of `OWN_COMMENTS`.
+pub(crate) fn message_text(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let lines = text.split_inclusive('\n');
+    lines.filter(|line| !line.starts_with('\u{1}')).collect()
 }
 
 /// `refs/heads/<name>`, or `None` for `detached HEAD`.
