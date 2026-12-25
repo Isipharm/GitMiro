@@ -500,6 +500,20 @@ fn the_watch_ends_with_the_folder_or_the_page(by_folder: bool) {
     assert!(told.recv().is_err(), "it goes on without its page");
 }
 
+/// Not a check: prints how long the watch of a large repository takes to start, for issue #66. Run alone with
+/// `GITMIRO_BIG=<repository> cargo test watch::tests::time_to_start -- --ignored --exact --nocapture`.
+#[test]
+#[ignore]
+fn time_to_start() {
+    let root = std::env::var_os("GITMIRO_BIG").expect("GITMIRO_BIG=<repository>");
+    for by_folder in [false, true] {
+        let start = Instant::now();
+        let _watch = Watch::start(Path::new(&root), by_folder, |_| {}).unwrap();
+        let took = start.elapsed().as_millis();
+        eprintln!("one watch for each folder: {by_folder}, started in {took} ms");
+    }
+}
+
 #[test]
 fn the_marks_of_the_references() {
     let repo = repository();
