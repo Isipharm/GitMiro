@@ -58,6 +58,13 @@ const SMALL: u64 = 4 * 1024;
 const LIST: u64 = 4 * 1024 * 1024;
 const MESSAGE: u64 = 1024 * 1024;
 
+/// In the state of a rebase, by GitMiro: some of its messages have lines that start with `#`. Git takes them for comments, and
+/// removes them from a message that it puts together or commits after a stop, unless its comments start with something else:
+/// no message has a line that starts with this character.
+// ponytail: a terminal that continues such a rebase shows these comments in its editor, and does not remove them.
+pub(crate) const HASHES: &str = "gitmiro-hashes";
+pub(crate) const OWN_COMMENTS: &str = "core.commentChar=\u{1}";
+
 /// How a state file is read.
 #[derive(Clone, Copy)]
 enum Kind {
@@ -97,6 +104,7 @@ const IN_DIRS: [(&str, &[(&str, Kind)]); 3] = [
             ("autostash", Kind::Read(SMALL)),
             ("update-refs", Kind::Presence),
             ("gpg_sign_opt", Kind::Read(SMALL)),
+            (HASHES, Kind::Presence),
         ],
     ),
     (
@@ -278,6 +286,10 @@ impl Files {
     /// The first full object id of a file, as the detection checks them.
     pub(crate) fn object_id(&self, name: &str) -> Result<Option<String>, String> {
         oid(&self.0, name)
+    }
+
+    pub(crate) fn hashes(&self) -> bool {
+        present(&self.0, &format!("rebase-merge/{HASHES}"))
     }
 }
 
@@ -668,7 +680,12 @@ fn step(raw: &Raw, number_name: &str, total_name: &str) -> Result<Option<Step>, 
 }
 
 fn message(raw: &Raw, name: &str) -> Result<Option<String>, String> {
-    Ok(file(raw, name)?.map(|bytes| String::from_utf8_lossy(bytes).into_owned()))
+    let text = |bytes| {
+        let text = String::from_utf8_lossy(bytes);
+        let lines = text.split_inclusive('\n');
+        lines.filter(|line| !line.starts_with('\u{1}')).collect()
+    };
+    Ok(file(raw, name)?.map(text))
 }
 
 /// `refs/heads/<name>`, or `None` for `detached HEAD`.
