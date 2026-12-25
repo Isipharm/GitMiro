@@ -544,8 +544,8 @@ fn an_addition_that_fails_changes_nothing() {
     assert!(error.contains("already recorded there"), "{error}");
     let before = everything(repo);
     for (url, folder, reason) in [
-        ("", "new", "Invalid empty URL"),
-        (&lib, "", "Invalid empty directory"),
+        ("", "new", "Enter an HTTPS or SSH"),
+        (&lib, "", "outside the repository"),
         (&lib, "full", "already holds other files"),
         (&lib, "p.txt", "already holds other files"),
         (&lib, "p.txt/new", "stands in the place"),

@@ -11,7 +11,6 @@ import {
   type Submodule,
   type SubmoduleAction,
   STATES,
-  downloadBlocker,
   lossesText,
   missing,
   submoduleStates,
@@ -88,10 +87,9 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
     setRun(null);
     setFailures(failed);
     if (!failed.length) setDialog(null);
-    const from = opener.current;
     onFocus(() => [
       document.querySelector<HTMLElement>("dialog[open] input, dialog[open] [data-cancel]"),
-      from,
+      opener.current,
       document.querySelector<HTMLElement>("#submodules .reference-item-selected"),
       document.getElementById("submodule-add"),
     ].find((element) => element?.isConnected && !element.matches(":disabled")));
@@ -137,6 +135,7 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
   function actionsOf(submodule: Submodule) {
     const { path: place, path_bytes, initialized, commit, url } = submodule;
     const conflict = commit === null ? "Resolve its conflict first" : undefined;
+    const noAddress = url === null ? "'.gitmodules' gives no address for it" : undefined;
     const step = (doing: string, action: SubmoduleAction, done: string) =>
       () => void change([{ text: `${doing} ${place}…`, action }], `Submodule ${place} ${done}`);
     return [
@@ -146,11 +145,11 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
         {
           label: "Synchronize",
           title: "Take the address of .gitmodules again",
-          blocker: url === null ? "'.gitmodules' gives no address for it" : undefined,
+          blocker: noAddress,
           start: step("Synchronizing", { sync: { path: path_bytes } }, "synchronized"),
         },
       ] : [
-        { label: "Initialize", title: "Download it, with the submodules inside it", blocker: downloadBlocker(submodule), start: () => initialize([submodule]) },
+        { label: "Initialize", title: "Download it, with the submodules inside it", blocker: conflict ?? noAddress, start: () => initialize([submodule]) },
       ],
       { label: "Delete…", title: undefined, blocker: conflict, start: () => openDialog(submodule) },
     ];

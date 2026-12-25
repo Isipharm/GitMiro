@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
-    fs,
-    path::{Component, Path, PathBuf},
+    fs, iter,
+    path::{Component, MAIN_SEPARATOR, Path, PathBuf},
     process::{Command, Stdio},
     sync::{MutexGuard, PoisonError, atomic::Ordering},
 };
@@ -178,9 +178,8 @@ fn described(root: &Path) -> Result<Described, String> {
             Some((name, "url")) => (name, 1),
             _ => continue,
         };
-        let folder = name.replace('\\', "/");
-        let mut folder = Path::new(&folder).components();
-        let inside = !name.is_empty() && folder.all(|part| matches!(part, Component::Normal(_)));
+        let mut parts = Path::new(name).components();
+        let inside = !name.is_empty() && parts.all(|part| matches!(part, Component::Normal(_)));
         if inside && !value.starts_with(b"-") {
             described.entry(name.to_owned()).or_default()[field] = Some(value.to_vec());
         }
@@ -379,7 +378,6 @@ fn download(
         return Err(NO_ADDRESS.to_owned());
     };
     let folder = vacant(root, &submodule.path_bytes)?;
-    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
     let repository = git_path(root, "modules")?.join(name);
     let known = repository.exists();
     if known {
@@ -438,18 +436,8 @@ fn forget(root: &Path, name: &str) {
 
 /// Adds the repository at `url` in `folder`, and stages it with `.gitmodules`.
 fn add(root: &Path, url: &str, folder: &str, context: &Context) -> Result<(), String> {
-    let folder = if cfg!(windows) {
-        folder.replace('\\', "/")
-    } else {
-        folder.to_owned()
-    };
+    let folder = folder.replace(MAIN_SEPARATOR, "/");
     let path = folder.trim_end_matches('/');
-    if url.is_empty() {
-        return Err("Invalid empty URL. Nothing was changed".to_owned());
-    }
-    if path.is_empty() {
-        return Err("Invalid empty directory. Nothing was changed".to_owned());
-    }
     // Git resolves a relative address against the one of the parent.
     if !(url.starts_with("./") || url.starts_with("../")) || url.contains(char::is_control) {
         validate_clone_source(url).map_err(|error| format!("{error}. Nothing was changed"))?;
@@ -477,11 +465,10 @@ fn add(root: &Path, url: &str, folder: &str, context: &Context) -> Result<(), St
     let described = described(root)?;
     let modules = git_path(root, "modules")?;
     let free = |name: &String| !described.contains_key(name) && !modules.join(name).exists();
-    let name = Some(path.to_owned()).filter(free).unwrap_or_else(|| {
-        // The repository of a submodule that was deleted or moved may still have that name.
-        let names = (2..).map(|number| format!("{path}-{number}"));
-        names.into_iter().find(free).expect("one is free")
-    });
+    // The repository of a submodule that was deleted or moved may still have its name.
+    let others = (2..).map(|number| format!("{path}-{number}"));
+    let mut names = iter::once(path.to_owned()).chain(others);
+    let name = names.find(free).expect("one is free");
     let gitmodules = root.join(".gitmodules");
     let before = fs::read(&gitmodules).ok();
     let _ = fs::remove_dir(&place); // Git refuses even an empty folder

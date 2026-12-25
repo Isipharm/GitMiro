@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { STATES, downloadBlocker, lossesText, missing, submoduleChange, submoduleStates } from "../src/submodules.ts";
+import { STATES, lossesText, missing, submoduleChange, submoduleStates } from "../src/submodules.ts";
 
 const bytes = (path) => [...Buffer.from(path)];
 const submodule = (path, change = {}) => ({ path, path_bytes: bytes(path), name: path, url: "https://host/lib.git", commit: "a".repeat(40), initialized: true, ...change });
@@ -19,8 +19,6 @@ test("the list tells the state of each submodule, the one that matters most firs
 test("only a submodule that is not here, with an address and a recorded commit, can be downloaded", () => {
   const list = [submodule("here"), submodule("absent", { initialized: false }), submodule("no address", { initialized: false, url: null }), submodule("conflict", { initialized: false, commit: null })];
   assert.deepEqual(missing(list).map(({ path }) => path), ["absent"]);
-  assert.match(downloadBlocker(list[2]), /no address/);
-  assert.match(downloadBlocker(list[3]), /conflict/);
 });
 
 test("a deletion tells what it loses, and nothing when there is nothing", () => {

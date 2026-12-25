@@ -42,14 +42,9 @@ export function submoduleStates({ path_bytes, name, commit, initialized }: Submo
   return (Object.keys(states) as SubmoduleState[]).filter((state) => states[state]);
 }
 
-/** Why Git cannot download a submodule that is not here. */
-export function downloadBlocker({ url, commit }: Submodule) {
-  return commit === null ? "Resolve its conflict first" : url === null ? "'.gitmodules' gives no address for it" : undefined;
-}
-
-/** Those that are not here and can be downloaded. */
+/** Those that are not here and that Git can download. */
 export const missing = (submodules: Submodule[]) =>
-  submodules.filter((submodule) => !submodule.initialized && !downloadBlocker(submodule));
+  submodules.filter(({ initialized, url, commit }) => !initialized && url !== null && commit !== null);
 
 const count = (number: number, one: string, several = `${one}s`) => number > 0 && `${number} ${number === 1 ? one : several}`;
 
