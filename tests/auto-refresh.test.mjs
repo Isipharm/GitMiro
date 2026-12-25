@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { LOOK_AGAIN, createAutoRefresh, sameStatus, trackHold } from "../src/auto-refresh.ts";
+import { LOOK_AGAIN, createAutoRefresh, trackHold } from "../src/auto-refresh.ts";
 
 /** A page under a clock of its own: each refresh waits for `end`, which says whether it was shown. */
 function page(t) {
@@ -150,10 +150,4 @@ test("a button of the mouse is held until any event says it is not", () => {
   send("pointerdown", 1);
   send("blur");
   assert.equal(held(), false);
-});
-
-test("two reads of the same status are the same, however many changes they cover", () => {
-  const status = { staged: [{ path: "a" }], unstaged: [], seen: 1 };
-  assert.ok(sameStatus(status, { ...status, seen: 9 }));
-  assert.ok(!sameStatus(status, { ...status, unstaged: [{ path: "a" }] }));
 });

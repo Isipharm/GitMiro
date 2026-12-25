@@ -65,11 +65,6 @@ export function trackHold(page: EventTarget): () => boolean {
   return () => held;
 }
 
-/** Whether two reads of the status show the same thing. */
-export function sameStatus<T extends { seen: number }>(shown: T, read: T): boolean {
-  return JSON.stringify({ ...shown, seen: 0 }) === JSON.stringify({ ...read, seen: 0 });
-}
-
 /** The lists that scroll. */
 const LISTS = ".commit-history, .status-pane ul, .reference-sidebar";
 

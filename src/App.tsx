@@ -5,7 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { createAutoRefresh, keepInPlace, nextFocus, sameStatus, trackHold } from "./auto-refresh";
+import { createAutoRefresh, keepInPlace, nextFocus, trackHold } from "./auto-refresh";
 import { type FolderRow, folderBytes } from "./changed-files";
 import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
 import { BlameView } from "./Blame";
@@ -363,11 +363,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const loadMoreFailedRef = useRef(false);
   const repositoryPathRef = useRef<string | null>(null);
   const repositoryRef = useRef<RepositorySummary | null>(null);
+  const soughtRef = useRef(sought);
   // The status of the last full read. A later one may already show another step of the operation, or other references: until
   // a full read shows them too, each focus asks for one, since a second focus can drop the read the first one started.
   const readStatusRef = useRef<RepositoryStatus | null>(null);
-  // The `seen` of the last status that showed nothing new, and how many reads of the repository are running.
-  const seenRef = useRef(0);
+  // How many reads of the repository are running.
   const readingRef = useRef(0);
   const fileDiffRef = useRef<FileDiff | null>(null);
   const identityOpenerRef = useRef<HTMLElement | null>(null);
@@ -428,6 +428,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const draftBeforeAmendRef = useRef("");
   repositoryPathRef.current = repository?.path ?? null;
   repositoryRef.current = repository;
+  soughtRef.current = sought;
   fileDiffRef.current = fileDiff;
 
   // Before paint, so a theme change never shows a frame of the old colors.
@@ -495,7 +496,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       // Nothing is covered while the history and the lists are still to be read again.
       seen: () => {
         const shown = repositoryRef.current;
-        return !shown || outdated(shown, shown.status) ? 0 : Math.max(shown.status.seen, seenRef.current);
+        return !shown || outdated(shown, shown.status) ? 0 : shown.status.seen;
       },
     });
     const unwatched = (reason: string) => {
@@ -1128,7 +1129,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   // Whether the user, or something they asked for, is in the middle of something: a change nobody asked for waits.
   function busy() {
     return changingStatusRef.current || committingRef.current || openingRef.current || fetchingRef.current
-      || loadingMoreRef.current || held() || !!document.querySelector("dialog[open]");
+      || loadingMoreRef.current || !!soughtRef.current || held() || !!document.querySelector("dialog[open]");
   }
 
   // Whether the history and the lists shown are no longer those of `status`: a terminal moved HEAD, changed a branch, a tag,
@@ -1154,9 +1155,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     readingRef.current++;
     try {
       let updated = await invoke<RepositorySummary>("open_repository", { path });
-      // As far back as the history shown: the reader keeps their place in it. A page that fails is left to "Load older commits".
-      while (current() && updated.has_more_commits && updated.next_skip < (repositoryRef.current?.next_skip ?? 0)) {
-        const page = await readNextPage(updated).catch(() => null);
+      // As far back as the history shown: the reader keeps their place in it. What fails is left to "Load older commits".
+      const listed = repositoryRef.current?.next_skip ?? 0;
+      while (current() && updated.has_more_commits && updated.next_skip < listed) {
+        const page = await readNextPage(updated, listed - 1).catch(() => null);
         if (!page) break;
         updated = withPage(updated, page);
       }
@@ -1761,8 +1763,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       const shown = repositoryRef.current;
       if (refreshId !== statusRefreshRef.current || shown?.path !== targetPath || (!onError && busy())) return false;
       if (onError) setStatusError(null);
-      if (sameStatus(shown.status, status)) seenRef.current = status.seen;
-      else showInPlace(() => setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo));
+      showInPlace(() => setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo));
       setOperationPrompt((prompt) => dropStale(prompt, status));
       if (outdated(shown, status)) {
         void loadBranches(targetPath);
