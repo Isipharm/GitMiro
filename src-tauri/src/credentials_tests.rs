@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     Collect, ConflictSide, Stop, branches, conflict_blocks::tests::conflicted, conflict_side,
-    execute_asking, fetch, file_version, git_command, interactive_rebase, push,
+    execute_asking, fetch, file_version, git_command, interactive_rebase, log::tests::logged, push,
     regression_tests::TempRepo, remotes, stderr_text, stdout_text, tags, test_dirs::TempDir,
 };
 use serde_json::{Value, json};
@@ -482,6 +482,7 @@ fn a_commit_is_signed_with_an_ssh_key() {
         "{errors}"
     );
     assert!(!errors.contains("incorrect passphrase"), "{errors}");
+    assert!(logged(|| Err::<(), _>(errors)).1.is_empty());
     assert_eq!(signed(&repo).len(), 3);
     assert_eq!(shown(&key).len(), 3);
 
@@ -556,7 +557,9 @@ exit 2"#,
     let typed = user(&key, &[None]);
     let refused = commit("two");
     typed.join().unwrap();
-    assert!(stderr_text(&refused).contains("Cancelled: no passphrase was given"));
+    let errors = stderr_text(&refused);
+    assert!(errors.contains("Cancelled: no passphrase was given"));
+    assert!(logged(|| Err::<(), _>(errors)).1.is_empty());
 
     // Another failure is told as gpg tells it, without a question.
     repo.git(&["config", "user.signingKey", "UNKNOWN"]);

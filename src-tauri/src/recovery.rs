@@ -54,6 +54,14 @@ impl Action {
             Action::Abort => "--abort",
         }
     }
+
+    pub(crate) fn failure(self) -> &'static str {
+        match self {
+            Action::Continue => "Could not continue the operation",
+            Action::Skip => "Could not skip the commit",
+            Action::Abort => "Could not abort the operation",
+        }
+    }
 }
 
 /// The largest commit message GitMiro writes to `MERGE_MSG` for Continue.
@@ -1373,6 +1381,27 @@ pub(crate) struct Outcome {
     pub(crate) before: Option<Summary>,
     pub(crate) after: Option<Summary>,
     pub(crate) differences: Option<Differences>,
+}
+
+impl Outcome {
+    /// What the log says of an action that failed, for the page too: one that stops on conflicts did not.
+    pub(crate) fn failure(&self) -> Option<String> {
+        let has = |detail: fn(&Detail) -> bool| self.details.iter().any(detail);
+        let failed = match self.kind {
+            OutcomeKind::Completed => false,
+            OutcomeKind::Stopped => has(|detail| *detail == Detail::GitRefused),
+            _ => true,
+        };
+        if !failed && !has(|detail| matches!(detail, Detail::NotPutBack { .. })) {
+            return None;
+        }
+        let command = self.command.as_deref().unwrap_or("not run");
+        let mut lines = vec![format!("{command}: {:?}", self.kind)];
+        lines.extend(self.refusal.iter().map(|refusal| refusal.message.clone()));
+        lines.extend(self.details.iter().map(|detail| format!("{detail:?}")));
+        lines.extend([self.stdout.clone(), self.stderr.clone()]);
+        Some(lines.join("\n"))
+    }
 }
 
 fn refused(action: Action, refusal: Refusal) -> Outcome {

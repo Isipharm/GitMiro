@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     CANCELLED, Collect, MAX_HISTORY_REFS_BYTES, Stop, branches, collect_output,
-    credentials::Session, execute_asking, execute_ok, fetch, git_in, git_output, is_object_id,
+    credentials::Session, execute_asking, execute_ok, fetch, git_in, git_output, is_object_id, log,
     network_error, remotes,
 };
 use serde::Serialize;
@@ -15,7 +15,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError, atomic::Ordering},
 };
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Outcome {
     AlreadyUpToDate,
@@ -58,6 +58,33 @@ pub(crate) struct PushReport {
     tracking: Option<LocalUpdate>,
     upstream: Option<LocalUpdate>,
     tags: Vec<PushedTag>,
+}
+
+impl PushReport {
+    /// What the remote does not have after this push, or may not have, and why, for the log.
+    fn failure(&self) -> Option<String> {
+        let mut lines = match self.outcome {
+            Outcome::LeaseStale
+            | Outcome::NonFastForward
+            | Outcome::HookRejected
+            | Outcome::ServerRejected => vec![format!("{:?}", self.outcome), log::last_printed()],
+            Outcome::RemoteUnknown => {
+                let reason = self.unknown_reason.as_ref();
+                vec![format!("RemoteUnknown: {reason:?}"), log::last_printed()]
+            }
+            _ => Vec::new(),
+        };
+        lines.extend(self.tags.iter().filter_map(|tag| {
+            let refused = tag.refused.as_ref()?;
+            Some(format!("tag '{}': {refused}", tag.name))
+        }));
+        let Target {
+            remote,
+            destination,
+            ..
+        } = &self.target;
+        (!lines.is_empty()).then(|| format!("'{remote}' {destination}: {}", lines.join("\n")))
+    }
 }
 
 /// What Git says of a tag that went with the branch.
@@ -128,6 +155,9 @@ pub(crate) fn confirmed_push(
         &mut progress,
     );
     progress(Phase::Finished);
+    if let Some(cause) = result.as_ref().ok().and_then(PushReport::failure) {
+        log::failed("Could not push", root, &cause);
+    }
     result
 }
 

@@ -1058,7 +1058,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 /// A UTC time as ISO 8601 basic format with milliseconds (`20261212T130501.123Z`): sortable, and valid in file names.
-fn utc(since_epoch: std::time::Duration) -> String {
+pub(crate) fn utc(since_epoch: std::time::Duration) -> String {
     let seconds = since_epoch.as_secs();
     // Days to civil date (Howard Hinnant's `civil_from_days`), for days after 1970.
     let days = seconds / 86_400 + 719_468;

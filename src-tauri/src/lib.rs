@@ -31,6 +31,7 @@ mod file_version;
 mod hidden;
 mod history_search;
 mod interactive_rebase;
+mod log;
 mod merge;
 mod operation;
 mod pull;
@@ -266,6 +267,16 @@ enum LineAction {
     Unstage,
     /// The only one that writes the working tree.
     Discard,
+}
+
+impl LineAction {
+    fn failure(self) -> &'static str {
+        match self {
+            LineAction::Stage => "Could not stage the lines",
+            LineAction::Unstage => "Could not unstage the lines",
+            LineAction::Discard => "Could not discard the lines",
+        }
+    }
 }
 
 /// Lines picked in one hunk, by position in `Hunk.lines`; a whole hunk is all its added and removed lines.
@@ -570,14 +581,17 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
     if stderr_truncated {
         stderr.extend_from_slice(b"\n[Git error output truncated]");
     }
-    Ok((
-        Output {
-            status,
-            stdout,
-            stderr,
-        },
-        stdout_truncated,
-    ))
+    let output = Output {
+        status,
+        stdout,
+        stderr,
+    };
+    // One that was stopped at its limit did not fail, and can have printed a whole history.
+    let stopped_at_limit = stdout_truncated && kill_on_truncated_stdout;
+    if !output.status.success() && !stopped_at_limit {
+        log::remember(&output);
+    }
+    Ok((output, stdout_truncated))
 }
 
 /// `git -C path args`, with its output piped.
@@ -2496,7 +2510,7 @@ async fn open_repository(
     path: String,
 ) -> Result<RepositorySummary, String> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation("Could not open the repository", path.clone(), move || {
         let summary = repository_summary(Path::new(&path))?;
         let _mutation = state
             .0
@@ -2523,7 +2537,6 @@ async fn open_repository(
         Ok(summary)
     })
     .await
-    .map_err(|error| format!("Could not read repository: {error}"))?
 }
 
 /// Clones into a new folder; the page then opens it with `open_repository`. The open repository is not touched, and
@@ -2537,7 +2550,7 @@ async fn clone_repository(
     let state = state.inner().clone();
     // A cancel that arrived after the previous clone ended must not stop this one.
     state.0.clone_cancelled.store(false, Ordering::Relaxed);
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation("Could not clone", destination.clone(), move || {
         clone_repository_to(
             git_command(),
             &source,
@@ -2547,7 +2560,6 @@ async fn clone_repository(
         )
     })
     .await
-    .map_err(|error| format!("Could not clone repository: {error}"))?
 }
 
 /// Stops the clone in progress; its partial folder is removed. Does nothing when no clone runs.
@@ -2572,7 +2584,7 @@ fn answer_credential(
 }
 
 /// Runs `action` on the open repository's root (see `AppState::open_root`) off the async runtime. `mutates` serializes
-/// it with the other index and COMMIT_EDITMSG writers, and refuses it while a pull or push runs.
+/// it with the other index and COMMIT_EDITMSG writers, and refuses it while a pull or push runs. `failure` names it in the log.
 async fn in_open_repository<T: Send + 'static>(
     state: tauri::State<'_, AppState>,
     path: String,
@@ -2581,7 +2593,7 @@ async fn in_open_repository<T: Send + 'static>(
     action: impl FnOnce(&Path) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation(failure, path.clone(), move || {
         let _mutation = mutates.then(|| {
             state
                 .0
@@ -2596,7 +2608,6 @@ async fn in_open_repository<T: Send + 'static>(
         action(Path::new(&root))
     })
     .await
-    .map_err(|error| format!("{failure}: {error}"))?
 }
 
 /// Saves the message being typed: the draft of a new commit, or of the amend of `amend_of`.
@@ -2827,16 +2838,10 @@ async fn change_stash(
     path: String,
     action: stash::Action,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not change the stash",
-        move |root| {
-            stash::change(root, &action)?;
-            repository_summary(root)
-        },
-    )
+    in_open_repository(state, path, true, action.failure(), move |root| {
+        stash::change(root, &action)?;
+        repository_summary(root)
+    })
     .await
 }
 
@@ -2851,13 +2856,9 @@ async fn apply_diff_selection(
     snapshot: String,
     selection: Vec<HunkSelection>,
 ) -> Result<RepositoryStatus, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not apply the selection",
-        move |root| apply_selection(root, &path_bytes, action, &snapshot, &selection),
-    )
+    in_open_repository(state, path, true, action.failure(), move |root| {
+        apply_selection(root, &path_bytes, action, &snapshot, &selection)
+    })
     .await
 }
 
@@ -3141,16 +3142,10 @@ async fn commit_action(
     action: commit_actions::Action,
     lost_commits: usize,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not do this from the commit",
-        move |root| {
-            commit_actions::act(root, &commit_id, &token, action, lost_commits)?;
-            repository_summary(root)
-        },
-    )
+    in_open_repository(state, path, true, action.failure(), move |root| {
+        commit_actions::act(root, &commit_id, &token, action, lost_commits)?;
+        repository_summary(root)
+    })
     .await
 }
 
@@ -3640,21 +3635,25 @@ async fn confirm_operation_action(
     message: Option<String>,
 ) -> Result<recovery::Outcome, String> {
     let app = state.inner().clone();
-    in_open_repository(state, path, true, "Could not run the action", move |root| {
+    in_open_repository(state, path, true, action.failure(), move |root| {
         no_fetch_running(&app)?;
         let mut pending = app
             .0
             .pending_recovery
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        Ok(recovery::confirm(
+        let outcome = recovery::confirm(
             root,
             action,
             &token,
             message.as_deref(),
             &mut pending,
             action.timeout(),
-        ))
+        );
+        if let Some(cause) = outcome.failure() {
+            log::failed(action.failure(), root, &cause);
+        }
+        Ok(outcome)
     })
     .await
 }
@@ -3703,7 +3702,7 @@ async fn push_local_preview(
     request: push::Request,
 ) -> Result<push::LocalPreview, push::Issue> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation("Could not prepare the push", path.clone(), move || {
         let _mutation = state
             .0
             .mutation
@@ -3720,7 +3719,6 @@ async fn push_local_preview(
             .preview(Path::new(&root), request)
     })
     .await
-    .map_err(|_| push::Issue::unavailable("Could not prepare the push"))?
 }
 
 /// GM-103: local preparation of the publication of the tag `refname` to `remote`, under the same name. Reads the
@@ -3735,7 +3733,7 @@ async fn tag_publish_preview(
     refname: String,
 ) -> Result<push::LocalPreview, push::Issue> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation("Could not prepare the tag push", path.clone(), move || {
         let _mutation = state
             .0
             .mutation
@@ -3752,7 +3750,6 @@ async fn tag_publish_preview(
             .tag_preview(Path::new(&root), &remote, &refname)
     })
     .await
-    .map_err(|_| push::Issue::unavailable("Could not prepare the tag publication"))?
 }
 
 /// Checks a server-held confirmation and, for force-with-lease, the typed branch name.
@@ -3764,7 +3761,7 @@ async fn push_validate_confirmation(
     typed_destination: Option<String>,
 ) -> Result<push::Confirmation, push::Issue> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation("Could not confirm the push", path.clone(), move || {
         let _mutation = state
             .0
             .mutation
@@ -3785,7 +3782,6 @@ async fn push_validate_confirmation(
             )
     })
     .await
-    .map_err(|_| push::Issue::unavailable("Could not validate push confirmation"))?
 }
 
 /// Explicitly checks one push destination without changing remote or local refs.
@@ -3797,7 +3793,7 @@ async fn push_observe_remote(
     operation_id: String,
 ) -> Result<push::RemoteObservation, push::Issue> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation("Could not observe the remote", path.clone(), move || {
         let running = state
             .0
             .fetches
@@ -3815,7 +3811,6 @@ async fn push_observe_remote(
         )
     })
     .await
-    .map_err(|_| push::Issue::unavailable("Could not verify push destination"))?
 }
 
 /// Consumes one confirmed snapshot. The caller cannot replace its refspec,
@@ -3830,7 +3825,7 @@ async fn push_confirmed(
     operation_id: String,
 ) -> Result<push::PushReport, push::Issue> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation("Could not push", path.clone(), move || {
         let running = state
             .0
             .fetches
@@ -3852,7 +3847,6 @@ async fn push_confirmed(
         )
     })
     .await
-    .map_err(|_| push::Issue::unavailable("Could not complete the push task"))?
 }
 
 /// Re-observes the frozen destination of an uncertain attempt, without writing.
@@ -3864,7 +3858,7 @@ async fn push_recheck_remote(
     operation_id: String,
 ) -> Result<push::RemoteCheck, push::Issue> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation("Could not verify the remote", path.clone(), move || {
         let running = state
             .0
             .fetches
@@ -3882,7 +3876,6 @@ async fn push_recheck_remote(
         )
     })
     .await
-    .map_err(|_| push::Issue::unavailable("Could not recheck the push destination"))?
 }
 
 /// Pulls the remote-tracking branch `refname` into the current one, by a merge or a rebase (issue #59), unless it no longer
@@ -3901,7 +3894,7 @@ async fn pull_branch(
     operation_id: String,
 ) -> Result<RepositorySummary, String> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation("Could not pull the branch", path.clone(), move || {
         let running = state.0.fetches.start_pull(&operation_id)?;
         let root = state.open_root(&path)?;
         let root = Path::new(&root);
@@ -3920,7 +3913,6 @@ async fn pull_branch(
         })
     })
     .await
-    .map_err(|error| format!("Could not pull the branch: {error}"))?
 }
 
 /// Deletes on its remote the branch that `refname` follows, unless it no longer is at `expected_id` there (issue #61). Other
@@ -3934,7 +3926,7 @@ async fn delete_remote_branch(
     operation_id: String,
 ) -> Result<RepositorySummary, String> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation("Could not delete remote branch", path.clone(), move || {
         let running = state.0.fetches.start_push(&operation_id)?;
         let root = state.open_root(&path)?;
         let root = Path::new(&root);
@@ -3947,7 +3939,6 @@ async fn delete_remote_branch(
         repository_summary(root)
     })
     .await
-    .map_err(|error| format!("Could not delete the remote branch: {error}"))?
 }
 
 fn sync_context<'a>(state: &'a AppState, running: &'a fetch::Running) -> fetch::Context<'a> {
@@ -3973,7 +3964,7 @@ async fn fetch_remotes(
     prune: bool,
 ) -> Result<fetch::FetchReport, String> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    log::operation("Could not fetch", path.clone(), move || {
         // Freed when this closure ends, whatever the way.
         let running = state.0.fetches.start(&operation_id)?;
         let root = state.open_root(&path)?;
@@ -3995,7 +3986,6 @@ async fn fetch_remotes(
         )
     })
     .await
-    .map_err(|error| format!("Could not fetch: {error}"))?
 }
 
 /// Cancels the fetch `operation_id`: its running Git process tree is stopped and no other remote starts. Idempotent;
@@ -4010,6 +4000,14 @@ fn settings_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
         .map_err(|error| format!("Could not locate the settings folder: {error}"))
+}
+
+/// Shows the log of GitMiro in the file manager (issue #71).
+#[tauri::command]
+async fn show_logs() -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(log::show)
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 // File I/O (`sync_all`, rename) and the save lock run off the async runtime, as every other blocking command.
@@ -4039,6 +4037,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .setup(|app| {
+            log::start(app.handle());
             credentials::start(app.handle());
             Ok(())
         })
@@ -4109,7 +4108,8 @@ pub fn run() {
             prepare_operation_action,
             confirm_operation_action,
             load_settings,
-            save_settings
+            save_settings,
+            show_logs
         ])
         .run(tauri::generate_context!())
         .expect("failed to run GitMiro");

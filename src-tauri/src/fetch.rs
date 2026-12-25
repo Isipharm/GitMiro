@@ -13,7 +13,7 @@
 
 use crate::{
     CANCELLED, CLONE_PROTOCOLS, Collect, MAX_HISTORY_REFS_BYTES, Stop, execute_asking, execute_ok,
-    git_in, looks_like_option, network_error,
+    git_in, log, looks_like_option, network_error,
     remotes::{self, REF_FORMAT, RemoteRef, State},
 };
 use serde::Serialize;
@@ -262,6 +262,13 @@ pub(crate) fn fetch(
             fetch_one(root, &shown, &name, prune, None, context)
         };
         event(result.outcome);
+        if matches!(
+            result.outcome,
+            Outcome::Refused | Outcome::Failed | Outcome::TimedOut
+        ) {
+            let why = result.message.as_deref().unwrap_or_default();
+            log::failed("Could not fetch", root, &format!("'{name}': {why}"));
+        }
         report.remotes.push(result);
     }
     Ok(report)

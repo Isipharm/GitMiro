@@ -7,6 +7,7 @@ use super::{
 };
 use crate::clone_tests::{git_without_credential_helpers, local_server};
 use crate::conflict_blocks::tests::state;
+use crate::log::tests::logged;
 use crate::regression_tests::TempRepo;
 use crate::remotes::list;
 use crate::test_dirs::TempDir;
@@ -314,15 +315,23 @@ fn fetches_every_remote_and_goes_on_after_a_failing_one() {
     let before = kept(&repo);
     let mut events = Vec::new();
 
-    let report = run(
-        &repo,
-        None,
-        false,
-        &AtomicBool::new(false),
-        STALL,
-        &mut |event| events.push((event.remote, event.index, event.total, event.outcome)),
-    )
-    .unwrap();
+    let (report, log) = logged(|| {
+        run(
+            &repo,
+            None,
+            false,
+            &AtomicBool::new(false),
+            STALL,
+            &mut |event| events.push((event.remote, event.index, event.total, event.outcome)),
+        )
+    });
+    let report = report.unwrap();
+    assert!(
+        log.len() == 2
+            && log[0].contains("| \"'down': fatal: unable to access")
+            && log[1].contains("| \"'missing': fatal: "),
+        "{log:?}"
+    );
 
     assert_eq!(
         outcomes(&report),

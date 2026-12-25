@@ -27,6 +27,17 @@ pub(crate) enum Action {
     Hard,
 }
 
+impl Action {
+    pub(crate) fn failure(self) -> &'static str {
+        match self {
+            Action::Detach => "Could not check out the commit",
+            Action::CherryPick => "Could not cherry-pick the commit",
+            Action::Revert => "Could not revert the commit",
+            Action::Soft | Action::Mixed | Action::Hard => "Could not reset to the commit",
+        }
+    }
+}
+
 /// Runs the action on the commit `id`, unless the repository no longer reads as it did for `token`, or a reset would leave
 /// other commits behind than the `lost_commits` that were announced. Conflicts leave a cherry-pick or a revert in progress:
 /// this is not an error.

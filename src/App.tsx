@@ -105,6 +105,7 @@ import { FileHistory, FileHistoryButtons } from "./FileHistory";
 import { reachableCommitIds } from "./history-filter";
 import { HistorySearch, useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
+import { LogsButton } from "./LogsButton";
 import { startReading } from "./reading";
 import { isNearEnd } from "./scroll";
 import { type LoadedSettings, type Settings, applyTheme, resolveTheme } from "./theme";
@@ -1854,6 +1855,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       <header className="titlebar" data-tauri-drag-region>
         <span className="wordmark">GitMiro</span>
         <p className="activity" role="status">{activity}</p>
+        <LogsButton onSaid={setActivity} />
         <button
           className="button button-secondary titlebar-button"
           onClick={() => {

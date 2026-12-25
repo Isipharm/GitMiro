@@ -10,7 +10,7 @@ message, author or id, shows the message, changed files and diffs of a commit, t
 its renames, shows staged and unstaged changes, lists changed files by path or as a tree
 of folders and searches them, stages and unstages one, several or all files, or a folder, shows a diff in one column or side
 by side, with the whole file if asked and its syntax colors, shows an image before and after, resolves a conflict by keeping
-a whole side, and commits or amends staged changes. It is not released yet.
+a whole side, and commits or amends staged changes. A log keeps the operations that failed. It is not released yet.
 
 ## Repositories
 
