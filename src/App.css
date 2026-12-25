@@ -1543,10 +1543,13 @@ button.blame-commit:focus-visible {
   place-items: center;
   overflow: hidden;
   border-radius: 50%;
-  color: var(--on-accent);
-  background: var(--accent);
   font-size: 14px;
   font-weight: 600;
+}
+
+.avatar-letter {
+  color: var(--on-accent);
+  background: var(--accent);
 }
 
 .avatar img {

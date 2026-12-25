@@ -145,7 +145,8 @@ async function interfaceGroup() {
 
 async function avatarsGroup() {
   const repo = create("project", { "f.txt": "one\n" }), hash = (email) => createHash("sha256").update(email).digest("hex"), now = Date.now();
-  const picture = Buffer.from("47494638396101000100800000e07a5fffffff21f90401000000002c000000000100010000020144003b", "hex").toString("base64");
+  // Around the head, it is transparent.
+  const picture = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><g fill="#e07a5f"><circle cx="30" cy="22" r="13"/><path d="M6 60a24 20 0 0 1 48 0z"/></g></svg>').toString("base64");
   for (const [message, author] of [["Ada's", "Ada <Ada@Example.invalid>"], ["Zoé's", "zoé <zoe@example.invalid>"]]) { write(repo, "f.txt", `${message}\n`); git(repo, "add", "f.txt"); commitOn(repo, message, now, author); }
   const outside = []; // what the page asks of any server but its own
   on["Network.requestWillBeSent"] = ({ request: { url } }) => { if (!/^(http:\/\/(tauri|ipc)\.localhost\/|data:|blob:|about:)/.test(url)) outside.push(url); };
@@ -153,22 +154,22 @@ async function avatarsGroup() {
   on["Fetch.requestPaused"] = ({ requestId, request: { url, headers } }) => {
     asked.push({ url, headers });
     const known = url.includes(hash("ada@example.invalid"));
-    void cdp("Fetch.fulfillRequest", known ? { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "image/gif" }], body: picture } : { requestId, responseCode: 404 });
+    void cdp("Fetch.fulfillRequest", known ? { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "image/svg+xml" }], body: picture } : { requestId, responseCode: 404 });
   };
   await cdp("Network.setBlockedURLs", { urls: [] }); await cdp("Fetch.enable", { patterns: [{ urlPattern: "https://*" }] });
   await openRepository(repo);
   check("opening a repository asks nothing of any server", !outside.length, outside.join());
-  const PICTURE = "document.querySelector('.commit-author .avatar img')";
+  const AVATAR = "document.querySelector('.commit-author .avatar')", PICTURE = `${AVATAR}.querySelector('img')`;
   await clickOn(`${row("Ada's")}.querySelector('button')`);
-  check("the picture of the author comes from Gravatar", await wait(`${PICTURE}?.complete&&${PICTURE}.naturalWidth===1`));
+  check("the picture of the author comes from Gravatar, in place of the letter", await wait(`${AVATAR}?.innerText===''&&${PICTURE}.naturalWidth===60`) && await ev(`return getComputedStyle(${AVATAR}).backgroundColor`) === "rgba(0, 0, 0, 0)");
   const [first] = asked;
   check("which only gets a hash of the address", asked.length === 1 && first.url === `https://www.gravatar.com/avatar/${hash("ada@example.invalid")}?s=60&d=404`, first?.url);
   check("and nothing of the page nor of the repository", !Object.keys(first.headers).some((name) => /^(referer|cookie|origin)$/i.test(name)) && !/example|project|ada/i.test(JSON.stringify(first.headers)), JSON.stringify(first.headers));
   await shot("avatar");
   await clickOn(`${row("Zoé's")}.querySelector('button')`);
-  check("who has none keeps the first letter", await wait("document.querySelector('.commit-details h2')?.innerText===\"Zoé's\"") && await wait(`!${PICTURE}`) && await ev("return document.querySelector('.commit-author .avatar').innerText") === "Z" && asked.length === 2);
+  check("who has none keeps the first letter", await wait("document.querySelector('.commit-details h2')?.innerText===\"Zoé's\"") && await wait(`!${PICTURE}`) && await ev(`return ${AVATAR}.innerText`) === "Z" && asked.length === 2);
   await clickOn(`document.querySelector('[aria-label="History of f.txt"]')`); await wait("document.querySelectorAll('.version-list li').length===3");
-  check("the versions of a file have them too", await wait("document.querySelectorAll('.version-list .avatar img').length===1") && await ev("return [...document.querySelectorAll('.version-list .avatar')].map((e)=>e.innerText).join()") === "Z,A,G");
+  check("the versions of a file have them too", await wait("[...document.querySelectorAll('.version-list .avatar')].map((e)=>e.innerText||e.children.length).join()==='Z,1,G'"));
   await shot("file-history"); await clickOn(id("file-history-close"));
 
   await openSettings("User interface"); await set("avatar_provider", "none"); await save();
