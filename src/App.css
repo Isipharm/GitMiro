@@ -505,7 +505,8 @@
 
 .blame-bar code,
 .blame-commit code {
-  font: 11px "Geist Mono", monospace;
+  font-family: "Geist Mono", monospace;
+  font-size: 11px;
 }
 
 /* The commit of some lines, then the lines: it stays in view while they scroll, both ways. */
@@ -605,6 +606,10 @@ button.blame-commit:focus-visible {
   border-bottom: 1px solid var(--border);
   content-visibility: auto;
   contain-intrinsic-size: auto 72px;
+}
+
+.version-list .commit-subject {
+  grid-area: auto; /* not its place in the rows of the history */
 }
 
 .version-list .commit-selected {
