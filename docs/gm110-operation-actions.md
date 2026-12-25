@@ -217,13 +217,15 @@ path, or a changed ignored file all make it stale.
 2. Observes and assesses again: any refusal is returned as is (the state may now be refused for its own reason).
 3. Compares the new snapshot with the stored one: any difference is `stale`.
 4. Checks an edited message (at most 1 MiB, no NUL, not blank); refused for an action that takes none.
-5. Writes the message only when it was edited, or has lines that start with `#` (issue #94: it then goes without the
-   comments of Git), in `MERGE_MSG`, or `rebase-merge/message` for a rebase: a regular file or absent, never through a
-   link. Then observes again: that observation, written message included, is the baseline of the readback, so a Git that
-   refuses without changing anything is still `stopped` / `git_refused`. From here the outcome of an edited message
-   reports `message_written`. If the observation fails or Git cannot be started, the file is put back as the preparation
-   read it and the confirmation is refused (`unverifiable`, `git_not_started`); only if that write fails is the outcome
-   `failed_partway` with `message_written`. A file the preparation could not read is never replaced.
+5. Writes the message only when it was edited, or when Git must not take its lines that start with `#` for comments
+   (issue #94: it then goes without the comments of Git, and ends with two blank lines, which tell the next preparation
+   that every `#` in it belongs to the message), in `MERGE_MSG`, or `rebase-merge/message` for a rebase: a regular file
+   or absent, never through a link. Then observes again: that observation, written message included, is the baseline of
+   the readback, so a Git that refuses without changing anything is still `stopped` / `git_refused`. From here the
+   outcome of an edited message reports `message_written`. If the observation fails or Git cannot be started, the file
+   is put back as the preparation read it and the confirmation is refused (`unverifiable`, `git_not_started`); only if
+   that write fails is the outcome `failed_partway` with `message_written`. A file the preparation could not read is
+   never replaced.
 6. Runs the one native command, reads back, classifies.
 
 Tokens are UUID v4 kept in `AppState.pending_recovery`; the page cannot forge one. Two confirmations of one token are
@@ -263,15 +265,18 @@ a failure, removal of state files, of `index.lock` or of a stash, `git clean`, p
 
 ## 8. Hooks, signing, configuration and timeouts
 
-- Command: `git -c rerere.autoUpdate=false -c submodule.recurse=false <merge|rebase|cherry-pick|revert>
-  --continue|--skip|--abort`, plus `git_command`'s own `-c core.fsmonitor=false -c log.showSignature=false`,
-  `GIT_TERMINAL_PROMPT=0`, no window on Windows, stdin closed. Options Git recorded for the operation (strategy,
-  signing, `--empty`, `--update-refs`, reschedule) are left alone. No implicit network: `GIT_NO_LAZY_FETCH=1`.
+- Command: `git -c rerere.autoUpdate=false -c submodule.recurse=false -c commit.status=false
+  <merge|rebase|cherry-pick|revert> --continue|--skip|--abort`, plus `git_command`'s own `-c core.fsmonitor=false
+  -c log.showSignature=false`, `GIT_TERMINAL_PROMPT=0`, no window on Windows, stdin closed. Options Git recorded for the
+  operation (strategy, signing, `--empty`, `--update-refs`, reschedule) are left alone. No implicit network:
+  `GIT_NO_LAZY_FETCH=1`.
 - An interactive rebase GitMiro started with messages that have lines starting with `#` leaves `gitmiro-hashes` in
   `rebase-merge` (issue #62): the command then also gets `-c core.commentChar=<U+0001>`, as at its start, so that Git
   removes its own comments from the messages, and not these lines. So does Continue when the message to commit has such
-  lines, whatever started the operation, and then until its end (issue #94). It does not when the user already set
-  another comment character, or when the message is not UTF-8.
+  lines, whatever started the operation, and then until its end (issue #94). It does not when the message is not UTF-8,
+  nor when the configuration has another comment character or a `commit.cleanup` that keeps the comments: the message is
+  then shown, and committed, as its file has it.
+- While it does, a comment that a `prepare-commit-msg` hook adds with a `#` stays in the message.
 - Editor: `GIT_EDITOR=:` and `GIT_SEQUENCE_EDITOR=:` keep Git's message (D14).
 - Hooks run; they are never bypassed. Signing runs as configured or recorded (`gpg_sign_opt`, `commit.gpgSign`); it is
   never disabled. A `signing` risk is shown when it will run (`commit.gpgSign` read as Git reads booleans: last value

@@ -1208,6 +1208,9 @@ fn kind_name(operation: &Operation) -> Option<&'static str> {
     })
 }
 
+/// Two blank lines, which Git removes from the end of a message: GitMiro wrote this one, so it has no comment of Git.
+const OURS: &str = "\n\n\n";
+
 /// The message that Git keeps for the commit, without the comments it adds.
 fn proposed_message(root: &Path, observed: &Observed) -> Result<Option<String>, String> {
     let (message, commit) = match &observed.state.operation {
@@ -1217,36 +1220,48 @@ fn proposed_message(root: &Path, observed: &Observed) -> Result<Option<String>, 
         Operation::Revert(pick) => (&pick.message, None),
         _ => return Ok(None),
     };
-    let Some(message) = message.as_deref().filter(|_| hash_comments(observed)) else {
-        return Ok(message.clone());
+    let Some(message) = message else {
+        return Ok(None);
     };
-    // The lines of the commit made again are no comments, even those that start with `#`.
-    let own = match commit {
-        Some(commit) => {
-            let args = ["log", "-1", "--encoding=UTF-8", "--format=%B", &commit.id];
-            String::from_utf8_lossy(&read(root, &args)?).into_owned()
-        }
-        None => String::new(),
+    let Snapshot { files, config, .. } = &observed.snapshot;
+    // The comments that start with the character of `OWN_COMMENTS` are left out already.
+    let text = if files.hashes() || !hash_comments(config) || message.ends_with(OURS) {
+        message.clone()
+    } else {
+        // The lines of the commit made again are no comments, even those that start with `#`.
+        let own: String = match commit {
+            Some(commit) if !message.contains('\u{FFFD}') => {
+                let args = ["log", "-1", "--encoding=UTF-8", "--format=%B", &commit.id];
+                let text = String::from_utf8_lossy(&read(root, &args)?).into_owned();
+                let lines = text.split_inclusive('\n');
+                // Git leaves out the blank ones at the start.
+                lines.skip_while(|line| line.trim().is_empty()).collect()
+            }
+            _ => String::new(),
+        };
+        let own = own.trim_end_matches('\n');
+        let (own, added) = match message.strip_prefix(own) {
+            Some(added) => (own, added),
+            None => ("", message.as_str()),
+        };
+        let added = added.split_inclusive('\n');
+        let added: String = added.filter(|line| !line.starts_with('#')).collect();
+        format!("{own}{added}")
     };
-    let own = own.trim_matches('\n');
-    let (own, added) = match message.strip_prefix(own) {
-        Some(added) => (own, added),
-        None => ("", message),
-    };
-    let added = added.split_inclusive('\n');
-    let added: String = added.filter(|line| !line.starts_with('#')).collect();
-    let text = format!("{own}{added}");
     let text = text.trim_matches('\n');
     Ok((!text.is_empty()).then(|| format!("{text}\n")))
 }
 
-/// Whether the comments of Git in the message start with `#`: the user may have set something else, or GitMiro (issue #62).
-fn hash_comments(observed: &Observed) -> bool {
-    let Snapshot { files, config, .. } = &observed.snapshot;
-    let mut set = ["core.commentChar", "core.commentString"]
-        .into_iter()
-        .filter_map(|key| config_value(config, key).flatten());
-    !files.hashes() && set.all(|value| value == "#" || value == "auto")
+/// Whether Git takes the lines that start with `#` for comments and removes them from a message, as it does by default.
+/// Otherwise the message is shown as its file has it, which is what Git commits.
+fn hash_comments(config: &[u8]) -> bool {
+    let is = |key, values: &[&str]| {
+        let value = config_value(config, key).flatten();
+        value.is_none_or(|value| values.contains(&value.as_str()))
+    };
+    is("core.commentChar", &["#"])
+        && is("core.commentString", &["#"])
+        && is("commit.cleanup", &["strip", "default"])
 }
 
 /// Only when Continue makes the commit itself: after a manual commit in a sequence there is no message to write (GM-112).
@@ -1567,6 +1582,9 @@ fn run(
         "rerere.autoUpdate=false",
         "-c",
         "submodule.recurse=false",
+        // Nobody reads the comments for the editor, which some `commit.cleanup` leave in the message.
+        "-c",
+        "commit.status=false",
     ];
     if hashes {
         args.extend(["-c", operation::OWN_COMMENTS]);
@@ -1875,12 +1893,14 @@ pub(crate) fn confirm(
     };
     // Issue #94: Git would remove the lines that start with `#` with its comments. The message is then written without these,
     // and the next ones start with something else. A message that is not UTF-8 is left to Git.
+    let own = before.snapshot.files.hashes();
+    let commented = hash_comments(&before.snapshot.config);
     let text = message.or(preparation.message.as_deref());
     let kept = text.filter(|text| {
-        let hashes = text.lines().any(|line| line.starts_with('#'));
-        action == Action::Continue && hashes && !text.contains('\u{FFFD}') && hash_comments(&before)
+        let hashes = commented && text.lines().any(|line| line.starts_with('#'));
+        action == Action::Continue && (own || hashes) && !text.contains('\u{FFFD}')
     });
-    let hashes = kept.is_some() || before.snapshot.files.hashes();
+    let hashes = own || kept.is_some();
     // The message as the preparation read it, put back if Git cannot run after GitMiro wrote another one.
     let mut written: Option<(PathBuf, Option<Vec<u8>>)> = None;
     if let Some(text) = message.or(kept) {
@@ -1890,6 +1910,11 @@ pub(crate) fn confirm(
                 let message = format!("{file} {error}. Nothing was changed");
                 return refused(action, refusal(C::Unverifiable, message));
             }
+        };
+        let text = if kept.is_some() && commented {
+            format!("{}{OURS}", text.trim_end_matches('\n'))
+        } else {
+            text.to_owned()
         };
         if let Err(error) = write_message(&path, Some(text.as_bytes())) {
             return refused(

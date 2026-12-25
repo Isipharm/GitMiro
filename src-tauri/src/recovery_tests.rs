@@ -1115,6 +1115,9 @@ const HASHES: &str = "#4 Four\n\n# Why\nBecause";
 /// `side` then has a commit with this message, and a commit « Five »: both conflict with `main`.
 fn hash_side() -> TempRepo {
     let repo = fx();
+    // No comment of Git reaches a hook, which may know those that start with `#` only.
+    let checked = "#!/bin/sh\n! grep -q \"$(printf '\\001')\" \"$1\"\n";
+    hook(&repo, "commit-msg", checked);
     repo.git(&["switch", "--quiet", "side"]);
     repo.commit_file("a.txt", "four\n", HASHES);
     repo.commit_file("a.txt", "five\n", "Five");
@@ -1133,6 +1136,8 @@ fn continue_with(repo: &TempRepo, text: &str, message: Option<&str>) -> (String,
     let written = outcome.details.contains(&Detail::MessageWritten);
     assert_eq!(written, message.is_some(), "{outcome:?}");
     let shown = shown.message.unwrap_or_default().trim().to_owned();
+    let commit = read(&repo.path, &["cat-file", "commit", "HEAD"]).unwrap();
+    assert!(!commit.ends_with(b"\n\n"));
     let committed = repo.text(&["log", "-1", "--format=%B"]).trim().to_owned();
     (shown, committed)
 }
@@ -1165,7 +1170,15 @@ fn typed_hash_lines_stay() {
     for start in [&["merge", "topic"][..], &["revert", "--no-edit", "main~3"]] {
         let repo = fx();
         stop(&repo, &[], start);
-        assert_eq!(continue_with(&repo, "typed\n", Some(HASHES)).1, HASHES);
+        // A hook refuses the commit once: nothing has to be typed again.
+        let once = "#!/bin/sh\ntest -e .git/asked || { touch .git/asked; exit 1; }\n";
+        hook(&repo, "pre-commit", once);
+        repo.write("a.txt", "typed\n");
+        repo.git(&["add", "a.txt"]);
+        let refused = run_action(&repo, Action::Continue, Some(HASHES), GIT_COMMIT_TIMEOUT);
+        assert_eq!(refused.kind, OutcomeKind::Stopped, "{refused:?}");
+        let (shown, committed) = continue_with(&repo, "typed\n", None);
+        assert_eq!((shown.as_str(), committed.as_str()), (HASHES, HASHES));
     }
     // The comments of Git start with something else from the second stop on.
     let repo = hash_side();
@@ -1183,16 +1196,72 @@ fn hash_lines_are_left_to_git() {
     stop(&repo, &[], &["cherry-pick", "side~1"]);
     assert_eq!(continue_with(&repo, "kept\n", None).1, HASHES);
 
-    // A message that is not UTF-8, made by another tool: Git takes it for Latin-1.
+    // A message that is not UTF-8: Git takes it for Latin-1.
     let repo = hash_side();
+    pick_made_with(&repo, b"#4\n\ncaf\xe9\n");
+    let (shown, committed) = continue_with(&repo, "latin1\n", None);
+    assert_eq!(
+        (shown.as_str(), committed.as_str()),
+        ("caf\u{FFFD}", "café")
+    );
+}
+
+/// Stops on the cherry-pick of a commit that another tool made with this message.
+fn pick_made_with(repo: &TempRepo, message: &[u8]) {
     let mut commit = read(&repo.path, &["cat-file", "commit", "side~1"]).unwrap();
     commit.truncate(commit.len() - HASHES.len() - 1);
-    commit.extend(b"#4\n\ncaf\xe9\n");
+    commit.extend(message);
     let args = ["hash-object", "-t", "commit", "-w", "--stdin"];
     let id = read_input(&repo.path, &args, Some(&commit)).unwrap();
     let id = String::from_utf8(id).unwrap();
-    stop(&repo, &[], &["cherry-pick", id.trim()]);
-    assert_eq!(continue_with(&repo, "latin1\n", None).1, "café");
+    stop(repo, &[], &["cherry-pick", id.trim()]);
+}
+
+#[test]
+fn hash_lines_after_a_blank_one_stay() {
+    let repo = hash_side();
+    pick_made_with(&repo, format!(" \n{HASHES}\n").as_bytes());
+    let (shown, committed) = continue_with(&repo, "blank\n", None);
+    assert_eq!((shown.as_str(), committed.as_str()), (HASHES, HASHES));
+}
+
+/// With a `commit.cleanup` that removes no comment.
+fn the_message_shown_is_the_one_kept(cleanup: &str) {
+    let repo = hash_side();
+    repo.git(&["branch", "start"]);
+    repo.git(&["config", "commit.cleanup", cleanup]);
+    stop(&repo, &[], &["merge", "side~1"]);
+    let (shown, committed) = continue_with(&repo, "kept\n", None);
+    assert!(shown.contains("# Conflicts:"), "{shown}");
+    assert_eq!(shown, committed);
+    stop(&repo, &[], &["merge", "side"]);
+    assert_eq!(continue_with(&repo, "typed\n", Some(HASHES)).1, HASHES);
+
+    // A rebase that GitMiro started so that the comments of Git start with something else.
+    let args = [
+        "-c",
+        operation::OWN_COMMENTS,
+        "rebase",
+        "--merge",
+        "start",
+        "side",
+    ];
+    stop(&repo, &[], &args);
+    repo.write(&format!(".git/rebase-merge/{}", operation::HASHES), "");
+    for expected in [HASHES, "Five"] {
+        let (shown, committed) = continue_with(&repo, expected, None);
+        assert_eq!((shown.as_str(), committed.as_str()), (expected, expected));
+    }
+}
+
+#[test]
+fn a_message_kept_without_its_spaces_is_the_one_shown() {
+    the_message_shown_is_the_one_kept("whitespace");
+}
+
+#[test]
+fn a_message_kept_as_it_is_is_the_one_shown() {
+    the_message_shown_is_the_one_kept("verbatim");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
