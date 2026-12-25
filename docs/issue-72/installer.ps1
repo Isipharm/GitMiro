@@ -12,22 +12,23 @@ $Installer = Resolve-Path $Installer
 $version = (Get-Item $Installer).BaseName.Split('_')[-1]
 $folder = "$env:LOCALAPPDATA\Programs\GitMiro"
 $work = (New-Item -ItemType Directory "$env:RUNNER_TEMP\installer-$(New-Guid)").FullName
+$log = "$work\setup.log"
 $script:failed = 0
 
 function Check([string] $what, $right, [string] $found = '') {
-  if (-not $right) { $script:failed++ }
   Write-Host "$($right ? 'PASS' : 'FAIL') $what$($found ? " -> $found" : '')"
+  if (-not $right) { $script:failed++; Get-Content $log -Tail 80 | Write-Host }
 }
 function Wait-For([scriptblock] $found, [int] $seconds = 60) {
   for ($end = (Get-Date).AddSeconds($seconds); (Get-Date) -lt $end; Start-Sleep -Milliseconds 300) { if ($result = & $found) { return $result } }
 }
 function Start-Setup([string] $file, [string[]] $options) {
-  $setup = Start-Process $file $options -PassThru
+  $setup = Start-Process $file ($options + "/LOG=$log") -PassThru
   $null = $setup.Handle # else it has no exit code
   $setup
 }
 function Complete-Setup($setup) {
-  if (-not $setup.WaitForExit(300000)) { $setup.Kill($true); return 'did not end' }
+  if (-not $setup.WaitForExit(120000)) { $setup.Kill($true); return 'did not end' }
   $setup.ExitCode
 }
 function Get-Installed { Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction Ignore | Where-Object DisplayName -like 'GitMiro*' }
@@ -45,23 +46,22 @@ foreach ($name in $old, "$old.sha256") { Invoke-WebRequest "https://github.com/I
 if ((Get-FileHash "$work\$old").Hash -ne (Get-Content "$work\$old.sha256").Split(' ')[0]) { throw 'The download is not the release' }
 # An administrator is asked for whom, the first time.
 $exit = Complete-Setup (Start-Setup "$work\$old" '/VERYSILENT', '/SP-', '/CURRENTUSER', '/TASKS=desktopicon')
-Check "the Kotlin GitMiro is there, and runs" ($exit -eq 0 -and (Test-Path "$folder\runtime") -and (Wait-For { Get-Running })) "exit $exit, $(Get-Files)"
+Check "the Kotlin GitMiro is there, and runs" ($exit -eq 0 -and (Test-Path "$folder\runtime") -and (Wait-For { Get-Running | Where-Object MainWindowTitle })) "exit $exit, $(Get-Files)"
 
-# On a Windows without WebView2, and without a network to get it.
+# On a Windows without WebView2, and without a network to get it: Windows does not take the address of Microsoft from the hosts file.
 $files = Get-Files
 $webview = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 Remove-ItemProperty $webview pv
-$hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
-$names = [IO.File]::ReadAllText($hosts)
-[IO.File]::WriteAllText($hosts, "$names`r`n127.0.0.1 go.microsoft.com`r`n")
-$log = "$work\setup.log"
-$exit = Complete-Setup (Start-Setup $Installer '/SILENT', '/SP-', '/SUPPRESSMSGBOXES', "/LOG=$log")
-[IO.File]::WriteAllText($hosts, $names)
+$internet = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+Set-ItemProperty $internet ProxyServer '127.0.0.1:9'
+Set-ItemProperty $internet ProxyEnable 1
+$exit = Complete-Setup (Start-Setup $Installer '/SILENT', '/SP-', '/SUPPRESSMSGBOXES')
+Set-ItemProperty $internet ProxyEnable 0
 $why = (Select-String 'needs WebView2' $log | Select-Object -First 1).Line
 Check 'without WebView2, nothing is replaced' ($exit -eq 7 -and $why -and (Get-Files) -eq $files -and (Get-Running)) "exit $exit, $why"
 
 # Its updater starts the installer, then stops the application.
-$setup = Start-Setup $Installer '/SILENT', '/SP-', "/LOG=$log"
+$setup = Start-Setup $Installer '/SILENT', '/SP-'
 Get-Running | Stop-Process -Force
 $exit = Complete-Setup $setup
 Check 'this one takes its place' ($exit -eq 0 -and (Get-Files) -eq 'GitMiro.exe licenses unins000.dat unins000.exe') "exit $exit, $(Get-Files)"
@@ -83,9 +83,9 @@ Check 'it takes its own place while it runs, and starts once' ($exit -eq 0 -and 
 
 # Should a release go wrong.
 $exit = Complete-Setup (Start-Setup "$work\$old" '/SILENT', '/SP-')
-Check 'the Kotlin GitMiro can take its place back, and starts' ($exit -eq 0 -and (Test-Path "$folder\runtime") -and (Wait-For { Get-Running })) "exit $exit, $(Get-Files)"
+Check 'the Kotlin GitMiro can take its place back, and starts' ($exit -eq 0 -and (Test-Path "$folder\runtime") -and (Wait-For { Get-Running | Where-Object MainWindowTitle })) "exit $exit, $(Get-Files)"
 $exit = Complete-Setup (Start-Setup $Installer '/SILENT', '/SP-')
-Check 'and give it again' ($exit -eq 0 -and (Get-Files) -eq 'GitMiro.exe licenses unins000.dat unins000.exe') "exit $exit, $(Get-Files)"
+Check 'and give it again, while it runs' ($exit -eq 0 -and (Get-Files) -eq 'GitMiro.exe licenses unins000.dat unins000.exe') "exit $exit, $(Get-Files)"
 
 function Uninstall([string] $folder) {
   Get-Process GitMiro -ErrorAction Ignore | Stop-Process -Force
@@ -102,4 +102,4 @@ $exit = Complete-Setup (Start-Setup $Installer '/VERYSILENT', '/SP-', '/CURRENTU
 Check 'it only replaces what is of GitMiro' ($exit -eq 0 -and (Test-Path "$own\GitMiro.exe") -and (Test-Path "$own\app\kept.txt") -and (Test-Path "$own\runtime")) "exit $exit"
 Check 'and only removes that' ((Uninstall $own) -and (Test-Path "$own\app\kept.txt") -and -not (Test-Path "$own\GitMiro.exe"))
 
-if ($script:failed) { Get-Content $log -Tail 80; throw "$script:failed failed" }
+if ($script:failed) { throw "$script:failed failed" }

@@ -30,17 +30,14 @@ OutputBaseFilename={#MyAppName}_Windows_Installer_{#MyAppVersion}
 SetupIconFile=assets\icons\icon.ico
 SolidCompression=yes
 WizardStyle=modern
+; The Kotlin GitMiro runs in two processes, and the one without a window only ends when it is forced to
+CloseApplications=force
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-
-[InstallDelete]
-; The Java runtime and the libraries of the Kotlin GitMiro. The folder that says it was there goes last.
-Type: filesandordirs; Name: "{app}\runtime"; Check: ReplacesKotlin
-Type: filesandordirs; Name: "{app}\app"; Check: ReplacesKotlin
 
 [Files]
 Source: "{#MyAppBuild}"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
@@ -55,10 +52,15 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall
 
 [Code]
-// Not the folders that a user already had where GitMiro is installed.
-function ReplacesKotlin: Boolean;
+// The Java runtime and the libraries of the Kotlin GitMiro, not the folders that a user already had there. They go once this
+// one is in its place: a setup that stops before leaves that one whole. The folder that says it was there goes last.
+procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  Result := FileExists(ExpandConstant('{app}\app\GitMiro.cfg'));
+  if (CurStep = ssPostInstall) and FileExists(ExpandConstant('{app}\app\GitMiro.cfg')) then
+  begin
+    DelTree(ExpandConstant('{app}\runtime'), True, True, True);
+    DelTree(ExpandConstant('{app}\app'), True, True, True);
+  end;
 end;
 
 // https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution
