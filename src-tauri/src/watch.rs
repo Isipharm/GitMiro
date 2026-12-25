@@ -18,6 +18,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io, mem,
     path::{Path, PathBuf},
+    process::Command,
     sync::{
         atomic::{AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError},
@@ -576,7 +577,7 @@ impl Repository {
             let input = paths.iter().map(|path| question(path));
             let input = input.collect::<Vec<_>>().join(&0);
             let (output, _) = execute(
-                git_in(&repository, &["check-ignore", "-z", "--stdin"]),
+                git_to_ask(&repository, &["check-ignore", "-z", "--stdin"]),
                 Collect {
                     input: Some(&input),
                     ..Collect::default()
@@ -610,7 +611,7 @@ impl Repository {
             stdout_limit: MAX_HISTORY_REFS_BYTES,
             ..Collect::default()
         };
-        if let Ok(output) = execute_ok(git_in(folder, &args), options) {
+        if let Ok(output) = execute_ok(git_to_ask(folder, &args), options) {
             let paths = output.stdout.split(|byte| *byte == 0);
             let mut paths = paths.filter(|path| !path.is_empty()).peekable();
             while let Some(path) = paths.next() {
@@ -624,6 +625,15 @@ impl Repository {
             }
         }
     }
+}
+
+/// Git, to ask what it ignores in `folder`. That may be in a repository that nobody opened and that only lies in this one, as an
+/// archive can bring: it fetches no object it lacks, which would run the programs that such a repository names.
+fn git_to_ask(folder: &Path, args: &[&str]) -> Command {
+    let mut command = git_in(folder, args);
+    // The second one for a Git that does not know the first.
+    command.envs([("GIT_NO_LAZY_FETCH", "1"), ("GIT_ALLOW_PROTOCOL", "none")]);
+    command
 }
 
 /// Whether the page shows something of a file that each worktree has in its own Git folder. The messages are not in it:

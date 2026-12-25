@@ -2,7 +2,7 @@
 use super::{Watch, last_event, refs_marks};
 use crate::regression_tests::{TempRepo, git_in, listed};
 use crate::test_dirs::TempDir;
-use crate::{repository_status, stage_status_paths};
+use crate::{Collect, execute, repository_status, stage_status_paths};
 use std::{
     fs, iter,
     path::Path,
@@ -38,6 +38,7 @@ both_ways!(
     a_linked_worktree,
     a_submodule,
     a_nested_repository,
+    a_nested_repository_that_nobody_opened,
     what_the_app_does_is_covered_by_the_status_it_reads,
     the_watch_ends_with_the_folder_or_the_page,
 );
@@ -461,6 +462,40 @@ fn a_nested_repository(by_folder: bool) {
             git_in(&nested, &["add", "."]);
         })],
     );
+}
+
+/// It may come from an archive: asking what it ignores must not run the program that it names, here to fetch the `.gitignore`
+/// that it lacks.
+fn a_nested_repository_that_nobody_opened(by_folder: bool) {
+    let repo = repository();
+    let nested = repo.path.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let missing = format!("100644,{},.gitignore", "1".repeat(40));
+    for args in [
+        &["init", "--quiet"][..],
+        &["update-index", "--add", "--cacheinfo", &missing],
+        &["update-index", "--skip-worktree", ".gitignore"],
+        &["config", "remote.origin.promisor", "true"],
+        &["config", "remote.origin.url", "ssh://nowhere.invalid/x"],
+        &["config", "core.sshCommand", "echo ran > ran.txt; false"],
+    ] {
+        git_in(&nested, args);
+    }
+    let ran = nested.join("ran.txt");
+    let _ = execute(
+        crate::git_in(&nested, &["check-ignore", "x.txt"]),
+        Collect::default(),
+    );
+    assert!(ran.exists(), "this repository is no trap");
+    fs::remove_file(&ran).unwrap();
+    hears_each(
+        &repo.path,
+        by_folder,
+        &[("a file in it", &|| {
+            fs::write(nested.join("x.txt"), fresh()).unwrap()
+        })],
+    );
+    assert!(!ran.exists(), "its program ran");
 }
 
 fn what_the_app_does_is_covered_by_the_status_it_reads(by_folder: bool) {
