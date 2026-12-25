@@ -2,11 +2,13 @@
 // room of the whole repository: the list, then the diff. Also the buttons that open them, and the blame, from a list of files.
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
+import { Avatar } from "./Avatar";
 import { type ChangedFile, origin } from "./CommitDetails";
 import { CommitFileDiff } from "./DiffView";
 import { startReading } from "./reading";
+import { RowDay } from "./SettingsProvider";
 
-type FileVersions = { versions: Array<{ id: string; author: string; date: string; subject: string; file: ChangedFile }>; has_more: boolean };
+type FileVersions = { versions: Array<{ id: string; author: string; email: string; date: string; subject: string; file: ChangedFile }>; has_more: boolean };
 
 /** How many versions are read at a time. */
 const PAGE = 200;
@@ -56,10 +58,11 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
       {found && (shown || found.has_more) && (
         <div className="file-versions">
           <ol className="version-list">
-            {found.versions.map(({ id, author, date, subject, file }) => (
+            {found.versions.map(({ id, author, email, date, subject, file }) => (
               <li className={id === shown?.id ? "commit-selected" : undefined} key={id}>
+                <Avatar name={author} email={email} />
                 <button className="commit-target-button commit-subject" type="button" aria-pressed={id === shown?.id} title={subject} onClick={() => setSelected(id)}>{subject}</button>
-                <span className="muted">{author} · {new Date(date).toLocaleString()}</span>
+                <span className="muted">{author} · <RowDay date={date} onPress={() => setSelected(id)} /></span>
                 <span className="muted">
                   <code>{id.slice(0, 7)}</code>
                   {file.kind !== "modified" && ` · ${origin(file) ?? file.kind}`}

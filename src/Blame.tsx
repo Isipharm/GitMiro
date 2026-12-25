@@ -6,24 +6,26 @@ import { flushSync } from "react-dom";
 import { type Blame, type BlameBlock, blameParts, linesMoved } from "./blame-parts";
 import { LINE_HEIGHT, LineText, LinesNearView, PART } from "./DiffView";
 import { startReading } from "./reading";
+import { useDates } from "./SettingsProvider";
 import { type Token, highlight } from "./syntax";
 
 const Block = memo(function Block({ blocks, tokens }: { blocks: BlameBlock[]; tokens: Token[][] }) {
+  const write = useDates();
   return blocks.map(({ commit, from, count }) => {
-    const date = commit && new Date(commit.date * 1000);
+    const date = commit && commit.date * 1000;
     return (
       <div className="blame-block" key={from}>
         <div className="blame-cell">
-          {commit && date ? (
+          {commit && date !== null ? (
             <button
               className="blame-commit"
               type="button"
               data-commit={commit.id}
-              aria-label={`${count > 1 ? `Lines ${from + 1} to ${from + count}` : `Line ${from + 1}`}: ${commit.subject}, by ${commit.author}, ${date.toLocaleString()}. Show commit ${commit.id.slice(0, 7)}`}
-              title={`${commit.subject}\n${commit.author} · ${date.toLocaleString()}\nShow commit ${commit.id.slice(0, 7)} in the history`}
+              aria-label={`${count > 1 ? `Lines ${from + 1} to ${from + count}` : `Line ${from + 1}`}: ${commit.subject}, by ${commit.author}, ${write(date, "full")}. Show commit ${commit.id.slice(0, 7)}`}
+              title={`${commit.subject}\n${commit.author} · ${write(date, "full")}\nShow commit ${commit.id.slice(0, 7)} in the history`}
             >
               <span>{commit.author}</span>
-              <span>{date.toLocaleDateString()}</span>
+              <span>{write(date, "day")}</span>
               <code>{commit.id.slice(0, 7)}</code>
               {count > 1 && <span className="blame-subject">{commit.subject}</span>}
             </button>

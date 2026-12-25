@@ -14,8 +14,7 @@ export const COLOR_KEYS = [
 type ColorKey = (typeof COLOR_KEYS)[number];
 /** Colors are `AARRGGBB`, 8 hexadecimal digits, as Kotlin GitMiro writes them. */
 export type KotlinTheme = Record<ColorKey, string> & { isLight: boolean; graphColors?: string[] };
-export type Settings = { theme: ThemeMode; custom_theme: KotlinTheme | null };
-export type LoadedSettings = { settings: Settings; notice: string | null };
+export type ThemeChoice = { theme: ThemeMode; custom_theme: KotlinTheme | null };
 
 export const THEME_MODES: Array<{ mode: ThemeMode; label: string }> = [
   { mode: "system", label: "System" },
@@ -25,7 +24,6 @@ export const THEME_MODES: Array<{ mode: ThemeMode; label: string }> = [
   { mode: "custom", label: "Custom" },
 ];
 
-export const DEFAULT_SETTINGS: Settings = { theme: "system", custom_theme: null };
 /** Same limits as `src-tauri/src/settings.rs`; the Kotlin README example is about 1.3 KB. */
 export const MAX_THEME_BYTES = 64 * 1024;
 export const MAX_GRAPH_COLORS = 32;
@@ -258,7 +256,7 @@ export function kotlinTokens(theme: KotlinTheme): ResolvedTheme {
   return { base: theme.isLight ? "light" : "dark", tokens, graphColors: graph, adjustments };
 }
 
-export function resolveTheme(settings: Settings, systemLight: boolean): ResolvedTheme {
+export function resolveTheme(settings: ThemeChoice, systemLight: boolean): ResolvedTheme {
   if (settings.theme === "dark_blue") return kotlinTokens(DARK_BLUE);
   if (settings.theme === "custom" && settings.custom_theme) return kotlinTokens(settings.custom_theme);
   const light = settings.theme === "light" || (settings.theme !== "dark" && systemLight);
