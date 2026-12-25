@@ -14,11 +14,14 @@ import {
   configText,
   hasConfig,
   shortId,
+  startedBy,
   trackingText,
   upstreamTargets,
 } from "./branches";
 import { showModal } from "./dialog";
 import { Commit as NamedCommit } from "./OperationActions";
+import { RebaseSteps } from "./RebaseSteps";
+import { stepsBlocker } from "./rebase-steps";
 import { FETCH_RUNNING } from "./RemoteActions";
 
 /** A confirmation: what it was opened on, its fresh read (null while reading), and what the user typed or chose. */
@@ -98,6 +101,7 @@ const TITLES: Record<BranchAction, (name: string) => string> = {
   "delete-remote": (name) => `Delete the remote branch ${name}?`,
   prune: () => "Prune branches",
   detach: (name) => `Check out ${name}?`,
+  "interactive-rebase": (name) => `Rebase the commits after ${name}`,
   "cherry-pick": (name) => `Cherry-pick ${name}?`,
   revert: (name) => `Revert ${name}?`,
   reset: (name) => `Reset to ${name}?`,
@@ -117,6 +121,7 @@ const CONFIRMS: Record<BranchAction, string> = {
   "delete-remote": "Delete remote branch",
   prune: "Prune branches",
   detach: "Check out commit",
+  "interactive-rebase": "Rebase commits",
   "cherry-pick": "Cherry-pick commit",
   revert: "Revert commit",
   reset: "Reset",
@@ -189,16 +194,16 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
   const pruned = gone.filter(({ refname }) => !prompt.kept.includes(refname)).length;
   const invalid = named ? !prompt.name || (action === "rename" && prompt.name === branch?.name)
     : action === "prune" ? !pruned
+    : action === "interactive-rebase" ? stepsBlocker(prompt.steps) !== null
     : action === "upstream" && (!prompt.target || prompt.target === branch?.upstream?.refname);
   const moved = branch && prompt.shownId && prompt.shownId !== branch.id;
   const leavesDetached = head?.state === "detached"
     && (action === "checkout" || action === "track" || action === "detach" || (action === "create" && !!(branch || commit)));
   const current = head?.state === "attached" ? <code>{head.name}</code> : "the detached HEAD";
-  // A pull ends as one of them.
-  const way = action !== "pull" ? action : prompt.rebase ? "rebase" : "merge";
+  const way = startedBy(action, prompt);
 
   return (
-    <dialog className="dialog branch-dialog" aria-labelledby="branch-title" aria-describedby="branch-body" ref={showModal}>
+    <dialog className={`dialog branch-dialog${action === "interactive-rebase" ? " rebase-dialog" : ""}`} aria-labelledby="branch-title" aria-describedby="branch-body" ref={showModal}>
       <form onSubmit={(event) => {
         event.preventDefault();
         if (!busy && snapshot && !invalid) onConfirm();
@@ -240,6 +245,13 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
               {action === "detach" && commit && <>
                 <p>HEAD moves to “<NamedCommit commit={commit} />”, on no branch: create one there before committing.</p>
                 <p>{CARRIED}</p>
+              </>}
+              {action === "interactive-rebase" && commit && <>
+                <p>Reorder the commits by dragging, and pick what happens to each one. They are made again on top of
+                  “<NamedCommit commit={commit} />”, the first of the list first, without the merge commits.</p>
+                <p>At a commit to edit, or if one conflicts, the rebase stops: change the commit or resolve the conflicts here, then
+                  continue it, skip the commit, or abort it.</p>
+                <p>The commits get new ids: those that were already pushed then need a force push.</p>
               </>}
               {(action === "cherry-pick" || action === "revert") && commit && head.state !== "unborn" && <>
                 <p>The changes of “<NamedCommit commit={commit} />” are {action === "revert" ? "undone" : "made again"} on {current} (<Commit
@@ -334,13 +346,14 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
             </label>
           ))}
         </div>}
+        {snapshot?.steps && <RebaseSteps steps={prompt.steps} busy={busy} onChange={(steps) => onChange({ steps })} />}
         {snapshot?.lost && <div className="conflict-confirm" role="status">
           <Losses lost={snapshot.lost} reset={action === "reset" ? prompt.reset : undefined} />
         </div>}
         {(way === "merge" || way === "rebase") && snapshot?.branches.local_changes && <>
           <label className="amend-option">
             <input type="checkbox" checked={prompt.autostash} disabled={busy} onChange={(event) => onChange({ autostash: event.target.checked })} />
-            Put the local changes aside during the {action} (autostash)
+            Put the local changes aside during the {action === "pull" ? action : way} (autostash)
           </label>
           <p className="muted">{prompt.autostash
             ? "They come back when it is done or aborted, unstaged for most. If they conflict with it, they stay in the stash."
