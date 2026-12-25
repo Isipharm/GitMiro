@@ -101,7 +101,7 @@ struct GitReference {
     id: String,
     name: String,
     kind: ReferenceKind,
-    /// The remote branch that a local one follows, named as in `name`; it may no longer be there.
+    /// The remote branch of the same name that a local one follows, as `origin/main`; it may no longer be there.
     upstream: Option<String>,
 }
 
@@ -2252,7 +2252,7 @@ fn history_refs(path: &Path, head: Option<&str>) -> Result<HistoryRefs, String> 
             path,
             &[
                 "for-each-ref",
-                "--format=%(*objectname)%00%(*objecttype)%00%(objectname)%00%(objecttype)%00%(refname)%00%(upstream)",
+                "--format=%(*objectname)%00%(*objecttype)%00%(objectname)%00%(objecttype)%00%(refname)%00%(upstream)%00%(upstream:remoteref)",
                 "refs/heads",
                 "refs/remotes",
                 "refs/tags",
@@ -2272,7 +2272,7 @@ fn history_refs(path: &Path, head: Option<&str>) -> Result<HistoryRefs, String> 
     }
     for record in refs.lines() {
         let fields = record.split('\0').collect::<Vec<_>>();
-        if fields.len() != 6 {
+        if fields.len() != 7 {
             continue;
         }
         if fields[4] == "refs/stash" {
@@ -2302,7 +2302,10 @@ fn history_refs(path: &Path, head: Option<&str>) -> Result<HistoryRefs, String> 
                 id: tip.to_owned(),
                 name: name.to_owned(),
                 kind,
-                upstream: fields[5].strip_prefix("refs/remotes/").map(str::to_owned),
+                upstream: fields[5]
+                    .strip_prefix("refs/remotes/")
+                    .filter(|_| fields[6] == refname)
+                    .map(str::to_owned),
             });
         }
     }
@@ -5016,7 +5019,8 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
         run_git(&["commit", "--allow-empty", "-m", "main", "--quiet"]);
         let config = path.join(".git/config");
         let followed = "[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\
-                        [branch \"feature\"]\n\tremote = origin\n\tmerge = refs/heads/feature\n";
+                        [branch \"feature\"]\n\tremote = origin\n\tmerge = refs/heads/feature\n\
+                        [branch \"main\"]\n\tremote = origin\n\tmerge = refs/heads/feature/main\n";
         fs::write(&config, fs::read_to_string(&config).unwrap() + followed).unwrap();
 
         let head = history_head(&path).unwrap().unwrap();

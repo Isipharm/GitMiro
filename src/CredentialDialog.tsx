@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 
 type Question = {
   id: number;
-  kind: "http" | "certificate" | "key" | "sign" | "host" | "other";
+  kind: "http" | "proxy" | "certificate" | "key" | "sign" | "host" | "other";
   /** The server, the key or the question itself. It comes from outside: only ever shown as text. */
   target: string;
   username: string | null;
@@ -20,6 +20,12 @@ const TEXTS: Record<Question["kind"], { title: string; intro: string; label?: st
     intro: "This server asks for a user name and a password:",
     label: "Password",
     refusal: "The server refused this user name or password. Try again.",
+  },
+  proxy: {
+    title: "Sign in to the proxy",
+    intro: "The proxy of the settings asks for a user name and a password:",
+    label: "Password",
+    refusal: "The proxy refused this user name or password. Try again.",
   },
   certificate: { title: "Unlock the certificate", intro: "A passphrase protects this client certificate:", ...PASSPHRASE },
   key: { title: "Unlock the SSH key", intro: "A passphrase protects this key:", ...PASSPHRASE },
@@ -39,6 +45,7 @@ function show(dialog: HTMLDialogElement) {
 function CredentialDialog({ question, onClose }: { question: Question; onClose: () => void }) {
   const { id, kind, target, username } = question;
   const { title, intro, label, refusal } = TEXTS[kind];
+  const named = kind === "http" || kind === "proxy";
   const [message, setMessage] = useState(question.again ? refusal : undefined);
   const [visible, setVisible] = useState(false);
   // What is typed stays in the fields, never in the state of the page.
@@ -64,7 +71,7 @@ function CredentialDialog({ question, onClose }: { question: Question; onClose: 
           <p className="credential-target">{target}</p>
           {message && <p className="error-message">{message}</p>}
         </div>
-        {kind === "http" && <>
+        {named && <>
           <label htmlFor="credential-name">User name</label>
           <input
             {...field}
@@ -87,7 +94,7 @@ function CredentialDialog({ question, onClose }: { question: Question; onClose: 
               id="credential-secret"
               ref={secretRef}
               type={visible ? "text" : "password"}
-              data-first={kind === "http" && !username ? undefined : ""}
+              data-first={named && !username ? undefined : ""}
             />
             <button
               className="button button-secondary"

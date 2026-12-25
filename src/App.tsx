@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type FolderRow, folderBytes } from "./changed-files";
 import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
 import { BlameView } from "./Blame";
@@ -20,6 +20,7 @@ import {
   type Branch,
   type BranchAction,
   type Branches,
+  type GitReference,
   type Head,
   type Invoke,
   type Mutation,
@@ -27,6 +28,7 @@ import {
   branchBadges,
   branchMutation,
   commitBlocker,
+  commitLabels,
   createRequestGuard,
   defaultUpstream,
   headMoved,
@@ -107,8 +109,8 @@ import { HistorySearch, useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
 import { startReading } from "./reading";
 import { isNearEnd } from "./scroll";
-import { type LoadedSettings, type Settings, applyTheme, resolveTheme } from "./theme";
-import { ThemeDialog, useSystemLight } from "./ThemeSettings";
+import { SettingsButton } from "./SettingsDialog";
+import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
 
 type GraphState = Record<string, string>;
 
@@ -172,12 +174,10 @@ type Commit = {
   references: GitReference[];
 };
 
-type GitReference = { id: string; name: string; kind: "local" | "remote" | "tag" };
-
 type CommitPage = Pick<RepositorySummary, "commits" | "has_more_commits" | "next_skip" | "graph_state">;
 
 const GRAPH_LANE_WIDTH = 18;
-const COMMIT_ROW_HEIGHT = 50;
+const COMMIT_ROW_HEIGHT = { spaced: 50, compact: 40 };
 /** To show a commit, all those before it are loaded: up to this many, as in lib.rs. */
 const MAX_LISTED_COMMITS = 20_000;
 const REFERENCE_GROUPS: Array<{ kind: GitReference["kind"]; label: string }> = [
@@ -189,9 +189,9 @@ function referenceKey(reference: GitReference) {
   return `${reference.kind}:${reference.name}`;
 }
 
-function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean; colors: string[] }) {
+function CommitGraph({ commit, stash, colors, height }: { commit: Commit; stash: boolean; colors: string[]; height: number }) {
   const laneX = (lane: number) => GRAPH_LANE_WIDTH * (lane + 1);
-  const centerY = COMMIT_ROW_HEIGHT / 2;
+  const centerY = height / 2;
   const color = (lane: number) => colors[lane % colors.length];
 
   return (
@@ -200,10 +200,10 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
         <line x1={laneX(commit.lane)} y1="0" x2={laneX(commit.lane)} y2={centerY} stroke={color(commit.lane)} />
       )}
       {commit.passing_lanes.map((lane) => (
-        <line key={`pass-${lane}`} x1={laneX(lane)} y1="0" x2={laneX(lane)} y2={COMMIT_ROW_HEIGHT} stroke={color(lane)} />
+        <line key={`pass-${lane}`} x1={laneX(lane)} y1="0" x2={laneX(lane)} y2={height} stroke={color(lane)} />
       ))}
       {commit.parents.length > 0 && (
-        <line x1={laneX(commit.lane)} y1={centerY} x2={laneX(commit.lane)} y2={COMMIT_ROW_HEIGHT} stroke={color(commit.lane)} />
+        <line x1={laneX(commit.lane)} y1={centerY} x2={laneX(commit.lane)} y2={height} stroke={color(commit.lane)} />
       )}
       {commit.forking_off_lanes.map((lane) => (
         <path
@@ -215,7 +215,7 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
       {commit.merging_lanes.map((lane) => (
         <path
           key={`merge-${lane}`}
-          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY + 14}, ${laneX(lane)} ${COMMIT_ROW_HEIGHT - 14}, ${laneX(lane)} ${COMMIT_ROW_HEIGHT}`}
+          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY + 14}, ${laneX(lane)} ${height - 14}, ${laneX(lane)} ${height}`}
           stroke={color(lane)}
         />
       ))}
@@ -232,20 +232,31 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
 
 /** Drawn again only when something in it changes: otherwise each letter typed anywhere draws all the commits loaded. */
 const CommitRow = memo(function CommitRow({ commit, className, selected, stash, colors, onSelect }: { commit: Commit; className: string; selected: boolean; stash: boolean; colors: string[]; onSelect: (id: string) => void }) {
+  const settings = useSettings();
   return (
     <li id={`history-commit-${commit.id}`} aria-current={selected ? "true" : undefined} className={className || undefined}>
-      <CommitGraph commit={commit} stash={stash} colors={colors} />
+      <CommitGraph commit={commit} stash={stash} colors={colors} height={COMMIT_ROW_HEIGHT[settings.lines_height]} />
       <code>{commit.id.slice(0, 7)}</code>
       <span className="commit-refs">
         {stash && <span className="ref-chip ref-stash">stash</span>}
-        {commit.references.map((reference) => (
-          <span className={`ref-chip ref-${reference.kind}`} key={`${reference.kind}-${reference.name}`}>
+        {commitLabels(commit.references, settings.merge_tracked_branches_in_log).map((reference) => (
+          <span
+            className={`ref-chip ref-${reference.kind}${reference.followed ? " row-tip" : ""}`}
+            title={reference.followed ? `${reference.name} is up to date with ${reference.upstream}` : undefined}
+            onClick={reference.followed ? () => onSelect(commit.id) : undefined}
+            key={`${reference.kind}-${reference.name}`}
+          >
             {reference.name}
+            {reference.followed && (
+              <svg role="img" aria-label={`and ${reference.upstream}`} viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
+                <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4a7.5 7.5 0 0 0-6.65 4.04A6 6 0 0 0 6 20h13a5 5 0 0 0 .35-9.96" />
+              </svg>
+            )}
           </span>
         ))}
       </span>
       <button type="button" className="commit-subject commit-target-button" aria-pressed={selected} onClick={() => onSelect(commit.id)}>{commit.subject}</button>
-      <span className="commit-meta">{commit.author} · {new Date(commit.date).toLocaleString()}</span>
+      <span className="commit-meta">{commit.author} · <RowDay date={commit.date} onPress={() => onSelect(commit.id)} /></span>
     </li>
   );
 });
@@ -286,13 +297,8 @@ function readRecentRepositories(): string[] {
   }
 }
 
-function App({ initialSettings }: { initialSettings: LoadedSettings }) {
-  const [settings, setSettings] = useState(initialSettings.settings);
-  // The theme the dialog shows before it is saved; null shows the saved one.
-  const [themePreview, setThemePreview] = useState<Settings | null>(null);
-  const [themeDialogOpen, setThemeDialogOpen] = useState(false);
-  const systemLight = useSystemLight();
-  const theme = useMemo(() => resolveTheme(themePreview ?? settings, systemLight), [themePreview, settings, systemLight]);
+function App() {
+  const { settings, notice, theme } = useWindowSettings();
   const [repository, setRepository] = useState<RepositorySummary | null>(null);
   const [repositoryEpoch, setRepositoryEpoch] = useState(0);
   const [recentRepositories, setRecentRepositories] = useState(readRecentRepositories);
@@ -348,7 +354,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [cloneError, setCloneError] = useState<string | null>(null);
   const [openGeneration, setOpenGeneration] = useState(0);
   // What the last operation is doing or did, announced politely; errors use their own role="alert" messages.
-  const [activity, setActivity] = useState(initialSettings.notice ?? "");
+  const [activity, setActivity] = useState(notice ?? "");
   const selectedDiffRef = useRef<typeof selectedDiff>(null);
   const openingRef = useRef(false);
   const loadingMoreRef = useRef(false);
@@ -369,7 +375,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const stashOpenerRef = useRef<HTMLElement | null>(null);
   const blameOpenerRef = useRef<HTMLElement | null>(null);
   const fileHistoryOpenerRef = useRef<HTMLElement | null>(null);
-  const themeOpenerRef = useRef<HTMLElement | null>(null);
   const cloneOpenerRef = useRef<HTMLElement | null>(null);
   const cloningRef = useRef(false);
   const focusTargetRef = useRef<(() => HTMLElement | null | undefined) | null>(null);
@@ -418,9 +423,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   repositoryPathRef.current = repository?.path ?? null;
   repositoryRef.current = repository;
   fileDiffRef.current = fileDiff;
-
-  // Before paint, so a theme change never shows a frame of the old colors.
-  useLayoutEffect(() => applyTheme(theme), [theme]);
 
   // Only when a repository is opened: status refreshes replace `repository` and must not move the focus.
   useEffect(() => {
@@ -562,7 +564,17 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   function openClonePrompt() {
     cloneOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setCloneError(null);
-    setClonePrompt({ source: "", parent: "", folder: "" });
+    setClonePrompt({ source: "", parent: settings.clone_default_directory, folder: "" });
+  }
+
+  async function openTerminal(path: string) {
+    setError(null);
+    try {
+      await invoke("open_terminal", { path });
+      setActivity("Opened a terminal");
+    } catch (error) {
+      setError(String(error));
+    }
   }
 
   async function chooseCloneParent() {
@@ -912,9 +924,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       error: null,
       name: action === "rename" && branch ? branch.name : action === "track" && branch ? trackingName(branch) : "",
       target: "",
-      fastForward: true,
-      rebase: false,
-      autostash: true,
+      fastForward: settings.fast_forward_merge,
+      rebase: settings.pull_with_rebase,
+      autostash: settings.auto_stash_on_merge,
       reset: "mixed",
       kept: [],
       steps: [],
@@ -1848,21 +1860,13 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   }
 
   return (
-    <main className="app-shell" aria-label="GitMiro">
+    <main className="app-shell" aria-label="GitMiro" data-lines={settings.lines_height}>
       {/* First in the document: Escape answers the first open dialog, and this one opens above the others. */}
       <Credentials />
       <header className="titlebar" data-tauri-drag-region>
         <span className="wordmark">GitMiro</span>
         <p className="activity" role="status">{activity}</p>
-        <button
-          className="button button-secondary titlebar-button"
-          onClick={() => {
-            themeOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-            setThemeDialogOpen(true);
-          }}
-        >
-          Theme
-        </button>
+        <SettingsButton onSaved={() => setActivity("Settings saved")} />
       </header>
       {repository ? (
         <section className="repository-view">
@@ -1875,6 +1879,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               <span className="branch-label">{repository.branch}</span>
             </div>
             <div className="actions">
+              <button className="button button-secondary" title="Open a terminal in the folder of the repository" onClick={() => void openTerminal(repository.path)}>
+                Terminal
+              </button>
               <button className="button button-secondary" onClick={openClonePrompt} disabled={opening || changingStatus || committing || fetching}
                 title={fetching ? FETCH_RUNNING : undefined}>
                 Clone
@@ -2263,7 +2270,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     <div className="commit-history" onScroll={(event) => {
                       // The list scrolls here, not the window. After a failed page the button retries.
                       if (!loadMoreFailedRef.current && isNearEnd(event.currentTarget)) void loadMoreCommits();
-                    }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px` } as CSSProperties}>
+                    }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px`, "--commit-row": `${COMMIT_ROW_HEIGHT[settings.lines_height]}px` } as CSSProperties}>
                       <ol className="commit-list">
                         {repository.commits.map((commit) => (
                           <CommitRow
@@ -2420,7 +2427,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               {statusError && <p className="error-message" role="alert">{statusError}</p>}
               {revealError && <p className="error-message" role="alert">{revealError}</p>}
               <div className="status-panels">
-                {(["staged", "unstaged"] as const).map((group) => {
+                {(settings.swap_status_panes ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const).map((group) => {
                   const entries = repository.status[group];
                   const title = group === "staged" ? "Staged" : "Unstaged";
                   const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
@@ -2759,20 +2766,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
             </footer>
           </form>
         </dialog>
-      )}
-      {themeDialogOpen && (
-        <ThemeDialog
-          saved={settings}
-          notice={initialSettings.notice}
-          onPreview={setThemePreview}
-          onSaved={(saved) => {
-            setSettings(saved);
-            setThemePreview(null);
-            setActivity("Theme saved");
-            closeDialog(() => setThemeDialogOpen(false), themeOpenerRef);
-          }}
-          onClose={() => closeDialog(() => setThemeDialogOpen(false), themeOpenerRef)}
-        />
       )}
       {clonePrompt && (
         <dialog id="clone-dialog" className="dialog" aria-labelledby="clone-title" ref={showModal}>

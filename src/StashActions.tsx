@@ -1,6 +1,7 @@
 // Issue #56: the stashes in the sidebar, what the one shown in place of the local changes offers, and their dialog.
 import { useState } from "react";
 import { showModal, showOnCancel } from "./dialog";
+import { useDates } from "./SettingsProvider";
 
 /** An entry of the stash (`stash.rs`), named by its commit. Its parents: the commit it was made on, its index, then its
  * new files if there were any. */
@@ -17,6 +18,7 @@ export function StashList({ stashes, selected, busy, blocked, onSelect, onStash 
   onSelect: (stash: Stash | null) => void;
   onStash: (opener: HTMLElement) => void;
 }) {
+  const write = useDates();
   return (
     <section className="reference-group" aria-label="Stashes">
       <h2>Stashes</h2>
@@ -33,7 +35,7 @@ export function StashList({ stashes, selected, busy, blocked, onSelect, onStash 
               className={stash === selected ? "reference-item reference-item-selected" : "reference-item"}
               type="button"
               aria-pressed={stash === selected}
-              title={`${stash.message}\n${new Date(stash.date).toLocaleString()}`}
+              title={`${stash.message}\n${write(stash.date, "full")}`}
               onClick={() => onSelect(stash === selected ? null : stash)}
             >
               <span className="reference-dot" aria-hidden="true" />
