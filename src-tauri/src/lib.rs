@@ -9,7 +9,7 @@ use std::{
     process::{Child, Command, Output, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -2397,6 +2397,8 @@ struct AppState(Arc<AppStateInner>);
 #[derive(Default)]
 struct AppStateInner {
     open_root: Mutex<Option<String>>,
+    /// How many times `open_repository` was called.
+    openings: AtomicUsize,
     /// Serializes index and COMMIT_EDITMSG writers (stage, unstage, resolve, commit, draft saves).
     mutation: Mutex<()>,
     /// Set by `cancel_clone`, cleared when a clone starts.
@@ -2429,6 +2431,29 @@ impl AppState {
             Err("This repository is not the open repository; open it again".to_owned())
         }
     }
+
+    /// The repository at `root` is now the open one, unless `open_repository` was called again since this call, which is
+    /// the `opening`th: the page may read a repository again while the user opens another one, and that read may end last.
+    fn opened(&self, opening: usize, root: &str) {
+        if self.0.openings.load(Ordering::Relaxed) != opening {
+            return;
+        }
+        let previous = self
+            .0
+            .open_root
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(root.to_owned());
+        // Re-reading the same repository (a refresh) keeps a pending push or tag publication and its
+        // verification token: each is bound to its root and revalidated before use (GM-103).
+        if previous.as_deref() != Some(root) {
+            *self
+                .0
+                .pending_push
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = push::Pending::default();
+        }
+    }
 }
 
 #[tauri::command]
@@ -2437,6 +2462,7 @@ async fn open_repository(
     path: String,
 ) -> Result<RepositorySummary, String> {
     let state = state.inner().clone();
+    let opening = state.0.openings.fetch_add(1, Ordering::Relaxed) + 1;
     tauri::async_runtime::spawn_blocking(move || {
         let summary = repository_summary(Path::new(&path))?;
         let _mutation = state
@@ -2446,21 +2472,7 @@ async fn open_repository(
             .unwrap_or_else(PoisonError::into_inner);
         no_repository_switch_running(&state)?;
         // summary.path is the root Git reported; reusing it saves a Git spawn.
-        let previous = state
-            .0
-            .open_root
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .replace(summary.path.clone());
-        // Re-reading the same repository (a refresh) keeps a pending push or tag publication and its
-        // verification token: each is bound to its root and revalidated before use (GM-103).
-        if previous.as_deref() != Some(summary.path.as_str()) {
-            *state
-                .0
-                .pending_push
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = push::Pending::default();
-        }
+        state.opened(opening, &summary.path);
         Ok(summary)
     })
     .await
@@ -5412,6 +5424,13 @@ mod regression_tests {
         assert!(state.open_root(opened_path).is_ok());
         assert!(state.open_root(other_path).is_err());
         assert!(state.open_root("Z:/does/not/exist").is_err());
+
+        // The other one is opened while this one is read again, which ends last.
+        state.0.openings.store(2, super::Ordering::Relaxed);
+        state.opened(2, &repository_root(Path::new(other_path)).unwrap());
+        state.opened(1, &repository_root(Path::new(opened_path)).unwrap());
+        assert!(state.open_root(other_path).is_ok());
+        assert!(state.open_root(opened_path).is_err());
     }
 
     #[test]
