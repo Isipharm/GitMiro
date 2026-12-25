@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import type { Run } from "./menus";
 import {
   type FetchPrompt,
   type FetchRun,
@@ -19,20 +19,18 @@ import { showModal } from "./dialog";
 
 export const FETCH_RUNNING = "A fetch is running: wait for it to finish or cancel it.";
 
-/** Shown under the selected remote of the sidebar: its settings, why an action is refused, and every action. */
-export function RemoteDetails({ remote, busy, fetching, onAction, onFetch }: {
-  remote: Remote;
-  busy: boolean;
-  fetching: boolean;
-  onAction: (action: RemoteAction, event: MouseEvent<HTMLButtonElement>) => void;
-  onFetch: (event: MouseEvent<HTMLButtonElement>) => void;
-}) {
+/** What a remote offers, for its details and its menu, each with why it is refused. */
+export function remoteActions(remote: Remote, fetching: boolean, onAction: (action: RemoteAction, opener: HTMLElement) => void, onFetch: Run) {
   const blocked = (reason: string | null) => (fetching ? FETCH_RUNNING : reason);
-  const actions: Array<{ label: string; reason: string | null; run: (event: MouseEvent<HTMLButtonElement>) => void }> = [
-    { label: "Fetch…", reason: blocked(remote.fetch_blocked), run: onFetch },
-    { label: "Edit…", reason: blocked(remote.edit_blocked), run: (event) => onAction("edit", event) },
-    { label: "Remove…", reason: blocked(remote.remove_blocked), run: (event) => onAction("remove", event) },
+  return [
+    { label: "Fetch…", blocked: blocked(remote.fetch_blocked), run: onFetch },
+    { label: "Edit…", blocked: blocked(remote.edit_blocked), run: (opener: HTMLElement) => onAction("edit", opener) },
+    { label: "Remove…", blocked: blocked(remote.remove_blocked), run: (opener: HTMLElement) => onAction("remove", opener) },
   ];
+}
+
+/** Shown under the selected remote of the sidebar: its settings, why an action is refused, and every action. */
+export function RemoteDetails({ remote, busy, actions }: { remote: Remote; busy: boolean; actions: ReturnType<typeof remoteActions> }) {
   return (
     <div className="branch-details remote-details" role="group" aria-label={`Remote ${remote.name}`}>
       {remote.urls.length ? remote.urls.map((url) => <p key={url}>URL <code>{url}</code></p>) : <p>No URL.</p>}
@@ -46,8 +44,8 @@ export function RemoteDetails({ remote, busy, fetching, onAction, onFetch }: {
       {remote.edit_blocked && <p className="muted">Edit refused: {remote.edit_blocked}.</p>}
       {remote.remove_blocked && remote.remove_blocked !== remote.edit_blocked && <p className="muted">Remove refused: {remote.remove_blocked}.</p>}
       <div className="branch-actions">
-        {actions.map(({ label, reason, run }) => (
-          <button key={label} className="status-action" type="button" title={reason ?? undefined} disabled={busy || reason !== null} onClick={run}>
+        {actions.map(({ label, blocked, run }) => (
+          <button key={label} className="status-action" type="button" title={blocked ?? undefined} disabled={busy || blocked !== null} onClick={(event) => run(event.currentTarget)}>
             {label}
           </button>
         ))}

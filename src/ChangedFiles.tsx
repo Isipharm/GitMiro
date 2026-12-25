@@ -3,9 +3,9 @@
 //
 // The tree is a list of buttons that fold and unfold, not an ARIA `tree`: that pattern has no key to reach the buttons of a
 // row (Stage, Show in file explorer). So both views have the same rows, keys and actions.
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useLayoutEffect, useMemo, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, useLayoutEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
-import { type FolderRow, arrowKey, fileRows, folderCount, matching } from "./changed-files";
+import { type FolderRow, type Row, arrowKey, fileRows, folderCount, matching } from "./changed-files";
 
 const TREE_KEY = "gitmiro.changedFilesAsTree";
 
@@ -157,11 +157,12 @@ export function FolderButtons<T>({ folder, files, verb, truncated, busy, onChang
 }
 
 /** The filter, when it is open, and the rows: what is in the one of a file comes from `children`, with the name to show. */
-export function ChangedFiles<T extends { path: string; kind: string; commit?: string }>({ list, isSelected, folderActions, children }: {
+export function ChangedFiles<T extends { path: string; kind: string; commit?: string }>({ list, isSelected, folderActions, onMenu, children }: {
   list: FileListContent<T>;
   /** A folded folder says how many of its files are. */
   isSelected?: (file: T) => boolean;
   folderActions?: (folder: FolderRow<T>) => ReactNode;
+  onMenu: (event: MouseEvent, row: Row<T>) => void;
   children: (file: T, name: string) => ReactNode;
 }) {
   // From the main button of a row to the one of another; the other buttons of a row are reached with Tab, as before.
@@ -207,6 +208,7 @@ export function ChangedFiles<T extends { path: string; kind: string; commit?: st
               key={"file" in row ? `${row.file.kind}-${row.file.commit}-${row.file.path}` : `folder-${row.folder}`}
               aria-level={list.tree ? row.depth + 1 : undefined}
               style={{ "--depth": row.depth } as CSSProperties}
+              onContextMenu={(event) => onMenu(event, row)}
             >
               {"file" in row ? children(row.file, row.name) : (
                 <>

@@ -1,9 +1,10 @@
 // Issue #69: the submodules in the sidebar, what the selected one offers, and the dialogs that add or delete one.
 import { invoke } from "@tauri-apps/api/core";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { cloneFolderName } from "./clone";
 import { showModal, showOnCancel } from "./dialog";
 import type { StatusEntry } from "./diff-selection";
+import type { MenuGroups } from "./menus";
 import { newOperationId, shortId } from "./remotes";
 import {
   type Losses,
@@ -38,7 +39,7 @@ type Run = { text: string; cancelling: boolean };
 /** The sections above may push the panel out of sight. Stable, so React calls it only when the panel mounts. */
 const bringIntoView = (panel: HTMLElement | null) => panel?.scrollIntoView({ block: "nearest" });
 
-export function SubmoduleActions({ path, submodules: { read, reload }, changes, busy, bring, onNetwork, onStep, onFinished, onFocus, onOpen }: {
+export function SubmoduleActions({ path, submodules: { read, reload }, changes, busy, bring, onNetwork, onStep, onFinished, onFocus, onOpen, onMenu }: {
   path: string;
   submodules: ReturnType<typeof useSubmodules>;
   /** The unstaged changes of the repository. */
@@ -53,6 +54,7 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
   /** Where the focus goes once the action is done, if it was lost. */
   onFocus: (target: () => HTMLElement | null | undefined) => void;
   onOpen: (submodule: string) => void;
+  onMenu: (event: MouseEvent, label: string, groups: MenuGroups) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"add" | Submodule | null>(null);
@@ -158,6 +160,11 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
     opener.current = event.currentTarget;
     start();
   };
+  function menuOf(submodule: Submodule): MenuGroups {
+    const items = actionsOf(submodule).map(({ label, blocker, start }) =>
+      ({ label, blocked: blocker ?? busy, run: (opener: HTMLElement) => from(start)({ currentTarget: opener }) }));
+    return [items.slice(0, -1), items.slice(-1).map((item) => ({ ...item, danger: true }))];
+  }
 
   const errors = failures.map((failure) => <p className="error-message" role="alert" key={failure}>{failure}</p>);
   return (
@@ -199,7 +206,7 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
           const states = submoduleStates(submodule, changed);
           const shown = submodule.path === selected;
           return (
-            <li key={submodule.path}>
+            <li key={submodule.path} onContextMenu={(event) => onMenu(event, submodule.path, menuOf(submodule))}>
               <button
                 className={shown ? "reference-item reference-item-selected" : "reference-item"}
                 type="button"

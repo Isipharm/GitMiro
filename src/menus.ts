@@ -110,5 +110,5 @@ export function fileMenu(entry: StatusEntry, group: StatusGroup, { busy, discard
 /** The path of a file in the repository at `root`, as the system writes it: Git writes "/", on Windows too. */
 export function systemPath(root: string, path: string) {
   const whole = `${root.replace(/\/$/, "")}/${path}`;
-  return /^([a-z]:|\/)\//i.test(root) ? whole.replaceAll("/", "\\") : whole;
+  return /^([a-z]:|\/)\//i.test(root) ? whole.replace(/\//g, "\\") : whole;
 }

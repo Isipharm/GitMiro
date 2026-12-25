@@ -1,6 +1,6 @@
 // The commit selected in the history, shown in place of the local changes (issue #53), or a stash (issue #56). Read-only.
 import { invoke } from "@tauri-apps/api/core";
-import { type ReactNode, useEffect, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
 import { Avatar } from "./Avatar";
 import { type FileLists, ChangedFiles, FileKind, FileListButtons, useFileList } from "./ChangedFiles";
 import { useDates } from "./SettingsProvider";
@@ -30,7 +30,7 @@ type Details = {
 export const changedFileId = (file: ChangedFile) => `diff-commit-${file.commit ?? ""}${file.path_bytes.join("-")}`;
 
 /** Mounted with the commit as its `key`: it reads that commit once, and an answer that comes late goes nowhere. */
-export function CommitDetails({ path, commitId, stash, actions, fileActions, lists, openFile, onOpen, onClose }: {
+export function CommitDetails({ path, commitId, stash, actions, fileActions, lists, openFile, onOpen, onMenu, onClose }: {
   path: string;
   commitId: string;
   lists: FileLists;
@@ -42,6 +42,7 @@ export function CommitDetails({ path, commitId, stash, actions, fileActions, lis
   /** The file whose diff is shown. */
   openFile: ChangedFile | null;
   onOpen: (file: ChangedFile) => void;
+  onMenu: (event: MouseEvent, file: ChangedFile) => void;
   onClose: () => void;
 }) {
   const write = useDates();
@@ -110,7 +111,7 @@ export function CommitDetails({ path, commitId, stash, actions, fileActions, lis
           </div>
           {details.truncated && <p className="muted" role="status">This commit changes too many files: the list may be incomplete.</p>}
           {details.files.length ? (
-            <ChangedFiles list={list}>
+            <ChangedFiles list={list} onMenu={(event, row) => "file" in row && onMenu(event, row.file)}>
               {(file, name) => (
                 <>
                   <FileKind kind={file.kind} tree={list.tree} />

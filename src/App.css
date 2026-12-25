@@ -2579,3 +2579,68 @@ button.blame-commit:focus-visible {
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* Issue #73: the menus. The dialog has no room of its own: an event on it is one outside the menu. */
+.context-menu {
+  right: auto;
+  bottom: auto;
+  max-width: 100vw;
+  max-height: 100vh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  background: none;
+}
+
+.context-menu::backdrop {
+  background: none;
+}
+
+.context-menu > div {
+  min-width: 220px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.context-menu hr {
+  margin: 6px 4px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.context-menu button {
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 5px;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.context-menu button:hover {
+  background: var(--surface-hover);
+}
+
+.context-menu button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.context-menu .context-menu-danger {
+  color: var(--error);
+}
+
+.context-menu button[aria-disabled="true"] {
+  color: var(--ink-muted);
+  background: none;
+  opacity: 0.6;
+  cursor: default;
+}

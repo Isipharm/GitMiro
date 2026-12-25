@@ -1,5 +1,5 @@
 // Issue #56: the stashes in the sidebar, what the one shown in place of the local changes offers, and their dialog.
-import { useState } from "react";
+import { type MouseEvent, useState } from "react";
 import { showModal, showOnCancel } from "./dialog";
 import { useDates } from "./SettingsProvider";
 
@@ -9,7 +9,7 @@ export type Stash = { id: string; parents: string[]; message: string; date: stri
 export type StashAction = "push" | "apply" | "pop" | "drop";
 
 /** The last one first. A click shows a stash in place of the local changes, a second one the local changes again. */
-export function StashList({ stashes, selected, busy, blocked, onSelect, onStash }: {
+export function StashList({ stashes, selected, busy, blocked, onSelect, onStash, onMenu }: {
   stashes: Stash[];
   selected?: Stash;
   busy: boolean;
@@ -17,6 +17,7 @@ export function StashList({ stashes, selected, busy, blocked, onSelect, onStash 
   blocked?: string;
   onSelect: (stash: Stash | null) => void;
   onStash: (opener: HTMLElement) => void;
+  onMenu: (event: MouseEvent, stash: Stash) => void;
 }) {
   const write = useDates();
   return (
@@ -30,7 +31,7 @@ export function StashList({ stashes, selected, busy, blocked, onSelect, onStash 
       {!stashes.length && <p className="muted">No stash.</p>}
       <ul>
         {stashes.map((stash) => (
-          <li key={stash.id}>
+          <li key={stash.id} onContextMenu={(event) => onMenu(event, stash)}>
             <button
               className={stash === selected ? "reference-item reference-item-selected" : "reference-item"}
               type="button"

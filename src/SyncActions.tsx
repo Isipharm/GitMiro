@@ -1,18 +1,20 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type SyntheticEvent } from "react";
 import { pullSource, type Branch, type Branches, type Invoke } from "./branches";
 import type { Listen, Remotes } from "./remotes";
 import { useSettings } from "./SettingsProvider";
 import { errorMessage, newSyncOperationId, phaseText, pushLocalPreviewArgs, runPush, shortOid, type PushConfirmation, type PushGraph, type PushMode, type PushObservation, type PushPreview, type PushProgress, type PushReport, type PushTags, type RemoteCheck } from "./sync";
 
-type Props = { path: string; branches: Branches | null; remotes: Remotes | null; networkBusy: boolean; locked: boolean; onNetwork: (busy: boolean) => void; onFinished: (path: string, message: string) => void; onPull: (branch: Branch, opener: HTMLElement | null) => void };
+/** Opens the push dialog, for the menus and the toolbar; `change`: what it starts with instead of its usual values. */
+export type SyncHandle = { push: (opener: HTMLElement | null, change?: Partial<Pick<PushDialog, "mode" | "remote" | "destination" | "tags">>) => void };
+type Props = { ref: Ref<SyncHandle>; path: string; branches: Branches | null; remotes: Remotes | null; networkBusy: boolean; locked: boolean; onNetwork: (busy: boolean) => void; onFinished: (path: string, message: string) => void; onPull: (branch: Branch, opener: HTMLElement | null) => void };
 type PushDialog = { mode: PushMode; remote: string; destination: string; setUpstream: boolean; tags: boolean; upstreamBlocked: string | null; local: PushPreview | null; observation: PushObservation | null; confirmation: PushConfirmation | null; typed: string; report: PushReport | null; check: RemoteCheck | null; error: string | null; operationId: string | null; progress: PushProgress | null; cancelling: boolean };
 const branchOf = (b: Branches | null) => b?.local.find(x => x.current) ?? null;
 function Id({ id }: { id: string | null | undefined }) { return <code className="sync-id" title={id ?? "unknown"}>{shortOid(id)}</code>; }
 
 /** Push uses only the Rust snapshots and confirmation tokens returned by its IPC commands; Pull opens the dialog of the branches. */
-export function SyncActions({ path, branches, remotes, networkBusy, locked, onNetwork, onFinished, onPull }: Props) {
+export function SyncActions({ ref, path, branches, remotes, networkBusy, locked, onNetwork, onFinished, onPull }: Props) {
   const settings = useSettings();
   const [push, setPush] = useState<PushDialog | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -44,13 +46,14 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
     setPush(null);
     queueMicrotask(() => { if (opener.current?.isConnected) opener.current.focus(); });
   }
-  function openPush(from: HTMLElement | null) {
+  const openPush: SyncHandle["push"] = (from, change) => {
     if (!branch || locked || operationBusy) return;
     opener.current = from;
     pushContextRef.current = context;
     // Git has no lease on a branch that the remote does not have.
-    setPush({ mode: branch.upstream && !branch.upstream.gone ? settings.push_mode : "normal", remote: branch?.config.remote ?? "", destination: branch?.config.merge?.replace(/^refs\/heads\//, "") ?? branch?.name ?? "", setUpstream: false, tags: false, upstreamBlocked: null, local: null, observation: null, confirmation: null, typed: "", report: null, check: null, error: null, operationId: null, progress: null, cancelling: false });
-  }
+    setPush({ mode: branch.upstream && !branch.upstream.gone ? settings.push_mode : "normal", remote: branch?.config.remote ?? "", destination: branch?.config.merge?.replace(/^refs\/heads\//, "") ?? branch?.name ?? "", setUpstream: false, tags: false, upstreamBlocked: null, local: null, observation: null, confirmation: null, typed: "", report: null, check: null, error: null, operationId: null, progress: null, cancelling: false, ...change });
+  };
+  useImperativeHandle(ref, () => ({ push: openPush }));
   function cancelNetwork() {
     const id = push?.operationId; if (!id) return;
     setPush(s => s?.operationId === id ? { ...s, cancelling: true } : s);

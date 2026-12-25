@@ -14,6 +14,11 @@ window.addEventListener("pagehide", () => { leaving = true; });
 const send = window.fetch;
 window.fetch = (...request) => send(...request).catch((error) => leaving ? new Promise<never>(() => {}) : Promise.reject(error));
 
+// The menu of the WebView (Reload, Print, Save as) is not one of the app; that of a text field (Copy, Paste) stays (issue #73).
+document.addEventListener("contextmenu", (event) => {
+  if (!(event.target as Element).closest("input:not([type=checkbox], [type=radio]), textarea")) event.preventDefault();
+});
+
 // Nothing is drawn before the settings are there, so the window never starts in the wrong colors.
 void invoke<LoadedSettings>("load_settings").then((loaded) => {
   setRegion(loaded.region);

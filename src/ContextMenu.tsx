@@ -26,8 +26,8 @@ export function ContextMenu({ label, groups, x, y, onClose }: Menu & { onClose: 
     event.stopPropagation(); // Escape would look for the Cancel button of a dialog
     const items = [...event.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]")];
     const at = items.indexOf(document.activeElement as HTMLElement);
-    const next = { ArrowDown: (at + 1) % items.length, ArrowUp: at - 1, Home: 0, End: -1 }[event.key];
-    if (next !== undefined) items.at(next)?.focus();
+    const next = { ArrowDown: at + 1, ArrowUp: Math.max(at, 0) - 1, Home: 0, End: -1 }[event.key];
+    if (next !== undefined) items[(next + items.length) % items.length]?.focus();
     else if (event.key === "Escape" || event.key === "Tab") onClose();
     else return;
     event.preventDefault();
