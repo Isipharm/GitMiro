@@ -135,7 +135,7 @@ fn effects(preparation: &Preparation) -> Vec<(&str, EffectKind)> {
 }
 
 /// Prepares and checks that `code` refuses the action, without a token and without writing anything.
-fn refused_with(repo: &TempRepo, action: Action, code: RefusalCode) -> Preparation {
+pub(crate) fn refused_with(repo: &TempRepo, action: Action, code: RefusalCode) -> Preparation {
     let before = files(repo);
     let (preparation, pending) = prep(repo, action);
     assert!(
@@ -175,7 +175,7 @@ fn run_action(
     confirm(&repo.path, action, &token, message, &mut pending, timeout)
 }
 
-fn act(repo: &TempRepo, action: Action) -> Outcome {
+pub(crate) fn act(repo: &TempRepo, action: Action) -> Outcome {
     run_action(repo, action, None, action.timeout())
 }
 

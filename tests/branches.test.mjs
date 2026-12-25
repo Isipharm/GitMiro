@@ -14,6 +14,7 @@ import {
   pullSource,
   readSnapshot,
   runBranchMutation,
+  startedBy,
   trackingName,
   trackingState,
   trackingText,
@@ -262,6 +263,24 @@ test("a prune deletes the branches offered that are left ticked", () => {
   assert.deepEqual([prune([]).args.branches.length, prune([]).done], [2, "Deleted 2 branches"]);
 });
 
+test("an interactive rebase sends the steps chosen, about the commits read after the branches", async () => {
+  const commit = { id: B, subject: "Topic", parents: [A] };
+  const steps = [{ id: C, action: "pick", message: "Last\n" }];
+  const { invoke, calls } = fakeInvoke({ list_branches: list(), interactive_rebase_steps: steps });
+  const snapshot = await readSnapshot(invoke, "/repo", { action: "interactive-rebase", refname: null, shownId: null, commit });
+  assert.deepEqual(calls, [["list_branches", { path: "/repo" }], ["interactive_rebase_steps", { path: "/repo", commitId: B }]]);
+  assert.deepEqual(snapshot.steps, steps);
+  const chosen = [{ ...steps[0], action: "reword", newMessage: "New" }];
+  assert.deepEqual(branchMutation("interactive-rebase", snapshot, { steps: chosen, autostash: true }), {
+    command: "interactive_rebase",
+    args: { commitId: B, steps: [{ id: C, action: "reword", message: "New" }], token: TOKEN, autostash: true },
+    running: "Rebasing onto bbbbbbb…",
+    done: "Rebased main onto bbbbbbb",
+  });
+  const started = (action, rebase = false) => startedBy(action, { rebase });
+  assert.deepEqual([started("interactive-rebase"), started("pull"), started("pull", true), started("revert")], ["rebase", "merge", "rebase", "revert"]);
+});
+
 test("a commit offers what applies to it, and a reset says what it loses as read after the branches", async () => {
   const commit = { id: B, subject: "Topic", parents: [A] };
   const merge = { ...commit, parents: [A, C] };
@@ -269,14 +288,15 @@ test("a commit offers what applies to it, and a reset says what it loses as read
   const blocked = (commit, head) => COMMIT_ACTIONS.filter((action) => commitBlocker(action, commit, head));
   assert.deepEqual(blocked(commit, head), []);
   for (const other of [merge, { ...commit, parents: [] }]) assert.deepEqual(blocked(other, head), ["cherry-pick", "revert"]);
-  assert.deepEqual(blocked(commit, { state: "unborn", refname: "refs/heads/new", name: "new" }), ["cherry-pick", "revert", "reset"]);
+  assert.deepEqual(blocked(commit, { state: "unborn", refname: "refs/heads/new", name: "new" }), ["interactive-rebase", "cherry-pick", "revert", "reset"]);
+  assert.deepEqual(blocked({ ...commit, id: A }, head), ["interactive-rebase"], "nothing comes after HEAD");
 
   const lost = { commit_count: 1, commits: [{ id: A, subject: "Main" }], staged: [], files: ["f.txt"] };
   const { invoke, calls } = fakeInvoke({ list_branches: list(), reset_losses: lost });
   const read = (action, on = commit) => readSnapshot(invoke, "/repo", { action, refname: null, shownId: null, commit: on });
   const snapshot = await read("reset");
   assert.deepEqual(calls, [["list_branches", { path: "/repo" }], ["reset_losses", { path: "/repo", commitId: B }]]);
-  assert.deepEqual(snapshot, { branches: list(), branch: null, commit, lost });
+  assert.deepEqual(snapshot, { branches: list(), branch: null, commit, lost, steps: undefined });
   await assert.rejects(read("revert", merge), /Only a commit with one parent/);
   assert.equal((await read("detach")).lost, undefined);
 

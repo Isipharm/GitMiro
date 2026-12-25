@@ -31,10 +31,11 @@ async function commitGroup() {
   await openRepository(repo);
 
   await select(topic);
-  check("a commit offers its actions", await offered() === "Check out…,New branch from here…,Cherry-pick…,Revert…,Reset to it…", await offered());
+  check("a commit offers its actions", await offered() === "Check out…,New branch from here…,Interactive rebase…,Cherry-pick…,Revert…,Reset to it…", await offered());
   await select(merge);
   const why = " (Only a commit with one parent has changes of its own: not a merge, nor the first commit.)";
-  check("a merge cannot be made again nor undone", await offered() === `Check out…,New branch from here…,Cherry-pick…${why},Revert…${why},Reset to it…`, await offered());
+  const none = " (HEAD is on this commit: there is none to make again after it.)";
+  check("a merge cannot be made again nor undone", await offered() === `Check out…,New branch from here…,Interactive rebase…${none},Cherry-pick…${why},Revert…${why},Reset to it…`, await offered());
   await click("document.querySelector('[aria-label=Stashes] .reference-item')"); await wait(`document.querySelector('[aria-label="Stash details"] h2')`);
   check("a stash offers its own actions only", await offered() === "Apply,Pop,Delete…", await offered());
 

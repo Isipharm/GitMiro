@@ -1,5 +1,6 @@
 // GM-89: the page side of the branch commands of GM-87/GM-88 (docs/gm87-branches-backend.md,
 // docs/gm88-branches-backend.md). Results are snake_case, command arguments camelCase (Tauri default).
+import { type Step, sentSteps } from "./rebase-steps.ts";
 import { newOperationId } from "./remotes.ts";
 
 export type Head =
@@ -32,7 +33,7 @@ const COMMIT_WORDS = {
 };
 type CommitAction = keyof typeof COMMIT_WORDS;
 export type BranchAction = "checkout" | "create" | "track" | "pull" | "merge" | "rebase" | "rename" | "delete" | "upstream" | "unupstream"
-  | "delete-remote" | "prune" | CommitAction;
+  | "delete-remote" | "prune" | "interactive-rebase" | CommitAction;
 export type Commit = { id: string; subject: string; parents: string[] };
 /** What a dialog was opened on: a branch (`refname`, as the list showed it at `shownId`), a commit of the history, HEAD
  * (create) or every branch (prune). */
@@ -40,8 +41,9 @@ export type BranchRequest = { action: BranchAction; refname: string | null; show
 /** What a reset or the deletion of a remote branch loses (`commit_actions.rs`): the commits that nothing else holds, `commits`
  * being the last ones; a mixed reset, the staged version of the files `staged`; a hard one, the local changes of `files`. */
 export type Lost = { commit_count: number; commits: { id: string; subject: string }[]; staged: string[]; files: string[] };
-/** The fresh read a confirmation shows and sends back: neither `branch` nor `commit` means HEAD. */
-export type Snapshot = { branches: Branches; branch: Branch | null; commit?: Commit; lost?: Lost };
+/** The fresh read a confirmation shows and sends back: neither `branch` nor `commit` means HEAD. `steps`: what an interactive
+ * rebase makes again. */
+export type Snapshot = { branches: Branches; branch: Branch | null; commit?: Commit; lost?: Lost; steps?: Step[] };
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
 export const ACTION_LABELS: Record<BranchAction, string> = {
@@ -58,6 +60,7 @@ export const ACTION_LABELS: Record<BranchAction, string> = {
   "delete-remote": "Delete remote branch",
   prune: "Prune",
   detach: "Check out",
+  "interactive-rebase": "Interactive rebase",
   "cherry-pick": "Cherry-pick",
   revert: "Revert",
   reset: "Reset to it",
@@ -152,12 +155,13 @@ export function actionBlocker(action: BranchAction, branch: Branch | null, head:
 }
 
 /** The actions that a commit of the history offers, shown like those of a branch. */
-export const COMMIT_ACTIONS: BranchAction[] = ["detach", "create", "cherry-pick", "revert", "reset"];
+export const COMMIT_ACTIONS: BranchAction[] = ["detach", "create", "interactive-rebase", "cherry-pick", "revert", "reset"];
 
 /** Why `action` cannot apply to `commit`, or null, as for a branch. */
 export function commitBlocker(action: BranchAction, commit: Commit, head: Head): string | null {
   if (action === "detach" || action === "create") return null;
   if (head.state === "unborn") return "HEAD has no commit yet.";
+  if (action === "interactive-rebase") return head.id === commit.id ? "HEAD is on this commit: there is none to make again after it." : null;
   return action === "reset" || commit.parents.length === 1 ? null
     : "Only a commit with one parent has changes of its own: not a merge, nor the first commit.";
 }
@@ -205,7 +209,8 @@ export async function readSnapshot(invoke: Invoke, path: string, request: Branch
     if (blocker) throw blocker;
     // After the branches: with their token, Rust then refuses a reset that would lose anything else.
     const lost = action === "reset" ? await invoke<Lost>("reset_losses", { path, commitId: commit.id }) : undefined;
-    return { branches, branch: null, commit, lost };
+    const steps = action === "interactive-rebase" ? await invoke<Step[]>("interactive_rebase_steps", { path, commitId: commit.id }) : undefined;
+    return { branches, branch: null, commit, lost, steps };
   }
   if (request.refname === null) {
     const blocker = actionBlocker(request.action, null, branches.head);
@@ -223,15 +228,22 @@ export async function readSnapshot(invoke: Invoke, path: string, request: Branch
 
 export type Mutation = { command: string; args: Record<string, unknown>; running: string; done: string };
 
-/** What the user typed or chose in a dialog. `rebase`: how to pull; `kept`: the branches that a prune leaves. */
+/** What the user typed or chose in a dialog. `rebase`: how to pull; `kept`: the branches that a prune leaves; `steps`: those of
+ * an interactive rebase. */
 export type BranchInput = {
   name: string; target: string; fastForward: boolean; rebase: boolean; autostash: boolean; reset: "soft" | "mixed" | "hard";
-  kept: string[];
+  kept: string[]; steps: Step[];
 };
+
+/** The operation that an action starts, under its name in Git: a pull ends as a merge or a rebase. */
+export const startedBy = (action: BranchAction, { rebase }: Pick<BranchInput, "rebase">) =>
+  action === "interactive-rebase" || (action === "pull" && rebase) ? "rebase" : action === "pull" ? "merge" : action;
 
 /** The command for a confirmed dialog, built only from the snapshot it showed and what the user typed or chose. */
 export function branchMutation(action: BranchAction, { branches, branch, commit, lost }: Snapshot, input: BranchInput): Mutation {
   const { token } = branches;
+  const current = branches.head.state === "attached" ? branches.head.name : "HEAD";
+  const autostash = input.autostash && branches.local_changes;
   if (action === "create") {
     const head = branches.head;
     const startId = branch?.id ?? commit?.id ?? (head.state === "unborn" ? null : head.id);
@@ -253,6 +265,15 @@ export function branchMutation(action: BranchAction, { branches, branch, commit,
       done: `${done} ${shortId(commit.id)}`,
     };
   }
+  if (action === "interactive-rebase") {
+    if (!commit) throw "No commit was chosen. Nothing was changed.";
+    return {
+      command: "interactive_rebase",
+      args: { commitId: commit.id, steps: sentSteps(input.steps), token, autostash },
+      running: `Rebasing onto ${shortId(commit.id)}…`,
+      done: `Rebased ${current} onto ${shortId(commit.id)}`,
+    };
+  }
   if (action === "prune") {
     const pruned = branches.local.filter(({ refname, prunable }) => prunable && !input.kept.includes(refname));
     const names = pruned.length === 1 ? pruned[0].name : `${pruned.length} branches`;
@@ -265,8 +286,6 @@ export function branchMutation(action: BranchAction, { branches, branch, commit,
   }
   if (!branch) throw "No branch was chosen. Nothing was changed.";
   const target = { refname: branch.refname, expectedId: branch.id, token };
-  const current = branches.head.state === "attached" ? branches.head.name : "HEAD";
-  const autostash = input.autostash && branches.local_changes;
   switch (action) {
     case "checkout":
       return { command: "checkout_branch", args: target, running: `Switching to ${branch.name}…`, done: `Switched to ${branch.name}` };
