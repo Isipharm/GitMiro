@@ -17,11 +17,13 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 
+mod askpass;
 mod branches;
 mod commit_actions;
 mod commit_details;
 mod conflict_blocks;
 mod conflict_side;
+mod credentials;
 mod discard;
 mod fetch;
 mod file_history;
@@ -374,6 +376,8 @@ struct Collect<'a> {
     kill_on_truncated_stdout: bool,
     stdout_limit: usize,
     stop: Stop<'a>,
+    /// Lets Git ask the user for a password or a passphrase (`execute_asking`).
+    prompts: Option<credentials::Session>,
 }
 
 impl Default for Collect<'_> {
@@ -384,6 +388,7 @@ impl Default for Collect<'_> {
             kill_on_truncated_stdout: false,
             stdout_limit: MAX_GIT_STDOUT_BYTES,
             stop: Stop::After(GIT_TIMEOUT),
+            prompts: None,
         }
     }
 }
@@ -430,6 +435,9 @@ enum Stop<'a> {
     AfterOrWhenSet(Duration, &'a AtomicBool),
 }
 
+/// The error of a command that the user stopped, with its Cancel button or that of a question it asked.
+const CANCELLED: &str = "Clone cancelled";
+
 /// Reads Git's output and waits for it to exit; the `bool` is whether stdout was truncated.
 fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool), String> {
     let Collect {
@@ -438,6 +446,7 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
         kill_on_truncated_stdout,
         stdout_limit,
         stop,
+        mut prompts,
     } = options;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
@@ -470,18 +479,24 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
             killed_on_overflow = true;
             kill_process_tree(child);
         }
+        // The time the user takes to answer is not Git's.
+        let (mut waited, mut cancelled) = (Duration::ZERO, false);
+        if let Some(prompts) = &mut prompts {
+            prompts.serve();
+            waited = prompts.waited();
+            cancelled = prompts.cancelled();
+        }
         let stopped = match stop {
+            _ if cancelled => Some(CANCELLED.to_owned()),
             Stop::After(timeout) | Stop::AfterOrWhenSet(timeout, _)
-                if started.elapsed() >= timeout =>
+                if started.elapsed().saturating_sub(waited) >= timeout =>
             {
                 Some(format!(
                     "Git did not finish within {} seconds and was stopped",
                     timeout.as_secs()
                 ))
             }
-            Stop::WhenSet(flag) if flag.load(Ordering::Relaxed) => {
-                Some("Clone cancelled".to_owned())
-            }
+            Stop::WhenSet(flag) if flag.load(Ordering::Relaxed) => Some(CANCELLED.to_owned()),
             Stop::AfterOrWhenSet(_, flag) if flag.load(Ordering::Relaxed) => {
                 Some("This reading was stopped".to_owned())
             }
@@ -515,6 +530,8 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
             }
         }
     };
+    // Before the pipes are read to their end: a process that still asks holds them.
+    let answers = prompts.map(credentials::Session::end);
     // Git has exited, but a process it started (a hook running `cmd &`) can keep the pipes open for as long as it
     // lives. Do not wait for it past a short grace: the exit status is what matters then.
     let drain_deadline = Instant::now() + PIPE_DRAIN_GRACE;
@@ -534,6 +551,9 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
     };
     let (stdout, stdout_truncated) = drain(&stdout_rx, "Git output")?;
     let (mut stderr, stderr_truncated) = drain(&stderr_rx, "Git error output")?;
+    if let Some(answers) = answers {
+        credentials::settle(answers, &stderr);
+    }
     if pipes_held_open {
         stderr.extend_from_slice(
             b"
@@ -586,9 +606,21 @@ fn execute(mut command: Command, options: Collect) -> Result<(Output, bool), Str
     collect_output(&mut child, options)
 }
 
+/// `execute`, for a command that may reach a server or sign: GitMiro shows what Git asks the user (`credentials`). Those
+/// that reach a server have no time limit.
+fn execute_asking(mut command: Command, options: Collect) -> Result<(Output, bool), String> {
+    let remote = matches!(options.stop, Stop::WhenSet(_));
+    let prompts = credentials::Session::open(&mut command, remote);
+    execute(command, Collect { prompts, ..options })
+}
+
 /// The output of a Git that succeeded; otherwise its error output is the error.
 fn execute_ok(command: Command, options: Collect) -> Result<Output, String> {
-    let (output, _) = execute(command, options)?;
+    execute(command, options).and_then(succeeded)
+}
+
+/// `execute_ok`, for what another function ran.
+fn succeeded((output, _): (Output, bool)) -> Result<Output, String> {
     if output.status.success() {
         Ok(output)
     } else {
@@ -1727,7 +1759,7 @@ fn validate_clone_source(source: &str) -> Result<(), String> {
         // Git would store the password in the clone's .git/config and could repeat it in its messages.
         if user_info.contains(':') {
             return Err(
-                "Remove the password or token from the URL: Git asks your credential manager for it"
+                "Remove the password or token from the URL: it is asked for when the server needs it"
                     .to_owned(),
             );
         }
@@ -1806,9 +1838,8 @@ const CLONE_AUTH_ERRORS: [&str; 8] = [
 ];
 
 /// Clones `source` into the new folder `destination` with `command`, which is `git_command()` (tests add their own
-/// `-c` settings to it). Git's credential helpers stay active: they are how the user signs in. Terminal prompts are
-/// off (`git_command`), so a missing credential fails instead of hanging; an HTTP transfer that stalls for
-/// `stall_timeout` fails, and setting `cancel` stops anything else.
+/// `-c` settings to it). Git's credential helpers stay active: they are how the user signs in, before GitMiro asks
+/// (`execute_asking`). An HTTP transfer that stalls for `stall_timeout` fails, and setting `cancel` stops anything else.
 fn clone_repository_to(
     command: Command,
     source: &str,
@@ -1824,7 +1855,7 @@ fn clone_repository_to(
     // Git keeps a clone whose history arrived but whose checkout failed (a path Windows refuses, a failing
     // post-checkout hook), and removes the others; this is the only failure after which its HEAD still names a
     // commit. A cancelled clone is removed even then.
-    if !cancel.load(Ordering::Relaxed) && has_head_commit(destination) {
+    if error != CANCELLED && has_head_commit(destination) {
         return Err(format!(
             "The repository was downloaded into {}, but Git could not check out its files; the folder was kept\n{error}",
             destination.display()
@@ -1891,7 +1922,7 @@ fn run_clone(
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     // Clone output is not used: too much of it (a chatty global hook) must not fail a finished clone.
-    let (output, _) = execute(
+    let (output, _) = execute_asking(
         command,
         Collect {
             allow_truncated_stdout: true,
@@ -1929,7 +1960,7 @@ fn network_error(output: &Output, command: &str) -> String {
     }
     if CLONE_AUTH_ERRORS.iter().any(|error| detail.contains(error)) {
         return format!(
-            "Authentication failed: set up access with your Git credential manager or SSH key, then try again\n{detail}"
+            "Authentication failed: check the user name, the password or token, or the SSH key, then try again\n{detail}"
         );
     }
     if detail.is_empty() {
@@ -2135,7 +2166,7 @@ fn commit_changes(
     let paths = operation::Paths::read(path)?;
     let editmsg = paths.get("COMMIT_EDITMSG");
     let draft = amend.then(|| fs::read(editmsg));
-    let result = execute(
+    let result = execute_asking(
         git_in(path, &args),
         Collect {
             input: Some(message.as_bytes()),
@@ -2523,6 +2554,21 @@ async fn clone_repository(
 #[tauri::command]
 fn cancel_clone(state: tauri::State<'_, AppState>) {
     state.0.clone_cancelled.store(true, Ordering::Relaxed);
+}
+
+/// What the user typed for a `credential-question`; no `secret` when they cancelled it. Without an `id`, refuses them all.
+#[tauri::command]
+fn answer_credential(
+    id: Option<u64>,
+    username: Option<String>,
+    secret: Option<String>,
+) -> Result<(), String> {
+    let Some(id) = id else {
+        credentials::refuse_all();
+        return Ok(());
+    };
+    let answer = secret.map(|secret| credentials::Answer { username, secret });
+    credentials::answer(id, answer)
 }
 
 /// Runs `action` on the open repository's root (see `AppState::open_root`) off the async runtime. `mutates` serializes
@@ -3983,14 +4029,24 @@ async fn save_settings(app: tauri::AppHandle, settings: settings::Settings) -> R
         .map_err(|error| format!("Could not save settings: {error}"))?
 }
 
+/// Answers the Git, OpenSSH or gpg that started this executable for the app; `None` when it is the app that starts.
+pub fn askpass() -> Option<i32> {
+    askpass::run()
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .setup(|app| {
+            credentials::start(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             open_repository,
             clone_repository,
             cancel_clone,
+            answer_credential,
             load_more_commits,
             search_history,
             blame_file,

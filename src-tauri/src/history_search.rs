@@ -70,6 +70,7 @@ fn read(root: &Path, revisions: &[u8], stop: &AtomicBool) -> Result<(String, boo
             kill_on_truncated_stdout: true,
             stdout_limit: MAX_HISTORY_BYTES,
             stop: Stop::AfterOrWhenSet(GIT_TIMEOUT, stop),
+            ..Collect::default()
         },
     )?;
     if !truncated && !output.status.success() {

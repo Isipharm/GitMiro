@@ -15,6 +15,9 @@ tauri = "2"
 tauri-plugin-dialog = "2"
 uuid = { version = "1", features = ["v4"] }
 
+# Which OpenSSH asks (src/askpass.rs); Tauri already builds this crate.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Diagnostics_ToolHelp"] }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

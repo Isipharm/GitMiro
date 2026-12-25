@@ -139,6 +139,9 @@ repository; the planned "trust this repository" follow-up would cover them with 
 
 ### 5.6 Credentials and SSH
 
+Since issue #67, GitMiro asks for what the setup below does not have (a password, a passphrase, the approval of an unknown
+host key) and keeps it in memory at most: `src-tauri/src/credentials.rs`.
+
 Git's credential helpers (GCM on Windows) and SSH (keys, agent, `~/.ssh/config`) as configured; GitMiro shows, stores
 and caches no credential and adds no sign-in. `GIT_TERMINAL_PROMPT=0` and no stdin: a missing credential or an unknown
 host key fails instead of waiting on an invisible terminal. GCM may open its own window (`GCM_INTERACTIVE` is left as

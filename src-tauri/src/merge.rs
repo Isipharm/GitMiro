@@ -5,7 +5,7 @@
 use crate::{
     Collect, MAX_HISTORY_REFS_BYTES, RepositoryStatus,
     branches::{self, Head},
-    execute, execute_ok, git_in, git_output, git_text,
+    execute, execute_asking, execute_ok, git_in, git_output, git_text,
     hidden::{self, Hidden},
     operation::{self, Operation},
     optional_text,
@@ -195,7 +195,7 @@ pub(crate) fn start(
             input: todo.map(|(todo, _)| todo.as_bytes()),
             ..slow()
         };
-        Ok(execute(command, options))
+        Ok(execute_asking(command, options))
     })?;
     if hashes {
         // For what continues it. Git removes this folder with the rebase: there is none when it is over.

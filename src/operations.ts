@@ -415,7 +415,7 @@ export function riskText(risk: Risk): string {
     case "later_steps_may_be_dropped": return "Later commits whose changes are already in the new base may be dropped by Git.";
     case "autostash_reapplied": return "Git set local changes aside when it started (autostash) and applies them again at the end. If they conflict, it keeps them in the stash.";
     case "update_refs": return "Other branches move with this rebase (--update-refs).";
-    case "signing": return "The commit will be signed: your signing program runs and may ask for something outside GitMiro.";
+    case "signing": return "The commit will be signed: the passphrase of your key may be asked for.";
     default: return `GitMiro reports a risk it cannot describe here (${(risk as { code: string }).code}).`;
   }
 }
