@@ -88,7 +88,8 @@ thing:
 | `date_format_is_24h` | boolean | true | |
 | `date_format_use_relative` | boolean | true | Today and Yesterday |
 | `clone_default_directory` | a folder, or empty | empty | the Clone dialog |
-| `fast_forward_merge`, `auto_stash_on_merge` | boolean | true | what the dialogs of a merge, a rebase and a pull propose first |
+| `fast_forward_merge` | boolean | true | what the dialog of a merge proposes first |
+| `auto_stash_on_merge` | boolean | true | the same for a merge, a rebase and a pull |
 | `pull_with_rebase` | boolean | false | the same for a pull |
 | `push_mode` | `normal`, `force_with_lease` | `normal` | the same for a push, once the branch is on the remote |
 | `use_proxy` | boolean | false | `src-tauri/src/network.rs` |

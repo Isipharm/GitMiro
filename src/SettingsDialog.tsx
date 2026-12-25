@@ -185,8 +185,8 @@ function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: ()
       <fieldset>
         <legend>Branches</legend>
         <p className="muted">What the dialogs propose first. You can change it each time.</p>
-        {flag("fast_forward_merge", "Fast-forward when possible", "No merge commit if the current branch has no commit of its own.")}
-        {flag("auto_stash_on_merge", "Put the local changes aside (autostash)", "During a merge, a rebase or a pull. They come back when it is done or aborted.")}
+        {flag("fast_forward_merge", "Fast-forward when possible", "For a merge: no merge commit if the current branch has no commit of its own.")}
+        {flag("auto_stash_on_merge", "Put the local changes aside (autostash)", "For a merge, a rebase or a pull: they come back when it is done or aborted.")}
       </fieldset>
       <fieldset>
         <legend>Remote actions</legend>
