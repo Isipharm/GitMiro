@@ -3,9 +3,10 @@
 //! commit, is continued, skipped or aborted like any other (GM-110).
 
 use crate::{
-    Collect, branches, execute_ok, git_in, git_output, git_text, merge, operation, optional_text,
+    Collect, branches, execute_asking, execute_ok, git_in, git_output, git_text, merge, operation,
+    optional_text,
     stash::{names, slow},
-    stdout_text,
+    stdout_text, succeeded,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs, path::Path};
@@ -171,7 +172,9 @@ fn copy(root: &Path, id: &str, message: &str, signed: bool) -> Result<String, St
         input: Some(message.as_bytes()),
         ..slow()
     };
-    execute_ok(command, options).map(|output| stdout_text(&output))
+    execute_asking(command, options)
+        .and_then(succeeded)
+        .map(|output| stdout_text(&output))
 }
 
 /// The message as the `commit-msg` hook leaves it, unless it refuses it: Git runs it for a commit whose message changes.

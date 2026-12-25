@@ -1586,6 +1586,14 @@
   overflow-wrap: anywhere;
 }
 
+/* Issue #67: who asks for a password, whole and as it came. */
+.credential-target {
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
 /* Issue #62: the commits of an interactive rebase. */
 .rebase-dialog {
   width: min(760px, calc(100% - 48px));

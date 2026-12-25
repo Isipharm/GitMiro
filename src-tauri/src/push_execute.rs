@@ -4,8 +4,9 @@ use super::{
     Transport, UnknownReason, observe_ref, remote_refs, source, tag_name,
 };
 use crate::{
-    Collect, MAX_HISTORY_REFS_BYTES, Stop, branches, collect_output, execute, execute_ok, fetch,
-    git_in, git_output, is_object_id, network_error, remotes,
+    CANCELLED, Collect, MAX_HISTORY_REFS_BYTES, Stop, branches, collect_output,
+    credentials::Session, execute_asking, execute_ok, fetch, git_in, git_output, is_object_id,
+    network_error, remotes,
 };
 use serde::Serialize;
 use std::{
@@ -184,7 +185,7 @@ fn run(
     pending: &Mutex<Pending>,
     progress: &mut impl FnMut(Phase),
 ) -> Result<PushReport, Issue> {
-    let (intent, scratch, mut child, hook_refusal, tracking_before, mut report) = {
+    let (intent, scratch, prompts, mut child, hook_refusal, tracking_before, mut report) = {
         let _mutation = context
             .mutation
             .lock()
@@ -238,12 +239,14 @@ fn run(
         if context.cancel.load(Ordering::Relaxed) {
             return Ok(report);
         }
+        let prompts = Session::open(&mut command, true);
         let child = command
             .spawn()
             .map_err(|_| Issue::unavailable("Could not start Git push"))?;
         (
             intent,
             scratch,
+            prompts,
             child,
             hook_refusal,
             tracking_before,
@@ -257,9 +260,11 @@ fn run(
         Collect {
             stop: Stop::WhenSet(context.cancel),
             stdout_limit: MAX_HISTORY_REFS_BYTES,
+            prompts,
             ..Collect::default()
         },
     );
+    let cancelled = collected.as_ref().is_err_and(|error| error == CANCELLED);
     let output = collected.as_ref().ok().map(|(output, _)| output);
     (report.outcome, report.tags) = output
         .and_then(|output| classify(output, &report))
@@ -277,7 +282,7 @@ fn run(
 
     match report.outcome {
         Outcome::RemoteUnknown => {
-            report.unknown_reason = Some(if context.cancel.load(Ordering::Relaxed) {
+            report.unknown_reason = Some(if cancelled {
                 UnknownReason::Cancelled
             } else if output.is_some_and(|output| {
                 network_error(output, "push").starts_with("Authentication failed:")
@@ -435,7 +440,7 @@ pub(crate) fn delete(
         &[],
         context,
     )?;
-    let ran = execute(
+    let ran = execute_asking(
         command,
         Collect {
             stop: Stop::WhenSet(context.cancel),
@@ -447,6 +452,9 @@ pub(crate) fn delete(
     let (output, _) = ran.map_err(|error| {
         if context.cancel.load(Ordering::Relaxed) {
             format!("Cancelled, but '{remote}' may have deleted it already: fetch to know")
+        } else if error == CANCELLED {
+            // A question: the server waited for its answer.
+            "Cancelled. Nothing was deleted".to_owned()
         } else {
             error
         }
