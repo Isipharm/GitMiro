@@ -87,17 +87,24 @@ test("a read that fails waits for the next change", async (t) => {
   assert.equal(shown.started, 2);
 });
 
-test("a slow repository rests as long as it took to read", async (t) => {
+test("a slow repository that keeps changing rests as long as it took to read", async (t) => {
   const { shown, auto, wait } = page(t);
   auto.changed(1);
   wait(0);
+  auto.changed(2);
   wait(3000);
   await shown.end(true, 1);
-  auto.changed(2);
+  auto.changed(3); // no sooner for one more
   wait(2999);
   assert.equal(shown.started, 1);
   wait(1);
   assert.equal(shown.started, 2);
+
+  wait(3000);
+  await shown.end(true, 3);
+  auto.changed(4); // on its own, it does not wait
+  wait(0);
+  assert.equal(shown.started, 3);
 });
 
 test("nothing is read for a repository that was closed", async (t) => {

@@ -16,7 +16,6 @@ export function createAutoRefresh({ refresh, blocked, seen }: {
   let last = 0;
   let running = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let rested = 0;
 
   const plan = (delay: number) => {
     if (!running) timer ??= setTimeout(run, delay);
@@ -31,18 +30,17 @@ export function createAutoRefresh({ refresh, blocked, seen }: {
     running = true;
     const settled = await refresh();
     running = false;
-    // A repository that is slow to read rests as long as it took.
-    rested = 2 * Date.now() - start;
     // A read that failed is not tried again: the next change does it, or the user who comes back to the window.
     if (settled && last === change) last = 0;
-    if (last > seen()) plan(Math.max(rested - Date.now(), settled ? 0 : LOOK_AGAIN));
+    // It changed again meanwhile, maybe all the time: a repository that is slow to read rests as long as it took.
+    if (last > seen()) plan(settled ? Date.now() - start : LOOK_AGAIN);
   }
 
   return {
     /** Something changed on disk: `change` is its number, which only grows. */
     changed(change: number) {
       last = Math.max(last, change);
-      plan(Math.max(rested - Date.now(), 0));
+      plan(0);
     },
     stop() {
       clearTimeout(timer);
