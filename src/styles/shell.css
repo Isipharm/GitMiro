@@ -300,18 +300,19 @@ dialog {
   margin-top: -8px;
 }
 
-.welcome-links button {
+/* Not those of the settings, which open from here. */
+.welcome-links > button {
   padding: 4px 0;
   border-radius: 8px;
   color: var(--ink-muted);
   font-size: 11px;
 }
 
-.welcome-links button:hover {
+.welcome-links > button:hover {
   color: var(--ink);
 }
 
-.welcome-links .icon {
+.welcome-links > button .icon {
   display: none;
 }
 
@@ -489,6 +490,17 @@ dialog {
   color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent) 25%, transparent);
   font: 11px var(--mono);
+}
+
+/* In a small window at a large scale. */
+@media (max-width: 560px) {
+  .tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 .repository-error {
