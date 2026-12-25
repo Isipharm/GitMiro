@@ -48,15 +48,15 @@ if ((Get-FileHash "$work\$old").Hash -ne (Get-Content "$work\$old.sha256").Split
 $exit = Complete-Setup (Start-Setup "$work\$old" '/VERYSILENT', '/SP-', '/CURRENTUSER', '/TASKS=desktopicon')
 Check "the Kotlin GitMiro is there, and runs" ($exit -eq 0 -and (Test-Path "$folder\runtime") -and (Wait-For { Get-Running | Where-Object MainWindowTitle })) "exit $exit, $(Get-Files)"
 
-# On a Windows without WebView2, and without a network to get it: Windows does not take the address of Microsoft from the hosts file.
+# On a Windows without WebView2, and without a network to get it. Neither the hosts file nor a proxy that does not answer would do:
+# Windows does not take the address of Microsoft from the first, and does without the second.
 $files = Get-Files
 $webview = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 Remove-ItemProperty $webview pv
-$internet = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
-Set-ItemProperty $internet ProxyServer '127.0.0.1:9'
-Set-ItemProperty $internet ProxyEnable 1
+Set-NetFirewallProfile -All -Enabled True
+New-NetFirewallRule -DisplayName 'no web' -Direction Outbound -Action Block -Protocol TCP -RemotePort 80, 443 | Out-Null
 $exit = Complete-Setup (Start-Setup $Installer '/SILENT', '/SP-', '/SUPPRESSMSGBOXES')
-Set-ItemProperty $internet ProxyEnable 0
+Remove-NetFirewallRule -DisplayName 'no web'
 $why = (Select-String 'needs WebView2' $log | Select-Object -First 1).Line
 Check 'without WebView2, nothing is replaced' ($exit -eq 7 -and $why -and (Get-Files) -eq $files -and (Get-Running)) "exit $exit, $why"
 
@@ -78,10 +78,10 @@ Check 'it starts by itself, on the repository that the other one had open' $titl
 # Over itself, while it runs.
 $before = (Get-Running).Id
 $exit = Complete-Setup (Start-Setup $Installer '/SILENT', '/SP-')
-$after = Wait-For { (Get-Running).Id | Where-Object { $_ -ne $before } }
-Check 'it takes its own place while it runs, and starts once' ($exit -eq 0 -and @($after).Count -eq 1 -and @(Get-Running).Count -eq 1) "exit $exit"
+$after = Wait-For { Get-Running | Where-Object { $_.Id -ne $before -and $_.MainWindowTitle -eq 'GitMiro - kept' } }
+Check 'it takes its own place while it runs, and starts once' ($exit -eq 0 -and $after -and @(Get-Running).Count -eq 1) "exit $exit"
 
-# Should a release go wrong.
+# Should a release go wrong. That installer does not force an application that is still starting to close.
 $exit = Complete-Setup (Start-Setup "$work\$old" '/SILENT', '/SP-')
 Check 'the Kotlin GitMiro can take its place back, and starts' ($exit -eq 0 -and (Test-Path "$folder\runtime") -and (Wait-For { Get-Running | Where-Object MainWindowTitle })) "exit $exit, $(Get-Files)"
 $exit = Complete-Setup (Start-Setup $Installer '/SILENT', '/SP-')
