@@ -1,0 +1,642 @@
+/* What Git has stopped at: the banner, the conflicts, the result, and the steps of a rebase. */
+
+.conflict-preview {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  overflow: auto;
+  padding: 10px 14px;
+}
+
+.conflict-version {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.conflict-version > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.conflict-version h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.conflict-version > pre {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  color: var(--ink);
+  font: 11px/1.55 var(--mono);
+  white-space: pre;
+}
+
+.conflict-version > p {
+  padding: 10px;
+}
+
+/* GM-80: the whole-side previews, then the block resolver, scroll together. */
+.conflict-view {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.conflict-view .conflict-preview {
+  flex: none;
+  overflow: visible;
+}
+
+.conflict-view .conflict-version > pre {
+  max-height: 220px;
+}
+
+.conflict-note {
+  margin: 0;
+  padding: 8px 14px;
+  font-size: 12px;
+}
+
+.conflict-blocks {
+  margin: 0 14px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.conflict-blocks-header,
+.conflict-result > header,
+.conflict-block > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.conflict-blocks h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.conflict-blocks-header p {
+  margin: 0 auto 0 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.conflict-chunks {
+  overflow-x: auto;
+  padding: 8px 0;
+}
+
+.conflict-line {
+  display: block;
+  min-height: 1.7em;
+  padding: 0 10px;
+  color: var(--ink);
+  font: 11px/1.7 var(--mono);
+  white-space: pre;
+}
+
+.conflict-common .conflict-line {
+  color: var(--ink-muted);
+}
+
+.conflict-no-newline {
+  color: var(--ink-muted);
+  font-style: italic;
+}
+
+.conflict-block {
+  margin: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-window);
+}
+
+.conflict-block-undecided {
+  border-color: var(--status-conflicting);
+}
+
+.conflict-block > header strong {
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.conflict-block-state {
+  margin-right: auto;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.conflict-block-undecided .conflict-block-state {
+  color: var(--status-conflicting);
+}
+
+.conflict-block-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.conflict-block-actions [aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--ink);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.conflict-block-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.conflict-side {
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.conflict-side + .conflict-side {
+  border-left: 1px solid var(--border);
+}
+
+.conflict-side h4 {
+  margin: 0;
+  padding: 4px 10px;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.conflict-side-current .conflict-pick {
+  background: var(--diff-removed);
+}
+
+.conflict-side-incoming .conflict-pick {
+  background: var(--diff-added);
+}
+
+.conflict-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.conflict-pick input {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+
+.conflict-pick:has(input:checked) {
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.conflict-empty-side {
+  margin: 0;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.conflict-result {
+  border-top: 1px solid var(--border);
+}
+
+.conflict-result > header span {
+  margin-right: auto;
+  font-size: 11px;
+}
+
+.conflict-preview-lines {
+  max-height: 360px;
+  overflow: auto;
+  padding: 8px 0;
+  background: var(--surface-window);
+  counter-reset: result-line;
+}
+
+.conflict-preview-lines > .conflict-line::before {
+  display: inline-block;
+  width: 5ch;
+  margin-right: 10px;
+  color: var(--ink-muted);
+  content: counter(result-line);
+  counter-increment: result-line;
+  text-align: right;
+}
+
+.conflict-preview-lines > .conflict-undecided::before {
+  content: "";
+}
+
+.conflict-kept {
+  background: var(--accent-soft);
+}
+
+.conflict-undecided {
+  color: var(--status-conflicting);
+  font-style: italic;
+}
+
+.conflict-edit {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 260px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 0 0 8px 8px;
+  color: var(--ink);
+  background: var(--surface-window);
+  font: 11px/1.7 var(--mono);
+  resize: vertical;
+  tab-size: 4;
+}
+
+.conflict-edit:focus-visible,
+.conflict-preview-lines:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.conflict-confirm p {
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+
+.rebase-steps {
+  overflow: auto;
+  max-height: 45vh;
+  font-size: 12px;
+}
+
+.rebase-steps li {
+  border-radius: 4px;
+}
+
+.rebase-steps .rebase-dragged {
+  background: var(--accent-soft);
+}
+
+.rebase-steps select {
+  width: 92px;
+  min-height: 28px;
+  padding: 2px 6px;
+}
+
+.rebase-steps span,
+.rebase-steps textarea {
+  flex: 1;
+  min-width: 0;
+}
+
+.rebase-steps span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rebase-steps textarea {
+  resize: vertical;
+}
+
+.rebase-steps li code {
+  flex: none;
+  color: var(--ink-muted);
+}
+
+.rebase-steps .rebase-dropped {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+.rebase-handle {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--ink-muted);
+  background: transparent;
+  font: inherit;
+  cursor: grab;
+  touch-action: none;
+}
+
+.rebase-dragged .rebase-handle {
+  cursor: grabbing;
+}
+
+.operation-banner,
+.operation-result {
+  flex: none;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+/* Opened details scroll inside the banner, never the panes away. */
+.operation-banner {
+  max-height: 40vh;
+  border-left: 3px solid var(--accent);
+}
+
+.operation-result {
+  display: flex;
+  max-height: 30vh;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 12px;
+  border-left: 3px solid var(--success);
+}
+
+.operation-result-text {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+/* The title and what it means read as one sentence. */
+.operation-result-text h2,
+.operation-result-text p {
+  display: inline;
+}
+
+.operation-result .operation-result-text p {
+  margin: 0 0 0 8px;
+}
+
+.operation-result > .operation-message {
+  flex: 1 0 100%;
+  margin-bottom: 2px;
+}
+
+.operation-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
+}
+
+.operation-toggle {
+  padding: 0;
+  border: 0;
+  color: var(--accent-ink);
+  background: none;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.operation-toggle:disabled {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.operation-result-stopped {
+  border-left-color: var(--accent);
+}
+
+.operation-result-failed {
+  border-left-color: var(--error);
+}
+
+.operation-banner h2,
+.operation-result h2 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.operation-banner p,
+.operation-result p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.operation-summary,
+.operation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.operation-summary .branch-label {
+  flex: 0 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.operation-actions {
+  flex: none;
+  margin-left: auto;
+}
+
+.operation-actions .button {
+  min-height: 30px;
+  padding: 0 10px;
+}
+
+.operation-conflict-count {
+  color: var(--status-conflicting);
+  font-weight: 600;
+}
+
+.operation-list {
+  margin: 6px 0 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-window);
+  list-style: none;
+}
+
+.discard-files {
+  overflow: auto;
+  max-height: 200px;
+  margin-bottom: 14px;
+}
+
+.operation-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.operation-list code {
+  flex: 1;
+  min-width: 0;
+}
+
+.operation-list code,
+.operation-facts code,
+.operation-message {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.operation-facts {
+  margin: 8px 0 0;
+}
+
+.operation-facts > div {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.operation-facts dt {
+  color: var(--ink-muted);
+}
+
+.operation-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.operation-message {
+  max-height: 168px;
+  margin: 6px 0 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow-y: auto;
+  background: var(--surface-window);
+}
+
+.operation-dialog {
+  width: min(680px, calc(100% - 48px));
+  max-height: calc(100vh - 32px);
+  padding: 18px 22px 16px;
+}
+
+/* The title and the footer (acknowledgement and buttons) stay in view; the body is the only thing that scrolls. */
+.operation-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.operation-dialog-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 2px 2px 8px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.operation-dialog footer {
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.operation-dialog footer .clone-progress {
+  flex: 1 1 0;
+  margin: 0;
+}
+
+.operation-identity {
+  margin-top: 10px;
+}
+
+.operation-dialog h3 {
+  margin: 14px 0 0;
+  font-size: 12px;
+}
+
+.operation-dialog-body p {
+  margin: 6px 0 0;
+}
+
+.operation-dialog-body > label:not(.amend-option) {
+  display: block;
+  margin: 12px 0 4px;
+}
+
+.operation-dialog textarea {
+  resize: vertical;
+}
+
+.operation-risks {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.operation-effects {
+  margin-top: 12px;
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+}
+
+.operation-effects-certain {
+  border-left-color: var(--error);
+}
+
+.operation-effects-possible {
+  border-left-style: dashed;
+  border-left-color: var(--error);
+}
+
+.operation-certainty {
+  margin-left: 4px;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+.operation-effects-certain .operation-certainty,
+.operation-effects-possible .operation-certainty,
+.operation-result-failed .operation-certainty {
+  color: var(--error);
+}
+
+.operation-result .operation-certainty {
+  margin: 0 4px 0 0;
+}
+
+.operation-acknowledge {
+  flex: 1 1 260px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Narrow window: the status column goes under the history. During an operation it holds no message box, and its own
+   lists scroll: kept low, it leaves the history at least 180 px at 800x560 with a banner and a result. */
+@media (max-width: 900px) {
+  .repository-view:has(.operation-banner) .status-column {
+    max-height: 132px;
+    padding-block: 8px;
+  }
+
+  /* The lists scroll inside their pane, not the column around them. */
+  .repository-view:has(.operation-banner) .status-pane {
+    min-height: 0;
+  }
+}

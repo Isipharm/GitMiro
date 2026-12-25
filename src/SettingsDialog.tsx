@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 import { formatDate, formatPattern } from "./dates";
 import { showAndGiveBack } from "./dialog";
+import { Icon } from "./icons";
 import { SCALES, type Settings, findProblem, toSave } from "./settings";
 import { useWindowSettings } from "./SettingsProvider";
 import { shortcutText } from "./shortcuts";
@@ -19,7 +20,7 @@ type Section = "User interface" | "Git" | "Network" | "Tools";
 export function SettingsButton({ onSaved }: { onSaved: () => void }) {
   const [opened, setOpened] = useState(false);
   return <>
-    <button id="open-settings" className="button button-secondary titlebar-button" type="button" title={shortcutText("settings")} onClick={() => setOpened(true)}>Settings</button>
+    <button id="open-settings" type="button" title={shortcutText("settings")} onClick={() => setOpened(true)}><Icon name="settings" size={18} />Settings</button>
     {opened && <SettingsDialog onSaved={onSaved} onClose={() => setOpened(false)} />}
   </>;
 }

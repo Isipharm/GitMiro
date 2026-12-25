@@ -109,7 +109,7 @@ try {
   await cdp("Page.reload");
   await wait("document.querySelector('.recent-repository')"); await click("document.querySelector('.recent-repository')");
   await wait("document.querySelector('.tag-group')"); await ev("document.querySelectorAll('.reference-title[aria-expanded=false]').forEach((title)=>title.click())");
-  await click(byText(".titlebar button", "Settings")); await wait("document.getElementById('theme-mode')");
+  await click("document.getElementById('open-settings')"); await wait("document.getElementById('theme-mode')");
   await ev("const e=document.getElementById('theme-mode');e.value='light';e.dispatchEvent(new Event('change',{bubbles:true}))");
   await wait("document.documentElement.dataset.theme==='light'"); await shot("gm103-tags-light");
   await ev("const e=document.getElementById('theme-mode');e.value='dark';e.dispatchEvent(new Event('change',{bubbles:true}))");
@@ -237,7 +237,7 @@ try {
   await click("document.getElementById('tag-checkout-confirm')");
   // The tag was rewritten outside the app above, so the refresh after the checkout may reset the tag panel's notice:
   // the title bar's activity line carries the same outcome.
-  const done = await wait("document.querySelector('.tag-group [role=status]')?.textContent.includes('Checked out tag gm103-release') || document.querySelector('.titlebar [role=status]')?.textContent.includes('HEAD is detached at tag gm103-release')");
+  const done = await wait("document.querySelector('.tag-group [role=status]')?.textContent.includes('Checked out tag gm103-release') || document.querySelector('.activity')?.textContent.includes('HEAD is detached at tag gm103-release')");
   const detached = gitMaybe(ours, "symbolic-ref", "-q", "HEAD").status !== 0 && git(ours, "rev-parse", "HEAD") === releaseId;
   check("checkout: confirmed checkout detaches HEAD on the exact tag commit", done && detached, git(ours, "rev-parse", "HEAD"));
   check("checkout: untracked and ignored files and every ref are preserved",
@@ -306,7 +306,7 @@ try {
     return wait("!document.querySelector('dialog[open]')");
   };
   const setTheme = async mode => {
-    await click(byText(".titlebar button", "Settings")); await wait("document.getElementById('theme-mode')");
+    await click("document.getElementById('open-settings')"); await wait("document.getElementById('theme-mode')");
     await ev(`const e=document.getElementById('theme-mode');e.value=${JSON.stringify(mode)};e.dispatchEvent(new Event('change',{bubbles:true}))`);
     await wait(`document.documentElement.dataset.theme===${JSON.stringify(mode)}`); await click(byText("dialog[open] button", "Cancel")); await wait("!document.querySelector('dialog[open]')");
   };
@@ -349,7 +349,7 @@ try {
     bareTag("gm103-light") === baseId && bareRefs() === [...bareStart.split("\n"), lightLine].sort().join("\n") && refsOf() === localStart
       && httpLog.slice(requests).some(r => r.includes("git-receive-pack")), bareRefs());
   check("publish: the UI reports the result and keeps the tag list and history decorations",
-    await wait("document.querySelector('.titlebar [role=status]')?.textContent.includes('Tag published')")
+    await wait("document.querySelector('.activity')?.textContent.includes('Tag published')")
       && await wait(`document.getElementById('history-commit-${baseId}')?.textContent.includes('gm103-light')`)
       && (await ev("return document.querySelectorAll('.tag-group .reference-name').length")) >= 5);
   await shot("gm103-publish-published-light");
@@ -387,9 +387,9 @@ try {
   await openPublish("gm103-stale"); await prepare(); await observe(); await step("tag-publish-validate", "document.getElementById('tag-publish-confirm')");
   git(ours, "tag", "-f", "gm103-stale", releaseId);
   await click("document.getElementById('tag-publish-confirm')");
-  const refused = await wait("(document.querySelector('dialog[open] .tag-publish-review [role=alert]')?.textContent??document.querySelector('.titlebar [role=status]')?.textContent??'').includes('snapshot stale')");
+  const refused = await wait("(document.querySelector('dialog[open] .tag-publish-review [role=alert]')?.textContent??document.querySelector('.activity')?.textContent??'').includes('snapshot stale')");
   check("publish: a confirmation made stale by a moved tag is refused and nothing is pushed",
-    refused && bareTag("gm103-stale") === "" && bareRefs() === bareMiddle, await ev("return document.querySelector('.titlebar [role=status]')?.textContent??''"));
+    refused && bareTag("gm103-stale") === "" && bareRefs() === bareMiddle, await ev("return document.querySelector('.activity')?.textContent??''"));
   if (await ev("return !!document.querySelector('dialog[open]')")) await closeTag();
   const dom = await ev("return document.documentElement.outerHTML.toLowerCase()");
   check("publish: no credential or Windows user name in the DOM", !dom.includes(SECRET) && !dom.includes(userInfo().username.toLowerCase()));

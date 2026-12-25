@@ -2,6 +2,7 @@
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { placeOf } from "./drag";
+import { Icon } from "./icons";
 import { type Tabs, nameOf } from "./tabs";
 
 /** A press that moves less than that is a click. */
@@ -98,11 +99,11 @@ export function TabBar({ tabs: { list, selected }, onSelect, onClose, onMove, on
               {nameOf(path)}
             </button>
             {/* For the mouse: the keyboard has Delete. */}
-            <button type="button" className="tab-close" aria-hidden="true" tabIndex={-1} title="Close the tab" onClick={() => void onClose(id)}>×</button>
+            <button type="button" className="tab-close" aria-hidden="true" tabIndex={-1} title="Close the tab" onClick={() => void onClose(id)}><Icon name="close" size={14} /></button>
           </div>
         ))}
       </div>
-      <button className="tab-new" type="button" aria-label="New tab" title="Open a repository" onMouseDown={(event) => event.preventDefault()} onClick={onNew}>+</button>
+      <button className="tab-new" type="button" aria-label="New tab" title="Open a repository" onMouseDown={(event) => event.preventDefault()} onClick={onNew}><Icon name="add" size={18} /></button>
     </div>
   );
 }

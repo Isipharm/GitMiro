@@ -112,7 +112,7 @@ async function failuresGroup() {
 
 async function folderGroup() {
   const LOGS = button(".settings-dialog", "Open the logs folder"), repo = create("project", { "a.txt": "base\n" });
-  const tools = async () => { await click(button(".titlebar", "Settings")); await click(button(".settings-dialog nav", "Tools")); };
+  const tools = async () => { await click("document.getElementById('open-settings')"); await click(button(".settings-dialog nav", "Tools")); };
   /** What Explorer was asked to show. */
   const shown = async () => {
     for (const end = Date.now() + 15000; !existsSync(noted) && Date.now() < end;) await sleep(100);

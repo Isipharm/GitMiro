@@ -177,7 +177,7 @@ const shot = async (name) => {
 };
 const active = () => ev("const a=document.activeElement; return a ? (a.id || a.getAttribute('aria-label') || a.textContent.trim()) : null");
 const text = (selector) => ev(`return document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
-const activity = () => text(".titlebar [role=status]");
+const activity = () => text(".activity");
 const button = (label) => `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
 const keepButton = (side) => `[...document.querySelectorAll('.conflict-version button')].find(b => b.textContent.trim().startsWith('Keep ${side}'))`;
 const css = (name) => ev(`return getComputedStyle(document.documentElement).getPropertyValue(${JSON.stringify(name)}).trim()`);
@@ -198,7 +198,7 @@ async function keepByKeyboard(side) {
 }
 const MODES = ["system", "light", "dark", "dark_blue", "custom"];
 async function openThemeDialog() {
-  await ev("document.querySelector('.titlebar-button').focus()");
+  await ev("document.querySelector('#open-settings').focus()");
   await press("Enter");
   await waitFor("document.querySelector('.settings-dialog[open]')");
 }
@@ -265,7 +265,7 @@ try {
   await press("Tab");
   check("Tab reaches Keep current and stage", (await active()) === "Keep current and stage");
   await press("Enter");
-  check("activity announces the staged side and the backup", await waitFor("document.querySelector('.titlebar [role=status]').textContent.startsWith('Conflict of hand.txt resolved with the current side and staged. Any previous content is backed up')"));
+  check("activity announces the staged side and the backup", await waitFor("document.querySelector('.activity').textContent.startsWith('Conflict of hand.txt resolved with the current side and staged. Any previous content is backed up')"));
   check("hand.txt holds the current side", readBytes("hand.txt").equals(gitBytes("show", "HEAD:hand.txt")));
   check("hand.txt is staged as the current blob", stages("hand.txt") === `100644 ${git("rev-parse", "HEAD:hand.txt").trim()} 0\thand.txt`);
   const handBackups = backupsOf("hand.txt");
@@ -280,7 +280,7 @@ try {
   // 2. Binary: Keep incoming by keyboard, the hand-edited bytes kept.
   await openDiff("binary.bin");
   check("binary.bin: dialog on Cancel, then kept", await keepByKeyboard("incoming"));
-  await waitFor("document.querySelector('.titlebar [role=status]').textContent.startsWith('Conflict of binary.bin resolved')");
+  await waitFor("document.querySelector('.activity').textContent.startsWith('Conflict of binary.bin resolved')");
   check("binary.bin holds the incoming bytes", readBytes("binary.bin").equals(gitBytes("show", "incoming:binary.bin")));
   check("binary.bin staged as the incoming blob", stages("binary.bin").startsWith(`100644 ${git("rev-parse", "incoming:binary.bin").trim()} 0`));
   const binaryBackups = backupsOf("binary.bin");
@@ -294,7 +294,7 @@ try {
   check("dialog says the file is deleted", (await text("#keep-side-body")).includes("deletes it from the working tree") && !!(await ev(`return !!${button("Delete and stage")}`)));
   await shot("2-keep-delete-confirm");
   await ev(`${button("Delete and stage")}.click()`);
-  await waitFor("document.querySelector('.titlebar [role=status]').textContent.startsWith('Conflict of gone.txt resolved')");
+  await waitFor("document.querySelector('.activity').textContent.startsWith('Conflict of gone.txt resolved')");
   check("gone.txt deleted from the working tree and the index", !existsSync(join(repo, "gone.txt")) && stages("gone.txt") === "");
   const goneBackups = backupsOf("gone.txt");
   check("gone.txt backed up (written-object -) and restored byte for byte",
@@ -318,7 +318,7 @@ try {
   await ev(`${keepButton("current")}.click()`);
   await waitFor("document.querySelector('dialog[open]')");
   await ev(`${button("Keep current and stage")}.click()`);
-  await waitFor("document.querySelector('.titlebar [role=status]').textContent.startsWith('Conflict of late.txt resolved')");
+  await waitFor("document.querySelector('.activity').textContent.startsWith('Conflict of late.txt resolved')");
   check("after reload the side is kept and the other editor's text backed up",
     readBytes("late.txt").equals(gitBytes("show", "HEAD:late.txt")) && backupsOf("late.txt").length === 1 && restoreBackup(backupsOf("late.txt")[0]).equals(Buffer.from(otherEditor)));
 
@@ -337,7 +337,7 @@ try {
   await ev(`${keepButton("incoming")}.click()`);
   await waitFor("document.querySelector('dialog[open]')");
   await ev(`${button("Keep incoming and stage")}.click()`);
-  await waitFor("document.querySelector('.titlebar [role=status]').textContent.startsWith('Conflict of index.txt resolved')");
+  await waitFor("document.querySelector('.activity').textContent.startsWith('Conflict of index.txt resolved')");
   check("after reload the new incoming entry is kept", readBytes("index.txt").toString() === "rewritten by another Git\n" && stages("index.txt").endsWith(" 0\tindex.txt"));
 
   // 6. Submodule: only the index entry changes; the folder is never touched.
@@ -347,14 +347,14 @@ try {
   const moduleBody = await text("#keep-side-body");
   check("dialog names the submodule commit and promises no folder change", moduleBody.includes(incomingCommit) && moduleBody.includes("folder is not changed") && !moduleBody.includes("conflict-backups"), moduleBody);
   await ev(`${button("Keep incoming and stage")}.click()`);
-  await waitFor("document.querySelector('.titlebar [role=status]').textContent.startsWith('Conflict of module resolved')");
+  await waitFor("document.querySelector('.activity').textContent.startsWith('Conflict of module resolved')");
   check("module staged as the incoming commit", stages("module") === `160000 ${incomingCommit} 0\tmodule`);
   check("submodule folder untouched, no backup", readBytes("module/work.txt").toString() === "work inside the submodule folder\n" && backupsOf("module").length === 0);
 
   // 7. Symbolic link entry: the file in its place is backed up; Git checks the link out (a file here: core.symlinks=false).
   await openDiff("link");
   check("link: dialog on Cancel, then kept", await keepByKeyboard("current"));
-  await waitFor("document.querySelector('.titlebar [role=status]').textContent.startsWith('Conflict of link resolved')");
+  await waitFor("document.querySelector('.activity').textContent.startsWith('Conflict of link resolved')");
   check("link staged as the current link", stages("link") === `120000 ${linkCurrent} 0\tlink`);
   check("link written as Git checks it out", readBytes("link").toString() === "current-target");
   check("the file that stood there restored byte for byte", backupsOf("link").length === 1 && restoreBackup(backupsOf("link")[0]).toString() === "personal notes where the link goes\n");
@@ -366,7 +366,7 @@ try {
   await waitFor("document.querySelector('dialog[open]')");
   check("block confirmation opens on Cancel", (await active()) === "Cancel");
   await ev(`${button("Write and stage")}.click()`);
-  await waitFor("document.querySelector('.titlebar [role=status]').textContent.startsWith('Resolution of blocks.txt written and staged')");
+  await waitFor("document.querySelector('.activity').textContent.startsWith('Resolution of blocks.txt written and staged')");
   check("blocks.txt holds the incoming blocks, staged", readBytes("blocks.txt").toString() === lines(" (incoming)") && stages("blocks.txt").endsWith(" 0\tblocks.txt"));
   check("blocks.txt backed up (write-and-stage)", backupsOf("blocks.txt").length === 1 && backupsOf("blocks.txt")[0].action === "write-and-stage");
   check("no conflict left", await waitFor("document.querySelectorAll('.status-conflicting').length === 0"));
@@ -379,11 +379,11 @@ try {
   closeExplorerWindows();
   const indexBefore = readFileSync(join(repo, ".git", "index")).toString("hex");
   await ev(`document.querySelector('[aria-label="Show notes.txt in file explorer"]').click()`);
-  check("notes.txt: status line", await waitFor("document.querySelector('.titlebar [role=status]').textContent === 'Showing notes.txt in the file explorer'"));
+  check("notes.txt: status line", await waitFor("document.querySelector('.activity').textContent === 'Showing notes.txt in the file explorer'"));
   check("notes.txt selected in Explorer", await explorerShows(`${repoWin}|notes.txt`), explorerWindows().join(" ; "));
   closeExplorerWindows();
   await ev(`document.querySelector('[aria-label="Show gone.txt in file explorer"]').click()`);
-  check("gone.txt (deleted): closest folder opened", await waitFor("document.querySelector('.titlebar [role=status]').textContent === 'gone.txt is not on disk; opened its closest existing folder'")
+  check("gone.txt (deleted): closest folder opened", await waitFor("document.querySelector('.activity').textContent === 'gone.txt is not on disk; opened its closest existing folder'")
     && await explorerShows(`${repoWin}|`), explorerWindows().join(" ; "));
   closeExplorerWindows();
   check("revealing changed nothing in Git", readFileSync(join(repo, ".git", "index")).toString("hex") === indexBefore);

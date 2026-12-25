@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { showAndGiveBack } from "./dialog";
+import { Icon } from "./icons";
 import { type Release, changesText } from "./updates";
 
 const CHECK_EVERY = 5 * 60_000;
@@ -46,7 +47,7 @@ export function Updates() {
       {newer ? (
         <button className="button button-primary" type="button" onClick={() => setShown(newer)}>Update {newer} available</button>
       ) : (
-        <button className="updates-check" type="button" aria-label="Check for updates" title="Check for updates" aria-disabled={checking} onClick={() => void check()}>↻</button>
+        <button className="updates-check" type="button" aria-label="Check for updates" title="Check for updates" aria-disabled={checking} onClick={() => void check()}><Icon name="refresh" /></button>
       )}
       {/* Not with the look of the bar. */}
       {shown && createPortal(<UpdateDialog version={shown} running={running} onClose={() => setShown(null)} />, document.body)}

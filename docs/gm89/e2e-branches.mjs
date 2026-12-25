@@ -177,7 +177,7 @@ const shot = async (name) => {
 };
 const active = () => ev("const a=document.activeElement; return a ? (a.id || a.getAttribute('aria-label') || a.textContent.trim()) : null");
 const text = (selector) => ev(`return document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
-const activity = () => text(".titlebar [role=status]");
+const activity = () => text(".activity");
 const item = (name) => `[...document.querySelectorAll('.reference-item')].find(b => b.querySelector('.reference-name')?.textContent === ${JSON.stringify(name)})`;
 const actionButton = (label) => `[...document.querySelectorAll('.branch-details button')].find(b => b.textContent.trim() === ${JSON.stringify(label + "…")})`;
 const dialogReady = "document.querySelector('.branch-dialog[open]') && !document.querySelector('#branch-body [role=status]')";
@@ -257,7 +257,7 @@ try {
   await press("Tab");
   check("Tab reaches Switch branch", (await active()) === "Switch branch");
   await press("Enter");
-  check("switched to topic", await waitFor("document.querySelector('.titlebar [role=status]').textContent === 'Switched to topic'") && head() === "topic");
+  check("switched to topic", await waitFor("document.querySelector('.activity').textContent === 'Switched to topic'") && head() === "topic");
   check("unstaged change carried", read("notes.txt") === "notes\nlocal edit, not staged\n");
   check("page reloaded: label, HEAD line, current badge", await waitFor(`document.querySelector('.branch-label').textContent === 'topic' && document.querySelector('.branch-head p').textContent.startsWith('On topic') && ${item("topic")}.textContent.includes('current')`));
   check("focus returns to the selected branch (its Switch to is now disabled)", await waitFor(`document.activeElement === ${item("topic")}`), await active());
@@ -318,7 +318,7 @@ try {
   check("New branch opens from HEAD", await waitFor(dialogReady) && (await text("#branch-body")).includes(`starts at HEAD (topic) at ${id("topic").slice(0, 7)}`) && (await text("#branch-body")).includes("becomes the current branch"));
   await typeName("created");
   await ev(`const b=${confirmButton}; b.click(); b.click();`);
-  check("created and switched, once", await waitFor("document.querySelector('.titlebar [role=status]').textContent === 'Created created and switched to it'") && head() === "created");
+  check("created and switched, once", await waitFor("document.querySelector('.activity').textContent === 'Created created and switched to it'") && head() === "created");
   check("no error from the second click", await closed() && (await ev("return document.querySelectorAll('[role=alert]').length")) === 0);
   check("amend unticked after the branch action", await waitFor("!document.querySelector('.amend-option input').checked"));
 

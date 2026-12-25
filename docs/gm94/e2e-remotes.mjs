@@ -174,7 +174,7 @@ const shot = async (name) => {
 };
 const active = () => ev("const a=document.activeElement; return a ? (a.id || a.getAttribute('aria-label') || a.textContent.trim()) : null");
 const text = (selector) => ev(`return document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
-const activity = () => text(".titlebar [role=status]");
+const activity = () => text(".activity");
 const remoteItem = (name) => `[...document.querySelectorAll('.remotes-group button[aria-expanded]')].find(b => b.querySelector('.remote-name')?.textContent === ${JSON.stringify(name)})`;
 const button = (scope, label) => `[...document.querySelectorAll(${JSON.stringify(scope + " button")})].find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
 const remoteDialogReady = "document.querySelector('dialog[open][aria-labelledby=remote-title]') && !document.querySelector('#remote-body [role=status]')";
@@ -202,7 +202,7 @@ async function openRecent(path) {
 }
 /** Shows the page in a preset theme through the preview of the settings, then puts the saved one back (nothing saved). */
 async function themedShot(mode, name) {
-  await ev(`${button(".titlebar", "Settings")}.click()`);
+  await ev(`document.getElementById('open-settings').click()`);
   await waitFor("document.getElementById('theme-mode')");
   await ev(`const s=document.getElementById('theme-mode'); s.value=${JSON.stringify(mode)}; s.dispatchEvent(new Event('change', { bubbles: true }))`);
   await waitFor(`document.documentElement.dataset.theme === ${JSON.stringify(mode)}`);

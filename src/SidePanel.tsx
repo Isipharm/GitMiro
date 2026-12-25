@@ -1,13 +1,8 @@
 // Issue #73: the sections of the side panel, which fold, and the widths of the panes around the history.
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "./icons";
 
-export function Chevron({ open }: { open: boolean }) {
-  return (
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-      <path d={open ? "M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z" : "M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"} />
-    </svg>
-  );
-}
+export const Chevron = ({ open }: { open: boolean }) => <Icon name={open ? "expand_more" : "chevron_right"} size={14} />;
 
 /** Its title folds it and says how many it holds. */
 export function Section({ id, className, label, count, folded = false, always, children }: {
@@ -40,7 +35,7 @@ export function Section({ id, className, label, count, folded = false, always, c
 type Widths = { left: number; right: number };
 const WIDTHS_KEY = "gitmiro.paneWidths";
 const LEAST = 150;
-/** A pane leaves room to the history, however small the window is. App.css has the same limit. */
+/** A pane leaves room to the history, however small the window is. shell.css has the same limit. */
 const most = () => Math.round(window.innerWidth * 0.4);
 
 function readWidths(): Widths {

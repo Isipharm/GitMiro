@@ -1,0 +1,553 @@
+/* The window: its two bars, the welcome page, and the frame of an open repository. */
+
+.app-shell {
+  --reference-row: 30px;
+  --file-row-padding: 5px;
+  display: flex;
+  height: 100vh;
+  flex-direction: column;
+}
+
+/* The rows of the history have theirs, `--commit-row`, from App.tsx, which draws the graph. */
+.app-shell[data-lines="compact"] {
+  --reference-row: 28px;
+  --file-row-padding: 2px;
+}
+
+.app-shell > [role="tabpanel"] {
+  min-height: 0;
+  flex: 1;
+}
+
+.app-shell > [role="tabpanel"] > div {
+  height: 100%;
+  overflow: auto;
+}
+
+/* What is not a button of it moves the window, and maximizes it on a double click: the WebView does it on Windows, also under a
+   dialog. The other systems have their own bar above this one, and do not know this property. */
+.titlebar {
+  display: flex;
+  height: 48px;
+  flex: none;
+  align-items: center;
+  padding-left: 16px;
+  background: var(--surface-frame);
+  user-select: none;
+  app-region: drag;
+}
+
+.titlebar button,
+dialog {
+  app-region: no-drag;
+}
+
+.titlebar > .icon {
+  margin-right: 12px;
+  color: var(--accent);
+}
+
+.window-buttons {
+  display: flex;
+  height: 100%;
+  flex: none;
+  margin-left: auto;
+}
+
+.window-buttons button {
+  width: 46px;
+  color: var(--ink);
+  font: 10px "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  cursor: default;
+}
+
+.window-buttons button:hover {
+  background: var(--surface-hover);
+}
+
+.window-buttons button:last-child:hover {
+  color: #fff;
+  background: #c42b1c;
+}
+
+/* Issue #68: the tabs scroll when there are too many. */
+.tabs {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  padding-right: 24px; /* always something to move the window with */
+}
+
+.tab-bar {
+  display: flex;
+  min-width: 0;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tab {
+  display: flex;
+  max-width: 260px;
+  height: 32px;
+  flex: none;
+  align-items: center;
+  padding-right: 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.tab:hover {
+  background: var(--surface-hover);
+}
+
+.tab-selected,
+.tab-selected:hover {
+  border-color: var(--border);
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.tab-dragged {
+  opacity: 0.75;
+}
+
+.tab-dragged button {
+  cursor: grabbing;
+}
+
+.tab [role="tab"] {
+  height: 100%;
+  overflow: hidden;
+  padding: 0 10px 0 13px;
+  border-radius: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab .tab-close {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--ink-muted);
+  opacity: 0;
+}
+
+.tab:hover .tab-close,
+.tab-selected .tab-close {
+  opacity: 1;
+}
+
+.tab-new {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--ink-muted);
+}
+
+.tab .tab-close:hover,
+.tab-new:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+
+/* Issue #73: the bar at the bottom. The shown page puts the author in it, then the quick actions. */
+.bottom-bar {
+  display: flex;
+  height: 29px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 6px;
+  border-top: 1px solid var(--divider);
+  background: var(--surface-frame);
+}
+
+.bottom-bar-page {
+  display: contents;
+}
+
+.bottom-bar-page button:last-child {
+  order: 1;
+}
+
+.bottom-bar .updates {
+  order: 2;
+}
+
+.bottom-bar button {
+  display: flex;
+  min-width: 0;
+  height: 26px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 8px;
+}
+
+.bottom-bar button:hover {
+  background: var(--surface-hover);
+}
+
+.bottom-bar .icon {
+  color: var(--ink-muted);
+}
+
+.bottom-bar span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bottom-bar-page button:first-child {
+  height: 22px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.bottom-bar-page button:first-child:hover {
+  color: var(--ink);
+}
+
+/* It tells that they can be edited. */
+.bottom-bar-page button:first-child:not(:hover, :focus-visible) .icon {
+  opacity: 0;
+}
+
+.activity {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink-muted);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Issue #72: the version of GitMiro, and a newer one. */
+.updates {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-muted);
+}
+
+.bottom-bar-page:not(:empty) ~ .updates::before {
+  width: 1px;
+  height: 14px;
+  margin-right: 4px;
+  background: var(--border);
+  content: "";
+}
+
+.updates-version {
+  font: 11px var(--mono);
+}
+
+.bottom-bar .updates-check {
+  padding: 0 5px;
+}
+
+.bottom-bar .button-primary {
+  height: 22px;
+  min-height: 0;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.welcome-panel {
+  display: grid;
+  width: min(520px, 100% - 48px);
+  min-height: 100%;
+  align-content: center;
+  gap: 22px;
+  margin: 0 auto;
+  padding: 24px 0;
+}
+
+.welcome-panel h1 {
+  margin: 0 0 -16px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.welcome-panel p {
+  margin: 0;
+  color: var(--ink-muted);
+}
+
+.welcome-panel p.error-message {
+  color: var(--error);
+}
+
+.welcome-panel .button {
+  min-height: 40px;
+}
+
+.welcome-links {
+  margin-top: -8px;
+}
+
+.welcome-links button {
+  padding: 4px 0;
+  border-radius: 8px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.welcome-links button:hover {
+  color: var(--ink);
+}
+
+.welcome-links .icon {
+  display: none;
+}
+
+.recent-repositories > label {
+  display: block;
+  margin: 14px 8px 10px;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.recent-repositories ul {
+  max-height: 264px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.recent-repositories li {
+  display: flex;
+  height: 44px;
+  align-items: center;
+  padding-right: 12px;
+  border-radius: 8px;
+}
+
+/* The first one is what Enter opens from the field. */
+.recent-repositories li:is(:hover, :focus-within),
+#recent-filter:focus ~ ul:not(:hover) li:first-child {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.recent-repositories .recent-repository {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.recent-repositories .recent-repository:focus-visible {
+  outline-offset: -2px;
+}
+
+.recent-repositories .recent-repository:disabled {
+  cursor: default;
+}
+
+.recent-repository :is(strong, span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-repository strong {
+  max-width: 60%;
+  flex: none;
+  font-weight: 500;
+}
+
+.recent-repository span {
+  color: var(--ink-muted);
+  font: 11px var(--mono);
+}
+
+.recent-repositories .recent-remove {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border-radius: 8px;
+  color: var(--ink-muted);
+}
+
+.recent-repositories .recent-remove:hover {
+  color: var(--ink);
+}
+
+.recent-repositories li:not(:hover, :focus-within) .recent-remove {
+  opacity: 0;
+}
+
+.repository-view {
+  position: relative;
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+}
+
+.repository-view h1,
+.repository-view h2 {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.repository-toolbar {
+  display: flex;
+  height: 57px;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
+}
+
+.toolbar,
+.repository-toolbar > button {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.toolbar {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-window);
+}
+
+.tool {
+  display: flex;
+  border-radius: 8px;
+}
+
+.tool button,
+.repository-toolbar > button {
+  display: flex;
+  height: 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  color: var(--ink);
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.toolbar button {
+  border-radius: 8px;
+}
+
+.tool button:has(+ button) {
+  padding-right: 4px;
+}
+
+.tool button + button {
+  padding: 0 6px 0 4px;
+}
+
+.tool:has(:enabled):hover,
+.repository-toolbar > button:hover {
+  background: var(--surface-hover);
+}
+
+.tool button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tool-count {
+  padding: 1px 6px;
+  border-radius: 10px;
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+  font: 11px var(--mono);
+}
+
+.repository-error {
+  margin: 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.repository-layout {
+  position: relative; /* for the edges of the panes */
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: min(var(--left), 40%) minmax(0, 1fr) min(var(--right), 40%);
+}
+
+.reference-sidebar,
+.status-column {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  background: var(--surface-side);
+}
+
+.reference-sidebar {
+  border-right: 1px solid var(--divider);
+}
+
+.status-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-left: 1px solid var(--divider);
+}
+
+/* Over the pane on its right, out of the way of the scroll bar of the one on its left. */
+.pane-edge {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 5px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.pane-edge-left {
+  grid-area: 1 / 2 / 2 / 3;
+}
+
+.pane-edge-right {
+  grid-area: 1 / 3 / 2 / 4;
+}
+
+.pane-edge:hover,
+.pane-edge:active,
+.pane-edge:focus-visible {
+  outline: none;
+  background: var(--accent);
+}

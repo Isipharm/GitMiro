@@ -305,7 +305,7 @@ async function manyGroup() {
   await cdp("Page.reload"); await sleep(300); await wait("document.querySelector('.welcome-panel [role=alert]')");
   const inSight = (name) => ev(`const bar=document.querySelector('.tab-bar').getBoundingClientRect(),tab=${tab(name)}.parentElement.getBoundingClientRect();return tab.left>=bar.left-1&&tab.right<=bar.right+1`);
   check("among many tabs, the one that shows is in sight", await inSight("repository-24"), await tabs());
-  check("the messages keep some room, and the button stays there", await ev("const bar=document.querySelector('.titlebar').getBoundingClientRect(),end=(name)=>document.querySelector(name).getBoundingClientRect();return end('.activity').width>=150&&end('.tab-new').right<=end('.activity').left+1&&[...document.querySelectorAll('.titlebar-button')].every((button)=>button.getBoundingClientRect().right<=bar.right)"));
+  check("the buttons of the window stay there, with something to move it by", await ev("const box=(name)=>document.querySelector(name).getBoundingClientRect();return box('.tab-new').right<=box('.window-buttons').left-20&&box('.window-buttons').right<=innerWidth"));
   await shot("many");
   for (let i = 0; i < 30; i++) await previous();
   check("the first one comes into sight", await title("other") && await inSight("other"), await tabs());
