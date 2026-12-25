@@ -1669,25 +1669,25 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   /** On a folder or a file of the local changes, or on one of several files `selected`: it is then for all of them. */
   function localMenu(group: StatusGroup, row: Row<StatusEntry>, selected: StatusEntry[] | null): MenuGroups {
-    const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
+    const [action, verb, icon] = group === "staged" ? ["unstage", "Unstage", "remove_done"] as const : ["stage", "Stage", "done"] as const;
     const busy = changingStatus || committing;
     const discard = (label: string, files: StatusEntry[]) => {
       const entries = files.filter((entry) => isDiscardable(group, entry));
-      return { label, danger: true, blocked: discardBlocked ?? (busy || !entries.length), run: () => askDiscard({ action: group, entries, all: false }) };
+      return { label, icon: "undo" as const, danger: true, blocked: discardBlocked ?? (busy || !entries.length), run: () => askDiscard({ action: group, entries, all: false }) };
     };
     if (!("file" in row)) {
       const files = row.files.filter(isPlainChange);
       return [
         [
-          { label: `${verb} changes in the directory`, blocked: busy || !(files.length || repository?.status.truncated), run: () => void changeFiles(action, files, row) },
-          { label: "Show in file explorer", run: () => void revealInFileManager(row.folder, folderBytes(row)) },
+          { label: `${verb} changes in the directory`, icon, blocked: busy || !(files.length || repository?.status.truncated), run: () => void changeFiles(action, files, row) },
+          { label: "Show in file explorer", icon: "folder_open", run: () => void revealInFileManager(row.folder, folderBytes(row)) },
         ],
         [group === "unstaged" && discard("Discard changes…", row.files)],
       ];
     }
     if (selected) return [
       [
-        { label: `${verb} ${selected.length} files`, blocked: busy, run: () => void changeFiles(action, selected) },
+        { label: `${verb} ${selected.length} files`, icon, blocked: busy, run: () => void changeFiles(action, selected) },
         discard(`Discard ${selected.length} files…`, selected),
       ],
       copyPaths(true, (absolute) => copyFilePaths(selected, absolute)),
@@ -1709,13 +1709,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   function remoteMenu(remote: Remote): MenuGroups {
     const [fetch, edit, remove] = actionsOfRemote(remote).map((action) => ({ ...action, blocked: action.blocked ?? branchBusy }));
-    return [[edit, { ...remove, danger: true }], [fetch]];
+    return [[{ ...edit, icon: "edit" }, { ...remove, icon: "delete", danger: true }], [fetch]];
   }
 
   const stashMenu = (stash: Stash): MenuGroups => [[
-    { label: "Apply", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("apply", opener, stash) },
-    { label: "Pop", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, stash) },
-    { label: "Delete…", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, stash) },
+    { label: "Apply", icon: "apply_stash", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("apply", opener, stash) },
+    { label: "Pop", icon: "apply_stash", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, stash) },
+    { label: "Delete…", icon: "delete", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, stash) },
   ]];
 
   /** Nothing until the branches or the tags are read. */
@@ -1805,11 +1805,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   };
   commandsRef.current = commands;
   const quickActions: MenuItem[] = [
-    { label: "Open repository in file manager", run: () => void openFolder() },
-    { label: "Open repository in terminal", ...commands.terminal },
-    { label: "Clone new repository", run: tabs.clone },
-    { label: "Refresh repository data", ...commands.refresh },
-    { label: "Signoff config", run: () => void openBarWindow("sign-off") },
+    { label: "Open repository in file manager", icon: "code", run: () => void openFolder() },
+    { label: "Open repository in terminal", icon: "terminal", ...commands.terminal },
+    { label: "Clone new repository", icon: "download", run: tabs.clone },
+    { label: "Refresh repository data", icon: "refresh", ...commands.refresh },
+    { label: "Signoff config", icon: "sign", run: () => void openBarWindow("sign-off") },
   ];
 
   async function openFolder() {

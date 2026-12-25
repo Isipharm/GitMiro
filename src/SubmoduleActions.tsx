@@ -146,10 +146,11 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
       () => void change([{ text: `${doing} ${place}…`, action }], `Submodule ${place} ${done}`);
     return [
       ...initialized ? [
-        { label: "Open", title: "Show it in another tab", start: () => onOpen(place) },
-        { label: "Update", title: "Go back to the recorded commit, with the submodules inside it", blocker: conflict, start: step("Updating", { update: { path: path_bytes } }, "updated") },
+        { label: "Open", icon: "open" as const, title: "Show it in another tab", start: () => onOpen(place) },
+        { label: "Update", icon: "update" as const, title: "Go back to the recorded commit, with the submodules inside it", blocker: conflict, start: step("Updating", { update: { path: path_bytes } }, "updated") },
         {
           label: "Synchronize",
+          icon: "sync" as const,
           title: "Take the address of .gitmodules again",
           blocker: noAddress,
           start: step("Synchronizing", { sync: { path: path_bytes } }, "synchronized"),
@@ -157,7 +158,7 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
       ] : [
         { label: "Initialize", title: "Download it, with the submodules inside it", blocker: conflict ?? noAddress, start: () => initialize([submodule]) },
       ],
-      { label: "Delete…", title: undefined, blocker: conflict, start: () => openDialog(submodule) },
+      { label: "Delete…", icon: "delete" as const, title: undefined, blocker: conflict, start: () => openDialog(submodule) },
     ];
   }
   /** Remembers the button, which gets the focus back. */
@@ -166,8 +167,8 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
     start();
   };
   function menuOf(submodule: Submodule): MenuGroups {
-    const items = actionsOf(submodule).map(({ label, blocker, start }) =>
-      ({ label, blocked: blocker ?? busy, run: (opener: HTMLElement) => from(start)({ currentTarget: opener }) }));
+    const items = actionsOf(submodule).map(({ label, icon, blocker, start }) =>
+      ({ label, icon, blocked: blocker ?? busy, run: (opener: HTMLElement) => from(start)({ currentTarget: opener }) }));
     return [items.slice(0, -1), items.slice(-1).map((item) => ({ ...item, danger: true }))];
   }
 

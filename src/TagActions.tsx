@@ -170,10 +170,10 @@ export function TagActions({ ref, onMenu, onCopy, path, filter, target, refreshK
   /** Its dialog says what the action does and asks for the confirmation. */
   const menuOf = (tag: Tag): MenuGroups => [
     [
-      { label: "Checkout tag…", blocked: tag.commit_id ? busy || working : NO_COMMIT, run: (from) => { show(tag, from); void prepareCheckout(tag); } },
-      { label: "Delete…", danger: true, blocked: busy || working || !tag.mutable, run: (from) => { show(tag, from); void prepareDelete(tag); } },
+      { label: "Checkout tag…", icon: "start", blocked: tag.commit_id ? busy || working : NO_COMMIT, run: (from) => { show(tag, from); void prepareCheckout(tag); } },
+      { label: "Delete…", icon: "delete", danger: true, blocked: busy || working || !tag.mutable, run: (from) => { show(tag, from); void prepareDelete(tag); } },
     ],
-    [{ label: "Copy tag name", blocked: !tag.name, run: () => onCopy(tag.name ?? "") }],
+    [{ label: "Copy tag name", icon: "copy", blocked: !tag.name, run: () => onCopy(tag.name ?? "") }],
   ];
   useImperativeHandle(ref, () => ({
     create: openCreate,
