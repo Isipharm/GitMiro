@@ -1,18 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type SyntheticEvent } from "react";
 import { pullSource, type Branch, type Branches, type Invoke } from "./branches";
+import { NO_REMOTE } from "./RemoteActions";
 import type { Listen, Remotes } from "./remotes";
 import { useSettings } from "./SettingsProvider";
+import { shortcutText } from "./shortcuts";
 import { errorMessage, newSyncOperationId, phaseText, pushLocalPreviewArgs, runPush, shortOid, type PushConfirmation, type PushGraph, type PushMode, type PushObservation, type PushPreview, type PushProgress, type PushReport, type PushTags, type RemoteCheck } from "./sync";
 
-type Props = { path: string; branches: Branches | null; remotes: Remotes | null; networkBusy: boolean; locked: boolean; onNetwork: (busy: boolean) => void; onFinished: (path: string, message: string) => void; onPull: (branch: Branch, opener: HTMLElement | null) => void };
+/** Opens the push dialog, for the menus and the toolbar; `change`: what it starts with instead of its usual values. */
+export type SyncHandle = { push: (opener: HTMLElement | null, change?: Partial<Pick<PushDialog, "mode" | "remote" | "destination" | "tags">>) => void };
+type Props = { ref: Ref<SyncHandle>; path: string; branches: Branches | null; remotes: Remotes | null; networkBusy: boolean; locked: boolean; onNetwork: (busy: boolean) => void; onFinished: (path: string, message: string) => void; onPull: (branch: Branch, opener: HTMLElement | null) => void };
 type PushDialog = { mode: PushMode; remote: string; destination: string; setUpstream: boolean; tags: boolean; upstreamBlocked: string | null; local: PushPreview | null; observation: PushObservation | null; confirmation: PushConfirmation | null; typed: string; report: PushReport | null; check: RemoteCheck | null; error: string | null; operationId: string | null; progress: PushProgress | null; cancelling: boolean };
 const branchOf = (b: Branches | null) => b?.local.find(x => x.current) ?? null;
 function Id({ id }: { id: string | null | undefined }) { return <code className="sync-id" title={id ?? "unknown"}>{shortOid(id)}</code>; }
 
 /** Push uses only the Rust snapshots and confirmation tokens returned by its IPC commands; Pull opens the dialog of the branches. */
-export function SyncActions({ path, branches, remotes, networkBusy, locked, onNetwork, onFinished, onPull }: Props) {
+export function SyncActions({ ref, path, branches, remotes, networkBusy, locked, onNetwork, onFinished, onPull }: Props) {
   const settings = useSettings();
   const [push, setPush] = useState<PushDialog | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -20,21 +24,11 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
   const branch = branchOf(branches);
   const source = branches && pullSource(branches);
   const noSource = typeof source === "string" ? source : null;
+  const noRemote = remotes && !remotes.remotes.length ? NO_REMOTE : null;
   const remoteNames = useMemo(() => remotes?.remotes.map(r => r.name) ?? [], [remotes]);
   const context = `${path}:${branches?.token ?? ""}:${remotes?.token ?? ""}`;
   const pushContextRef = useRef(context);
   const operationBusy = networkBusy || !!push?.operationId;
-  useEffect(() => {
-    function keys(e: KeyboardEvent) {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
-      if (document.querySelector("dialog[open]")) return;
-      const target = e.target;
-      if (target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable)) return;
-      if (e.key.toLowerCase() === "u" && !operationBusy && !locked && source && typeof source !== "string") { e.preventDefault(); onPull(source, document.activeElement as HTMLElement); }
-      if (e.key.toLowerCase() === "p" && !operationBusy && !locked && branch) { e.preventDefault(); openPush(document.activeElement as HTMLElement); }
-    }
-    document.addEventListener("keydown", keys); return () => document.removeEventListener("keydown", keys);
-  });
   useEffect(() => {
     if (!push || push.report || push.operationId || pushContextRef.current === context) return;
     pushContextRef.current = context;
@@ -44,13 +38,14 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
     setPush(null);
     queueMicrotask(() => { if (opener.current?.isConnected) opener.current.focus(); });
   }
-  function openPush(from: HTMLElement | null) {
+  const openPush: SyncHandle["push"] = (from, change) => {
     if (!branch || locked || operationBusy) return;
     opener.current = from;
     pushContextRef.current = context;
     // Git has no lease on a branch that the remote does not have.
-    setPush({ mode: branch.upstream && !branch.upstream.gone ? settings.push_mode : "normal", remote: branch?.config.remote ?? "", destination: branch?.config.merge?.replace(/^refs\/heads\//, "") ?? branch?.name ?? "", setUpstream: false, tags: false, upstreamBlocked: null, local: null, observation: null, confirmation: null, typed: "", report: null, check: null, error: null, operationId: null, progress: null, cancelling: false });
-  }
+    setPush({ mode: branch.upstream && !branch.upstream.gone ? settings.push_mode : "normal", remote: branch?.config.remote ?? "", destination: branch?.config.merge?.replace(/^refs\/heads\//, "") ?? branch?.name ?? "", setUpstream: false, tags: false, upstreamBlocked: null, local: null, observation: null, confirmation: null, typed: "", report: null, check: null, error: null, operationId: null, progress: null, cancelling: false, ...change });
+  };
+  useImperativeHandle(ref, () => ({ push: openPush }));
   function cancelNetwork() {
     const id = push?.operationId; if (!id) return;
     setPush(s => s?.operationId === id ? { ...s, cancelling: true } : s);
@@ -107,8 +102,8 @@ export function SyncActions({ path, branches, remotes, networkBusy, locked, onNe
       {branch.upstream ? <p>Upstream <code>{branch.upstream.name}</code> · {branch.upstream.gone ? "missing" : `${branch.upstream.ahead ?? "?"} ahead / ${branch.upstream.behind ?? "?"} behind`} <span className="muted">(last fetched refs)</span></p> : <p>No upstream is configured.</p>}
       {branch.upstream?.gone && <p className="sync-warning">The tracked remote branch is missing locally. Last fetched refs do not prove current server state.</p>}
       <div className="branch-actions">
-        <button className="status-action" type="button" title={noSource??"Ctrl+U"} disabled={locked||operationBusy||noSource!==null} onClick={e=>onPull(source as Branch,e.currentTarget)}>Pull… <kbd>Ctrl+U</kbd></button>
-        <button className="status-action" type="button" title="Ctrl+P" disabled={locked||operationBusy} onClick={e=>openPush(e.currentTarget)}>Push… <kbd>Ctrl+P</kbd></button>
+        <button className="status-action" type="button" title={noSource??shortcutText("pull")} disabled={locked||operationBusy||noSource!==null} onClick={e=>onPull(source as Branch,e.currentTarget)}>Pull… <kbd>{shortcutText("pull")}</kbd></button>
+        <button className="status-action" type="button" title={noRemote??shortcutText("push")} disabled={locked||operationBusy||noRemote!==null} onClick={e=>openPush(e.currentTarget)}>Push… <kbd>{shortcutText("push")}</kbd></button>
       </div>
     </>}
     {push&&<dialog className="dialog branch-dialog sync-dialog" aria-labelledby="sync-push-title" ref={node=>{pushRef.current=node;if(node&&!node.open){node.showModal();node.querySelector<HTMLElement>("[data-cancel]")?.focus();}}} onCancel={onEscape}>

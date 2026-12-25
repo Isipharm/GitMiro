@@ -18,7 +18,7 @@ use crate::{
     operation::{
         self, Backend, CommitRef, Conflict, Files, Notice, Operation, OperationState, RebaseStop,
     },
-    optional_text,
+    optional_text, sign_off,
     stash::{RAW_DIFF, written},
 };
 use serde::{Deserialize, Serialize};
@@ -1931,6 +1931,30 @@ pub(crate) fn confirm(
         if let Err(refusal) = checked_message(message) {
             return refused(action, refusal);
         }
+    }
+    // Issue #73: the commit is signed like any other made here.
+    let (typed, proposed) = (message.is_some(), preparation.message.as_deref());
+    let text = message
+        .or(proposed)
+        .filter(|_| preparation.message_editable);
+    let signed = text.map(|text| sign_off::sign_as_committer(root, text));
+    let signed = match signed.transpose() {
+        Ok(signed) => signed,
+        Err(error) => {
+            let message = format!("{error}. Nothing was changed");
+            return refused(action, refusal(C::Unverifiable, message));
+        }
+    };
+    let message = signed.as_deref().filter(|signed| Some(*signed) != proposed);
+    // Some of its letters could not be read: written back like this, they would be lost.
+    if !typed && message.is_some_and(|message| message.contains('\u{FFFD}')) {
+        return refused(
+            action,
+            refusal(
+                C::InvalidMessage,
+                "The message is not in UTF-8: type it again to sign it off. Nothing was changed",
+            ),
+        );
     }
     let kind = kind_name(&before.state.operation).expect("an operation the matrix accepts");
     let command = format!("git {kind} {}", action.flag());

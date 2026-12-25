@@ -30,6 +30,7 @@ mod file_history;
 mod file_version;
 mod hidden;
 mod history_search;
+mod identity;
 mod interactive_rebase;
 #[cfg(windows)]
 mod kotlin_app;
@@ -44,6 +45,7 @@ mod recovery;
 mod remotes;
 mod reveal;
 mod settings;
+mod sign_off;
 mod stash;
 mod submodules;
 mod tags;
@@ -2215,6 +2217,7 @@ fn commit_changes(
         global_identity: global,
         ..
     } = commit_message_metadata(path)?;
+    let sign_off = sign_off::read(path)?;
     let status = repository_status(path)?;
     if status.head.as_ref() != Some(shown) {
         return Err(HEAD_MOVED.to_owned());
@@ -2253,6 +2256,7 @@ fn commit_changes(
         }
     }
     args.extend(["--file", "-"]);
+    let message = sign_off.sign(message, &name, &email);
     let paths = operation::Paths::read(path)?;
     let editmsg = paths.get("COMMIT_EDITMSG");
     let draft = amend.then(|| fs::read(editmsg));
@@ -3202,6 +3206,87 @@ async fn reveal_in_file_manager(
         false,
         "Could not show the file in the file explorer",
         move |root| reveal::reveal(root, &path_bytes, reveal::launch),
+    )
+    .await
+}
+
+/// Opens the folder of the repository in the system file manager (issue #73).
+#[tauri::command]
+async fn open_repository_folder(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<(), String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not open the folder of the repository",
+        |root| reveal::open(root, reveal::launch),
+    )
+    .await
+}
+
+/// The name and the e-mail of the commits, as Git has them now: of all the repositories, and of this one (issue #73).
+#[tauri::command]
+async fn read_identities(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<identity::Identities, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read the identity",
+        identity::read,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn save_identities(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    global: CommitIdentity,
+    local: CommitIdentity,
+) -> Result<identity::Identities, String> {
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not save the identity",
+        move |root| identity::save(root, global, local),
+    )
+    .await
+}
+
+/// The line that signs the commits made here (issue #73).
+#[tauri::command]
+async fn read_sign_off(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<sign_off::SignOff, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read the sign-off",
+        sign_off::read,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn save_sign_off(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    sign_off: sign_off::SignOff,
+) -> Result<(), String> {
+    in_open_repository(
+        state,
+        path,
+        true,
+        "Could not save the sign-off",
+        move |root| sign_off::save(root, &sign_off),
     )
     .await
 }
@@ -4393,6 +4478,11 @@ pub fn run() {
             change_stash,
             apply_diff_selection,
             reveal_in_file_manager,
+            open_repository_folder,
+            read_identities,
+            save_identities,
+            read_sign_off,
+            save_sign_off,
             get_file_text,
             get_image,
             open_image,

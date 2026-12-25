@@ -138,6 +138,7 @@ async function launch(argv = [], cwd = undefined) {
   await cdp("Page.addScriptToEvaluateOnNewDocument", { source: "(()=>{const real=window.fetch;window.fetch=(url,options)=>{if(/event(%7C|\\|)listen$/.test(String(url))){const {event,handler}=JSON.parse(options.body);if(event==='tauri://focus')window.focusListener=handler}return real(url,options)}})()" });
   await wait("document.querySelector('.titlebar')");
 }
+const UNFOLD = "document.querySelectorAll('.reference-title[aria-expanded=false]').forEach((title)=>title.click())";
 async function ev(code) {
   const { result } = await cdp("Runtime.evaluate", { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true });
   if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description);
@@ -169,12 +170,14 @@ async function shot(name) {
     writeFileSync(join(target.out, `${name}-${mode}.png`), Buffer.from(result.data, "base64"));
   }
 }
-async function openRepository(repo) {
+/** The sections of the side panel that start folded are opened: the scripts look at what is in them. */
+async function openRepository(repo, { unfold = true } = {}) {
   await ev(`localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(repo)}]));localStorage.removeItem('gitmiro.tabs')`);
   await cdp("Page.reload"); await sleep(200);
   await wait("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");
   if (!await wait("document.querySelector('.repository-layout')")) throw Error(`cannot open ${repo}`);
+  if (unfold) await ev(UNFOLD);
   await wait("document.querySelector('.commit-target-button')&&!/Reading (the )?(branches|remotes|tags)/.test(document.querySelector('.reference-sidebar').innerText)");
 }
 /** A real loss and return of the window's focus: it is what makes the page read the repository again. */
@@ -242,5 +245,5 @@ async function askBranch(name, action, confirm) {
 /** Why the dialog could not do it. */
 const refusal = async () => { await wait(`document.querySelector('${DIALOG} [role=alert]')`); return flat(await text(`${DIALOG} [role=alert]`)); };
 
-export { DIALOG, STAGED, UNSTAGED, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
+export { DIALOG, STAGED, UNFOLD, UNSTAGED, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
   has, head, id, ipc, key, last, launch, listed, on, openDialog, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, withRemote, work, write };

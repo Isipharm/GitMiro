@@ -204,6 +204,8 @@ async function openRecent(path) {
   await send("Page.reload");
   await waitFor("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");
+  // Issue #73: the remotes and the tags start folded.
+  await waitFor("document.querySelector('.reference-title')"); await ev("document.querySelectorAll('.reference-title[aria-expanded=false]').forEach((title)=>title.click())");
   return waitFor("document.querySelector('.branch-head p') && !document.querySelector('.branch-head p').textContent.startsWith('Reading')");
 }
 

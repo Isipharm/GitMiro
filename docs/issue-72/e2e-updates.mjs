@@ -100,6 +100,7 @@ async function updateGroup() {
 
   await quit(); await launch();
   check("then by itself, at the start", await wait(OFFER) && (await text(UPDATES)).includes("Update 99.1.0 available") && !await ev(`return !!document.querySelector('${DIALOG}')`), await text(UPDATES));
+  check("in the bar at the bottom, which does not make the window scroll", await ev("const bar=document.querySelector('.bottom-bar').getBoundingClientRect(),offer=document.querySelector('.updates button').getBoundingClientRect();return bar.bottom===innerHeight&&offer.top>=bar.top&&offer.bottom<=bar.bottom&&document.documentElement.scrollHeight===innerHeight"));
   await click(OFFER); await wait(`!/Loading/.test(document.querySelector('${DIALOG}').innerText)`);
   const offered = flat(await text(DIALOG));
   check("the changes since this one are listed", offered === `Version 99.1.0 is available You are on ${running}. Here is what changed since then. v99.1.0 • feat(app): something new (#12) v99.0.0 No details. Open on GitHub Later Download and install`, offered);
@@ -115,7 +116,7 @@ async function updateGroup() {
   write(repo, "f.txt", "2\n"); git(repo, "add", "f.txt"); await wait(`document.querySelector("[aria-label='Unstage f.txt']")`); await type("commit-message", "Slow");
   await click(button(".commit-composer", "Commit")); await wait("document.querySelector('.activity').innerText==='Committing…'");
   let send; held = new Promise((resolve) => { send = resolve; });
-  await wait(OFFER); await click(OFFER); await wait(`${button(`${DIALOG} footer`, "Download")}`); await click(button(`${DIALOG} footer`, "Download"));
+  await wait(OFFER); await shot("bar"); await click(OFFER); await wait(`${button(`${DIALOG} footer`, "Download")}`); await click(button(`${DIALOG} footer`, "Download"));
   check("nothing is installed while Git works", await wait(`document.querySelector('${DIALOG} [role=alert]')`, 15000) && /still working/.test(await text(`${DIALOG} [role=alert]`)) && !downloads().length, await text(`${DIALOG} [role=alert]`));
   writeFileSync(join(work, "go"), ""); await wait("/^Committed/.test(document.querySelector('.activity').innerText)", 20000);
 

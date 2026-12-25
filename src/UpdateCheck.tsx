@@ -2,6 +2,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { showAndGiveBack } from "./dialog";
 import { type Release, changesText } from "./updates";
 
@@ -30,7 +31,7 @@ export function Updates() {
     try {
       const found = await findNewer();
       setNewer(found);
-      setShown(found);
+      if (!document.querySelector("dialog[open]")) setShown(found); // else the button offers it
       setAnswer({ text: found ? "" : "Up to date", why: "" });
     } catch (error) {
       setAnswer({ text: "Check failed", why: String(error) });
@@ -46,7 +47,8 @@ export function Updates() {
       ) : (
         <button className="updates-check" type="button" aria-label="Check for updates" title="Check for updates" disabled={checking} onClick={() => void check()}>↻</button>
       )}
-      {shown && <UpdateDialog version={shown} running={running} onClose={() => setShown(null)} />}
+      {/* Not with the look of the bar. */}
+      {shown && createPortal(<UpdateDialog version={shown} running={running} onClose={() => setShown(null)} />, document.body)}
     </div>
   );
 }
