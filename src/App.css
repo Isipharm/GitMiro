@@ -1829,6 +1829,10 @@ button.blame-commit:focus-visible {
   font-size: 12px;
 }
 
+.setting > button {
+  justify-self: start;
+}
+
 .setting .amend-option {
   color: var(--ink);
   font-size: 13px;

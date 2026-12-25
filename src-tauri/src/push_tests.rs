@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    log::tests::logged,
     network::tests::proxied,
     regression_tests::TempRepo,
     settings::{self, ProxyType, Settings},
@@ -587,8 +588,15 @@ fn tracking_hook_refusal_preserves_push_success_and_skips_upstream() {
     let mut request = request("refs/heads/topic", Mode::Normal);
     request.set_upstream = true;
     let token = session.confirmation(&repo, request.clone());
-    let result = session.push(&repo, &token, None).unwrap();
+    let (result, log) = logged(|| session.push(&repo, &token, None));
+    let result = result.unwrap();
     assert_eq!(result["outcome"], "published", "{result}");
+    assert!(
+        log.len() == 1
+            && log[0].contains("Could not confirm the local tracking ref update")
+            && log[0].contains("aborted by"),
+        "{log:?}"
+    );
     assert_eq!(result["tracking"]["state"], "unconfirmed");
     assert_eq!(result["upstream"]["state"], "skipped");
     assert_eq!(
@@ -609,8 +617,15 @@ fn tracking_hook_refusal_preserves_push_success_and_skips_upstream() {
     );
     request.destination = "refs/heads/topic-lock".to_owned();
     let token = session.confirmation(&repo, request);
-    let result = session.push(&repo, &token, None).unwrap();
+    let (result, log) = logged(|| session.push(&repo, &token, None));
+    let result = result.unwrap();
     assert_eq!(result["outcome"], "published");
+    assert!(
+        log.len() == 1
+            && log[0].contains("Could not confirm the upstream configuration")
+            && log[0].contains("could not lock config file"),
+        "{log:?}"
+    );
     assert_eq!(result["tracking"]["state"], "updated");
     assert_eq!(result["upstream"]["state"], "unconfirmed");
     assert!(
@@ -776,16 +791,31 @@ fn client_hook_and_server_refusals_do_not_advance_the_remote() {
     hook(&pre_push, refusal);
     let session = Session::default();
     let main = || request("refs/heads/main", Mode::Normal);
+    let push = |token: &str| {
+        let (report, log) = logged(|| session.push(&repo, token, None));
+        let report = report.unwrap();
+        assert!(!format!("{report}{log:?}").contains("secret-rejection-message"));
+        (report, log)
+    };
     let token = session.confirmation(&repo, main());
-    let result = session.push(&repo, &token, None).unwrap();
+    let (result, log) = push(&token);
     assert_eq!(result["outcome"], "hook_rejected", "{result}");
-    assert!(!result.to_string().contains("secret-rejection-message"));
+    assert!(
+        log.len() == 1
+            && log[0].contains(r"The pre-push hook failed\n'origin' refs/heads/main: HookRejected"),
+        "{log:?}"
+    );
     std::fs::remove_file(pre_push).unwrap();
     hook(&Path::new(&server).join("hooks/pre-receive"), refusal);
     let token = session.confirmation(&repo, main());
-    let result = session.push(&repo, &token, None).unwrap();
+    let (result, log) = push(&token);
     assert_eq!(result["outcome"], "server_rejected", "{result}");
-    assert!(!result.to_string().contains("secret-rejection-message"));
+    assert!(
+        log.len() == 1
+            && log[0].contains("\"'origin' refs/heads/main: ServerRejected")
+            && log[0].contains("[remote rejected] (pre-receive hook declined)"),
+        "{log:?}"
+    );
     assert_eq!(
         repo.text(&["--git-dir", &server, "rev-parse", "refs/heads/main"]),
         base
@@ -906,7 +936,11 @@ fn interrupt_push(
     ready: &Path,
 ) -> serde_json::Value {
     let report = std::thread::scope(|scope| {
-        let push = scope.spawn(|| session.push(repo, token, None).unwrap());
+        let push = scope.spawn(|| {
+            let (report, log) = logged(|| session.push(repo, token, None));
+            assert!(log.is_empty(), "{log:?}");
+            report.unwrap()
+        });
         let deadline = std::time::Instant::now() + Duration::from_secs(40);
         while !ready.is_file() && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(25));
@@ -1424,13 +1458,15 @@ fn observation_and_confirmation_bind_full_snapshot_and_exact_remote_ref() {
     let preview = session
         .preview(&repo, request("refs/heads/absent", Mode::ForceWithLease))
         .unwrap();
+    let (refused, log) = logged(|| session.observe(&repo, &preview.preview_token));
     assert!(matches!(
-        session
-            .observe(&repo, &preview.preview_token)
-            .unwrap()
-            .preparation,
+        refused.unwrap().preparation,
         Preparation::SecurityRefusal { .. }
     ));
+    assert!(
+        log.len() == 1 && log[0].contains("Force-with-lease requires an existing remote branch"),
+        "{log:?}"
+    );
 
     let preview = session.preview(&repo, request_main.clone()).unwrap();
     config(&repo, "remote.origin.pushurl", "missing-push-repository");

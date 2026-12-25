@@ -9,7 +9,7 @@ rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
 writeFileSync(join(work, "empty-gitconfig"), "");
 const PORT = 9226;
-const app = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`, WEBVIEW2_USER_DATA_FOLDER: join(work, "wv"), GIT_CONFIG_GLOBAL: join(work, "empty-gitconfig") }, stdio: "ignore" });
+const app = spawn(exe, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`, WEBVIEW2_USER_DATA_FOLDER: join(work, "wv"), GITMIRO_DATA_DIR: join(work, "app-data"), GIT_CONFIG_GLOBAL: join(work, "empty-gitconfig") }, stdio: "ignore" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let url;
 for (let i = 0; i < 100 && !url; i++) {

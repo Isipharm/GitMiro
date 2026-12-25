@@ -50,8 +50,7 @@ const { work, gitConfig, webviewData, cleanup } = createWorkDir();
 process.once("exit", () => { cleanup(); try { rmdirSync(neutral); } catch { /* used by another group */ } });
 const IDENTITY = "[user]\n\tname = GM-112\n\temail = gm112@example.invalid\n";
 writeFileSync(gitConfig, `${IDENTITY}[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n\teditor = true\n[init]\n\tdefaultBranch = main\n`);
-// A debug executable keeps its settings in GITMIRO_DATA_DIR; a release still reads those of the user.
-const env = { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GITMIRO_DATA_DIR: join(work, "data") };
+const env = { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
 delete env.GIT_ASKPASS;
 const run = (cwd, argv, extra = {}) => spawnSync("git", ["-C", cwd, ...argv], { encoding: "utf8", env: { ...env, ...extra } });
 const git = (cwd, ...argv) => {

@@ -73,6 +73,9 @@ it (protocol in `docs/perf/gm66-benchmark-report.md`).
   console window per call and costs hundreds of milliseconds (GM-66).
 - Run with `execute_asking()` a command that may sign or reach a server, as Git LFS does when Git writes files: GitMiro then
   asks for the password or passphrase that Git needs (`src-tauri/src/credentials.rs`, issue #67).
+- Run every operation on a repository through `in_open_repository()` or `log::operation()`: its error is then a line of the log
+  (`src-tauri/src/log.rs`, issue #71). When it tells a failure by something else than an `Err`, call `log::failed()`. A debug
+  build keeps its log in `$GITMIRO_DATA_DIR/logs` when this variable is set: the end-to-end scripts must set it.
 - Keep Tauri capabilities (`src-tauri/capabilities/default.json`) and the CSP in `tauri.conf.json` minimal.
 - Windows is the reference product platform. macOS is a supported development platform; do not claim a Windows
   validation from macOS.

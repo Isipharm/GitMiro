@@ -42,6 +42,17 @@ pub(crate) enum Action {
     },
 }
 
+impl Action {
+    pub(crate) fn failure(&self) -> &'static str {
+        match self {
+            Action::Push { .. } => "Could not stash the changes",
+            Action::Apply { .. } => "Could not apply the stash",
+            Action::Pop { .. } => "Could not pop the stash",
+            Action::Drop { .. } => "Could not delete the stash",
+        }
+    }
+}
+
 pub(crate) fn change(root: &Path, action: &Action) -> Result<(), String> {
     match action {
         Action::Push { message } => push(root, message.trim()),
