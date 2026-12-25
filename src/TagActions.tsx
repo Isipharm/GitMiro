@@ -50,15 +50,25 @@ export function TagActions({ path, target, refreshKey, selectedCommit, busy, onN
 
   async function reload() {
     const request = ++listRequest.current;
-    try { const result = await invoke<TagList>("list_tags", { path }); if (request === listRequest.current) { setList(result); setError(null); } }
-    catch (e) { if (request === listRequest.current) setError(String(e)); }
+    try {
+      const result = await invoke<TagList>("list_tags", { path });
+      if (request !== listRequest.current) return;
+      setList(result); setError(null);
+      // An open dialog shows its tag as it is now: only that one can be confirmed.
+      setSelected((shown) => result.tags.find((tag) => tag.refname && tag.refname === shown?.refname && tag.ref_object_id !== shown.ref_object_id) ?? shown);
+    } catch (e) { if (request === listRequest.current) setError(String(e)); }
   }
   useEffect(() => {
-    setList(null); setSelected(null); setCreateOpen(false); setConfirmDelete(false); setDeletePreparation(null); setCheckoutPreparation(null); setPublishOpen(false); setError(null); setNotice("");
+    setError(null); setNotice("");
     void reload();
     return () => { listRequest.current++; };
   }, [path, refreshKey]);
-  useEffect(() => setCheckoutFailure(null), [path]);
+  // Only for another repository: when a terminal changes the tags, their list is replaced without flashing, and an open dialog
+  // stays as the user filled it (Rust checks what it confirms).
+  useEffect(() => {
+    setList(null); setCheckoutFailure(null);
+    setSelected(null); setCreateOpen(false); setConfirmDelete(false); setDeletePreparation(null); setCheckoutPreparation(null); setPublishOpen(false);
+  }, [path]);
   useEffect(() => { createOpen ? createDialog.current?.showModal() : createDialog.current?.close(); }, [createOpen]);
   useEffect(() => { selected ? actionDialog.current?.showModal() : actionDialog.current?.close(); }, [selected]);
   useLayoutEffect(() => { if ((confirmDelete || checkoutPreparation) && !working) cancelButton.current?.focus(); }, [confirmDelete, checkoutPreparation, working]);

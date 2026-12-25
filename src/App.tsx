@@ -1,9 +1,11 @@
 import "./App.css";
 import { open } from "@tauri-apps/plugin-dialog";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { createAutoRefresh, keepInPlace, nextFocus, trackHold } from "./auto-refresh";
 import { type FolderRow, folderBytes } from "./changed-files";
 import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
 import { BlameView } from "./Blame";
@@ -158,6 +160,11 @@ type RepositoryStatus = {
   operation: OperationState;
   /** The actions Rust offers for `operation`; their preparation can still refuse them. */
   operation_actions: Action[];
+  /** The last change on disk that this status covers (issue #66). */
+  seen: number;
+  /** Another text once a branch, a tag, a stash or a remote changed, and one for the remotes alone. */
+  refs: string;
+  remotes: string;
 };
 /** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
 type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string };
@@ -290,6 +297,7 @@ type FileOfCommit = { path: string; pathBytes: number[]; commitId: string | null
 
 const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
 const RECENT_REPOSITORIES_KEY = "gitmiro.recentRepositories";
+const held = trackHold(window);
 
 function readRecentRepositories(): string[] {
   try {
@@ -367,9 +375,12 @@ function App() {
   const loadMoreFailedRef = useRef(false);
   const repositoryPathRef = useRef<string | null>(null);
   const repositoryRef = useRef<RepositorySummary | null>(null);
-  // The operation at the last full read. A later status may already show another step: until a full read shows it too, each
-  // focus asks for one, since a second focus can drop the read the first one started.
-  const readOperationRef = useRef("");
+  const soughtRef = useRef(sought);
+  // The status of the last full read. A later one may already show another step of the operation, or other references: until
+  // a full read shows them too, each focus asks for one, since a second focus can drop the read the first one started.
+  const readStatusRef = useRef<RepositoryStatus | null>(null);
+  // How many reads of the repository are running.
+  const readingRef = useRef(0);
   const fileDiffRef = useRef<FileDiff | null>(null);
   const identityOpenerRef = useRef<HTMLElement | null>(null);
   const [keepSide, setKeepSide] = useState<KeepSide | null>(null);
@@ -428,6 +439,7 @@ function App() {
   const draftBeforeAmendRef = useRef("");
   repositoryPathRef.current = repository?.path ?? null;
   repositoryRef.current = repository;
+  soughtRef.current = sought;
   fileDiffRef.current = fileDiff;
 
   // Only when a repository is opened: status refreshes replace `repository` and must not move the focus.
@@ -480,6 +492,35 @@ function App() {
       unlisten?.();
     };
   }, [repository?.path]);
+
+  // Issue #66: what an editor or a terminal changes shows without coming back to the window. The watch starts again when the
+  // index is shown as locked: it only tells the end of a lock that was there when it started.
+  useEffect(() => {
+    if (!repository) return;
+    let active = true;
+    const refresh = createAutoRefresh({
+      refresh: () => refreshStatusAndDiff(),
+      blocked: () => readingRef.current > 0 || busy(),
+      // Nothing is covered while the history and the lists are still to be read again.
+      seen: () => {
+        const shown = repositoryRef.current;
+        return !shown || outdated(shown, shown.status) ? 0 : shown.status.seen;
+      },
+    });
+    const unwatched = (reason: string) => {
+      if (active) setActivity(`${reason}. Changes made elsewhere show when you come back to this window`);
+    };
+    const onChange = new Channel<number | null>((change) => {
+      if (change === null) unwatched("This repository can no longer be watched");
+      else refresh.changed(change);
+    });
+    invoke("watch_repository", { path: repository.path, onChange })
+      .catch((error) => unwatched(`This repository cannot be watched (${String(error).replace(/\.$/, "")})`));
+    return () => {
+      active = false;
+      refresh.stop();
+    };
+  }, [openGeneration, repository?.status.operation.index_locked]);
 
   // A clone error takes the focus: that announces it (a live region as well would read it twice), and a held Enter
   // cannot resubmit the form from there.
@@ -661,7 +702,7 @@ function App() {
       setIdentityPrompt(null);
       setRepositoryEpoch((epoch) => epoch + 1);
       setRepository(opened);
-      readOperationRef.current = operationKey(opened.status.operation);
+      readStatusRef.current = opened.status;
       // Branch answers still pending belong to the repository shown before, even when it is this one reopened.
       branchGuard.setRepository(opened.path);
       operationGuard.setRepository(opened.path);
@@ -789,13 +830,16 @@ function App() {
   }
 
   // Shows a summary read after a commit or a branch action, keeping what the user was doing: the commit draft, the
-  // history filter while its reference still exists, and the open diff, which follows its file.
-  function showSummary(updated: RepositorySummary, headMayHaveMoved = true) {
+  // history filter while its reference still exists, and the open diff, which follows its file. `quiet`: nobody asked for
+  // it; the errors stay, and the open diff only changes if it is another one.
+  function showSummary(updated: RepositorySummary, headMayHaveMoved = true, quiet = false) {
     const shown = repositoryRef.current;
-    const moved = shown?.path === updated.path
-      && (headMoved(shown, updated.status.head) || readOperationRef.current !== operationKey(updated.status.operation));
+    const read = readStatusRef.current;
+    const newStep = !!read && operationKey(read.operation) !== operationKey(updated.status.operation);
+    const moved = shown?.path === updated.path && (headMoved(shown, updated.status.head) || newStep);
     setRepository(updated);
-    readOperationRef.current = operationKey(updated.status.operation);
+    readStatusRef.current = updated.status;
+    if (read?.remotes !== updated.status.remotes) void loadRemotes(updated.path);
     // An amend targets the HEAD commit it was ticked on: a branch action or a terminal may have moved HEAD to another one.
     if (headMayHaveMoved || moved) {
       setIsAmend(false);
@@ -811,16 +855,20 @@ function App() {
     }
     // The history and status were replaced: earlier errors no longer apply either.
     resetHistoryPaging();
-    setError(null);
-    setStatusError(updated.autostash_kept
-      ? `Your local changes could not be put back as they were: they stay in the stash.${updated.status.operation.conflicts.length ? " Resolve and stage the conflicts." : ""}`
-      : null);
+    if (!quiet) {
+      setError(null);
+      setStatusError(updated.autostash_kept
+        ? `Your local changes could not be put back as they were: they stay in the stash.${updated.status.operation.conflicts.length ? " Resolve and stage the conflicts." : ""}`
+        : null);
+    }
     setHistoryFilter((filter) => updated.history_refs.references.some((reference) => referenceKey(reference) === filter) ? filter : "");
     // A stash deleted since is no commit of the history either.
     const listed = (summary: RepositorySummary | null, id: string | null) => summary?.history_refs.stashes.some((stash) => stash.id === id);
     setHistoryTargetCommit((id) => listed(shown, id) && !listed(updated, id) ? null : id);
     const selection = selectedDiffRef.current;
-    if (selection) {
+    // A conflict of another step is read in full, with its blocks.
+    if (quiet && !(newStep && fileDiffRef.current?.kind === "conflict")) refreshOpenDiff(updated.status);
+    else if (selection) {
       const entry = updated.status[selection.group].find((candidate) => samePathBytes(candidate.path_bytes, selection.pathBytes));
       if (entry) void viewFileDiff(entry, selection.group);
       else closeFileDiff();
@@ -987,7 +1035,6 @@ function App() {
     focusTargetRef.current = () => document.getElementById("branch-reload") ?? document.getElementById("branch-cancel");
     branchNetworkRef.current = mutation.args.operationId ?? null;
     const result = await runBranchMutation<RepositorySummary>(invoke as Invoke, path, mutation);
-    if (branchNetworkRef.current) void loadRemotes(path);
     branchNetworkRef.current = null;
     changingStatusRef.current = false;
     setChangingStatus(false);
@@ -1101,16 +1148,50 @@ function App() {
     }
   }
 
-  // Reads the repository again after a fetch or a remote removal (remote-tracking refs changed) or an operation that
-  // moved in a terminal, keeping the draft, filter, diff, and amend unless HEAD may have moved. Skipped while another action runs: that action reads it again itself.
-  async function reloadRepository(path: string, headMayHaveMoved = false) {
-    if (changingStatusRef.current || committingRef.current || openingRef.current) return;
+  // Whether the user, or something they asked for, is in the middle of something: a change nobody asked for waits.
+  function busy() {
+    return changingStatusRef.current || committingRef.current || openingRef.current || fetchingRef.current
+      || loadingMoreRef.current || !!soughtRef.current || held() || !!document.querySelector("dialog[open]");
+  }
+
+  // Whether the history and the lists shown are no longer those of `status`: a terminal moved HEAD, changed a branch, a tag,
+  // a stash or a remote, or started, moved or ended an operation.
+  function outdated(shown: RepositorySummary, status: RepositoryStatus) {
+    const read = readStatusRef.current;
+    return headMoved(shown, status.head) || !read || operationKey(read.operation) !== operationKey(status.operation) || read.refs !== status.refs;
+  }
+
+  // Shows what was read again without an action of the user: the rows in sight and the focus stay where they are.
+  function showInPlace(show: () => void) {
+    focusTargetRef.current ??= nextFocus();
+    keepInPlace(() => flushSync(show));
+  }
+
+  // Reads the repository again after a fetch or a remote removal (remote-tracking refs changed) or a change made in a
+  // terminal, keeping the draft, filter, diff, and amend unless HEAD may have moved. Skipped while another action runs: that
+  // action reads it again itself. False when it is not shown (see `refreshStatusAndDiff`, also for `quiet`).
+  async function reloadRepository(path: string, headMayHaveMoved = false, quiet = false) {
+    if (changingStatusRef.current || committingRef.current || openingRef.current) return false;
     const refreshId = ++statusRefreshRef.current;
+    const current = () => refreshId === statusRefreshRef.current && repositoryPathRef.current === path;
+    readingRef.current++;
     try {
-      const updated = await invoke<RepositorySummary>("open_repository", { path });
-      if (refreshId === statusRefreshRef.current && repositoryPathRef.current === path) showSummary(updated, headMayHaveMoved);
+      let updated = await invoke<RepositorySummary>("open_repository", { path });
+      // As far back as the history shown: the reader keeps their place in it. What fails is left to "Load older commits".
+      const listed = repositoryRef.current?.next_skip ?? 0;
+      while (current() && updated.has_more_commits && updated.next_skip < listed) {
+        const page = await readNextPage(updated, listed - 1).catch(() => null);
+        if (!page) break;
+        updated = withPage(updated, page);
+      }
+      if (!current() || (quiet && busy())) return false;
+      showInPlace(() => showSummary(updated, headMayHaveMoved, quiet));
+      return true;
     } catch (error) {
-      if (refreshId === statusRefreshRef.current) setError(`Could not read the repository again: ${error}. Open it again to see its state.`);
+      if (current() && !quiet) setError(`Could not read the repository again: ${error}. Open it again to see its state.`);
+      return false;
+    } finally {
+      readingRef.current--;
     }
   }
 
@@ -1284,7 +1365,6 @@ function App() {
   }
 
   function refreshAfterFetch(path: string) {
-    void loadRemotes(path);
     void loadBranches(path);
     void reloadRepository(path);
   }
@@ -1483,6 +1563,11 @@ function App() {
     setStashPrompt({ stash });
   }
 
+  const readNextPage = ({ path, history_refs: historyRefs, next_skip: skip, graph_state: graphState }: RepositorySummary, until?: number) =>
+    invoke<CommitPage>("load_more_commits", { path, historyRefs, skip, until, graphState });
+  const withPage = (summary: RepositorySummary, page: CommitPage): RepositorySummary =>
+    ({ ...summary, ...page, commits: [...summary.commits, ...page.commits] });
+
   /** A page, or all the commits down to the place `until`. */
   async function loadMoreCommits(until?: number) {
     if (!repository || !repository.has_more_commits || loadingMoreRef.current) return;
@@ -1492,24 +1577,11 @@ function App() {
     setError(null);
     setActivity("Loading older commits…");
     try {
-      const page = await invoke<CommitPage>("load_more_commits", {
-        path: repository.path,
-        historyRefs: repository.history_refs,
-        skip: repository.next_skip,
-        until,
-        graphState: repository.graph_state,
-      });
+      const page = await readNextPage(repository, until);
       if (requestId === historyRequestRef.current) {
         setActivity(`Loaded ${page.commits.length} older commits`);
         setRepository((current) => current?.path === repository.path && current.history_head === repository.history_head
-          ? {
-            ...current,
-            commits: [...current.commits, ...page.commits],
-            has_more_commits: page.has_more_commits,
-            next_skip: page.next_skip,
-            graph_state: page.graph_state,
-          }
-          : current);
+          ? withPage(current, page) : current);
       }
     } catch (error) {
       if (requestId === historyRequestRef.current) {
@@ -1606,14 +1678,15 @@ function App() {
     return group;
   }
 
-  // After a status refresh that the user did not ask for (window focus): an open diff follows its file without
+  // After a refresh that the user did not ask for (window focus, change on disk): an open diff follows its file without
   // flashing, and keeps its selection while its snapshot and hunks are unchanged. Only refs, setters and the
-  // repository path are used, so the effect's copy of this function stays valid.
+  // repository path are used, so the effects' copies of this function stay valid.
   function refreshOpenDiff(status: RepositoryStatus) {
     const current = selectedDiffRef.current;
     if (!current || !repository) return;
     if (diffGroupAfterChange(status, current.pathBytes, current.group) !== current.group) {
-      focusHunkAction(0); // a control of the closed diff may have held the focus (else the message box takes it)
+      // A control of the closed diff may have held the focus (else the message box takes it).
+      if (document.activeElement !== document.body) focusHunkAction(0);
       followFileDiff(status, current);
       return;
     }
@@ -1706,27 +1779,33 @@ function App() {
     }
   }
 
-  // Re-reads the status, then the open diff: on window focus, and from Reload diff after an error. Only refs, setters
-  // and the repository path are used, so the focus effect's copy of this function stays valid.
-  async function refreshStatusAndDiff(onError: (message: string) => void) {
-    if (!repository || changingStatusRef.current || committingRef.current) return;
+  // Re-reads the status, then the open diff: on window focus, from Reload diff after an error, and when something changed on
+  // disk. That last one has no `onError`: it is quiet, leaves the errors shown, and gives up when the user has started
+  // something meanwhile. False when it failed or gave up: it is to be done again. Only refs, setters and the repository path
+  // are used, so the effects' copies of this function stay valid.
+  async function refreshStatusAndDiff(onError?: (message: string) => void) {
+    if (!repository || changingStatusRef.current || committingRef.current) return false;
     const targetPath = repository.path;
     const refreshId = ++statusRefreshRef.current;
+    readingRef.current++;
     try {
       const status = await invoke<RepositoryStatus>("refresh_repository_status", { path: targetPath });
-      if (refreshId !== statusRefreshRef.current || repositoryPathRef.current !== targetPath) return;
-      setStatusError(null);
       const shown = repositoryRef.current;
-      const moved = !!shown && (headMoved(shown, status.head) || readOperationRef.current !== operationKey(status.operation));
-      setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo);
+      if (refreshId !== statusRefreshRef.current || shown?.path !== targetPath || (!onError && busy())) return false;
+      if (onError) setStatusError(null);
+      showInPlace(() => setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo));
       setOperationPrompt((prompt) => dropStale(prompt, status));
-      // HEAD moved, or an operation started, moved or ended, in a terminal: history and branches are no longer those shown.
-      if (moved) {
+      if (outdated(shown, status)) {
         void loadBranches(targetPath);
-        void reloadRepository(targetPath, true);
-      } else refreshOpenDiff(status);
+        return await reloadRepository(targetPath, false, !onError);
+      }
+      refreshOpenDiff(status);
+      return true;
     } catch (error) {
-      if (refreshId === statusRefreshRef.current) onError(String(error));
+      if (refreshId === statusRefreshRef.current) onError?.(String(error));
+      return false;
+    } finally {
+      readingRef.current--;
     }
   }
 
