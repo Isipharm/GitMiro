@@ -1188,6 +1188,14 @@ fn typed_hash_lines_stay() {
     }
 }
 
+const SIGN_OFF: [&str; 5] = [
+    "config",
+    "--file",
+    ".git/gitnuro",
+    "signoff.enabled",
+    "true",
+];
+
 /// Issue #73: once, whether or not another message is typed, and the typed one may end with it.
 #[test]
 fn the_commit_that_ends_an_operation_is_signed() {
@@ -1199,13 +1207,7 @@ fn the_commit_that_ends_an_operation_is_signed() {
         (&["revert", "--no-edit", "main~3"], Some(typed.as_str())),
     ] {
         let repo = fx();
-        repo.git(&[
-            "config",
-            "--file",
-            ".git/gitnuro",
-            "signoff.enabled",
-            "true",
-        ]);
+        repo.git(&SIGN_OFF);
         stop(&repo, &[], start);
         resolve(&repo);
         let (shown, _) = prep(&repo, Action::Continue);
@@ -1215,6 +1217,22 @@ fn the_commit_that_ends_an_operation_is_signed() {
         let committed = repo.text(&["log", "-1", "--format=%B"]);
         assert_eq!(committed, format!("{message}\n\n{line}"));
     }
+}
+
+/// Issue #73: the letters that could not be read are never written back.
+#[test]
+fn a_message_that_is_not_utf8_is_typed_again_to_be_signed() {
+    let repo = hash_side();
+    repo.git(&SIGN_OFF);
+    pick_made_with(&repo, b"caf\xe9\n");
+    resolve(&repo);
+    let (shown, mut pending) = ready(&repo, Action::Continue);
+    let refused = confirm_refused(&repo, Action::Continue, &shown.token.unwrap(), &mut pending);
+    assert_eq!(refused, RefusalCode::InvalidMessage);
+    assert_eq!(
+        continue_with(&repo, "typed\n", Some("café")).1,
+        "café\n\nSigned-off-by: GitMiro Test <gitmiro-test@example.invalid>"
+    );
 }
 
 #[test]

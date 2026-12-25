@@ -1933,6 +1933,7 @@ pub(crate) fn confirm(
         }
     }
     // Issue #73: the commit is signed like any other made here.
+    let typed = message.is_some();
     let text = message.or(preparation.message.as_deref());
     let signed = match text.filter(|_| preparation.message_editable) {
         Some(text) => match sign_off::sign_as_committer(root, text) {
@@ -1946,6 +1947,16 @@ pub(crate) fn confirm(
     };
     let signed = signed.as_deref();
     let message = signed.filter(|signed| Some(*signed) != preparation.message.as_deref());
+    // Some of its letters could not be read: written back like this, they would be lost.
+    if !typed && message.is_some_and(|message| message.contains('\u{FFFD}')) {
+        return refused(
+            action,
+            refusal(
+                C::InvalidMessage,
+                "The message is not in UTF-8: type it again to sign it off. Nothing was changed",
+            ),
+        );
+    }
     let kind = kind_name(&before.state.operation).expect("an operation the matrix accepts");
     let command = format!("git {kind} {}", action.flag());
     let mut details = Vec::new();

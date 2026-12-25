@@ -30,7 +30,7 @@ const copied = () => ev("return window.copied.join('\\n---\\n')");
 const file = (list, path) => `document.querySelector(${JSON.stringify(`${list} [aria-label=${JSON.stringify(`View diff for ${path}`)}]`)})`;
 
 async function branches() {
-  const { repo, push } = withRemote({ "f.txt": "1\n" });
+  const { repo, push, bare } = withRemote({ "f.txt": "1\n" });
   git(repo, "branch", "topic"); git(repo, "branch", "other");
   push("Theirs", { "theirs.txt": "1\n" }, "feature/x"); git(repo, "fetch", "-q");
   commit(repo, "Ahead", { "f.txt": "2\n" });
@@ -78,8 +78,8 @@ async function branches() {
   for (const [name, events] of [["Shift+F10", [["rawKeyDown", { key: "F10", code: "F10", windowsVirtualKeyCode: 121, modifiers: 8 }], ["keyUp", { key: "F10", code: "F10", windowsVirtualKeyCode: 121 }]]],
     ["the menu key", [["rawKeyDown", { key: "ContextMenu", code: "ContextMenu", windowsVirtualKeyCode: 93 }], ["keyUp", { key: "ContextMenu", code: "ContextMenu", windowsVirtualKeyCode: 93 }]]]]) {
     for (const [type, event] of events) await cdp("Input.dispatchKeyEvent", { type, ...event });
-    const place = await wait(`document.querySelector('${MENU}')`, 3000) && await ev(`const menu=document.querySelector('${MENU}').getBoundingClientRect(),row=${topic}.getBoundingClientRect();return menu.top>=row.top-1&&menu.top<=row.bottom&&menu.left>=row.left&&menu.left<=row.right`);
-    check(`${name} opens the menu of the row, on it`, place && (await menu()).startsWith("Switch to…"), await menu());
+    const place = await wait(`document.querySelector('${MENU}')`, 3000) && await ev(`const menu=document.querySelector('${MENU}').getBoundingClientRect(),row=${topic}.getBoundingClientRect();return (menu.top>=row.top-1&&menu.top<=row.bottom||Math.abs(menu.bottom-innerHeight)<1)&&menu.left>=row.left&&menu.left<=row.right`);
+    check(`${name} opens the menu of the row, on it, or as low as the window has room for it`, place && (await menu()).startsWith("Switch to…"), await menu());
     await key("Escape", "Escape", 27); await gone();
   }
 
@@ -96,6 +96,9 @@ async function branches() {
   await choose("Edit…");
   check("its dialog", await heading() === "Edit the remote origin", await heading());
   await escape();
+  git(repo, "remote", "add", "team/fork", bare); git(repo, "fetch", "-q", "team/fork"); await press("F5");
+  await openMenu(reference("Remotes", "team/fork/feature/x")); await choose("Copy branch name");
+  check("the name of a remote may hold a slash", await said('"feature/x" copied to clipboard') && (await copied()).split("\n---\n")[2] === "feature/x", await copied());
   check("no error", await alerted() === "", await alerted());
 }
 
@@ -368,8 +371,10 @@ async function panel() {
   await click(button(".remotes-group .fetch-panel", "Dismiss"));
 
   check("the panes start as they were", await widths() === "240 320", await widths());
+  await drag(EDGE.left, 0);
+  check("a click on an edge does not move it", await widths() === "240 320" && !await ev("return localStorage.getItem('gitmiro.paneWidths')"), await widths());
   await drag(EDGE.left, 60); await drag(EDGE.right, -80);
-  check("their edges are dragged", await widths() === "300 400" || Math.abs(await width(SIDE) - 300) < 4 && Math.abs(await width(".status-column") - 400) < 4, await widths());
+  check("their edges are dragged", await widths() === "300 400", await widths());
   await shot("panes");
   const kept = await widths();
   await drag(EDGE.left, -280); await drag(EDGE.right, -600);
@@ -416,13 +421,18 @@ async function shortcuts() {
   check("F5 reads the repository again", await said("Repository read again") && await listed(UNSTAGED) === "Modified f.txt" && await ev("return window.samePage"), await listed(UNSTAGED));
   write(repo, "g.txt", "2\n"); await press("Ctrl+R");
   check("so does Ctrl+R", await wait(file(UNSTAGED, "g.txt")) && await ev("return window.samePage"));
+  const headFile = join(repo, ".git", "HEAD"), ref = readFileSync(headFile);
+  writeFileSync(headFile, "none\n"); await press("F5");
+  check("a repository that cannot be read is an error, no longer a reading", await wait("/Could not read the repository again/.test(document.querySelector('.repository-view').innerText)") && await said(""), await text(".activity"));
+  writeFileSync(headFile, ref); await press("F5");
+  check("which goes once it can", await said("Repository read again") && await wait("!document.querySelector('[role=alert]')"), await alerted());
 
   await ev("document.getElementById('commit-message').focus()"); await cdp("Input.insertText", { text: "Draft" });
   await press("Ctrl+U");
   check("Ctrl+U asks to pull, also from a text field", await wait("document.querySelector('dialog[open] #branch-title')") && /^Pull origin\/main/.test(await heading()), await heading());
   const calls = ipc.length;
   check("with a dialog open they do nothing, and the WebView neither", await left([...WEBVIEW, "Ctrl+B", "Ctrl+O", "Ctrl+Shift+S", "Ctrl+Alt+S"]) === "" && await ev("return document.querySelectorAll('dialog[open]').length") === 1
-    && !ipc.slice(calls).some(({ name }) => /stash|refresh|open_repository/.test(name)) && state(repo) !== "", ipc.slice(calls).map(({ name }) => name).join());
+    && !ipc.slice(calls).some(({ name }) => /stash|(open|read)_repository/.test(name)) && state(repo) !== "", ipc.slice(calls).map(({ name }) => name).join());
   await escape();
   check("the focus and the text are back", await focused("document.getElementById('commit-message')") && await ev("return document.getElementById('commit-message').value") === "Draft");
   await press("Ctrl+P"); check("Ctrl+P asks to push", await heading() === "Push branch", await heading()); await escape();

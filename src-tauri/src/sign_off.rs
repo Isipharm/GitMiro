@@ -63,12 +63,14 @@ pub(crate) fn save(root: &Path, SignOff { enabled, format }: &SignOff) -> Result
 }
 
 impl SignOff {
-    /// The message of a commit with this line at its end, unless it ends with it already. Like that of Git, the line goes with
-    /// the ones of its kind that end the message (`Co-authored-by: …`): after a blank line, these would not be read any more.
+    /// The message of a commit with this line at its end, unless it ends with it already; an empty one is left to Git, which
+    /// refuses it. Like that of Git, the line goes with the ones of its kind that end the message (`Co-authored-by: …`): after a
+    /// blank line, these would not be read any more.
     pub(crate) fn sign(&self, message: &str, name: &str, email: &str) -> String {
         let line = self.format.replace("%user", name).replace("%email", email);
         let text = message.trim_end();
-        if !self.enabled || text == line || text.ends_with(&format!("\n{line}")) {
+        let done = text.is_empty() || text == line || text.ends_with(&format!("\n{line}"));
+        if !self.enabled || done {
             return message.to_owned();
         }
         let trailer = |line: &str| {

@@ -1709,12 +1709,14 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const branch = branchByKey.get(referenceKey(reference));
     if (!branch || !branches) return [];
     const remote = remotes?.remotes.find((remote) => ownsRef(remote, branch.refname));
+    // The name of a remote may hold a slash too.
+    const name = remote ? branch.name.slice(remote.name.length + 1) : reference.kind === "remote" ? trackingName(branch) : branch.name;
     return branchMenu(branch, branches.head, {
       busy: branchBusy,
       fetching: fetching ? FETCH_RUNNING : undefined,
       onAction: (action, opener) => openBranchDialog(action, branch, opener),
-      onPush: (opener) => syncRef.current?.push(opener, { mode: "normal", remote: remote?.name ?? "", destination: branch.name.slice((remote?.name.length ?? -1) + 1) }),
-      onCopy: () => void copy(reference.kind === "remote" ? trackingName(branch) : branch.name),
+      onPush: (opener) => syncRef.current?.push(opener, { mode: "normal", remote: remote?.name ?? "", destination: name }),
+      onCopy: () => void copy(name),
     });
   }
 
@@ -1750,11 +1752,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   async function refresh() {
     if (!repository) return;
-    const { path } = repository;
-    setActivity("Reading the repository again…");
+    const { path } = repository, reading = "Reading the repository again…";
+    setError(null);
+    setActivity(reading);
     void loadRemotes(path);
     void loadBranches(path);
-    if (await reloadRepository(path)) setActivity("Repository read again");
+    const read = await reloadRepository(path);
+    setActivity((shown) => read ? "Repository read again" : shown === reading ? "" : shown);
   }
 
   // Issue #73: what the toolbar, the shortcuts and the quick actions run, each with why it cannot be done now.

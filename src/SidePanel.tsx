@@ -1,5 +1,5 @@
 // Issue #73: the sections of the side panel, which fold, and the widths of the panes around the history.
-import { type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useState } from "react";
+import { type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
 export function Chevron({ open }: { open: boolean }) {
   return (
@@ -9,7 +9,7 @@ export function Chevron({ open }: { open: boolean }) {
   );
 }
 
-/** Its title folds it and says how many it holds, of those that the filter keeps. */
+/** Its title folds it and says how many it holds. */
 export function Section({ id, className, label, count, folded = false, always, children }: {
   id?: string;
   className?: string;
@@ -64,6 +64,8 @@ export function usePaneWidths(tabShown: boolean) {
 /** The edge of a pane, which the mouse drags and the arrows move. It is a child of what has the widths in its style. */
 export function PaneEdge({ side, widths, setWidths }: { side: keyof Widths; widths: Widths; setWidths: (widths: Widths) => void }) {
   const limited = (width: number) => Math.round(Math.max(LEAST, Math.min(width, most())));
+  /** The width that the pointer gives, and how far from the edge it was pressed. */
+  const dragRef = useRef({ width: 0, gap: 0 });
 
   function keep(width: number) {
     const next = { ...widths, [side]: limited(width) };
@@ -77,7 +79,7 @@ export function PaneEdge({ side, widths, setWidths }: { side: keyof Widths; widt
 
   function widthAt({ clientX, currentTarget }: PointerEvent) {
     const { left, right } = currentTarget.parentElement!.getBoundingClientRect();
-    return limited(side === "left" ? clientX - left : right - clientX);
+    return side === "left" ? clientX - left : right - clientX;
   }
 
   function handleKey(event: KeyboardEvent) {
@@ -100,12 +102,22 @@ export function PaneEdge({ side, widths, setWidths }: { side: keyof Widths; widt
       aria-valuemax={most()}
       tabIndex={0}
       onKeyDown={handleKey}
-      onPointerDown={(event) => event.button === 0 && event.currentTarget.setPointerCapture(event.pointerId)}
-      onPointerMove={(event) => {
-        // The page is only drawn again once it is over.
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.parentElement!.style.setProperty(`--${side}`, `${widthAt(event)}px`);
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const width = limited(widths[side]);
+        dragRef.current = { width, gap: width - widthAt(event) };
       }}
-      onLostPointerCapture={(event) => keep(widthAt(event))}
+      onPointerMove={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        dragRef.current.width = limited(widthAt(event) + dragRef.current.gap);
+        // The page is only drawn again once it is over.
+        event.currentTarget.parentElement!.style.setProperty(`--${side}`, `${dragRef.current.width}px`);
+      }}
+      onLostPointerCapture={() => {
+        const { width } = dragRef.current;
+        if (width !== limited(widths[side])) keep(width);
+      }}
     />
   );
 }

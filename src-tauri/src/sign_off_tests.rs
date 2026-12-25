@@ -110,6 +110,11 @@ fn a_commit_and_its_amend_are_signed_with_the_identity_of_the_commit() {
     };
     commit_changes(&repo.path, "Again", true, Some(other), false).unwrap();
     assert_eq!(message(), "Again\n\nSigned-off-by: Zoé <z@e.fr>");
+    // The line alone is no message.
+    save(&repo.path, &sign_off(true, "By %user")).unwrap();
+    let blank = commit_changes(&repo.path, " \n", true, None, false);
+    let refused = blank.err().unwrap();
+    assert!(refused.contains("empty commit message"), "{refused}");
     save(&repo.path, &sign_off(false, "")).unwrap();
     commit_changes(&repo.path, "Alone", true, None, false).unwrap();
     assert_eq!(message(), "Alone");
