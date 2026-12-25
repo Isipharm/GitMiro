@@ -682,27 +682,28 @@ fn stderr_text(output: &Output) -> String {
 }
 
 /// What Git says in UTF-8, with the messages of Windows that it quotes: those are in the code page of the system (issue #101).
+/// Word by word: they may follow, on the same line, a URL that `remotes::redact_text` must still find.
 #[cfg(windows)]
 fn in_utf8(stderr: &[u8]) -> Vec<u8> {
     use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
-    let lines = stderr.split_inclusive(|byte| *byte == b'\n');
-    let read = |line: &[u8]| {
-        let error = std::str::from_utf8(line).err();
+    let words = stderr.split_inclusive(|byte| matches!(byte, b' ' | b'\n'));
+    let read = |word: &[u8]| {
+        let error = std::str::from_utf8(word).err();
         // It is UTF-8, or only misses its end, where it was cut.
         if error.and_then(|error| error.error_len()).is_none() {
-            return line.to_vec();
+            return word.to_vec();
         }
-        let mut text = vec![0; line.len()]; // a character takes at least one byte
-        let size = line.len() as i32; // `MAX_GIT_STDERR_BYTES` at most
+        let mut text = vec![0; word.len()]; // a character takes at least one byte
+        let size = word.len() as i32; // `MAX_GIT_STDERR_BYTES` at most
         // SAFETY: `size` is that of both.
         let length =
-            unsafe { MultiByteToWideChar(CP_ACP, 0, line.as_ptr(), size, text.as_mut_ptr(), size) };
+            unsafe { MultiByteToWideChar(CP_ACP, 0, word.as_ptr(), size, text.as_mut_ptr(), size) };
         match length {
-            0 => line.to_vec(), // it failed
+            0 => word.to_vec(), // it failed
             length => String::from_utf16_lossy(&text[..length as usize]).into_bytes(),
         }
     };
-    lines.flat_map(read).collect()
+    words.flat_map(read).collect()
 }
 
 /// Stdout of a Git that succeeded, `None` when it failed silently (`--quiet` on a missing ref), else its error.
@@ -4343,8 +4344,8 @@ mod tests {
     use super::{
         COMMIT_PAGE_SIZE, Commit, CommitIdentity, ConflictSide, ConflictVersionKind, FileDiffKind,
         GraphState, MAX_GIT_STDOUT_BYTES, StatusGroup, StatusKind, commit_message_metadata,
-        commit_page, file_diff, git_text, history_head, history_refs, is_gitlink, is_object_id,
-        page_commits, parse_commits, parse_status, read_capped,
+        commit_page, file_diff, history_head, history_refs, is_gitlink, is_object_id, page_commits,
+        parse_commits, parse_status, read_capped,
         regression_tests::{commit_changes, listed},
         repository_root, repository_status, resolve_conflict_side, stage_status_paths,
         unstage_status_paths, validate_graph_state, write_commit_message,
@@ -4358,12 +4359,12 @@ mod tests {
         if unsafe { GetACP() } != 1252 {
             return; // these bytes are other letters there
         }
-        // The first line is in UTF-8, as the names of Git; the end of the last one is cut.
-        let says = r"alias.says=!printf 'error: d\303\251p\303\264t\nfatal: La cha\356ne n\222est pas approuv\351e\n\303\251\303' >&2; exit 1";
-        let error = git_text(&std::env::temp_dir(), &["-c", says, "says"]).unwrap_err();
+        // What Git writes itself is in UTF-8, such as the URL; the end of the last line is cut.
+        let says = r"alias.says=!printf 'fatal: https://h/voil\303\240?token=x: La cha\356ne n\222est pas approuv\351e\n\303\251\303' >&2; exit 1";
+        let error = super::git_text(&std::env::temp_dir(), &["-c", says, "says"]).unwrap_err();
         assert_eq!(
             error,
-            "error: dépôt\nfatal: La chaîne n’est pas approuvée\né\u{fffd}"
+            "fatal: https://h/voilà?token=x: La chaîne n’est pas approuvée\né\u{fffd}"
         );
     }
 
