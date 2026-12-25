@@ -1,7 +1,7 @@
 # Checks the Tauri app on pull requests to main and feat/rust-port only, to save GitHub Actions minutes:
 # no run on branch pushes, on merges, on draft PRs or on docs-only changes.
 # Marking a draft ready for review starts the run; a newer push cancels the running one.
-# Windows is the product target: it runs every check and builds the MSI/NSIS installers.
+# Windows is the product target: it runs every check, and builds and tests the installer.
 # Linux and macOS (development platform) only build their packages.
 
 name: Test Build
@@ -50,8 +50,17 @@ jobs:
       - name: Test Rust backend
         working-directory: src-tauri
         run: cargo test
-      - name: Build frontend and Windows installers
+      - name: Build the application
         run: npm run tauri build
+      # Inno Setup is preinstalled on windows-latest
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" gitmiro.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed with exit code $LASTEXITCODE" }
+      - name: Test the installer
+        shell: pwsh
+        run: docs/issue-72/installer.ps1 (Get-Item Output/*.exe)
 
   build_tauri_unix:
     if: ${{ !github.event.pull_request.draft }}

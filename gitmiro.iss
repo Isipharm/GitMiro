@@ -1,0 +1,76 @@
+; Issue #72: the Windows installer. It takes the place of the Kotlin GitMiro (2.0.5 and before): same AppId, same folder, same
+; shortcuts, and the same options, since the updater of that app starts it with /SILENT /SP- as this one does (updates.rs).
+; Needs Inno Setup 6.5 or later, after `npm run tauri build`.
+
+#define MyAppName "GitMiro"
+#define MyAppPublisher "Hugodehu (fork of Gitnuro by Abdelilah El Aissaoui)"
+#define MyAppURL "https://github.com/Isipharm/GitMiro"
+#define MyAppExeName "GitMiro.exe"
+#define MyAppBuild "src-tauri\target\release\gitmiro.exe"
+; That of src-tauri/Cargo.toml
+#define MyAppVersion GetStringFileInfo(MyAppBuild, "ProductVersion")
+
+[Setup]
+; Never change it: Windows would keep two GitMiro
+AppId={{D40B5168-4F1E-4F53-B268-D312D3D5D8F0}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}
+AppUpdatesURL={#MyAppURL}
+DefaultDirName={autopf}\{#MyAppName}
+; Installs for the current user only (%LOCALAPPDATA%\Programs), so no administrator rights are needed.
+; The setup still offers an all users install to administrators.
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+DisableProgramGroupPage=yes
+Compression=lzma
+OutputBaseFilename={#MyAppName}_Windows_Installer_{#MyAppVersion}
+SetupIconFile=assets\icons\icon.ico
+SolidCompression=yes
+WizardStyle=modern
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[InstallDelete]
+; The Java runtime and the libraries of the Kotlin GitMiro. The folder that says it was there goes last.
+Type: filesandordirs; Name: "{app}\runtime"; Check: ReplacesKotlin
+Type: filesandordirs; Name: "{app}\app"; Check: ReplacesKotlin
+
+[Files]
+Source: "{#MyAppBuild}"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
+Source: "LICENSE"; DestDir: "{app}\licenses"; DestName: "GitMiro-LICENSE.txt"; Flags: ignoreversion
+Source: "assets\fonts\OFL.txt"; DestDir: "{app}\licenses"; DestName: "Geist-OFL.txt"; Flags: ignoreversion
+; What draws the window. Windows 11 has it, and Windows 10 once it is up to date
+Source: "https://go.microsoft.com/fwlink/p/?LinkId=2124703"; DestDir: "{tmp}"; DestName: "WebView2Setup.exe"; ExternalSize: 1_700_000; Flags: external download ignoreversion deleteafterinstall; Check: NeedsWebView2
+
+[Icons]
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Run]
+Filename: "{tmp}\WebView2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "Installing WebView2..."; Check: NeedsWebView2
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall
+
+[Code]
+// Not the folders that a user already had where GitMiro is installed.
+function ReplacesKotlin: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\app\GitMiro.cfg'));
+end;
+
+// https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution
+function NeedsWebView2: Boolean;
+var
+  Key, Version: String;
+begin
+  Key := 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  if not RegQueryStringValue(HKLM32, Key, 'pv', Version) then
+    RegQueryStringValue(HKCU, Key, 'pv', Version);
+  Result := (Version = '') or (Version = '0.0.0.0');
+end;

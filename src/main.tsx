@@ -14,8 +14,18 @@ window.addEventListener("pagehide", () => { leaving = true; });
 const send = window.fetch;
 window.fetch = (...request) => send(...request).catch((error) => leaving ? new Promise<never>(() => {}) : Promise.reject(error));
 
+/** At the first start, the repositories and the views that the Kotlin GitMiro kept on this computer (issue #72). */
+async function takeOver() {
+  try {
+    if (localStorage.getItem("gitmiro.recentRepositories") !== null) return;
+    for (const [name, value] of Object.entries(await invoke<Record<string, string>>("storage_before"))) localStorage.setItem(name, value);
+  } catch {
+    // Storage is refused: this window starts as a new one.
+  }
+}
+
 // Nothing is drawn before the settings are there, so the window never starts in the wrong colors.
-void invoke<LoadedSettings>("load_settings").then((loaded) => {
+void Promise.all([invoke<LoadedSettings>("load_settings"), takeOver()]).then(([loaded]) => {
   setRegion(loaded.region);
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>

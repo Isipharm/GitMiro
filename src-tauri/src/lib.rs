@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError, TryLockError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -31,6 +31,8 @@ mod file_version;
 mod hidden;
 mod history_search;
 mod interactive_rebase;
+#[cfg(windows)]
+mod kotlin_app;
 mod log;
 mod merge;
 mod network;
@@ -46,6 +48,7 @@ mod stash;
 mod submodules;
 mod tags;
 mod terminal;
+mod updates;
 mod watch;
 
 const MAX_GIT_STDOUT_BYTES: usize = 512 * 1024;
@@ -2591,6 +2594,17 @@ impl AppState {
         Ok(())
     }
 
+    /// Whether something runs that would be cut if GitMiro closed now.
+    fn is_busy(&self) -> bool {
+        self.open().values().any(|repository| {
+            let changing = matches!(
+                repository.mutation.try_lock(),
+                Err(TryLockError::WouldBlock)
+            );
+            changing || repository.fetches.is_running()
+        })
+    }
+
     /// The operation with this id, wherever it runs. The other repositories keep it as a cancel that came first: none of
     /// them starts an operation with this id.
     fn cancel(&self, operation_id: &str) -> bool {
@@ -4227,6 +4241,58 @@ async fn open_terminal(state: tauri::State<'_, AppState>, path: String) -> Resul
     .await
 }
 
+/// What the Kotlin GitMiro kept, for the storage of the page at its first start (issue #72).
+#[tauri::command]
+fn storage_before() -> BTreeMap<&'static str, String> {
+    #[cfg(windows)]
+    let storage = kotlin_app::page_storage();
+    #[cfg(not(windows))]
+    let storage = BTreeMap::new();
+    storage
+}
+
+/// `reading`, off the async runtime.
+async fn in_background<T: Send + 'static>(
+    reading: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let done = tauri::async_runtime::spawn_blocking(reading).await;
+    done.map_err(|error| error.to_string())?
+}
+
+/// The version that could replace this one, if there is one.
+#[tauri::command]
+async fn check_version() -> Result<Option<String>, String> {
+    in_background(updates::check).await
+}
+
+/// What the releases since this version changed.
+#[tauri::command]
+async fn list_changes() -> Result<Vec<updates::Release>, String> {
+    in_background(updates::changes).await
+}
+
+#[tauri::command]
+async fn show_release(version: String) -> Result<(), String> {
+    in_background(move || updates::show(&version)).await
+}
+
+/// Closes GitMiro once the installer of `version` has started: it cannot replace a program that runs.
+#[cfg(windows)]
+#[tauri::command]
+async fn install_update(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    version: String,
+) -> Result<(), String> {
+    let state = state.inner().clone();
+    in_background(move || {
+        updates::install(&version, &|| state.is_busy())?;
+        app.exit(0);
+        Ok(())
+    })
+    .await
+}
+
 /// Answers the Git, OpenSSH or gpg that started this executable for the app; `None` when it is the app that starts.
 pub fn askpass() -> Option<i32> {
     askpass::run()
@@ -4321,7 +4387,13 @@ pub fn run() {
             load_settings,
             save_settings,
             show_logs,
-            open_terminal
+            open_terminal,
+            storage_before,
+            check_version,
+            list_changes,
+            show_release,
+            #[cfg(windows)]
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("failed to run GitMiro");
