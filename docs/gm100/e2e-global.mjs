@@ -124,7 +124,7 @@ try {
   await send("Runtime.enable"); await send("Page.enable");
   check("Git recognizes the actual SSH signature", signatureAccepted);
   check("Release app opens isolated signed-pull fixture", await wait("document.querySelector('.titlebar')!==null"));
-  await evaluate(`localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(ours)}]))`);
+  await evaluate(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(ours)}]))`);
   await send("Page.reload"); await wait("document.querySelector('.recent-repository')"); await click("document.querySelector('.recent-repository')");
   check("sync actions load for signed-pull fixture", await wait("document.querySelector('.sync-group button')"), await text(".sync-group"));
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "u", code: "KeyU", windowsVirtualKeyCode: 85, modifiers: 2 });

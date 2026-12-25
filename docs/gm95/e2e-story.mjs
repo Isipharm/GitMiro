@@ -233,7 +233,7 @@ async function type(id, value) {
   await send("Input.insertText", { text: value });
 }
 async function openRecent(path, ready = "document.querySelector('.remotes-group button[aria-expanded]')") {
-  await ev(`localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(path)}]))`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(path)}]))`);
   await send("Page.reload");
   await waitFor("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");

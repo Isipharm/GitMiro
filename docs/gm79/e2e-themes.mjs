@@ -183,7 +183,7 @@ try {
   check("loading leaves the v1 file untouched", readFileSync(settingsFile, "utf8") === v1);
 
   // 2. Recent repositories (WebView localStorage) and the fixture repository.
-  await ev(`localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(repo)}, "C:\\\\gm79\\\\kept-recent"]))`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(repo)}, "C:\\\\gm79\\\\kept-recent"]))`);
   await send("Page.reload");
   await waitFor("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");

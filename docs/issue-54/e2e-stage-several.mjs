@@ -166,7 +166,7 @@ async function importGroup() {
 }
 /** `openRepository` waits for a commit, which this repository does not have yet. */
 async function openEmpty(repo) {
-  await ev(`localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(repo)}]))`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(repo)}]))`);
   await cdp("Page.reload"); await sleep(200);
   await click("document.querySelector('.recent-repository')");
   if (!await wait(`document.querySelector(${JSON.stringify(`${UNSTAGED} li`)})`, 60000)) throw Error("cannot open the empty repository");

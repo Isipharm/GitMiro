@@ -111,8 +111,8 @@ const pending = new Map();
 const ipc = []; // the Tauri commands the page called, from the WebView's own network log
 const on = {}; // what a script does of the DevTools events, by name
 const cdp = (method, params = {}) => new Promise((resolve) => { const id = seq++; pending.set(id, resolve); ws.send(JSON.stringify({ id, method, params })); });
-async function launch() {
-  app = spawn(target.exe, [], { env: { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: webviewData }, stdio: "ignore" });
+async function launch(argv = [], cwd = undefined) {
+  app = spawn(target.exe, argv, { cwd, env: { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: webviewData }, stdio: "ignore" });
   let url;
   for (let i = 0; i < 150 && !url; i++) {
     try { url = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((page) => page.type === "page")?.webSocketDebuggerUrl; } catch { /* not listening yet */ }
@@ -170,7 +170,7 @@ async function shot(name) {
   }
 }
 async function openRepository(repo) {
-  await ev(`localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(repo)}]))`);
+  await ev(`localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(repo)}]));localStorage.removeItem('gitmiro.tabs')`);
   await cdp("Page.reload"); await sleep(200);
   await wait("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");
