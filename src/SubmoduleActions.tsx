@@ -81,7 +81,8 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
       setRun({ text: doing, cancelling: false });
       onStep(doing);
       await invoke("change_submodule", { path, action, operationId: operation.current }).then(() => succeeded++, (error) => failed.push(String(error)));
-      if (cancelled.current) break;
+      // One can also cancel the question that Git asks (issue #67): the next ones would ask it again.
+      if (cancelled.current || failed.some((error) => /: Cancelled\b/.test(error))) break;
     }
     await reload();
     setRun(null);

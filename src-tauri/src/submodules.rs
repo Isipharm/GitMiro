@@ -7,10 +7,10 @@
 //! here, and leave a failed addition half staged.
 
 use crate::{
-    Collect, Stop,
+    CANCELLED, Collect, Stop,
     branches::{self, Head},
     discard::standing,
-    display_git_path, execute, execute_ok,
+    display_git_path, execute_asking, execute_ok,
     fetch::Context,
     git_in, git_output, git_path, git_path_os_string, git_text, is_gitlink, network_error,
     operation::Paths,
@@ -25,7 +25,7 @@ use std::{
     fs, iter,
     path::{Component, MAIN_SEPARATOR, Path, PathBuf},
     process::{Command, Stdio},
-    sync::{MutexGuard, PoisonError, atomic::Ordering},
+    sync::{MutexGuard, PoisonError},
 };
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -272,10 +272,10 @@ fn network(context: &Context, folder: &Path, args: &[&str], more: &[&OsStr]) -> 
         stop: Stop::WhenSet(context.cancel),
         ..Collect::default()
     };
-    let output = match execute(command, options) {
+    let output = match execute_asking(command, options) {
         Ok((output, _)) if output.status.success() => return Ok(()),
         Ok((output, _)) => output,
-        Err(_) if context.cancel.load(Ordering::Relaxed) => return Err("Cancelled".to_owned()),
+        Err(error) if error == CANCELLED => return Err("Cancelled".to_owned()),
         Err(error) => return Err(error),
     };
     let error = remotes::redact_text(&network_error(&output, "submodule"), &[]);

@@ -1,6 +1,6 @@
 // Issue #69, Windows E2E: list, initialize, update, synchronize, open, add and delete submodules, and clone a repository with
 // them, on a real Tauri executable and real Git repositories served over HTTP (harness of GM-112).
-// Usage: node docs/issue-69/e2e-submodules.mjs <exe> <out-dir> [states|inside|change|clone|many]
+// Usage: node docs/issue-69/e2e-submodules.mjs <exe> <out-dir> [states|inside|change|clone|private|many]
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -257,6 +257,41 @@ async function cloneGroup() {
   silent.closeAllConnections(); silent.close(); server.close();
 }
 
+/** Everything is on a server that wants a password (issue #67). A question too many would stop the script. */
+async function privateGroup() {
+  const pass = `Basic ${Buffer.from("tester:right").toString("base64")}`;
+  const server = await startGitServer(work, env, ({ headers }) => headers.authorization === pass), all = libraries(), repo = project(server, all);
+  git(work, "clone", "-q", "--bare", repo, join(work, "project.git"));
+  const TARGET = "dialog[open] .credential-target", host = new URL(server.url("")).origin;
+  const asked = async () => { await wait(`document.querySelector('${TARGET}')`); return text(TARGET); };
+  await openRepository(repo);
+
+  await click(button(SIDE, "Initialize all 2"));
+  const first = await asked(); await key("Escape", "Escape", 27);
+  const cancelled = await refusal();
+  check("the password is asked for; without it, the next ones do not ask again", first === host && await said("0 of 2 submodules initialized") && cancelled === `${LIB}: Cancelled. Nothing was changed` && await ev(`return document.querySelectorAll('${PANEL} [role=alert]').length`) === 1 && !await has(TARGET) && modules(repo) === "" && settings(repo) === "" && state(repo) === "", `${first} / ${await alerted()} / ${modules(repo)}`);
+
+  await click(button(SIDE, "Add submodule…")); await wait("document.getElementById('submodule-url')");
+  await type("submodule-url", server.url("deep.git")); await click(`document.querySelector('${DIALOG} footer [type=submit]')`);
+  await asked(); await shot("private-asked"); await key("Escape", "Escape", 27); await wait(`!document.querySelector('${TARGET}')`);
+  const kept = await refusal(DIALOG);
+  check("above the dialog of an addition, Escape only answers the question", kept === "Cancelled. Nothing was changed" && await focusOn("submodule-url") && !existsSync(join(repo, "deep")) && modules(repo) === "" && state(repo) === "", kept);
+  await escape();
+
+  await click(button("body", "Clone")); await wait("document.getElementById('clone-source')");
+  await type("clone-source", server.url("project.git")); await type("clone-parent", work); await type("clone-folder", "whole");
+  await click("document.querySelector('#clone-dialog [type=submit]')"); await asked();
+  for (const value of ["tester", "right"]) { await cdp("Input.insertText", { text: value }); await key("Enter", "Enter", 13, { text: "\r" }); }
+  const whole = join(work, "whole");
+  check("a clone asks once, for itself and all its submodules", await opened("whole") && await said("2 submodules initialized") && content(whole, `${LIB}/deep/deep.txt`) === "deep\n" && content(whole, "tool/tool.txt") === "two\n" && !await has(PANEL), `${await text(".activity")} / ${await alerted()}`);
+
+  const next = commit(all.tool.repo, "Third", { "tool.txt": "three\n" }); all.tool.push();
+  git(whole, "update-index", "--cacheinfo", `160000,${next},tool`); git(whole, "commit", "-q", "-m", "Record the third"); await gainFocus();
+  await select("tool"); await lists(`${LIB},tool other commit`); await click(act("Update"));
+  check("nor does an update that has to fetch", await said("Submodule tool updated") && content(whole, "tool/tool.txt") === "three\n" && state(whole) === "", `${await alerted()} / ${state(whole)}`);
+  server.close();
+}
+
 /** What 50 submodules cost to list, when they are here and when they are not. */
 async function manyGroup() {
   const { repo: tool, bare } = library("tool", { "tool.txt": "one\n" });
@@ -278,4 +313,4 @@ async function manyGroup() {
 }
 
 if (process.argv[4] === "states") mkdirSync(env.GIT_TRACE2_EVENT = join(work, "trace"));
-await main(fileURLToPath(import.meta.url), { states: statesGroup, inside: insideGroup, change: changeGroup, clone: cloneGroup, many: manyGroup });
+await main(fileURLToPath(import.meta.url), { states: statesGroup, inside: insideGroup, change: changeGroup, clone: cloneGroup, private: privateGroup, many: manyGroup });
