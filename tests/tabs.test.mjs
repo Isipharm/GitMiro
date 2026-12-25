@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { closeTab, holdRepository, kept, nameOf, openTab, restored, selectTab, stepTab } from "../src/tabs.ts";
+import { closeTab, holdRepository, kept, nameOf, openTab, readTabs, restored, selectTab, stepTab } from "../src/tabs.ts";
 
 /** What the tab bar shows: the paths, the selected one between brackets, a star when the page was never made. */
 const shown = ({ list, selected }) =>
@@ -24,7 +24,10 @@ test("the folder that the command line asks for shows, in the tab it has or in t
 });
 
 test("what was not written by GitMiro gives an empty tab, or the paths that make sense", () => {
-  for (const text of [null, "", "{", "null", "[]", "3", '{"paths":3}', '{"paths":[]}', '{"paths":[null,""]}']) assert.equal(shown(restored(text)), "[null]", text);
+  for (const text of [null, "", "{", "null", "[]", "3", '{"paths":3}', '{"paths":[]}', '{"paths":[null,""]}']) {
+    globalThis.localStorage = { getItem: () => text };
+    assert.equal(shown(readTabs(null)), "[null]", text);
+  }
   assert.equal(shown(restored('{"paths":["a",4,"b","a"],"selected":"9"}')), "[a] b*");
   assert.equal(shown(restored('{"paths":["a","b"],"selected":-1}')), "[a] b*");
 });

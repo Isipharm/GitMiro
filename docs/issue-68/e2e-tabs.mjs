@@ -147,12 +147,14 @@ async function savedGroup() {
   await clickAt(tab("two")); await shows("one [two] three New tab");
   await sleep(500); await quit(); calls(); await launch();
   check("the tabs are found again, without the empty one", await shows("one [two] three") && await title("two"), await tabs());
-  check("only the one that shows opens its repository", opens() === 1);
+  check("only the one that shows opens its repository", opens() === 1 && await focusOn("two"), await ev("return document.activeElement.outerHTML.slice(0,120)"));
   check("the start says nothing over the page", await text(".activity") === "", await text(".activity"));
   await clickAt(tab("three"));
   check("another one opens when it shows", await title("three") && opens() === 1);
   await clickAt(tab("two")); await sleep(300);
   check("once", await title("two") && opens() === 0);
+  await quit(); await launch(); await title("two"); await ev(`${tab("two")}.focus()`); await key("ArrowLeft", "ArrowLeft", 37); await title("one"); await sleep(300);
+  check("a tab that opens while the user goes through them leaves the focus in the bar", await shows("[one] two three") && await focusOn(await ev(`return ${tab("one")}.id`)), await ev("return document.activeElement.outerHTML.slice(0,120)"));
 
   // A repository that is gone, and settings that cannot be read.
   await clickAt(tab("one")); await title("one"); await sleep(500); await quit();
@@ -160,6 +162,11 @@ async function savedGroup() {
   check("a repository that is gone keeps its tab, which says so", await shows("[one] two three") && await wait("document.querySelector('.welcome-panel [role=alert]')") && (await alerted()).length > 0, await alerted());
   check("what the settings have to say is not lost", /settings/i.test(await text(".activity")), await text(".activity"));
   await shot("saved-gone");
+  await clickAt(tab("two")); await title("two"); await ev(`${tab("two")}.focus()`); await key("ArrowLeft", "ArrowLeft", 37); await shows("[one] two three"); await sleep(500);
+  check("the focus stays in the bar then too", await focusOn(await ev(`return ${tab("one")}.id`)), await ev("return document.activeElement.outerHTML.slice(0,120)"));
+  await clickAt(tab("two")); make("one"); await clickAt(tab("one"));
+  check("it is tried again each time it shows", await title("one") && await shows("[one] two three"), await alerted());
+  await quit(); rmSync(one, { recursive: true, force: true, maxRetries: 40 }); await launch();
   const four = make("four"); await ev(`localStorage.setItem('gitmiro.recentRepositories',${JSON.stringify(JSON.stringify([four]))})`);
   await cdp("Page.reload"); await sleep(300); await shows("[one] two three"); await click(recent(four));
   check("another repository can take its place", await shows("[four] two three") && await title("four"), await tabs());
@@ -197,6 +204,15 @@ async function closeGroup() {
   check("a message typed just before is kept", await ev(`return ${id("commit-message")}.value`) === "Typed just before", await ev(`return ${id("commit-message")}.value`));
   await control("t"); await shows("five [New tab]"); await control("w");
   check("an empty tab closes too", await shows("[five]") && await title("five"), await tabs());
+
+  // What is held down, and a window that is loaded again.
+  await welcome(...repos.slice(0, 3)); for (const [index, repo] of repos.slice(0, 3).entries()) { if (index) await control("t"); await pick(repo); }
+  const prevented = await ev("return ['w','t'].map((key)=>!document.dispatchEvent(new KeyboardEvent('keydown',{key,ctrlKey:true,repeat:true,cancelable:true}))).join()");
+  await ev(`${tab("three")}.focus()`); await key("Delete", "Delete", 46, { autoRepeat: true }); await sleep(300);
+  check("a key held down closes no other tab, nor the window", prevented === "true,true" && await tabs() === "one two [three]", `${prevented} / ${await tabs()}`);
+  await cdp("Page.reload"); await sleep(300); await title("three"); await clickAt(`${tab("one")}.nextElementSibling`); await shows("two [three]");
+  const still = await ev(`return window.__TAURI_INTERNALS__.invoke('refresh_repository_status',{path:${JSON.stringify(repos[0])}}).then(()=>'done',String)`);
+  check("loaded again, a tab that did not show yet closes its repository", still === "This repository is not open; open it again", still);
 }
 
 async function orderGroup() {
@@ -257,6 +273,16 @@ async function submoduleGroup() {
   check("the project shows what changed there", await shows("[project] lib") && await wait(`document.querySelector(${JSON.stringify(`${UNSTAGED} li`)})`, 15000) && await listed(UNSTAGED) === "Modified libs/lib", await listed(UNSTAGED));
   await click(`document.querySelector("[aria-label='View diff for libs/lib']")`); await click(button(".file-diff-heading", "Open submodule"));
   check("its diff leads to the same tab", await shows("project [lib]") && await title("lib"), await tabs());
+
+  // Its deletion, while it is open.
+  git(`${repo}/libs/lib`, "push", "-q", "origin", "HEAD:refs/heads/other");
+  await clickAt(tab("project")); await click(button("#submodules .branch-details", "Delete…"));
+  const erase = `${DIALOG} footer [type=submit]:not(:disabled)`;
+  await wait(`document.querySelector('${erase}')`); await click(`document.querySelector('${erase}')`); await wait(`document.querySelector('${DIALOG} [role=alert]')`);
+  check("a submodule that is open is not deleted", await text(`${DIALOG} [role=alert]`) === `${repo}/libs/lib is open in a tab: close it first. Nothing was changed` && content(repo, "libs/lib/f.txt") === "2\n", await alerted());
+  await escape(); await closed(); await clickAt(`${tab("lib")}.nextElementSibling`); await shows("[project]");
+  await click(button("#submodules .branch-details", "Delete…")); await wait(`document.querySelector('${erase}')`); await click(`document.querySelector('${erase}')`);
+  check("it is once its tab is closed", await said("Submodule libs/lib deleted") && /D {2}libs\/lib/.test(state(repo)), `${await alerted()} / ${state(repo)}`);
 }
 
 async function manyGroup() {
@@ -277,7 +303,7 @@ async function manyGroup() {
 
   await ev(`localStorage.setItem('gitmiro.tabs',${JSON.stringify(JSON.stringify({ paths: [other, ...names.map((name) => `${slashed(work)}/${name}`)], selected: 25 }))})`);
   await cdp("Page.reload"); await sleep(300); await wait("document.querySelector('.welcome-panel [role=alert]')");
-  const inSight = (name) => ev(`const bar=document.querySelector('.tab-bar').getBoundingClientRect(),tab=${tab(name)}.getBoundingClientRect();return tab.left>=bar.left-1&&tab.right<=bar.right+1`);
+  const inSight = (name) => ev(`const bar=document.querySelector('.tab-bar').getBoundingClientRect(),tab=${tab(name)}.parentElement.getBoundingClientRect();return tab.left>=bar.left-1&&tab.right<=bar.right+1`);
   check("among many tabs, the one that shows is in sight", await inSight("repository-24"), await tabs());
   check("the messages keep some room, and the button stays there", await ev("const bar=document.querySelector('.titlebar').getBoundingClientRect(),end=(name)=>document.querySelector(name).getBoundingClientRect();return end('.activity').width>=150&&end('.tab-new').right<=end('.activity').left+1&&[...document.querySelectorAll('.titlebar-button')].every((button)=>button.getBoundingClientRect().right<=bar.right)"));
   await shot("many");
