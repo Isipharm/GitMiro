@@ -249,7 +249,7 @@ async function cloneGroup() {
   git(repo, "commit", "-qam", "Slow"); git(repo, "push", "-q", join(work, "project.git"), "main");
   await start("slow"); await opened("slow");
   for (const end = Date.now() + 60000; !requests && Date.now() < end;) await sleep(100);
-  check("the page follows them one by one", /^Initializing broken… \(1 of 3\) Cancel$/.test(flat(await text(PANEL))), flat(await text(PANEL)));
+  check("the page follows them one by one", await said("Initializing broken… (1 of 3)") && flat(await text(PANEL)) === "Initializing broken… (1 of 3) Cancel", flat(await text(PANEL)));
   await shot("clone-progress");
   await click(button(PANEL, "Cancel"));
   const cancelled = await refusal();

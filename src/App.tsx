@@ -1978,6 +1978,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   statusRefreshRef.current++; // a read that the action before started would be refused: this one has its own
                   syncNetwork(busy);
                 }}
+                onStep={setActivity}
                 onFinished={syncFinished}
                 onFocus={(target) => { focusTargetRef.current = target; }}
                 onOpen={openSubmodule}

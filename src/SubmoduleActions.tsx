@@ -37,11 +37,11 @@ export function useSubmodules(path?: string, status?: object) {
 type Step = { text: string; action: SubmoduleAction };
 type Run = { text: string; cancelling: boolean };
 
-/** The panel may be out of sight, after a clone or below a long list. Stable, so React calls it only when it mounts. */
+/** The sections above may push the panel out of sight. Stable, so React calls it only when the panel mounts. */
 const bringIntoView = (panel: HTMLElement | null) => panel?.scrollIntoView({ block: "nearest" });
 
 /** Mounted again for each repository that is opened. */
-export function SubmoduleActions({ path, submodules: { read, reload }, changes, busy, bring, onNetwork, onFinished, onFocus, onOpen }: {
+export function SubmoduleActions({ path, submodules: { read, reload }, changes, busy, bring, onNetwork, onStep, onFinished, onFocus, onOpen }: {
   path: string;
   submodules: ReturnType<typeof useSubmodules>;
   /** The unstaged changes of the repository. */
@@ -51,6 +51,7 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
   bring: boolean;
   /** Nothing else changes the repository while an action runs. */
   onNetwork: (busy: boolean) => void;
+  onStep: (text: string) => void;
   onFinished: (path: string, message: string) => void;
   /** Where the focus goes once the action is done, if it was lost. */
   onFocus: (target: () => HTMLElement | null | undefined) => void;
@@ -77,7 +78,9 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
     onNetwork(true);
     for (const [index, { text, action }] of steps.entries()) {
       operation.current = newOperationId();
-      setRun({ text: steps.length > 1 ? `${text} (${index + 1} of ${steps.length})` : text, cancelling: false });
+      const doing = steps.length > 1 ? `${text} (${index + 1} of ${steps.length})` : text;
+      setRun({ text: doing, cancelling: false });
+      onStep(doing);
       await invoke("change_submodule", { path, action, operationId: operation.current }).then(() => succeeded++, (error) => failed.push(String(error)));
       if (cancelled.current) break;
     }
@@ -173,9 +176,9 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
         )}
       </div>
       {!dialog && (run || errors.length > 0) && (
-        <div className="fetch-panel" aria-busy={!!run} ref={bringIntoView}>
+        <div className="fetch-panel" key={run ? "run" : "failed"} aria-busy={!!run} ref={bringIntoView}>
           {run ? <>
-            <p role="status">{run.text}</p>
+            <p>{run.text}</p>
             <progress aria-label={run.text} />
             <button id="submodule-cancel" className="status-action" type="button" aria-disabled={run.cancelling} onClick={cancel}>
               {run.cancelling ? "Cancelling…" : "Cancel"}
