@@ -356,10 +356,16 @@ fn lists_the_versions_of_a_file_under_the_names_it_had() {
     assert_eq!(
         (
             last.author.as_str(),
+            last.email.as_str(),
             last.date.as_str(),
             last.subject.as_str()
         ),
-        ("Émile", "1970-01-01T01:06:40Z", "Rename")
+        (
+            "Émile",
+            "a@example.invalid",
+            "1970-01-01T01:06:40Z",
+            "Rename"
+        )
     );
 
     assert!(listed(&repo, "né.txt", &[], 3).is_err());

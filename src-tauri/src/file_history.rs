@@ -186,6 +186,7 @@ fn parse_blame(output: &[u8]) -> Option<(Vec<BlameCommit>, Vec<Run>)> {
 pub(crate) struct Version {
     id: String,
     author: String,
+    email: String,
     date: String,
     subject: String,
     file: ChangedFile,
@@ -224,7 +225,7 @@ pub(crate) fn versions(
             "--diff-merges=combined",
             "--combined-all-paths",
             "--encoding=UTF-8",
-            "--format=%H%x00%an%x00%aI%x00%s%x00",
+            "--format=%H%x00%an%x00%ae%x00%aI%x00%s%x00",
         ])
         .arg(format!("--max-count={}", count.saturating_add(1)));
     for tip in tips {
@@ -260,7 +261,7 @@ fn parse_versions(output: &[u8], path_bytes: &[u8]) -> Option<(Vec<Version>, usi
         }
         commits += 1;
         let mut text = || Some(String::from_utf8_lossy(tokens.next()?).into_owned());
-        let (id, author, date, subject) = (text()?, text()?, text()?, text()?);
+        let (id, author, email, date, subject) = (text()?, text()?, text()?, text()?, text()?);
         let mut file = None;
         while let Some(record) = tokens.next_if(|token| token.is_empty() || token.starts_with(b":"))
         {
@@ -299,6 +300,7 @@ fn parse_versions(output: &[u8], path_bytes: &[u8]) -> Option<(Vec<Version>, usi
             versions.push(Version {
                 id,
                 author,
+                email,
                 date,
                 subject,
                 file,

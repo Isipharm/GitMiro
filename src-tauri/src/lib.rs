@@ -32,6 +32,7 @@ mod hidden;
 mod history_search;
 mod interactive_rebase;
 mod merge;
+mod network;
 mod operation;
 mod pull;
 mod push;
@@ -42,6 +43,7 @@ mod reveal;
 mod settings;
 mod stash;
 mod tags;
+mod terminal;
 
 const MAX_GIT_STDOUT_BYTES: usize = 512 * 1024;
 const MAX_GIT_STDERR_BYTES: usize = 16 * 1024;
@@ -99,6 +101,8 @@ struct GitReference {
     id: String,
     name: String,
     kind: ReferenceKind,
+    /// The remote branch that a local one follows, named as in `name`; it may no longer be there.
+    upstream: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -1837,6 +1841,15 @@ const CLONE_AUTH_ERRORS: [&str; 8] = [
     "returned error: 403",
 ];
 
+/// The same from a proxy: one that speaks HTTP, for an HTTP server then for an HTTPS one (in two versions of curl), and one
+/// that speaks SOCKS.
+const PROXY_AUTH_ERRORS: [&str; 4] = [
+    "returned error: 407",
+    "response 407",
+    "code 407 from proxy",
+    "rejected by the SOCKS5 server",
+];
+
 /// Clones `source` into the new folder `destination` with `command`, which is `git_command()` (tests add their own
 /// `-c` settings to it). Git's credential helpers stay active: they are how the user signs in, before GitMiro asks
 /// (`execute_asking`). An HTTP transfer that stalls for `stall_timeout` fails, and setting `cancel` stops anything else.
@@ -1956,6 +1969,11 @@ fn network_error(output: &Output, command: &str) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join("\n")
+        );
+    }
+    if PROXY_AUTH_ERRORS.iter().any(|error| detail.contains(error)) {
+        return format!(
+            "Authentication failed: the proxy refused the user name or the password. Its user name is in the settings\n{detail}"
         );
     }
     if CLONE_AUTH_ERRORS.iter().any(|error| detail.contains(error)) {
@@ -2234,7 +2252,7 @@ fn history_refs(path: &Path, head: Option<&str>) -> Result<HistoryRefs, String> 
             path,
             &[
                 "for-each-ref",
-                "--format=%(*objectname)%00%(*objecttype)%00%(objectname)%00%(objecttype)%00%(refname)",
+                "--format=%(*objectname)%00%(*objecttype)%00%(objectname)%00%(objecttype)%00%(refname)%00%(upstream)",
                 "refs/heads",
                 "refs/remotes",
                 "refs/tags",
@@ -2254,7 +2272,7 @@ fn history_refs(path: &Path, head: Option<&str>) -> Result<HistoryRefs, String> 
     }
     for record in refs.lines() {
         let fields = record.split('\0').collect::<Vec<_>>();
-        if fields.len() != 5 {
+        if fields.len() != 6 {
             continue;
         }
         if fields[4] == "refs/stash" {
@@ -2284,6 +2302,7 @@ fn history_refs(path: &Path, head: Option<&str>) -> Result<HistoryRefs, String> 
                 id: tip.to_owned(),
                 name: name.to_owned(),
                 kind,
+                upstream: fields[5].strip_prefix("refs/remotes/").map(str::to_owned),
             });
         }
     }
@@ -4007,6 +4026,11 @@ fn cancel_fetch(state: tauri::State<'_, AppState>, operation_id: String) -> bool
 }
 
 fn settings_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    // The end-to-end tests have their own: nothing of the user. A release does not read it.
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("GITMIRO_DATA_DIR") {
+        return Ok(dir.into());
+    }
     app.path()
         .app_config_dir()
         .map_err(|error| format!("Could not locate the settings folder: {error}"))
@@ -4014,19 +4038,44 @@ fn settings_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 // File I/O (`sync_all`, rename) and the save lock run off the async runtime, as every other blocking command.
 #[tauri::command]
-async fn load_settings(app: tauri::AppHandle) -> Result<settings::LoadedSettings, String> {
-    let dir = settings_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || settings::load(&dir))
+async fn load_settings(app: tauri::AppHandle) -> settings::LoadedSettings {
+    tauri::async_runtime::spawn_blocking(move || Ok(settings::load(&settings_dir(&app)?)))
         .await
-        .map_err(|error| format!("Could not load settings: {error}"))
+        .unwrap_or_else(|error| Err(format!("Could not load settings: {error}")))
+        .unwrap_or_else(settings::LoadedSettings::defaults)
 }
 
 #[tauri::command]
 async fn save_settings(app: tauri::AppHandle, settings: settings::Settings) -> Result<(), String> {
     let dir = settings_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || settings::save(&dir, &settings))
-        .await
-        .map_err(|error| format!("Could not save settings: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        settings::save(&dir, &settings)?;
+        use_settings(&app, settings);
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("Could not save settings: {error}"))?
+}
+
+/// From now on, the window and the commands follow these settings.
+fn use_settings(app: &tauri::AppHandle, settings: settings::Settings) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_zoom(f64::from(settings.scale_ui) / 100.0);
+    }
+    let forget = !settings.cache_credentials_in_memory;
+    settings::set_current(settings);
+    if forget {
+        credentials::forget();
+    }
+}
+
+/// Opens a terminal in the folder of the open repository (issue #70).
+#[tauri::command]
+async fn open_terminal(state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
+    in_open_repository(state, path, false, "Could not open a terminal", |root| {
+        terminal::open(&settings::current().terminal_path, root)
+    })
+    .await
 }
 
 /// Answers the Git, OpenSSH or gpg that started this executable for the app; `None` when it is the app that starts.
@@ -4040,6 +4089,10 @@ pub fn run() {
         .manage(AppState::default())
         .setup(|app| {
             credentials::start(app.handle());
+            // The page is not drawn yet: it never shows at another scale.
+            if let Ok(dir) = settings_dir(app.handle()) {
+                use_settings(app.handle(), settings::load(&dir).settings);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -4109,7 +4162,8 @@ pub fn run() {
             prepare_operation_action,
             confirm_operation_action,
             load_settings,
-            save_settings
+            save_settings,
+            open_terminal
         ])
         .run(tauri::generate_context!())
         .expect("failed to run GitMiro");
@@ -4960,6 +5014,10 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
         run_git(&["tag", "-a", "feature-release", "-m", "feature release"]);
         run_git(&["checkout", "--quiet", "main"]);
         run_git(&["commit", "--allow-empty", "-m", "main", "--quiet"]);
+        let config = path.join(".git/config");
+        let followed = "[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n\
+                        [branch \"feature\"]\n\tremote = origin\n\tmerge = refs/heads/feature\n";
+        fs::write(&config, fs::read_to_string(&config).unwrap() + followed).unwrap();
 
         let head = history_head(&path).unwrap().unwrap();
         let refs = history_refs(&path, Some(&head)).unwrap();
@@ -4975,6 +5033,18 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
         assert!(subjects.contains(&"feature"));
         assert!(subjects.contains(&"base"));
         assert_eq!(refs.tips.len(), 2);
+        let upstreams = refs
+            .references
+            .iter()
+            .map(|reference| (reference.name.as_str(), reference.upstream.as_deref()));
+        assert_eq!(
+            upstreams.collect::<Vec<_>>(),
+            [
+                ("feature", Some("origin/feature")),
+                ("feature-release", None),
+                ("main", None)
+            ]
+        );
         assert!(
             refs.references
                 .iter()

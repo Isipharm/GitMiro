@@ -8,6 +8,7 @@
 //! A secret is only in the memory of these processes and in the pipes between them: never in an argument, a variable, a file,
 //! an error or a trace. What a question shows comes from outside (a server, a repository): the page shows it as plain text.
 
+use crate::{network, settings};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -46,7 +47,7 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 static NEXT: AtomicU64 = AtomicU64::new(0);
 /// The questions on screen, and where their answers go.
 static ASKED: Mutex<BTreeMap<u64, mpsc::Sender<Option<Answer>>>> = Mutex::new(BTreeMap::new());
-/// The answers that no server and no key refused, by what asked for them, until GitMiro closes.
+/// The answers that no server and no key refused, by what asked for them, until GitMiro closes. None when the settings say so.
 static KEPT: Mutex<BTreeMap<String, Answer>> = Mutex::new(BTreeMap::new());
 
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -81,6 +82,8 @@ pub(crate) struct Answer {
 #[serde(rename_all = "lowercase")]
 enum Kind {
     Http,
+    /// A user name and a password too, for the proxy of the settings.
+    Proxy,
     /// The passphrase of a client certificate, to connect over HTTP.
     Certificate,
     /// The passphrase of an SSH key, to connect.
@@ -149,6 +152,20 @@ fn program() -> Option<PathBuf> {
     std::env::current_exe().ok()
 }
 
+/// Adds settings to the configuration of `command`, whose arguments are already there: they come after those of its
+/// environment, and before those of its command line.
+pub(crate) fn configure(command: &mut Command, settings: &[(&str, &str)]) {
+    let count: usize = variable(command, SETTINGS)
+        .and_then(|count| count.to_str()?.parse().ok())
+        .unwrap_or(0);
+    for (index, (key, value)) in (count..).zip(settings) {
+        command
+            .env(format!("GIT_CONFIG_KEY_{index}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+    }
+    command.env(SETTINGS, (count + settings.len()).to_string());
+}
+
 /// A variable, as `command` will see it.
 fn variable(command: &Command, name: &str) -> Option<OsString> {
     match command.get_envs().find(|(key, _)| *key == name) {
@@ -195,12 +212,21 @@ pub(crate) struct Given {
 /// By what asked for them.
 pub(crate) type Answers = BTreeMap<String, Given>;
 
+/// Forgets the answers kept for the next commands: the settings no longer want any.
+pub(crate) fn forget() {
+    lock(&KEPT).clear();
+}
+
 /// A command ended with `errors`: keeps the answers it was given for the next ones, or forgets them if they were refused.
 pub(crate) fn settle(answers: Answers, errors: &[u8]) {
+    if !settings::current().cache_credentials_in_memory {
+        return;
+    }
     let errors = String::from_utf8_lossy(errors);
     // Not found: a server hides a repository from an account that has no right on it. The last two are of Git LFS.
     let refused = ["' not found", "object not found", "Authorization error"]
         .iter()
+        .chain(&crate::PROXY_AUTH_ERRORS)
         .chain(&crate::CLONE_AUTH_ERRORS)
         .any(|error| errors.contains(error));
     let mut kept = lock(&KEPT);
@@ -240,8 +266,9 @@ pub(crate) struct Session {
 
 impl Session {
     /// Lets `command`, about to start, ask the user. `None` when there is no window to ask in: Git then fails, as it does
-    /// without a terminal.
+    /// without a terminal. Every command that may reach a server comes here: it gets the proxy of the settings too.
     pub(crate) fn open(command: &mut Command, remote: bool) -> Option<Self> {
+        network::apply(command);
         let mut program = program()?.into_os_string().into_string().ok()?;
         if cfg!(windows) {
             program = program.replace('\\', "/"); // for the shell and the SSH of Git
@@ -262,17 +289,8 @@ impl Session {
                 .env("SSH_ASKPASS_REQUIRE", "force");
             settings.push(("gpg.ssh.program", &program));
         }
-        // After the settings already there, and before those of the command line.
-        let count: usize = variable(command, SETTINGS)
-            .and_then(|count| count.to_str()?.parse().ok())
-            .unwrap_or(0);
-        for (index, (key, value)) in (count..).zip(&settings) {
-            command
-                .env(format!("GIT_CONFIG_KEY_{index}"), key)
-                .env(format!("GIT_CONFIG_VALUE_{index}"), value);
-        }
+        configure(command, &settings);
         command
-            .env(SETTINGS, (count + settings.len()).to_string())
             .env(ADDRESS, format!("{port}:{token}"))
             .env(PROGRAM, &program)
             .env(HELPER, CREDENTIAL_HELPER);
@@ -376,10 +394,16 @@ impl Session {
                 again,
             } => {
                 let again = again || self.given.get(&url).is_some_and(|given| given.refused);
+                let proxy = network::proxy(&settings::current());
+                let kind = if proxy.is_some_and(|(proxy, _)| proxy == url) {
+                    Kind::Proxy
+                } else {
+                    Kind::Http
+                };
                 let (kind, target) = match url.strip_prefix("cert:///") {
                     Some(file) => (Kind::Certificate, Ok(file.to_owned())),
                     // A name in look-alike letters shows as what it is, `xn--…`.
-                    None => (Kind::Http, tauri::Url::parse(&url).map(String::from)),
+                    None => (kind, tauri::Url::parse(&url).map(String::from)),
                 };
                 let target = target.unwrap_or_default().trim_end_matches('/').to_owned();
                 (url, kind, target, username, 0, again)
@@ -400,7 +424,11 @@ impl Session {
                 (text, kind, target, None, asker, again)
             }
         };
-        let lasts = self.remote && matches!(kind, Kind::Http | Kind::Certificate | Kind::Key);
+        let lasts = self.remote
+            && matches!(
+                kind,
+                Kind::Http | Kind::Proxy | Kind::Certificate | Kind::Key
+            );
         if again {
             let refused = self.given.remove(&name);
             username = username.or_else(|| refused?.answer.username);
