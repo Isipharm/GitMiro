@@ -219,6 +219,7 @@ pub(crate) fn forget() {
 
 /// A command ended with `errors`: keeps the answers it was given for the next ones, or forgets them if they were refused.
 pub(crate) fn settle(answers: Answers, errors: &[u8]) {
+    let mut kept = lock(&KEPT); // before the settings are read: `forget` comes after they change
     let settings = settings::current();
     if !settings.cache_credentials_in_memory {
         return;
@@ -230,7 +231,6 @@ pub(crate) fn settle(answers: Answers, errors: &[u8]) {
     let by_server = has(&crate::CLONE_AUTH_ERRORS)
         || has(&["' not found", "object not found", "Authorization error"]);
     let proxy = network::proxy(&settings).map(|(proxy, _)| proxy);
-    let mut kept = lock(&KEPT);
     for (name, given) in answers.into_iter().filter(|(_, given)| given.lasts) {
         // The proxy that led to a server is not the one that refused.
         let refused = by_proxy || by_server && Some(&name) != proxy.as_ref();

@@ -84,7 +84,7 @@ thing:
 | `swap_status_panes` | boolean | false | the unstaged changes come first |
 | `merge_tracked_branches_in_log` | boolean | true | the labels of the history |
 | `date_format_use_default` | boolean | true | the format of the system, not the next two (`src/dates.ts`) |
-| `date_format_custom_format` | a Java date pattern | `dd MMM yyyy` | |
+| `date_format_custom_format` | a Java date pattern, with the letters `d`, `M`, `y` and `E` | `dd MMM yyyy` | |
 | `date_format_is_24h` | boolean | true | |
 | `date_format_use_relative` | boolean | true | Today and Yesterday |
 | `clone_default_directory` | a folder, or empty | empty | the Clone dialog |

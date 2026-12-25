@@ -52,9 +52,19 @@ fn find(program: &str) -> Option<PathBuf> {
     if path.components().count() != 1 {
         return None;
     }
+    // As a command prompt finds it: `code` may be a script for another shell, next to `code.cmd`.
+    let kinds: &[_] = if cfg!(windows) && path.extension().is_none() {
+        &[".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
     std::env::split_paths(&std::env::var_os("PATH")?)
         .filter(|folder| folder.is_absolute())
-        .flat_map(|folder| [folder.join(format!("{program}.exe")), folder.join(program)])
+        .flat_map(|folder| {
+            kinds
+                .iter()
+                .map(move |kind| folder.join(format!("{program}{kind}")))
+        })
         .find(exists)
 }
 
@@ -205,6 +215,12 @@ mod tests {
         let git = find("git").unwrap();
         assert!(git.is_absolute() && git.is_file(), "{}", git.display());
         assert_eq!(find(git.to_str().unwrap()), Some(git));
+        if cfg!(windows) {
+            let name = |program| find(program)?.file_name()?.to_str().map(str::to_owned);
+            assert_eq!(name("git.exe").as_deref(), Some("git.exe"));
+            // Next to a script of the same name without `.cmd`.
+            assert!(name("npm").is_none_or(|npm| npm == "npm.cmd"));
+        }
         assert!(USUAL.iter().any(|name| find(name).is_some()) || cfg!(unix));
 
         let root = TempDir::new("gh70-program");

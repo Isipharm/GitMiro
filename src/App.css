@@ -1770,6 +1770,7 @@ button.blame-commit:focus-visible {
 /* Issue #70: the settings. */
 .settings-dialog {
   width: min(720px, calc(100% - 48px));
+  user-select: text; /* not that of the title bar, which it is in */
 }
 
 /* Always of the same height, whatever the section: a message takes its room from the settings. */

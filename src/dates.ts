@@ -38,6 +38,7 @@ const FIELDS = new Map<string, (date: Date) => string>([
   ["yy", (date) => digits(date.getFullYear() % 100, 2)],
   ["yyyy", (date) => digits(date.getFullYear(), 4)],
   ["E", (date) => format(date, { weekday: "short" })],
+  ["EE", (date) => format(date, { weekday: "short" })],
   ["EEE", (date) => format(date, { weekday: "short" })],
   ["EEEE", (date) => format(date, { weekday: "long" })],
 ]);

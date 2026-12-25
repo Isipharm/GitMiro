@@ -26,6 +26,8 @@ test("a proxy that is not used does not prevent a save", () => {
   for (const half of [{ proxy_host_name: "http://" }, { proxy_port_number: NaN }]) assert.deepEqual(toSave(draft(half), saved), draft({}));
   assert.deepEqual(toSave(draft({ proxy_host_name: "new" }), saved), draft({ proxy_host_name: "new" }));
   assert.deepEqual(toSave(draft({ proxy_host_name: "" }), saved), draft({ proxy_host_name: "" }));
+  const used = draft({ use_proxy: true, proxy_host_name: "http://new" });
+  assert.equal(findProblem(toSave(used, { ...saved, use_proxy: true }))?.setting, "proxy_host_name", "the former one does not take its place");
 });
 
 test("the scales are those that Rust takes", () => {

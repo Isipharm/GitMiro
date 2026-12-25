@@ -220,7 +220,7 @@ async function httpProxy(ports, passed) {
     asked.pipe(request({ host: "127.0.0.1", port: ports.http, path: pathname + search, method: asked.method, headers: asked.headers }, (given) => { answer.writeHead(given.statusCode, given.headers); given.pipe(answer); }));
   });
   server.on("connect", (asked, socket) => {
-    if (!known(asked)) return socket.end(`HTTP/1.1 407 No\r\nProxy-Authenticate: ${refusal["Proxy-Authenticate"]}\r\nContent-Length: 0\r\n\r\n`);
+    if (!known(asked)) return socket.end(`HTTP/1.1 407 No\r\nProxy-Authenticate: ${refusal["Proxy-Authenticate"]}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
     passed.push(`connect ${asked.url}`);
     const onward = connect(ports.https, "127.0.0.1", () => { join2(socket, onward); socket.write("HTTP/1.1 200 OK\r\n\r\n"); });
   });

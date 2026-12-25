@@ -59,6 +59,7 @@ export function findProblem(settings: Settings): { setting: keyof Settings; mess
 
 /** What is saved: a proxy that is not used may be half written, and stays as it was then. */
 export function toSave(draft: Settings, saved: Settings): Settings {
+  if (draft.use_proxy) return draft;
   const used = { ...draft, date_format_use_default: true, use_proxy: true, proxy_host_name: draft.proxy_host_name || "none" };
   return findProblem(used) ? { ...draft, proxy_host_name: saved.proxy_host_name, proxy_port_number: saved.proxy_port_number } : draft;
 }

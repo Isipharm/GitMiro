@@ -27,7 +27,7 @@ test("the system gives its format, or that of the region that Rust names", () =>
 test("a custom format is a Java pattern", () => {
   const date = new Date(2026, 6, 4);
   for (const [pattern, text] of [
-    ["dd MMM yyyy", "04 Jul 2026"], ["d/M/yy", "4/7/26"], ["EEEE d MMMM y", "Saturday 4 July 2026"], ["EEE dd.MM.yyyy", "Sat 04.07.2026"],
+    ["dd MMM yyyy", "04 Jul 2026"], ["d/M/yy", "4/7/26"], ["EEEE d MMMM y", "Saturday 4 July 2026"], ["EEE dd.MM.yyyy", "Sat 04.07.2026"], ["EE", "Sat"],
     ["d 'of' MMMM", "4 of July"], ["d 'o''clock' ''yy", "4 o'clock '26"],
   ]) assert.equal(formatPattern(pattern, date), text);
   for (const invalid of ["", "  ", "dd MMM yyyy HH", "DD", "ddd", "d 'of", "constructor", "Z"]) assert.equal(formatPattern(invalid, date), null, invalid);
