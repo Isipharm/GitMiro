@@ -463,8 +463,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     // A control disabled in this very render still holds the focus until Chromium's next frame: it counts as lost.
     const active = document.activeElement;
     if (active && active !== document.body && !active.matches(":disabled")) return;
-    // During an operation there may be no message box: its banner is the next place to act.
-    [target(), document.getElementById("commit-message"), document.querySelector<HTMLElement>(".operation-banner button:not(:disabled)")]
+    // During an operation there may be no message box: its banner is the next place to act. Beside a commit there is none.
+    [target(), document.getElementById("commit-message"), document.querySelector<HTMLElement>(".operation-banner button:not(:disabled)"), document.querySelector<HTMLElement>(".commit-list .commit-selected button")]
       .find((element) => element?.isConnected && !element.matches(":disabled"))
       ?.focus();
   });
