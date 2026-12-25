@@ -1,6 +1,6 @@
 // The diff of one file: a status file, whose lines can be staged, unstaged or discarded, or a file of a commit, only read.
 import { invoke } from "@tauri-apps/api/core";
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, memo, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { ChangedFile } from "./CommitDetails";
 import { type DiffLayout, keepLayout, parts, readLayout, sideBySide, unchangedLines, versionIds } from "./diff-layout";
@@ -14,6 +14,7 @@ import {
   toSelection,
   wholeHunk,
 } from "./diff-selection";
+import { submoduleChange } from "./submodules";
 import { type Token, highlight } from "./syntax";
 
 export type ConflictVersion = { kind: "text" | "binary" | "submodule" | "deleted" | "tooLarge"; content: string | null };
@@ -384,7 +385,7 @@ export function FileDiffContent({ file, diff, blocker, controls }: { file: DiffF
         </div>
       )}
       {diff.kind === "tooLarge" && <p className="muted" role="status">This diff exceeds the 512 KiB preview limit.</p>}
-      {diff.kind === "submodule" && <p className="muted" role="status">Submodule change</p>}
+      {diff.kind === "submodule" && <p className="muted diff-note" role="status">{submoduleChange(body ?? "")}</p>}
       {(diff.kind === "text" || diff.kind === "submodule") && (
         <>
           {diff.snapshot && (
@@ -405,7 +406,7 @@ export function FileDiffContent({ file, diff, blocker, controls }: { file: DiffF
 }
 
 /** What a commit (`source`, in words) changed in one file. Mounted with the file as its `key`: it reads that diff once. */
-export function CommitFileDiff({ path, commitId, source, file, onBack }: { path: string; commitId: string; source: string; file: ChangedFile; onBack: () => void }) {
+export function CommitFileDiff({ path, commitId, source, file, actions, onBack }: { path: string; commitId: string; source: string; file: ChangedFile; actions?: ReactNode; onBack: () => void }) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -419,6 +420,7 @@ export function CommitFileDiff({ path, commitId, source, file, onBack }: { path:
           <h2 title={file.path}>{file.path}</h2>
           <span>{source} {commitId.slice(0, 7)}{file.original && ` · renamed from ${file.original.path}`}</span>
         </div>
+        {actions}
       </header>
       {error ? <p className="error-message" role="alert">{error}</p>
         : diff ? <FileDiffContent file={{ repository: path, path: file.path, pathBytes: file.path_bytes }} diff={diff} />

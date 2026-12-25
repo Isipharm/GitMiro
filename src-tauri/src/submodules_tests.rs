@@ -233,6 +233,9 @@ fn the_parent_of_a_submodule_is_known() {
     let known = parent(&fx.folder()).unwrap().unwrap();
     let same = |path: &Path| fs::canonicalize(path).unwrap();
     assert_eq!(same(Path::new(&known)), same(&fx.parent.path));
+    // Its files show in the file explorer as those of any repository.
+    let shown = crate::reveal::reveal(&fx.folder(), b"a.txt", |_| Ok(true));
+    assert_eq!(shown, Ok(crate::reveal::Revealed::Selected));
     assert_eq!(parent(&fx.parent.path), Ok(None));
     // A repository that is only in the folder of another one.
     fx.parent.git(&["init", "--quiet", "inside"]);
