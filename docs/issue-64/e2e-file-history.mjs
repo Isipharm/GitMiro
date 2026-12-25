@@ -146,32 +146,40 @@ async function searchGroup() {
 }
 
 async function farGroup() {
-  const commits = [{ message: "Needle, the first" }, ...work_(5000), { message: "Needle, in the middle" }, ...work_(7000)];
+  const commits = [{ message: "Needle, the first" }, ...work_(10000), { message: "Needle, in the middle" }, ...work_(12000)];
   const repo = imported("far", commits);
   await openRepository(repo);
   const loaded = () => ev("return document.querySelectorAll('.commit-list li').length");
+  await ev("new PerformanceObserver((list)=>{window.longest=Math.max(window.longest||0,...list.getEntries().map((e)=>e.duration))}).observe({type:'longtask'})");
+  /** What an action costs to the page: its longest task. */
+  const cost = async (action) => { await sleep(500); await ev("window.longest=0"); await action(); await sleep(500); return Math.round(await ev("return window.longest||0")); };
   const first = await loaded();
   await ctrlF();
-  let started = Date.now(); await typed("needle");
+  const started = Date.now(); await typed("needle");
   const found = await counts("1 of 2: Needle, in the middle") && await wait(`${row(idOf(repo, "Needle, in the middle"))}`, 30000);
   await sleep(100);
   check("a result far from the commits loaded is reached at once", found && await inside(row(idOf(repo, "Needle, in the middle")), ".commit-history"), `${first} rows, then ${await loaded()}, in ${Date.now() - started} ms; ${await count()}`);
   check("in one reading", ipc.filter(({ name }) => name === "load_more_commits").length === 1, String(ipc.filter(({ name }) => name === "load_more_commits").length));
-  await ev("new PerformanceObserver((list)=>{window.longest=Math.max(window.longest||0,...list.getEntries().map((e)=>e.duration))}).observe({type:'longtask'})");
-  started = Date.now(); await enter(); await wait(row(idOf(repo, "Needle, the first")), 60000);
-  await counts("2 of 2: Needle, the first"); await sleep(100);
-  check("the oldest one of 12 000 commits too", await inside(row(idOf(repo, "Needle, the first")), ".commit-history") && await loaded() === commits.length, `${await loaded()} rows in ${Date.now() - started} ms, longest task ${Math.round(await ev("return window.longest||0"))} ms`);
-  await sleep(500); await ev("window.longest=0"); started = Date.now(); await enter(SHIFT); await counts("1 of 2: Needle, in the middle"); await sleep(300);
-  check("then going from one to the other is quick", await inside(row(idOf(repo, "Needle, in the middle")), ".commit-history"), `longest task ${Math.round(await ev("return window.longest||0"))} ms`);
+  // The rows that are loaded cost nothing to what does not change them.
+  await ev("document.getElementById('commit-message').focus()");
+  const letter = await cost(() => typed("a")), selecting = await cost(() => ev("document.querySelectorAll('.commit-list li')[3].querySelector('button').click()"));
+  check("with so many rows, a letter typed and a commit selected stay quick", letter < 100 && selecting < 300, `longest tasks ${letter} and ${selecting} ms, ${await loaded()} rows`);
+  await ev("document.querySelector('#commit-back').click()");
+
+  const rows = await loaded(), oldest = idOf(repo, "Needle, the first");
+  await ev("document.getElementById('history-search').focus()"); await enter();
+  check("too far to be listed: the details of the commit, and why", await counts("2 of 2") && await wait("document.querySelector('.commit-details h2')?.innerText.includes('Needle, the first')") && await loaded() === rows && await text(".activity") === `Commit ${oldest.slice(0, 7)} is too far back to be listed: here are its details`, await text(".activity"));
+  await shot("search-far");
+  await enter(SHIFT);
+  check("the one before shows in the list again", await counts("1 of 2: Needle, in the middle") && await inside(row(idOf(repo, "Needle, in the middle")), ".commit-history"));
 
   await look("");
   ipc.length = 0;
   for (const letter of "work 12") { await typed(letter); await sleep(260); }
-  const numbers = Array.from({ length: 7000 }, (_, index) => index + 1).filter((number) => String(number).startsWith("12"));
-  const expected = numbers.length + numbers.filter((number) => number <= 5000).length;
-  check("each letter starts a new search, which stops the one before: only the last answer shows", await counts(`1 of ${expected}: Work 1299`), `${await count()}; ${ipc.filter(({ name }) => name === "search_history").length} searches, ${ipc.filter(({ name }) => name === "stop_reading").length} stopped`);
+  const expected = commits.filter(({ message }) => message.startsWith("Work 12"));
+  check("each letter starts a new search, which stops the one before: only the last answer shows", await counts(`1 of ${expected.length}: ${expected.at(-1).message}`), `${await count()}; ${ipc.filter(({ name }) => name === "search_history").length} searches, ${ipc.filter(({ name }) => name === "stop_reading").length} stopped`);
   await look("work");
-  check("too many results: the first ones, and it says so", await counts("1 of 10000+: Work 7000") && await ev("return document.querySelector('.history-search .status-count').title") === "The oldest commits were not searched", await count());
+  check("too many results: the first ones, and it says so", await counts("1 of 10000+: Work 12000") && await ev("return document.querySelector('.history-search .status-count').title") === "The oldest commits were not searched", await count());
   await typed(" 1"); await sleep(220); await escape(); await sleep(1000);
   check("closed during a search, it stays closed", !await has("#history-search") && !await has(".commit-found"));
 }
@@ -220,6 +228,12 @@ async function blameGroup() {
   check("a window that gets the focus blames nothing again, and nothing moves", /status/.test(ran) && !/blame/.test(ran) && await ev("return document.querySelector('.blame-view .diff-hunks').scrollTop===200&&document.querySelector('.blame-block').marked"));
   write(repo, "src/order.ts", fileOf(changedLines(third, [12, "// twelve, not committed"], [13, "// saved in an editor"]))); await gainFocus();
   check("a file saved in an editor is read again", await wait("[...document.querySelectorAll('.blame-line')].some((e)=>/saved in an editor/.test(e.textContent))") && (await blame()).includes("Uncommitted change 12-13,"), await blame());
+
+  // The history of a file over its blame.
+  await ev("document.querySelector('.blame-view .diff-hunks').scrollTop=200"); await mouse(named("History of src/order.ts", UNSTAGED));
+  check("the history of the file opens over the blame", await historyOf("src/order.ts") && await shows("document.querySelector('.version-list li')") && await wait("document.querySelector('.file-history .diff-line')?.checkVisibility()", 10000) && !await shows("document.querySelector('.blame-view')"));
+  await escape();
+  check("which comes back when it closes, where it was", await shows("document.querySelector('.blame-line')") && await ev("return document.querySelector('.blame-view .diff-hunks').scrollTop") === 200 && await focused() === "History of src/order.ts", await focused());
 
   // To the commit, and back.
   await ev("document.querySelector('.blame-view .diff-hunks').scrollTop=0");
@@ -321,7 +335,8 @@ async function versionsGroup() {
     { message: "Rename and edit", more: "R \"old name.txt\" docs/new.txt\n", files: { "docs/new.txt": at([1, "one"]) } }, ...work_(25),
     { message: "Merge the side", merge: "side", more: "D old name.txt\n", files: { "docs/new.txt": at([1, "one"], [12, "twelve"]) } },
     { message: "Remove it", author: ADA, more: "D gone.txt\n" },
-    { message: "Edit in the middle", files: { "docs/new.txt": at([1, "one"], [6, "six"], [12, "twelve"]) } }, ...work_(10)]);
+    { message: "Edit in the middle", files: { "docs/new.txt": at([1, "one"], [6, "six"], [12, "twelve"]) } },
+    { message: "Copy it", files: { "docs/copy.txt": at([1, "one"], [6, "six"], [12, "twelve"]) } }, ...work_(10)]);
   const id = (subject) => idOf(repo, subject);
   write(repo, "docs/new.txt", at([1, "ONE"], [6, "six"], [12, "twelve"]));
   await openRepository(repo);
@@ -371,6 +386,9 @@ async function versionsGroup() {
   await clickOn(`${row(id("On the side"))}.querySelector('button')`); await wait(named("History of old name.txt", COMMIT));
   await mouse(named("History of old name.txt", COMMIT)); await historyOf("old name.txt");
   check("a former name: its versions until it was renamed", await versions() === "Rename and edit | removed,On the side,Base | added", await versions());
+  await escape();
+  await clickOn(`${row(id("Copy it"))}.querySelector('button')`); await mouse(named("History of docs/copy.txt", COMMIT)); await historyOf("docs/copy.txt");
+  check("a copy: its own versions, then those of the file it comes from", (await versions()).startsWith("Copy it | copied from docs/new.txt,Edit in the middle,Merge the side,") && await wait("/copied from docs\\/new\\.txt/.test(document.querySelector('.file-history .file-diff-view header')?.innerText)&&document.querySelectorAll('.file-history .diff-added').length===12"), await versions());
   await narrow(true); await sleep(300);
   check("in the smallest window, the list and the diff have their room", await ev("const v=document.querySelector('.file-versions').getBoundingClientRect(),l=document.querySelector('.version-list').getBoundingClientRect(),d=document.querySelector('.file-history .file-diff-view').getBoundingClientRect();return l.width>=200&&d.width>=300&&l.height>200&&d.right<=innerWidth+1&&document.documentElement.scrollWidth<=innerWidth"));
   await shot("file-history-narrow"); await narrow(false); await escape();
@@ -382,10 +400,10 @@ async function versionsGroup() {
   await openRepository(long);
   await mouse(named("History of many.txt", UNSTAGED)); await historyOf("many.txt");
   check("a long history comes by pages", /200\+ versions/.test(await text(".file-history > header")) && await ev("return document.querySelectorAll('.version-list code').length") === 200, flat(await text(".file-history > header")));
-  await mouse(version("Version 300")); await mouse(button(".version-list", "Load older versions"));
-  check("the next one leaves the version chosen", await wait("document.querySelectorAll('.version-list code').length===400") && await ev(`return ${version("Version 300")}.getAttribute('aria-pressed')`) === "true");
-  await mouse(button(".version-list", "Load older versions")); await wait("document.querySelectorAll('.version-list code').length===450");
-  check("then all of them", /450 versions/.test(await text(".file-history > header")) && !await has(".version-list .button"), flat(await text(".file-history > header")));
+  await mouse(version("Version 300")); await ev("document.getElementById('file-history-more').focus()"); await key("Enter", "Enter", 13, { text: "\r" });
+  check("the next one leaves the version chosen, the focus goes to the first one it brings", await wait("document.querySelectorAll('.version-list code').length===400") && await ev(`return ${version("Version 300")}.getAttribute('aria-pressed')`) === "true" && await focused() === "Version 250", await focused());
+  await ev("document.getElementById('file-history-more').focus()"); await key("Enter", "Enter", 13, { text: "\r" }); await wait("document.querySelectorAll('.version-list code').length===450");
+  check("then all of them", /450 versions/.test(await text(".file-history > header")) && !await has(".version-list .button") && await focused() === "Version 50", `${flat(await text(".file-history > header"))}, ${await focused()}`);
   await escape();
   await clickOn(`document.querySelector('.commit-list li button')`); await mouse(named("History of logo.png", COMMIT)); await historyOf("logo.png");
   check("an image has its versions, before and after", await versions() === "Second logo,First logo | added" && await wait("document.querySelectorAll('.file-history .file-diff-view img').length===2"), await versions());

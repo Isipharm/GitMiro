@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type FolderRow, folderBytes } from "./changed-files";
 import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
 import { BlameView } from "./Blame";
@@ -177,6 +177,8 @@ type CommitPage = Pick<RepositorySummary, "commits" | "has_more_commits" | "next
 
 const GRAPH_LANE_WIDTH = 18;
 const COMMIT_ROW_HEIGHT = 50;
+/** To show a commit, all those before it are loaded: up to this many, as in lib.rs. */
+const MAX_LISTED_COMMITS = 20_000;
 const REFERENCE_GROUPS: Array<{ kind: GitReference["kind"]; label: string }> = [
   { kind: "local", label: "Local branches" },
   { kind: "remote", label: "Remotes" },
@@ -226,6 +228,26 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
     </svg>
   );
 }
+
+/** Drawn again only when something in it changes: otherwise each letter typed anywhere draws all the commits loaded. */
+const CommitRow = memo(function CommitRow({ commit, className, selected, stash, colors, onSelect }: { commit: Commit; className: string; selected: boolean; stash: boolean; colors: string[]; onSelect: (id: string) => void }) {
+  return (
+    <li id={`history-commit-${commit.id}`} aria-current={selected ? "true" : undefined} className={className || undefined}>
+      <CommitGraph commit={commit} stash={stash} colors={colors} />
+      <code>{commit.id.slice(0, 7)}</code>
+      <span className="commit-refs">
+        {stash && <span className="ref-chip ref-stash">stash</span>}
+        {commit.references.map((reference) => (
+          <span className={`ref-chip ref-${reference.kind}`} key={`${reference.kind}-${reference.name}`}>
+            {reference.name}
+          </span>
+        ))}
+      </span>
+      <button type="button" className="commit-subject commit-target-button" aria-pressed={selected} onClick={() => onSelect(commit.id)}>{commit.subject}</button>
+      <span className="commit-meta">{commit.author} · {new Date(commit.date).toLocaleString()}</span>
+    </li>
+  );
+});
 
 /** What each action on whole files runs, the list the files come from, the one an open diff follows them to, its words. */
 const FILE_ACTIONS = {
@@ -1379,6 +1401,13 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
         setError(error);
       });
     }
+    if (!row && sought.position! >= MAX_LISTED_COMMITS) {
+      // So many rows would slow the page down: the details of the commit are enough, as for one that is not in the history.
+      showCommit(sought.id);
+      setActivity(`Commit ${sought.id.slice(0, 7)} is too far back to be listed: here are its details`);
+      if (sought.focus) focusTargetRef.current = () => document.getElementById("commit-back");
+      return;
+    }
     if (!row && sought.position! >= repository.next_skip && repository.has_more_commits && !loadMoreFailedRef.current) return void loadMoreCommits(sought.position);
     row?.scrollIntoView({ block: "center" });
     if (sought.focus) focusTargetRef.current = () => row?.querySelector("button");
@@ -1388,8 +1417,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   function showBlamedCommit(id: string) {
     // The commits that Git makes for a stash are not in the history: they lead to it.
     const commitId = stashes.find((stash) => stash.parents.slice(1).includes(id))?.id ?? id;
-    selectCommit(commitId);
-    setActivity(`Showing commit ${commitId.slice(0, 7)}`);
+    showCommit(commitId);
     loadMoreFailedRef.current = false;
     setSought({ id: commitId, focus: true });
   }
@@ -1522,6 +1550,12 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setCommitFile(null);
     setHistoryTargetCommit(id);
   }
+
+  // The same function for every render, for `CommitRow`: `selectCommit` only uses refs and setters.
+  const showCommit = useCallback((id: string) => {
+    selectCommit(id);
+    setActivity(`Showing commit ${id.slice(0, 7)}`);
+  }, []);
 
   function backToHistory() {
     const selection = selectedDiffRef.current;
@@ -1877,7 +1911,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               }}
             />
           )}
-          <div className="repository-layout">
+          <div className={fileHistory ? "repository-layout file-history-open" : "repository-layout"}>
             <aside className="reference-sidebar" aria-label="Repository references">
               <section className="reference-group branch-head" aria-label="HEAD">
                 <h2>HEAD</h2>
@@ -2041,7 +2075,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 onStash={openStashDialog}
               />
             </aside>
-            <section className="history-panel" aria-label="Commit history">
+            <section className={blamed && !blamed.minimized && !fileHistory ? "history-panel blame-open" : "history-panel"} aria-label="Commit history">
               {historyTargetCommit && commitFile ? (
                 <CommitFileDiff
                   key={changedFileId(commitFile)}
@@ -2229,20 +2263,15 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px` } as CSSProperties}>
                       <ol className="commit-list">
                         {repository.commits.map((commit) => (
-                          <li id={`history-commit-${commit.id}`} aria-current={historyTargetCommit === commit.id ? "true" : undefined} className={[reachableCommits && !reachableCommits.has(commit.id) ? "commit-dimmed" : "", search.mark(commit.id), historyTargetCommit === commit.id ? "commit-selected" : ""].filter(Boolean).join(" ") || undefined} key={commit.id}>
-                            <CommitGraph commit={commit} stash={stashIds.has(commit.id)} colors={theme.graphColors} />
-                            <code>{commit.id.slice(0, 7)}</code>
-                            <span className="commit-refs">
-                              {stashIds.has(commit.id) && <span className="ref-chip ref-stash">stash</span>}
-                              {commit.references.map((reference) => (
-                                <span className={`ref-chip ref-${reference.kind}`} key={`${reference.kind}-${reference.name}`}>
-                                  {reference.name}
-                                </span>
-                              ))}
-                            </span>
-                            <button type="button" className="commit-subject commit-target-button" aria-pressed={historyTargetCommit === commit.id} onClick={() => { selectCommit(commit.id); setActivity(`Showing commit ${commit.id.slice(0, 7)}`); }}>{commit.subject}</button>
-                            <span className="commit-meta">{commit.author} · {new Date(commit.date).toLocaleString()}</span>
-                          </li>
+                          <CommitRow
+                            commit={commit}
+                            className={[reachableCommits && !reachableCommits.has(commit.id) ? "commit-dimmed" : "", search.mark(commit.id), historyTargetCommit === commit.id ? "commit-selected" : ""].filter(Boolean).join(" ")}
+                            selected={historyTargetCommit === commit.id}
+                            stash={stashIds.has(commit.id)}
+                            colors={theme.graphColors}
+                            onSelect={showCommit}
+                            key={commit.id}
+                          />
                         ))}
                       </ol>
                     </div>

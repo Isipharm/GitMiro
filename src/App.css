@@ -470,14 +470,15 @@
 }
 
 /* Issue #64: the blame takes the place of the history or of the diff, and the versions of a file that of the whole repository.
-   What is under them stays on the page: it comes back with its selection, its scroll position and the control to focus. */
-.history-panel:has(> .blame-view:not(.minimized)) > :not(.blame-view),
-.history-panel:has(> .file-history) > :not(.file-history),
-.repository-layout:has(.file-history) > :not(.history-panel) {
+   What is under them stays on the page: it comes back with its selection, its scroll position and the control to focus.
+   These are classes: with :has(), each commit selected in a long history styles and lays out all of its rows again. */
+.blame-open > :not(.blame-view),
+.file-history-open > :not(.history-panel),
+.file-history-open > .history-panel > :not(.file-history) {
   display: none;
 }
 
-.repository-layout:has(.file-history) {
+.repository-layout.file-history-open {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -1607,7 +1608,7 @@ button.blame-commit:focus-visible {
     pointer-events: auto;
   }
 
-  li:has([aria-pressed="true"]) > .status-actions > .file-history-buttons {
+  .status-pane li:has([aria-pressed="true"]) > .status-actions > .file-history-buttons {
     background: var(--surface-hover);
   }
 }
