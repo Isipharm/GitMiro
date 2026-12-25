@@ -2,8 +2,9 @@
 //! credential helper or a key of the user.
 use super::*;
 use crate::{
-    Collect, Stop, branches, execute_asking, fetch, file_version, git_command, interactive_rebase,
-    push, regression_tests::TempRepo, remotes, stderr_text, stdout_text, test_dirs::TempDir,
+    Collect, ConflictSide, Stop, branches, conflict_blocks::tests::conflicted, conflict_side,
+    execute_asking, fetch, file_version, git_command, interactive_rebase, push,
+    regression_tests::TempRepo, remotes, stderr_text, stdout_text, tags, test_dirs::TempDir,
 };
 use serde_json::{Value, json};
 use std::{
@@ -801,18 +802,30 @@ fn the_download_of_an_image_can_ask() {
     assert_eq!(typed.join().unwrap()[1]["again"], false);
 }
 
-/// Git LFS may have files to download when the branch changes. Here, their content is the answer.
+/// Git LFS may have to download the files that Git writes. Here, their content is the answer. Returns what names the questions.
+fn large_files(repo: &TempRepo) -> String {
+    let name = slashed(&repo.path);
+    let ask = format!("\"$GITMIRO_PROGRAM\" 'large file of {name}: '");
+    repo.git(&["config", "filter.large.smudge", &ask]);
+    repo.git(&["config", "filter.large.clean", "echo pointer"]);
+    ASKING.set(true);
+    name
+}
+
+fn large_file(repo: &TempRepo) -> String {
+    let written = fs::read_to_string(repo.path.join("a.bin")).unwrap();
+    written.trim_end().to_owned()
+}
+
 #[test]
 fn a_change_of_branch_can_ask() {
     let repo = TempRepo::new();
     repo.commit_file(".gitattributes", "*.bin filter=large\n", "one");
     repo.git(&["switch", "--quiet", "-c", "other"]);
     repo.commit_file("a.bin", "pointer\n", "two");
+    repo.git(&["tag", "v1"]);
     repo.git(&["switch", "--quiet", "-"]);
-    let name = slashed(&repo.path);
-    let ask = format!("\"$GITMIRO_PROGRAM\" 'large file of {name}: '");
-    repo.git(&["config", "filter.large.smudge", &ask]);
-    ASKING.set(true);
+    let name = large_files(&repo);
     for args in [
         &["switch", "--quiet", "other"][..],
         &["reset", "--quiet", "--hard"],
@@ -821,9 +834,33 @@ fn a_change_of_branch_can_ask() {
         let typed = user(&name, &[Some("content")]);
         assert_eq!(branches::run(&repo.path, args, "test"), None);
         typed.join().unwrap();
-        let written = fs::read_to_string(repo.path.join("a.bin")).unwrap();
-        assert_eq!(written.trim_end(), "content");
+        assert_eq!(large_file(&repo), "content");
     }
+
+    repo.git(&["switch", "--quiet", "-"]);
+    let prepared = tags::prepare_checkout(&repo.path, "refs/tags/v1").unwrap();
+    let token = prepared.token.clone();
+    let typed = user(&name, &[Some("content")]);
+    tags::checkout(&repo.path, &prepared, &tags::Confirmation { token }).unwrap();
+    typed.join().unwrap();
+    assert_eq!(large_file(&repo), "content");
+}
+
+#[test]
+fn a_side_of_a_conflict_can_ask() {
+    let same = Some(&b"*.bin filter=large\n"[..]);
+    let repo = conflicted(&[
+        (".gitattributes", same, same, same),
+        ("a.bin", Some(b"base\n"), Some(b"mine\n"), Some(b"theirs\n")),
+    ]);
+    let name = large_files(&repo);
+    let token = conflict_side::token(&repo.path, b"a.bin").unwrap();
+    // Git reads it, then writes it: Git LFS downloads it once.
+    let typed = user(&name, &[Some("content"), Some("content")]);
+    let side = ConflictSide::Incoming;
+    conflict_side::keep_side(&repo.path, b"a.bin", side, &token).unwrap();
+    typed.join().unwrap();
+    assert_eq!(large_file(&repo), "content");
 }
 
 /// Git asks for the passphrase of a client certificate as for a password, without a server.

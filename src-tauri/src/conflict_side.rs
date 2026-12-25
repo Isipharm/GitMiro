@@ -11,9 +11,9 @@ use crate::conflict_blocks::{
     Backup, IndexLock, fault, hex, object_id, snapshot_token, split_index,
 };
 use crate::{
-    Collect, ConflictSide, ConflictStage, RepositoryStatus, check_git_path, execute_ok, git_in,
-    git_path_os_string, has_conflict_stages, index_stages, repository_status, reveal::Revealed,
-    stdout_text,
+    Collect, ConflictSide, ConflictStage, RepositoryStatus, check_git_path, credentials::Session,
+    execute_asking, execute_ok, git_in, git_path_os_string, has_conflict_stages, index_stages,
+    repository_status, reveal::Revealed, stdout_text, succeeded,
 };
 use std::{
     collections::BTreeMap,
@@ -349,12 +349,18 @@ fn checkout_object_id(root: &Path, path_bytes: &[u8], blob: &str) -> Result<Stri
     path.push(git_path_os_string(path_bytes)?);
     let mut cat = git_in(root, &["cat-file", "--filters"]);
     cat.arg(path).arg(blob).stderr(Stdio::null());
+    // Git LFS may have to download it.
+    let prompts = Session::open(&mut cat, false);
     let mut cat = cat
         .spawn()
         .map_err(|error| format!("Could not start Git: {error}"))?;
     let mut hash = git_in(root, &["hash-object", "--no-filters", "--stdin"]);
     hash.stdin(cat.stdout.take().expect("piped by git_in"));
-    let hashed = execute_ok(hash, Collect::default());
+    let options = Collect {
+        prompts,
+        ..Collect::default()
+    };
+    let hashed = execute_ok(hash, options);
     let converted = cat.wait().is_ok_and(|status| status.success());
     let id = stdout_text(&hashed?);
     if !converted || !crate::is_object_id(&id) {
@@ -372,7 +378,9 @@ fn checkout_index(root: &Path, path_bytes: &[u8], index: &Path) -> Result<(), St
     command
         .arg(git_path_os_string(path_bytes)?)
         .env("GIT_INDEX_FILE", index);
-    execute_ok(command, Collect::default()).map(drop)
+    execute_asking(command, Collect::default())
+        .and_then(succeeded)
+        .map(drop)
 }
 
 #[cfg(test)]
