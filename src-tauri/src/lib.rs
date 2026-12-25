@@ -576,6 +576,10 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
     };
     let (stdout, stdout_truncated) = drain(&stdout_rx, "Git output")?;
     let (mut stderr, stderr_truncated) = drain(&stderr_rx, "Git error output")?;
+    #[cfg(windows)]
+    {
+        stderr = in_utf8(&stderr);
+    }
     if let Some(answers) = answers {
         credentials::settle(answers, &stderr);
     }
@@ -696,6 +700,31 @@ fn stdout_text(output: &Output) -> String {
 
 fn stderr_text(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).trim().to_owned()
+}
+
+/// What Git says in UTF-8, with the messages of Windows that it quotes: those are in the code page of the system (issue #101).
+/// Word by word: they may follow, on the same line, a URL that `remotes::redact_text` must still find.
+#[cfg(windows)]
+fn in_utf8(stderr: &[u8]) -> Vec<u8> {
+    use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
+    let words = stderr.split_inclusive(|byte| matches!(byte, b' ' | b'\n'));
+    let read = |word: &[u8]| {
+        let error = std::str::from_utf8(word).err();
+        // It is UTF-8, or only misses its end, where it was cut.
+        if error.and_then(|error| error.error_len()).is_none() {
+            return word.to_vec();
+        }
+        let mut text = vec![0; word.len()]; // a character takes at least one byte
+        let size = word.len() as i32; // `MAX_GIT_STDERR_BYTES` at most
+        // SAFETY: `size` is that of both.
+        let length =
+            unsafe { MultiByteToWideChar(CP_ACP, 0, word.as_ptr(), size, text.as_mut_ptr(), size) };
+        match length {
+            0 => word.to_vec(), // it failed
+            length => String::from_utf16_lossy(&text[..length as usize]).into_bytes(),
+        }
+    };
+    words.flat_map(read).collect()
 }
 
 /// Stdout of a Git that succeeded, `None` when it failed silently (`--quiet` on a missing ref), else its error.
@@ -4330,6 +4359,23 @@ mod tests {
         repository_root, repository_status, resolve_conflict_side, stage_status_paths,
         unstage_status_paths, validate_graph_state, write_commit_message,
     };
+
+    #[cfg(windows)]
+    #[test]
+    fn the_messages_of_windows_keep_their_accents() {
+        use windows_sys::Win32::Globalization::GetACP;
+        // SAFETY: it only gives a number.
+        if unsafe { GetACP() } != 1252 {
+            return; // these bytes are other letters there
+        }
+        // What Git writes itself is in UTF-8, such as the URL; the end of the last line is cut.
+        let says = r"alias.says=!printf 'fatal: https://h/voil\303\240?token=x: La cha\356ne n\222est pas approuv\351e\n\303\251\303' >&2; exit 1";
+        let error = super::git_text(&std::env::temp_dir(), &["-c", says, "says"]).unwrap_err();
+        assert_eq!(
+            error,
+            "fatal: https://h/voilà?token=x: La chaîne n’est pas approuvée\né\u{fffd}"
+        );
+    }
 
     #[test]
     fn caps_reader_output_and_reports_truncation() {
