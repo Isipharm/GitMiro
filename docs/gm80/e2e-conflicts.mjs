@@ -190,7 +190,7 @@ async function saveTheme(mode) {
 
 try {
   await launch();
-  await ev(`localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(repo)}]))`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(repo)}]))`);
   await send("Page.reload");
   await waitFor("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");

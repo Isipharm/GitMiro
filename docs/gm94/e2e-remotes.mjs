@@ -192,7 +192,7 @@ async function type(id, value) {
   await send("Input.insertText", { text: value });
 }
 async function openRecent(path) {
-  await ev(`localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(path)}]))`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(path)}]))`);
   await send("Page.reload");
   await waitFor("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");
@@ -349,7 +349,7 @@ try {
   await press("Escape");
   await closed();
 
-  // Cancel: a remote that never answers; progress per remote, no percentage; Open another blocked meanwhile.
+  // Cancel: a remote that never answers; progress per remote, no percentage.
   git("remote", "add", "slow", `http://127.0.0.1:${silentPort}/x.git`);
   await ev(`${button(".remotes-group > .branch-actions", "Reload")}.click()`);
   check("slow listed after Reload", await waitFor(remoteItem("slow")));
@@ -362,8 +362,7 @@ try {
     && await ev("const p=document.querySelector('.fetch-panel progress'); return !!p && !p.hasAttribute('value')"));
   check("progress panel busy, no percentage", await ev("return document.querySelector('.fetch-panel').getAttribute('aria-busy') === 'true' && !document.querySelector('.fetch-panel').textContent.includes('%')"));
   check("focus on Cancel fetch", await waitFor("document.activeElement?.id === 'fetch-cancel'"));
-  check("Open another, Add remote and remote actions blocked during the fetch", await ev(`return ${button(".repository-toolbar", "Open another")}.disabled
-    && document.getElementById('remote-add').disabled && ${button(".remote-details", "Edit…")}.disabled`));
+  check("Add remote and remote actions blocked during the fetch", await ev(`return document.getElementById('remote-add').disabled && ${button(".remote-details", "Edit…")}.disabled`));
   check("staging and the commit box stay available", await ev("return !document.getElementById('commit-message').disabled"));
   await shot("6-fetch-running");
   await press("Enter");
@@ -371,7 +370,6 @@ try {
   check("cancelled", await fetchDone() && (await text(".fetch-panel")).includes("Fetch cancelled") && (await text(".fetch-panel")).includes("slow cancelled while running"), await text(".fetch-panel"));
   check("cancel changed no local state", local() === before && remoteRefs("slow") === "");
   check("focus moves to the result after a keyboard cancel", (await active()) === "fetch-summary", await active());
-  check("Open another available again", await ev(`return !${button(".repository-toolbar", "Open another")}.disabled`));
 
   // Themes: the same sidebar in the light and dark presets (preview only, nothing saved).
   await selectRemote("secret");

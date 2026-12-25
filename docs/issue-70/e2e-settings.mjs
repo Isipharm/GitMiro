@@ -203,7 +203,7 @@ async function gitGroup() {
   await clickOn(button(DIALOG, "Normal push")); check("unless it is changed", await text(`${DIALOG} h2`) === "Push branch"); await escape();
   git(repo, "switch", "-qc", "new"); await openRepository(repo); await clickOn(PUSH); await wait(`document.querySelector('${DIALOG} h2')`);
   check("a branch that the remote does not have starts with a normal one", await text(`${DIALOG} h2`) === "Push branch"); await escape();
-  await clickOn(button(".repository-toolbar", "Clone"));
+  await clickOn("document.querySelector('.tab-new')"); await clickOn(button(".welcome-panel", "Clone"));
   check("a clone goes to the folder of the settings", await ev(`return ${id("clone-parent")}.value`) === work); await escape();
 }
 

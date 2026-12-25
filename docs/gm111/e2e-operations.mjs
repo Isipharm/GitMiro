@@ -114,7 +114,7 @@ async function shot(name) {
   }
 }
 async function openRepository(repo) {
-  await ev(`localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(repo)}]))`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(repo)}]))`);
   await cdp("Page.reload"); await sleep(200);
   await wait("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");
