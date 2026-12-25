@@ -10,6 +10,7 @@ import { cloneDestination, cloneFolderName } from "./clone";
 import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict-blocks";
 import { ConflictResolver } from "./ConflictResolver";
 import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
+import { Credentials } from "./CredentialDialog";
 import { showModal } from "./dialog";
 import { type ConflictVersion, type FileDiff, CommitFileDiff, FileDiffContent } from "./DiffView";
 import { ActionButtons, type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
@@ -1740,6 +1741,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
 
   return (
     <main className="app-shell" aria-label="GitMiro">
+      {/* First in the document: Escape answers the first open dialog, and this one opens above the others. */}
+      <Credentials />
       <header className="titlebar" data-tauri-drag-region>
         <span className="wordmark">GitMiro</span>
         <p className="activity" role="status">{activity}</p>

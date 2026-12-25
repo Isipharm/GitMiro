@@ -10,8 +10,9 @@
 //! stashes or overwrites an ignored file (`--no-overwrite-ignore`).
 
 use crate::{
-    Collect, MAX_HISTORY_REFS_BYTES, conflict_blocks::fault, execute, execute_ok, git_in,
-    git_output, history_head, is_object_id, optional_text, parse_status, stderr_text, stdout_text,
+    Collect, MAX_HISTORY_REFS_BYTES, conflict_blocks::fault, execute, execute_asking, execute_ok,
+    git_in, git_output, history_head, is_object_id, optional_text, parse_status, stderr_text,
+    stdout_text,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -994,7 +995,7 @@ fn local_branch<'a>(
 /// Runs Git and returns its error, also when it could not start or its outcome was lost (`point`: a fault injected
 /// after Git ran). The caller reads the repository again either way.
 pub(crate) fn run(root: &Path, args: &[&str], point: &'static str) -> Option<String> {
-    let ran = execute(git_in(root, args), Collect::default()).and_then(|(output, _)| {
+    let ran = execute_asking(git_in(root, args), Collect::default()).and_then(|(output, _)| {
         fault(point)
             .map(|()| output)
             .map_err(|error| error.to_string())

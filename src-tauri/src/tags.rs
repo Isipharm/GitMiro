@@ -1,8 +1,8 @@
 //! GM-102: faithful local tag listing and explicit, snapshot-bound local tag mutations.
 
 use crate::{
-    Collect, MAX_HISTORY_REFS_BYTES, execute, execute_ok, git_in, is_object_id, stderr_text,
-    stdout_text,
+    Collect, MAX_HISTORY_REFS_BYTES, execute, execute_asking, execute_ok, git_in, is_object_id,
+    stderr_text, stdout_text,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -1039,7 +1039,7 @@ fn prepare_annotated_object(
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let output = execute(
+    let output = execute_asking(
         command,
         Collect {
             input: Some(request.message.as_deref().unwrap_or_default().as_bytes()),
@@ -1462,7 +1462,7 @@ pub(crate) fn checkout(
     let commit = now.commit_id.as_str();
     // The object id, not the tag name: a tag moved after this point does not change what is checked out.
     // GIT_NO_LAZY_FETCH and GIT_NO_REPLACE_OBJECTS (git_tags_in): no implicit fetch, no replaced tree.
-    let error = match execute(
+    let error = match execute_asking(
         git_tags_in(
             root,
             &[

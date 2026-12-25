@@ -12,8 +12,8 @@
 //! is claimed when they cannot be read.
 
 use crate::{
-    CLONE_PROTOCOLS, Collect, MAX_HISTORY_REFS_BYTES, Stop, execute, execute_ok, git_in,
-    looks_like_option, network_error,
+    CANCELLED, CLONE_PROTOCOLS, Collect, MAX_HISTORY_REFS_BYTES, Stop, execute_asking, execute_ok,
+    git_in, looks_like_option, network_error,
     remotes::{self, REF_FORMAT, RemoteRef, State},
 };
 use serde::Serialize;
@@ -225,8 +225,8 @@ pub(crate) struct Context<'a> {
 }
 
 /// Fetches `remote`, or every remote in config order when `None`, one after the other: a failed or refused remote does
-/// not stop the next ones, a cancel stops the running one and starts no other. `Err` only when nothing ran (stale
-/// token, unknown remote, unreadable remotes).
+/// not stop the next ones, nor does one whose question the user cancelled; a cancel stops the running one and starts no
+/// other. `Err` only when nothing ran (stale token, unknown remote, unreadable remotes).
 pub(crate) fn fetch(
     root: &Path,
     token: &str,
@@ -503,7 +503,7 @@ pub(crate) fn fetch_one(
     // Its own process group, so a cancel also stops its transport, index-pack and credential helper.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let ran = execute(
+    let ran = execute_asking(
         command,
         Collect {
             allow_truncated_stdout: true,
@@ -525,7 +525,7 @@ pub(crate) fn fetch_one(
             };
             (outcome, Some(error))
         }
-        Err(_) if context.cancel.load(Ordering::Relaxed) => {
+        Err(error) if error == CANCELLED => {
             (Outcome::Cancelled, Some("Fetch cancelled".to_owned()))
         }
         Err(error) => (Outcome::Failed, Some(error.clone())),
