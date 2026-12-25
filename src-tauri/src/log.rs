@@ -8,7 +8,7 @@
 //!
 //! One thread writes the lines: a slow disk delays no operation, and a line that cannot be written is lost without a word.
 
-use crate::{CANCELLED, askpass, conflict_blocks, remotes, reveal};
+use crate::{askpass, conflict_blocks, remotes, reveal};
 use std::{
     cell::RefCell,
     cmp::Reverse,
@@ -33,9 +33,10 @@ const MAX_CHARS: usize = 1000;
 /// update, with the reason.
 const ERRORS: [&str; 5] = ["fatal: ", "error: ", "gpg: ", "ssh: ", "!\t"];
 /// How GitMiro ends an error that is no failure: the user stopped the operation, or nobody waits for this reading any more.
-const STOPPED: [&str; 4] = [
-    CANCELLED,
-    "was cancelled",
+const STOPPED: [&str; 5] = [
+    "cancelled",
+    "Cancelled",
+    "Cancelled. Nothing was changed",
     "Cancelled. Nothing was deleted",
     "This reading was stopped",
 ];
@@ -146,8 +147,10 @@ pub(crate) fn last_printed() -> String {
 fn described(failure: &str, repository: &Path, error: &str) -> Option<String> {
     let (cause, left_out) =
         PRINTED.with_borrow(|printed| cause(error, printed.as_deref().unwrap_or_default()));
-    // Git says the first one, among its own errors, for a commit that the user did not want to sign.
-    if error.contains(askpass::CANCELLED) || STOPPED.iter().any(|end| cause.ends_with(end)) {
+    // Git says it, among its own errors, of a commit that the user did not want to sign.
+    let unsigned = error.contains(askpass::CANCELLED);
+    let last = cause.lines().last().unwrap_or_default();
+    if unsigned || (!is_error(last) && STOPPED.iter().any(|end| last.ends_with(end))) {
         return None;
     }
     let repository = cut(&format!("{repository:?}"));
@@ -158,13 +161,16 @@ fn described(failure: &str, repository: &Path, error: &str) -> Option<String> {
     Some(text)
 }
 
+fn is_error(line: &str) -> bool {
+    ERRORS.iter().any(|start| line.starts_with(start))
+}
+
 /// `error` without the lines of `printed` that do not start as the errors of Git do, and the number of these lines.
 fn cause(error: &str, printed: &[String]) -> (String, usize) {
     let lines = |text: &str| -> Vec<String> {
         let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
         lines.map(masked).collect()
     };
-    let is_error = |line: &str| ERRORS.iter().any(|start| line.starts_with(start));
     let printed = printed.iter().flat_map(|text| lines(text));
     let others: HashSet<_> = printed.filter(|line| !is_error(line)).collect();
     // The first one and the last one are often inside a sentence of GitMiro. A shorter one is no secret, and could be any word.

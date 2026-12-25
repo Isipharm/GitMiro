@@ -156,8 +156,23 @@ fn what_was_stopped_is_no_failure() {
     let search = || history_search::search(&repo.path, &refs, "a", None, &stop);
     let (found, log) = logged(search);
     assert!(found.is_err() && log.is_empty());
-    let branch = "fatal: invalid reference: cancelled";
-    assert!(described("Could not", Path::new("C:/repo"), branch).is_some());
+    let told = |error| described("Could not", Path::new("C:/repo"), error).is_some();
+    for stopped in [
+        "it was cancelled",
+        "libs/a: Cancelled. Nothing was changed",
+        "libs/a: it is at the recorded commit, but not 'b' inside it: Cancelled",
+        "Cancelled. Nothing was deleted",
+    ] {
+        assert!(!told(stopped), "{stopped}");
+    }
+    // What a cancel leaves behind is worth a line.
+    for failed in [
+        "Cancelled. Remove what is left of it in C:/a",
+        "Cancelled, but 'origin' may have deleted it already: fetch to know",
+        "fatal: invalid reference: cancelled",
+    ] {
+        assert!(told(failed), "{failed}");
+    }
 }
 
 #[test]

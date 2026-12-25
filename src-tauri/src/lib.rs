@@ -9,7 +9,7 @@ use std::{
     process::{Child, Command, Output, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -42,6 +42,7 @@ mod remotes;
 mod reveal;
 mod settings;
 mod stash;
+mod submodules;
 mod tags;
 
 const MAX_GIT_STDOUT_BYTES: usize = 512 * 1024;
@@ -293,6 +294,9 @@ struct StatusEntry {
     kind: StatusKind,
     /// A submodule, before or after the change: nothing that discards it touches its folder.
     submodule: bool,
+    /// The submodule is at another commit than the recorded one, or its own files changed (issue #69).
+    other_commit: bool,
+    changed_inside: bool,
 }
 
 /// The files to stage, unstage or discard. Everything has to be asked for by name: a missing or empty list never means it.
@@ -785,6 +789,8 @@ fn parse_status(output: &[u8], truncated: bool) -> Result<RepositoryStatus, Stri
             add_status_entry(entries, code, fields[field_count - 1], original_path)?;
             for entry in &mut entries[start..] {
                 entry.submodule = fields[2].starts_with(b"S");
+                entry.other_commit = fields[2].starts_with(b"SC");
+                entry.changed_inside = fields[2].iter().any(|flag| b"MU".contains(flag));
             }
         }
     }
@@ -825,6 +831,8 @@ fn status_entry(path: &[u8], kind: StatusKind) -> StatusEntry {
         path_bytes: path.to_vec(),
         kind,
         submodule: false,
+        other_commit: false,
+        changed_inside: false,
     }
 }
 
@@ -1189,6 +1197,7 @@ fn diff_command(path: &Path, args: &[&str]) -> Command {
         "--no-relative",
         "--no-renames",
         "--submodule=short",
+        "--ignore-submodules=none", // as the status, which lists one whose only change is a new file
         "--full-index",
         "--unified=3",
         "--inter-hunk-context=0",
@@ -1246,7 +1255,9 @@ fn parse_file_diff(stdout: Vec<u8>, path_bytes: &[u8]) -> FileDiff {
     // patch is scanned, since a type change prints a second file header after the first one's hunks; hunk lines
     // start with ' ', '+' or '-', so they never look like a mode line. A symlink stays `Text` (its target is
     // readable) but gets no hunks: it can only be staged as a whole file.
-    let (kind, hunks) = if header_modes(&patch).any(|mode| mode == "160000") {
+    // A submodule still at its commit, whose own files changed, has no mode there: only the ids of a file would be missing.
+    let same_commit = snapshot.len() < patch.len() && !snapshot.contains("\nindex ");
+    let (kind, hunks) = if same_commit || header_modes(&patch).any(|mode| mode == "160000") {
         (FileDiffKind::Submodule, Vec::new())
     } else if header_modes(&patch).any(|mode| mode == "120000") {
         (FileDiffKind::Text, Vec::new())
@@ -2461,6 +2472,8 @@ struct AppState(Arc<AppStateInner>);
 #[derive(Default)]
 struct AppStateInner {
     open_root: Mutex<Option<String>>,
+    /// How many times `open_repository` was called.
+    openings: AtomicUsize,
     /// Serializes index and COMMIT_EDITMSG writers (stage, unstage, resolve, commit, draft saves).
     mutation: Mutex<()>,
     /// Set by `cancel_clone`, cleared when a clone starts.
@@ -2502,6 +2515,29 @@ impl AppState {
             Err("This repository is not the open repository; open it again".to_owned())
         }
     }
+
+    /// The repository at `root` is now the open one, unless `open_repository` was called again since this call, which is
+    /// the `opening`th: the page may read a repository again while the user opens another one, and that read may end last.
+    fn opened(&self, opening: usize, root: &str) {
+        if self.0.openings.load(Ordering::Relaxed) != opening {
+            return;
+        }
+        let previous = self
+            .0
+            .open_root
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(root.to_owned());
+        // Re-reading the same repository (a refresh) keeps a pending push or tag publication and its
+        // verification token: each is bound to its root and revalidated before use (GM-103).
+        if previous.as_deref() != Some(root) {
+            *self
+                .0
+                .pending_push
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = push::Pending::default();
+        }
+    }
 }
 
 #[tauri::command]
@@ -2510,6 +2546,7 @@ async fn open_repository(
     path: String,
 ) -> Result<RepositorySummary, String> {
     let state = state.inner().clone();
+    let opening = state.0.openings.fetch_add(1, Ordering::Relaxed) + 1;
     log::operation("Could not open the repository", path.clone(), move || {
         let summary = repository_summary(Path::new(&path))?;
         let _mutation = state
@@ -2519,21 +2556,7 @@ async fn open_repository(
             .unwrap_or_else(PoisonError::into_inner);
         no_repository_switch_running(&state)?;
         // summary.path is the root Git reported; reusing it saves a Git spawn.
-        let previous = state
-            .0
-            .open_root
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .replace(summary.path.clone());
-        // Re-reading the same repository (a refresh) keeps a pending push or tag publication and its
-        // verification token: each is bound to its root and revalidated before use (GM-103).
-        if previous.as_deref() != Some(summary.path.as_str()) {
-            *state
-                .0
-                .pending_push
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner) = push::Pending::default();
-        }
+        state.opened(opening, &summary.path);
         Ok(summary)
     })
     .await
@@ -3677,6 +3700,8 @@ fn no_repository_switch_running(state: &AppState) -> Result<(), String> {
         Err("A push is running: wait for it to finish or cancel it".to_owned())
     } else if state.0.fetches.pull_running() {
         Err("A pull is running: wait for it to finish".to_owned())
+    } else if state.0.fetches.submodule_running() {
+        Err("A submodule is being changed: wait for it to finish or cancel it".to_owned())
     } else {
         Ok(())
     }
@@ -3689,6 +3714,11 @@ fn no_pull_running(state: &AppState) -> Result<(), String> {
         Err("A push is running: wait for it to finish or cancel it. Nothing was changed".to_owned())
     } else if state.0.fetches.pull_running() {
         Err("A pull is running: wait for it to finish. Nothing was changed".to_owned())
+    } else if state.0.fetches.submodule_running() {
+        Err(
+            "A submodule is being changed: wait for it to finish or cancel it. Nothing was changed"
+                .to_owned(),
+        )
     } else {
         Ok(())
     }
@@ -3915,6 +3945,69 @@ async fn pull_branch(
     .await
 }
 
+/// The submodules of the index (issue #69).
+#[tauri::command]
+async fn list_submodules(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<Vec<submodules::Submodule>, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read the submodules",
+        submodules::list,
+    )
+    .await
+}
+
+/// The repository that the open one is a submodule of.
+#[tauri::command]
+async fn parent_repository(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<Option<String>, String> {
+    in_open_repository(state, path, false, "Could not read the parent", |root| {
+        submodules::parent(root)
+    })
+    .await
+}
+
+/// What deleting the submodule at `submodule` would lose. Changes nothing.
+#[tauri::command]
+async fn submodule_losses(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    submodule: Vec<u8>,
+) -> Result<submodules::Losses, String> {
+    in_open_repository(
+        state,
+        path,
+        false,
+        "Could not read the submodule",
+        move |root| submodules::losses(root, &submodule),
+    )
+    .await
+}
+
+/// Adds, updates, synchronizes or deletes a submodule (issue #69). `operation_id` is what `cancel_fetch` names, while Git
+/// downloads; the slot is shared with fetches.
+#[tauri::command]
+async fn change_submodule(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    action: submodules::Action,
+    operation_id: String,
+) -> Result<(), String> {
+    let state = state.inner().clone();
+    log::operation(action.failure(), path.clone(), move || {
+        let running = state.0.fetches.start_submodule(&operation_id)?;
+        let root = state.open_root(&path)?;
+        submodules::change(Path::new(&root), &action, &sync_context(&state, &running))
+    })
+    .await
+}
+
 /// Deletes on its remote the branch that `refname` follows, unless it no longer is at `expected_id` there (issue #61). Other
 /// writers wait for it, and `cancel_fetch` names it by `operation_id`, as for a push.
 #[tauri::command]
@@ -4105,6 +4198,10 @@ pub fn run() {
             push_confirmed,
             push_recheck_remote,
             pull_branch,
+            list_submodules,
+            parent_repository,
+            submodule_losses,
+            change_submodule,
             prepare_operation_action,
             confirm_operation_action,
             load_settings,
@@ -5525,6 +5622,13 @@ mod regression_tests {
         assert!(state.open_root(opened_path).is_ok());
         assert!(state.open_root(other_path).is_err());
         assert!(state.open_root("Z:/does/not/exist").is_err());
+
+        // The other one is opened while this one is read again, which ends last.
+        state.0.openings.store(2, super::Ordering::Relaxed);
+        state.opened(2, &repository_root(Path::new(other_path)).unwrap());
+        state.opened(1, &repository_root(Path::new(opened_path)).unwrap());
+        assert!(state.open_root(other_path).is_ok());
+        assert!(state.open_root(opened_path).is_err());
     }
 
     #[test]
