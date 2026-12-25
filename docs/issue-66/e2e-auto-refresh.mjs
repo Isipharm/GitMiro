@@ -155,8 +155,12 @@ async function quietGroup() {
   check("and hardly any Git process", processes() - started <= 3, `${processes() - started} processes`);
   await shows("a tracked file of an ignored folder counts", () => write(repo, "target/kept.txt", "changed\n"), lists("", "Modified target/kept.txt"));
 
-  // The same content written again: something is read, nothing moves.
-  await ev("window.moved=[];window.observer=new MutationObserver((list)=>window.moved.push(...list.map((m)=>m.type+' '+(m.target.className||m.target.nodeName))));observer.observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true})");
+  // The same content written again: something is read, nothing moves. React writes the attributes of a field again at each
+  // render, and ends on the same values: only what is not as it was before counts.
+  await ev(`window.moved=[];window.observer=new MutationObserver((list)=>{
+    const same=(m)=>m.type==='attributes'&&list.find((first)=>first.target===m.target&&first.attributeName===m.attributeName).oldValue===m.target.getAttribute(m.attributeName);
+    moved.push(...list.filter((m)=>!same(m)).map((m)=>m.type+' '+(m.attributeName||'')+' '+(m.target.className||m.target.nodeName)));
+  });observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeOldValue:true,characterData:true})`);
   from = ipc.length;
   write(repo, "target/kept.txt", "changed\n"); git(repo, "fetch", "-q", ".");
   await sleep(1500); await calm();
