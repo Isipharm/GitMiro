@@ -199,14 +199,14 @@ const MODES = ["system", "light", "dark", "dark_blue", "custom"];
 async function openThemeDialog() {
   await ev("document.querySelector('.titlebar-button').focus()");
   await press("Enter");
-  await waitFor("document.querySelector('.theme-dialog[open]')");
+  await waitFor("document.querySelector('.settings-dialog[open]')");
 }
 async function chooseMode(mode) {
   await ev("document.getElementById('theme-mode').focus()");
   await press("Home");
   for (let i = 0; i < MODES.indexOf(mode); i++) await press("ArrowDown");
 }
-const themeButton = (label) => ev(`[...document.querySelectorAll('.theme-dialog button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
+const themeButton = (label) => ev(`[...document.querySelectorAll('.settings-dialog button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
 const powershell = (script) => execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim();
 /** Explorer windows open on a folder of the work directory: "folder|selected,items" lines. */
 const workWin = work.replaceAll("/", "\\");
@@ -411,12 +411,12 @@ try {
   const secondPane = await ev("return document.activeElement?.closest('aside, section')?.getAttribute('aria-label')");
   check("F6 moves between panes", !!firstPane && !!secondPane && firstPane !== secondPane, `${firstPane} > ${secondPane}`);
 
-  // 11. GM-79: Dark Blue saved as version 2, a custom preview cancelled, the new dialog in Dark Blue.
+  // 11. GM-79: Dark Blue saved as version 3, a custom preview cancelled, the new dialog in Dark Blue.
   await openThemeDialog();
   await chooseMode("dark_blue");
   await themeButton("Save");
-  await waitFor("!document.querySelector('.theme-dialog')");
-  check("Dark Blue saved as version 2", stored()?.version === 2 && stored()?.theme === "dark_blue", JSON.stringify(stored()));
+  await waitFor("!document.querySelector('.settings-dialog')");
+  check("Dark Blue saved as version 3", stored()?.version === 3 && stored()?.theme === "dark_blue", JSON.stringify(stored()));
   const savedText = readFileSync(settingsFile, "utf8");
   await openThemeDialog();
   await chooseMode("custom");

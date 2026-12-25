@@ -198,9 +198,9 @@ async function openRecent(path) {
   await ev("document.querySelector('.recent-repository').click()");
   return waitFor("document.querySelector('.remotes-group button[aria-expanded]')");
 }
-/** Shows the page in a preset theme through the theme dialog's preview, then puts the saved one back (nothing saved). */
+/** Shows the page in a preset theme through the preview of the settings, then puts the saved one back (nothing saved). */
 async function themedShot(mode, name) {
-  await ev(`${button(".titlebar", "Theme")}.click()`);
+  await ev(`${button(".titlebar", "Settings")}.click()`);
   await waitFor("document.getElementById('theme-mode')");
   await ev(`const s=document.getElementById('theme-mode'); s.value=${JSON.stringify(mode)}; s.dispatchEvent(new Event('change', { bubbles: true }))`);
   await waitFor(`document.documentElement.dataset.theme === ${JSON.stringify(mode)}`);
