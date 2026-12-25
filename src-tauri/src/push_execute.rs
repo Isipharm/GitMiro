@@ -61,28 +61,24 @@ pub(crate) struct PushReport {
 }
 
 impl PushReport {
-    /// For the log: what the remote does not have after this push, or may not have, and what failed here once it has it.
+    /// What the remote does not have after this push, or may not have, and why, for the log.
     fn failure(&self) -> Option<String> {
-        let mut lines = match self.outcome {
-            Outcome::LeaseStale
-            | Outcome::NonFastForward
-            | Outcome::HookRejected
-            | Outcome::ServerRejected => vec![format!("{:?}", self.outcome), log::last_printed()],
-            Outcome::RemoteUnknown => match &self.unknown_reason {
-                Some(UnknownReason::Cancelled) => Vec::new(), // no failure: the user did it
-                reason => vec![format!("RemoteUnknown: {reason:?}"), log::last_printed()],
-            },
+        let mut lines = match (self.outcome, &self.unknown_reason) {
+            (_, Some(UnknownReason::Cancelled)) => Vec::new(), // no failure: the user did it
+            (_, Some(reason)) => vec![format!("RemoteUnknown: {reason:?}"), log::last_printed()],
+            (
+                Outcome::LeaseStale
+                | Outcome::NonFastForward
+                | Outcome::HookRejected
+                | Outcome::ServerRejected,
+                None,
+            ) => vec![format!("{:?}", self.outcome), log::last_printed()],
             _ => Vec::new(),
         };
         lines.extend(self.tags.iter().filter_map(|tag| {
             let refused = tag.refused.as_ref()?;
             Some(format!("tag '{}': {refused}", tag.name))
         }));
-        for update in [&self.tracking, &self.upstream].into_iter().flatten() {
-            if let LocalUpdate::Unconfirmed { message, error } = update {
-                lines.extend([(*message).to_owned(), error.clone()]);
-            }
-        }
         let Target {
             remote,
             destination,
@@ -103,21 +99,10 @@ struct PushedTag {
 #[derive(Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum LocalUpdate {
-    Updated {
-        refname: String,
-    },
-    Unchanged {
-        refname: String,
-    },
-    Skipped {
-        message: &'static str,
-    },
-    Unconfirmed {
-        message: &'static str,
-        /// For the log.
-        #[serde(skip)]
-        error: String,
-    },
+    Updated { refname: String },
+    Unchanged { refname: String },
+    Skipped { message: &'static str },
+    Unconfirmed { message: &'static str },
 }
 
 pub(super) struct Recovery {
@@ -594,17 +579,16 @@ fn update_local(
     let update = if &old == id {
         match tracking_id(root, tracking) {
             Ok(Some(current)) if current == *id => Ok(()),
-            _ => Err(String::new()),
+            _ => Err("It was not found at the pushed commit".to_owned()),
         }
     } else {
         let command = git_in(root, &["update-ref", "--no-deref", tracking, id, &old]);
         execute_ok(command, Collect::default()).map(drop)
     };
     if let Err(error) = update {
-        report.tracking = Some(LocalUpdate::Unconfirmed {
-            message: "Could not confirm the local tracking ref update",
-            error,
-        });
+        let message = "Could not confirm the local tracking ref update";
+        log::failed(message, root, &error);
+        report.tracking = Some(LocalUpdate::Unconfirmed { message });
         if intent.request.set_upstream {
             report.upstream = Some(skipped("The local tracking ref was not confirmed"));
         }
@@ -669,10 +653,11 @@ fn update_local(
             refname: tracking.clone(),
         }
     } else {
-        LocalUpdate::Unconfirmed {
-            message: "Could not confirm the upstream configuration",
-            error: written.err().unwrap_or_default(),
-        }
+        let message = "Could not confirm the upstream configuration";
+        let error = written.err();
+        let error = error.unwrap_or_else(|| "It was not found once written".to_owned());
+        log::failed(message, root, &error);
+        LocalUpdate::Unconfirmed { message }
     });
 }
 

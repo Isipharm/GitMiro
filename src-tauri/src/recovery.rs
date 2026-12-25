@@ -1438,13 +1438,10 @@ pub(crate) struct Outcome {
 impl Outcome {
     /// What the log says of an action that failed, for the page too: one that stops on conflicts did not.
     pub(crate) fn failure(&self) -> Option<String> {
-        let has = |detail: fn(&Detail) -> bool| self.details.iter().any(detail);
-        let failed = match self.kind {
-            OutcomeKind::Completed => false,
-            OutcomeKind::Stopped => has(|detail| *detail == Detail::GitRefused),
-            _ => true,
-        };
-        if !failed && !has(|detail| matches!(detail, Detail::NotPutBack { .. })) {
+        let failed = |detail| matches!(detail, &Detail::GitRefused | &Detail::NotPutBack { .. });
+        if matches!(self.kind, OutcomeKind::Completed | OutcomeKind::Stopped)
+            && !self.details.iter().any(failed)
+        {
             return None;
         }
         let command = self.command.as_deref().unwrap_or("not run");
