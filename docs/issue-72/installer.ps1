@@ -35,7 +35,7 @@ function Get-Files { (Get-ChildItem $folder -Name -ErrorAction Ignore | Sort-Obj
 
 # The last Kotlin GitMiro, with a repository in a tab: Java writes `/A` for `A`, and `//` for `\`.
 git init --quiet "$work\kept"
-$tabs = ConvertTo-Json -Compress @("$work\kept") -AsArray
+$tabs = ConvertTo-Json -Compress @("$work\kept")
 $encoded = $tabs -creplace '\\|[A-Z]', { $_.Value -eq '\' ? '//' : "/$($_.Value)" }
 $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Software\JavaSoft\Prefs\gitmiro/Config')
 $key.SetValue('latest/Repositories/Tabs/Opened', $encoded)
@@ -70,7 +70,7 @@ $log = Get-Content "$work\setup.log" -Raw
 Check 'it takes its own place while it runs' ($exit -eq 0 -and (Wait-For { (Get-Running).Id | Where-Object { $_ -ne $before } })) "exit $exit"
 Check 'it brings WebView2 when it is missing' ($log -match 'WebView2Setup\.exe' -and $log -match 'Process exit code: 0') "WebView2 $known, then $((Get-ItemProperty $webview -ErrorAction Ignore).pv)"
 if ($known) { Set-ItemProperty $webview pv $known }
-($log -split "`n" | Select-String 'WebView2|exit code|Restart Manager|RestartManager').Line | ForEach-Object { Write-Host "  $_" }
+if ($script:failed) { $log.Substring([Math]::Max(0, $log.Length - 6000)) }
 
 function Uninstall([string] $folder) {
   Get-Process GitMiro -ErrorAction Ignore | Stop-Process -Force
