@@ -1,7 +1,8 @@
 import { type KeyboardEvent, type PointerEvent, useState } from "react";
 import { flushSync } from "react-dom";
 import { shortId } from "./branches";
-import { STEP_LABELS, type Step, type StepAction, canJoin, moved, stepsBlocker, subject } from "./rebase-steps";
+import { moved, placeOf } from "./drag";
+import { STEP_LABELS, type Step, type StepAction, canJoin, stepsBlocker, subject } from "./rebase-steps";
 
 /** The commits of an interactive rebase. Their handle moves them, dragged or with the arrow keys. */
 export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: boolean; onChange: (steps: Step[]) => void }) {
@@ -10,13 +11,11 @@ export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: bo
   const change = (id: string, value: Partial<Step>) => onChange(steps.map((step) => step.id === id ? { ...step, ...value } : step));
 
   // The list holds the pointer: React may move the row, which would lose it.
-  function drag({ currentTarget: list, clientY }: PointerEvent<HTMLOListElement>) {
+  function drag(event: PointerEvent<HTMLOListElement>) {
     if (!dragged) return;
+    const list = event.currentTarget;
     const from = steps.findIndex(({ id }) => id === dragged);
-    const to = [...list.children].filter((row, index) => {
-      const { top, bottom } = row.getBoundingClientRect();
-      return index !== from && (top + bottom) / 2 < clientY;
-    }).length;
+    const to = placeOf(list, from, event);
     if (to !== from) flushSync(() => onChange(moved(steps, from, to)));
     list.children[to].scrollIntoView({ block: "nearest" });
   }
