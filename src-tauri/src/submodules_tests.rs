@@ -1,6 +1,6 @@
 //! Issue #69: a submodule is brought, moved and deleted without losing anything that is nowhere else, on throwaway
 //! repositories. Git refuses a submodule from a folder of this computer: only the settings of these tests allow it.
-use super::{Action, Losses, Submodule, change, list, losses, parent};
+use super::{Action, Losses, Submodule, change, list, losses};
 use crate::branches::tests::{everything, refused};
 use crate::clone_tests::{git_without_credential_helpers, local_server};
 use crate::discard::tests::{files, lists};
@@ -230,18 +230,9 @@ fn the_status_tells_another_commit_from_changes_inside() {
 }
 
 #[test]
-fn the_parent_of_a_submodule_is_known() {
-    let fx = Fx::new();
-    let known = parent(&fx.folder()).unwrap().unwrap();
-    let same = |path: &Path| fs::canonicalize(path).unwrap();
-    assert_eq!(same(Path::new(&known)), same(&fx.parent.path));
-    // Its files show in the file explorer as those of any repository.
-    let shown = crate::reveal::reveal(&fx.folder(), b"a.txt", |_| Ok(true));
+fn a_file_of_a_submodule_shows_in_the_file_explorer() {
+    let shown = crate::reveal::reveal(&Fx::new().folder(), b"a.txt", |_| Ok(true));
     assert_eq!(shown, Ok(crate::reveal::Revealed::Selected));
-    assert_eq!(parent(&fx.parent.path), Ok(None));
-    // A repository that is only in the folder of another one.
-    fx.parent.git(&["init", "--quiet", "inside"]);
-    assert_eq!(parent(&fx.parent.path.join("inside")), Ok(None));
 }
 
 #[test]

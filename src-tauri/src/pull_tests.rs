@@ -462,28 +462,28 @@ fn a_failed_sign_in_shows_no_secret() {
 
 #[test]
 fn blocks_index_and_branch_writers_only_while_a_pull_runs() {
-    let state = crate::AppState::default();
-    assert!(crate::no_pull_running(&state).is_ok());
-    let fetch = state.0.fetches.start("fetch-1").unwrap();
+    let repository = crate::Repository::default();
+    assert!(crate::no_pull_running(&repository).is_ok());
+    let fetch = repository.fetches.start("fetch-1").unwrap();
     assert!(
-        crate::no_pull_running(&state).is_ok(),
+        crate::no_pull_running(&repository).is_ok(),
         "a fetch does not block them"
     );
     assert!(
-        state.0.fetches.start_pull("pull-1").is_err(),
+        repository.fetches.start_pull("pull-1").is_err(),
         "one network operation at a time"
     );
     drop(fetch);
-    let pull = state.0.fetches.start_pull("pull-1").unwrap();
+    let pull = repository.fetches.start_pull("pull-1").unwrap();
     assert!(
-        crate::no_pull_running(&state)
+        crate::no_pull_running(&repository)
             .err()
             .is_some_and(|error| error.contains("A pull is running"))
     );
-    assert!(state.0.fetches.cancel("pull-1"), "cancel_fetch names it");
+    assert!(repository.fetches.cancel("pull-1"), "cancel_fetch names it");
     drop(pull);
     assert!(
-        crate::no_pull_running(&state).is_ok(),
+        crate::no_pull_running(&repository).is_ok(),
         "released whatever the way it ended"
     );
 }

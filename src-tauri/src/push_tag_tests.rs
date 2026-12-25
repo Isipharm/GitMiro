@@ -538,15 +538,13 @@ fn http_tag_publication_can_be_interrupted_without_leaking_the_url() {
 }
 
 #[test]
-fn tag_publication_holds_the_shared_network_slot_and_blocks_repository_switch() {
-    let state = crate::AppState::default();
-    let running = state.0.fetches.start_push("tag-publish").unwrap();
-    assert!(crate::no_repository_switch_running(&state).is_err());
-    assert!(crate::no_pull_running(&state).is_err());
-    assert!(state.0.fetches.start("fetch").is_err());
-    assert!(state.0.fetches.start_pull("pull").is_err());
-    assert!(state.0.fetches.start_push("push").is_err());
+fn tag_publication_holds_the_shared_network_slot() {
+    let repository = crate::Repository::default();
+    let running = repository.fetches.start_push("tag-publish").unwrap();
+    assert!(crate::no_pull_running(&repository).is_err());
+    assert!(repository.fetches.start("fetch").is_err());
+    assert!(repository.fetches.start_pull("pull").is_err());
+    assert!(repository.fetches.start_push("push").is_err());
     drop(running);
-    assert!(crate::no_repository_switch_running(&state).is_ok());
-    assert!(state.0.fetches.start_push("push").is_ok());
+    assert!(repository.fetches.start_push("push").is_ok());
 }

@@ -676,22 +676,26 @@ fn the_pre_push_hook_gets_the_network_of_the_settings() {
 
 #[test]
 fn push_slot_excludes_sync_and_index_writers_until_drop() {
-    let state = crate::AppState::default();
-    let running = state.0.fetches.start_push("push-test").unwrap();
-    assert!(state.0.fetches.start("fetch-test").is_err());
-    assert!(state.0.fetches.start_pull("pull-test").is_err());
-    assert!(crate::no_pull_running(&state).unwrap_err().contains("push"));
-    assert!(state.0.fetches.cancel("push-test"));
+    let repository = crate::Repository::default();
+    let running = repository.fetches.start_push("push-test").unwrap();
+    assert!(repository.fetches.start("fetch-test").is_err());
+    assert!(repository.fetches.start_pull("pull-test").is_err());
+    assert!(
+        crate::no_pull_running(&repository)
+            .unwrap_err()
+            .contains("push")
+    );
+    assert!(repository.fetches.cancel("push-test"));
     assert!(running.cancel.load(Ordering::Relaxed));
     drop(running);
-    assert!(crate::no_pull_running(&state).is_ok());
-    let fetch = state.0.fetches.start("fetch-test").unwrap();
-    assert!(state.0.fetches.start_push("push-test").is_err());
+    assert!(crate::no_pull_running(&repository).is_ok());
+    let fetch = repository.fetches.start("fetch-test").unwrap();
+    assert!(repository.fetches.start_push("push-test").is_err());
     drop(fetch);
-    let pull = state.0.fetches.start_pull("pull-test").unwrap();
-    assert!(state.0.fetches.start_push("push-test").is_err());
+    let pull = repository.fetches.start_pull("pull-test").unwrap();
+    assert!(repository.fetches.start_push("push-test").is_err());
     drop(pull);
-    assert!(state.0.fetches.start_push("push-test").is_ok());
+    assert!(repository.fetches.start_push("push-test").is_ok());
 }
 
 #[test]
