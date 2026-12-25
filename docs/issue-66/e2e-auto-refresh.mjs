@@ -191,7 +191,8 @@ async function burstsGroup() {
     from = ipc.length;
     await shows(what, () => git(repo, "switch", "-q", to), `document.querySelector('.branch-label').textContent==='${to}'&&${lists("", "")}`);
     await calm();
-    check("is read once or twice", calls(STATUS, from) <= 2 && calls(SUMMARY, from) <= 2, asked(from));
+    // Once or twice; two more statuses when it takes over 10 s, for the page then shows that the index is locked (watch.rs).
+    check("is read a few times", calls(STATUS, from) <= 4 && calls(SUMMARY, from) <= 2, asked(from));
   }
 
   from = ipc.length;
