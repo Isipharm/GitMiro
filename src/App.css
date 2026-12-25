@@ -1,7 +1,9 @@
 .app-shell {
   --reference-row: 30px;
   --file-row-padding: 5px;
+  display: flex;
   min-height: 100vh;
+  flex-direction: column;
   background: var(--surface-window);
 }
 
@@ -314,7 +316,7 @@
 
 .repository-view {
   display: flex;
-  height: calc(100vh - 38px);
+  height: calc(100vh - 38px - 28px); /* the two bars of the window */
   min-height: 0;
   flex-direction: column;
 }
@@ -2815,18 +2817,27 @@ button.blame-commit:focus-visible {
 
 /* Issue #73: the bottom bar and its windows. */
 .bottom-bar {
+  position: sticky;
+  bottom: 0;
   display: flex;
   height: 28px;
+  box-sizing: border-box;
   flex: none;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
+  margin-top: auto;
   padding: 0 8px;
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
 
-/* The author is on the left, all the rest on the right. */
-.bottom-bar button:first-child {
+/* What the shown page puts there: the author on the left, all the rest on the right. */
+.bottom-bar-page {
+  display: contents;
+}
+
+.bottom-bar-page button:first-child {
   margin-right: auto;
 }
 
@@ -2914,4 +2925,50 @@ button.blame-commit:focus-visible {
 .quick-actions li[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
+}
+
+/* Issue #72: the version of GitMiro, and a newer one, at the end of the bottom bar. */
+.updates {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.bottom-bar-page:not(:empty) + .updates {
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+}
+
+.updates-version {
+  font-family: "Geist Mono", ui-monospace, Consolas, monospace;
+}
+
+.bottom-bar .updates-check {
+  font-size: 15px;
+}
+
+.bottom-bar .button-primary {
+  min-height: 0;
+  padding: 0 10px;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.updates-changes {
+  max-height: 45vh;
+  overflow: auto;
+}
+
+.updates-changes h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.updates-changes section p {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }

@@ -1,18 +1,29 @@
 # GitMiro - Desktop Git Client
 
-GitMiro is a desktop Git client. This branch holds its rewrite with Tauri v2, React/TypeScript and Rust, where
-every Git operation runs through the Git CLI. It looked at so many Git repositories that it went *miro* (French slang
-for short-sighted), hence the name.
+GitMiro is a desktop Git client built with Tauri v2, React/TypeScript and Rust; every Git operation runs through the Git CLI.
+It looked at so many Git repositories that it went *miro* (French slang for short-sighted), hence the name.
 
-The rewrite is in progress. The current app opens repositories, each in its own tab, finds them again at the next start and
-makes one of a folder, shows a merge-aware commit graph across local branches, remote branches and tags (500 commits per
-page, more on scroll), filters history by local branch, searches it by message, author or id, shows the message, changed files and diffs of a commit, the blame of a file and its history through
-its renames, shows staged and unstaged changes, lists changed files by path or as a tree
-of folders and searches them, stages and unstages one, several or all files, or a folder, shows a diff in one column or side
-by side, with the whole file if asked and its syntax colors, shows an image before and after, resolves a conflict by keeping
-a whole side, commits or amends staged changes, and manages submodules: clones with them, adds, updates and deletes them, and
-opens one as a repository. What an editor or a terminal changes shows by itself, and a log keeps the operations that failed. It
-is not released yet.
+- **Repositories**: each in its own tab, found again at the next start. Open, clone or create one; its submodules open in tabs
+  too. What an editor or a terminal changes shows by itself.
+- **History**: a graph of the local branches, the remote ones and the tags, searched by message, author or id. The changes of
+  each commit, the blame of a file, and its history through its renames.
+- **Changes**: stage, unstage or discard files, folders, blocks or lines; as a list or as a tree of folders. Diffs in one column
+  or side by side, with syntax colors, and images before and after. Commit, amend, sign off, stash.
+- **Branches, tags and remotes**: merge, rebase (interactive too), cherry-pick, revert, reset, fetch, pull and push. What would be
+  lost shows before it is.
+- **Conflicts**: keep a whole side, or pick blocks with checkboxes, preview and edit the result.
+- Light and dark themes, plus custom themes in JSON; context menus and keyboard shortcuts; Git asks for its passwords and
+  passphrases in the app; a log keeps the operations that failed.
+
+## Install
+
+Windows: each release has an installer (for you only, no administrator rights needed) and a portable ZIP, on the
+[releases page](https://github.com/Isipharm/GitMiro/releases). The app says when there is a newer version, and
+installs it, unless it is the portable one.
+
+The releases up to 2.0.5 are those of the Kotlin app; this one starts at 3.0.0, which is not released yet. Its installer takes
+the place of the Kotlin app, and it starts with the
+[settings, the repositories and the tabs](docs/gm77-settings-storage.md#from-the-kotlin-gitmiro-issue-72) of that app.
 
 ## Repositories
 

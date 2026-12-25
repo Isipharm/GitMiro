@@ -1,5 +1,5 @@
 // Issue #73: the bar at the bottom of a repository and what it opens: who makes the commits, the line that signs them, and the
-// quick actions. The version and its updates go at the end of the bar (issue #72).
+// quick actions. The bar is that of the window: the version and its updates are at its end (UpdateCheck.tsx).
 import { type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 import { holds } from "./changed-files";
@@ -13,7 +13,7 @@ export type SignOff = { enabled: boolean; format: string };
 
 export function BottomBar({ name, email, onAuthor, onActions }: { name?: string; email?: string; onAuthor: () => void; onActions: () => void }) {
   return (
-    <footer className="bottom-bar">
+    <>
       <button type="button" title="Edit your Git identity" onClick={onAuthor}>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
           <path d="M12 6c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2m0 10c2.7 0 5.8 1.29 6 2H6c.23-.72 3.31-2 6-2m0-12C9.79 4 8 5.79 8 8s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm0 10c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
@@ -26,7 +26,7 @@ export function BottomBar({ name, email, onAuthor, onActions }: { name?: string;
         </svg>
         Actions
       </button>
-    </footer>
+    </>
   );
 }
 

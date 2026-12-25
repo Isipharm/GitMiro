@@ -74,6 +74,7 @@ import { TabBar, TabPage, inTabBar } from "./TabBar";
 import { type Tabs, closeTab, holdRepository, keepTabs, nameOf, openTab, readTabs, selectTab, stepTab } from "./tabs";
 import { type TagHandle, TagActions } from "./TagActions";
 import { type Commands, Toolbar } from "./Toolbar";
+import { Updates } from "./UpdateCheck";
 import type { CheckoutPreparation } from "./tag-actions";
 import { type MenuGroups, type MenuItem, branchMenu, commitFileMenu, commitMenu, copyPaths, fileMenu, systemPath } from "./menus";
 import {
@@ -346,13 +347,15 @@ type TabHost = {
 
 /**
  * The page of a tab: its repository, the same for as long as the tab lasts, or the welcome page until there is one. It opens
- * `start` first. Only the page `shown` is in the document, and says what it does in `statusLine`; the others wait.
+ * `start` first. Only the page `shown` is in the document, and has a place in the two bars of the window: `statusLine`, where it
+ * says what it does, and `bottomBar`; the others wait.
  */
-const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine, recentRepositories, setRecentRepositories, tabs }: {
+const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine, bottomBar, recentRepositories, setRecentRepositories, tabs }: {
   id: number;
   start: string | null;
   shown: boolean;
   statusLine: HTMLElement | null;
+  bottomBar: HTMLElement | null;
   recentRepositories: string[];
   setRecentRepositories: (change: (paths: string[]) => string[]) => void;
   tabs: TabHost;
@@ -2284,6 +2287,10 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   return (
     <>
       {shown && statusLine && createPortal(<span title={activity}>{activity}</span>, statusLine)}
+      {shown && bottomBar && repository && createPortal(
+        <BottomBar {...identityInUse(repository.commit)} onAuthor={() => void openBarWindow("author")} onActions={() => setBarWindow("actions")} />,
+        bottomBar,
+      )}
       {repository ? (
         <section className="repository-view">
           <header className="repository-toolbar">
@@ -3004,7 +3011,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               </div>
             </aside>}
           </div>
-          <BottomBar {...identityInUse(repository.commit)} onAuthor={() => void openBarWindow("author")} onActions={() => setBarWindow("actions")} />
         </section>
       ) : starting ? (
         <section className="welcome-panel">
@@ -3310,6 +3316,7 @@ function App() {
   const { settings, notice } = useWindowSettings();
   const [recentRepositories, setRecentRepositories] = useState(readRecentRepositories);
   const [statusLine, setStatusLine] = useState<HTMLElement | null>(null);
+  const [bottomBar, setBottomBar] = useState<HTMLElement | null>(null);
   const [tabs, setTabs] = useState<Tabs | null>(null);
   // As the last change left them: another one can come before they are drawn.
   const tabsRef = useRef<Tabs | null>(null);
@@ -3421,12 +3428,17 @@ function App() {
             start={path}
             shown={id === tabs.selected}
             statusLine={statusLine}
+            bottomBar={bottomBar}
             recentRepositories={recentRepositories}
             setRecentRepositories={setRecentRepositories}
             tabs={host}
           />
         </TabPage>
       ))}
+      <footer className="bottom-bar">
+        <div className="bottom-bar-page" ref={setBottomBar} />
+        <Updates />
+      </footer>
     </main>
   );
 }

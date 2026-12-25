@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DIALOG, act, askBranch, banner, button, cdp, check, clickOn as click, commit, create, escape, ev, flat, git, head, key, main, openRepository, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
-const SECRET = "hunter2", FULL = 1024 * 1024, { version } = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8"));
+const SECRET = "hunter2", FULL = 1024 * 1024, [, version] = readFileSync(new URL("../../src-tauri/Cargo.toml", import.meta.url), "utf8").match(/^version = "(.+)"/m);
 const folder = join(work, "app"), logs = join(work, "app-data", "logs"), log = join(logs, "gitmiro.log"), noted = join(folder, "noted.txt");
 if (process.argv[4]) {
   const source = join(folder, "explorer.cs"), exe = join(folder, "gitmiro.exe");
