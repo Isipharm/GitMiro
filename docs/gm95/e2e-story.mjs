@@ -232,11 +232,13 @@ async function type(id, value) {
   await ev(`const i=document.getElementById(${JSON.stringify(id)}); i.focus(); i.select()`);
   await send("Input.insertText", { text: value });
 }
-async function openRecent(path, ready = "document.querySelector('.remotes-group button[aria-expanded]')") {
+async function openRecent(path, ready = "document.querySelector('.remotes-group .remote-name')") {
   await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(path)}]))`);
   await send("Page.reload");
   await waitFor("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");
+  // Issue #73: the remotes and the tags start folded.
+  await waitFor("document.querySelector('.reference-title')"); await ev("document.querySelectorAll('.reference-title[aria-expanded=false]').forEach((title)=>title.click())");
   return waitFor(ready);
 }
 async function fetchRemote(name, prune = false) {

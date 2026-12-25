@@ -196,7 +196,9 @@ async function openRecent(path) {
   await send("Page.reload");
   await waitFor("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");
-  return waitFor("document.querySelector('.remotes-group button[aria-expanded]')");
+  // Issue #73: the remotes and the tags start folded.
+  await waitFor("document.querySelector('.reference-title')"); await ev("document.querySelectorAll('.reference-title[aria-expanded=false]').forEach((title)=>title.click())");
+  return waitFor("document.querySelector('.remotes-group .remote-name')");
 }
 /** Shows the page in a preset theme through the preview of the settings, then puts the saved one back (nothing saved). */
 async function themedShot(mode, name) {
@@ -216,7 +218,7 @@ try {
   check("repository opens with its remotes", await openRecent(repo));
   const names = await ev("return [...document.querySelectorAll('.remotes-group .remote-name')].map(n => n.textContent)");
   check("remotes listed in config order", names.join(",") === "origin,backup,multi,secret", names.join(","));
-  const nested = await ev(`return [...${remoteItem("origin")}.parentElement.querySelectorAll('.remote-branches .reference-name')].map(n => n.textContent).sort().join(',')`);
+  const nested = await ev(`return [...${remoteItem("origin")}.closest('li').querySelectorAll('.remote-branches .reference-name')].map(n => n.textContent).sort().join(',')`);
   check("remote-tracking branches nested under their remote", nested === "origin/HEAD,origin/feature,origin/gone-later,origin/main", nested);
   check("no secret anywhere in the page", !(await ev("return document.documentElement.outerHTML")).includes(SECRET));
   check("main before fetch: up to date (no mark)", !(await ev("return [...document.querySelectorAll('.reference-item')].find(b => b.querySelector('.reference-name')?.textContent === 'main').textContent")).includes("↓"));

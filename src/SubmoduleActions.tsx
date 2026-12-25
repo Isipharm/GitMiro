@@ -1,10 +1,13 @@
 // Issue #69: the submodules in the sidebar, what the selected one offers, and the dialogs that add or delete one.
 import { invoke } from "@tauri-apps/api/core";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { holds } from "./changed-files";
 import { cloneFolderName } from "./clone";
 import { showModal, showOnCancel } from "./dialog";
 import type { StatusEntry } from "./diff-selection";
+import type { MenuGroups } from "./menus";
 import { newOperationId, shortId } from "./remotes";
+import { Section } from "./SidePanel";
 import {
   type Losses,
   type Submodule,
@@ -38,8 +41,10 @@ type Run = { text: string; cancelling: boolean };
 /** The sections above may push the panel out of sight. Stable, so React calls it only when the panel mounts. */
 const bringIntoView = (panel: HTMLElement | null) => panel?.scrollIntoView({ block: "nearest" });
 
-export function SubmoduleActions({ path, submodules: { read, reload }, changes, busy, bring, onNetwork, onStep, onFinished, onFocus, onOpen }: {
+export function SubmoduleActions({ path, filter, submodules: { read, reload }, changes, busy, bring, onNetwork, onStep, onFinished, onFocus, onOpen, onMenu }: {
   path: string;
+  /** Of the side panel. */
+  filter: string;
   submodules: ReturnType<typeof useSubmodules>;
   /** The unstaged changes of the repository. */
   changes: StatusEntry[];
@@ -53,6 +58,7 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
   /** Where the focus goes once the action is done, if it was lost. */
   onFocus: (target: () => HTMLElement | null | undefined) => void;
   onOpen: (submodule: string) => void;
+  onMenu: (event: MouseEvent, label: string, groups: MenuGroups) => void;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"add" | Submodule | null>(null);
@@ -63,6 +69,7 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
   const cancelled = useRef(false);
   const brought = useRef(false);
   const list = read?.list ?? [];
+  const kept = list.filter((submodule) => holds(submodule.path, filter));
   const absent = missing(list);
   const changed = changes.filter(({ submodule }) => submodule);
 
@@ -158,21 +165,15 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
     opener.current = event.currentTarget;
     start();
   };
+  function menuOf(submodule: Submodule): MenuGroups {
+    const items = actionsOf(submodule).map(({ label, blocker, start }) =>
+      ({ label, blocked: blocker ?? busy, run: (opener: HTMLElement) => from(start)({ currentTarget: opener }) }));
+    return [items.slice(0, -1), items.slice(-1).map((item) => ({ ...item, danger: true }))];
+  }
 
   const errors = failures.map((failure) => <p className="error-message" role="alert" key={failure}>{failure}</p>);
-  return (
-    <section id="submodules" className="reference-group" aria-label="Submodules">
-      <h2>Submodules</h2>
-      <div className="branch-actions">
-        <button id="submodule-add" className="status-action" type="button" disabled={busy} onClick={from(() => openDialog("add"))}>
-          Add submodule…
-        </button>
-        {absent.length > 1 && (
-          <button className="status-action" type="button" disabled={busy} onClick={from(() => initialize(absent))}>
-            Initialize all {absent.length}
-          </button>
-        )}
-      </div>
+  const always = (
+    <>
       {!dialog && (run || errors.length > 0) && (
         <div className="fetch-panel" key={run ? "run" : "failed"} aria-busy={!!run} ref={bringIntoView}>
           {run ? <>
@@ -193,13 +194,48 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
         </div>
       )}
       {read?.error && <p className="error-message" role="alert">Could not read the submodules: {read.error}</p>}
+      {dialog === "add" && (
+        <AddDialog
+          run={run}
+          errors={errors}
+          onCancel={run ? cancel : closeDialog}
+          onAdd={(url, folder) => void change([{ text: `Adding ${folder}…`, action: { add: { url, folder } } }], `Submodule ${folder} added`)}
+        />
+      )}
+      {dialog && dialog !== "add" && (
+        <DeleteDialog
+          path={path}
+          submodule={dialog}
+          run={run}
+          errors={errors}
+          onCancel={closeDialog}
+          onDelete={(losses) => void change(
+            [{ text: `Deleting ${dialog.path}…`, action: { delete: { path: dialog.path_bytes, losses } } }],
+            `Submodule ${dialog.path} deleted`,
+          )}
+        />
+      )}
+    </>
+  );
+  return (
+    <Section id="submodules" label="Submodules" count={read ? kept.length : undefined} always={always}>
+      <div className="branch-actions">
+        <button id="submodule-add" className="status-action" type="button" disabled={busy} onClick={from(() => openDialog("add"))}>
+          Add submodule…
+        </button>
+        {absent.length > 1 && (
+          <button className="status-action" type="button" disabled={busy} onClick={from(() => initialize(absent))}>
+            Initialize all {absent.length}
+          </button>
+        )}
+      </div>
       {read && !read.error && !list.length && <p className="muted">No submodule.</p>}
       <ul>
-        {list.map((submodule) => {
+        {kept.map((submodule) => {
           const states = submoduleStates(submodule, changed);
           const shown = submodule.path === selected;
           return (
-            <li key={submodule.path}>
+            <li key={submodule.path} onContextMenu={(event) => onMenu(event, submodule.path, menuOf(submodule))}>
               <button
                 className={shown ? "reference-item reference-item-selected" : "reference-item"}
                 type="button"
@@ -231,28 +267,7 @@ export function SubmoduleActions({ path, submodules: { read, reload }, changes, 
           );
         })}
       </ul>
-      {dialog === "add" && (
-        <AddDialog
-          run={run}
-          errors={errors}
-          onCancel={run ? cancel : closeDialog}
-          onAdd={(url, folder) => void change([{ text: `Adding ${folder}…`, action: { add: { url, folder } } }], `Submodule ${folder} added`)}
-        />
-      )}
-      {dialog && dialog !== "add" && (
-        <DeleteDialog
-          path={path}
-          submodule={dialog}
-          run={run}
-          errors={errors}
-          onCancel={closeDialog}
-          onDelete={(losses) => void change(
-            [{ text: `Deleting ${dialog.path}…`, action: { delete: { path: dialog.path_bytes, losses } } }],
-            `Submodule ${dialog.path} deleted`,
-          )}
-        />
-      )}
-    </section>
+    </Section>
   );
 }
 

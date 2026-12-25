@@ -108,7 +108,7 @@ try {
   await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(ours)}]))`);
   await cdp("Page.reload");
   await wait("document.querySelector('.recent-repository')"); await click("document.querySelector('.recent-repository')");
-  await wait("document.querySelector('.tag-group')");
+  await wait("document.querySelector('.tag-group')"); await ev("document.querySelectorAll('.reference-title[aria-expanded=false]').forEach((title)=>title.click())");
   await click(byText(".titlebar button", "Settings")); await wait("document.getElementById('theme-mode')");
   await ev("const e=document.getElementById('theme-mode');e.value='light';e.dispatchEvent(new Event('change',{bubbles:true}))");
   await wait("document.documentElement.dataset.theme==='light'"); await shot("gm103-tags-light");
