@@ -1,6 +1,6 @@
 // GM-80 real-app driver: launches the release GitMiro exe (WebView2), resolves conflicts block by block over the
 // DevTools protocol with real key events, and checks the files and the index with Git after every step. It switches
-// themes through the Theme dialog, which writes the real settings file (%APPDATA%\com.isipharm.gitmiro\settings.json):
+// themes through the settings, whose Save writes the real settings file (%APPDATA%\com.isipharm.gitmiro\settings.json):
 // an existing one is copied aside first and put back at the end; a folder it had to create is removed.
 // usage: node docs/gm80/e2e-conflicts.mjs <exe> <workDir> <shotsDir>
 import { spawn, execFileSync } from "node:child_process";
@@ -94,6 +94,7 @@ async function launch() {
       ...process.env,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
       WEBVIEW2_USER_DATA_FOLDER: join(work, "webview-data"),
+      GITMIRO_DATA_DIR: join(work, "app-data"), // the log of a debug build (issue #71)
       GIT_CONFIG_GLOBAL: join(work, "empty-gitconfig"),
       GIT_CONFIG_NOSYSTEM: "1",
     },
@@ -174,7 +175,7 @@ const MODES = ["system", "light", "dark", "dark_blue", "custom"];
 async function saveTheme(mode) {
   await ev("document.querySelector('.titlebar-button').focus()");
   await press("Enter");
-  await waitFor("document.querySelector('.theme-dialog[open]')");
+  await waitFor("document.querySelector('.settings-dialog[open]')");
   await ev("document.getElementById('theme-mode').focus()");
   await press("Home");
   for (let i = 0; i < MODES.indexOf(mode); i++) await press("ArrowDown");
@@ -183,13 +184,13 @@ async function saveTheme(mode) {
     await press("a", 2);
     await send("Input.insertText", { text: CUSTOM });
   }
-  await ev(`[...document.querySelectorAll('.theme-dialog button')].find(b=>b.textContent.trim()==='Save').click()`);
-  return waitFor("!document.querySelector('.theme-dialog')");
+  await ev(`[...document.querySelectorAll('.settings-dialog button')].find(b=>b.textContent.trim()==='Save').click()`);
+  return waitFor("!document.querySelector('.settings-dialog')");
 }
 
 try {
   await launch();
-  await ev(`localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(repo)}]))`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', JSON.stringify([${JSON.stringify(repo)}]))`);
   await send("Page.reload");
   await waitFor("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");

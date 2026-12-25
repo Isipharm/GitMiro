@@ -74,6 +74,17 @@ pub(crate) enum Action {
     },
 }
 
+impl Action {
+    pub(crate) fn failure(&self) -> &'static str {
+        match self {
+            Action::Add { .. } => "Could not add the submodule",
+            Action::Update { .. } => "Could not update the submodule",
+            Action::Sync { .. } => "Could not synchronize the submodule",
+            Action::Delete { .. } => "Could not delete the submodule",
+        }
+    }
+}
+
 /// Runs the action. A cancel applies while Git downloads.
 pub(crate) fn change(root: &Path, action: &Action, context: &Context) -> Result<(), String> {
     match action {
@@ -192,17 +203,6 @@ fn find(root: &Path, path: &[u8]) -> Result<Submodule, String> {
     submodules
         .find(|submodule| submodule.path_bytes == path)
         .ok_or_else(|| "This submodule is no longer in the index. Nothing was changed".to_owned())
-}
-
-/// The repository that `root` is a submodule of.
-pub(crate) fn parent(root: &Path) -> Result<Option<String>, String> {
-    // No Git runs for a repository that is not inside another one.
-    let mut above = root.ancestors().skip(1);
-    if !above.any(|folder| folder.join(".git").exists()) {
-        return Ok(None);
-    }
-    let parent = git_text(root, &["rev-parse", "--show-superproject-working-tree"])?;
-    Ok(Some(parent).filter(|parent| !parent.is_empty()))
 }
 
 /// The folder of a submodule that is here, and its repository. Without a valid one, Git would answer for the parent, and act on it.

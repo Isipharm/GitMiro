@@ -141,7 +141,7 @@ async function conflictsGroup() {
 
   const empty = join(work, "empty");
   mkdirSync(empty); git(empty, "init", "-q"); write(empty, "new.txt", "new\n");
-  await ev(`localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(empty)}]))`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(empty)}]))`);
   await cdp("Page.reload"); await click("document.querySelector('.recent-repository')"); await wait("document.querySelector('.repository-layout')");
   check("before the first commit: no stash, and the page says why", await wait(STASH) && await ev(`return ${STASH}.disabled&&${STASH}.title`) === "There is no commit yet", await ev(`return ${STASH}.title`));
 }

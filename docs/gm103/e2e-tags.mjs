@@ -105,11 +105,11 @@ const check = (name, ok, detail = "") => { results.push({ name, ok }); console.l
 async function finish() { ws?.close(); gitServer.close(); if (app?.pid) { try { execFileSync("taskkill", ["/T", "/F", "/PID", String(app.pid)], { stdio: "ignore" }); } catch {} } }
 try {
   await launch();
-  await ev(`localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(ours)}]))`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(ours)}]))`);
   await cdp("Page.reload");
   await wait("document.querySelector('.recent-repository')"); await click("document.querySelector('.recent-repository')");
   await wait("document.querySelector('.tag-group')");
-  await click(byText(".titlebar button", "Theme")); await wait("document.getElementById('theme-mode')");
+  await click(byText(".titlebar button", "Settings")); await wait("document.getElementById('theme-mode')");
   await ev("const e=document.getElementById('theme-mode');e.value='light';e.dispatchEvent(new Event('change',{bubbles:true}))");
   await wait("document.documentElement.dataset.theme==='light'"); await shot("gm103-tags-light");
   await ev("const e=document.getElementById('theme-mode');e.value='dark';e.dispatchEvent(new Event('change',{bubbles:true}))");
@@ -306,7 +306,7 @@ try {
     return wait("!document.querySelector('dialog[open]')");
   };
   const setTheme = async mode => {
-    await click(byText(".titlebar button", "Theme")); await wait("document.getElementById('theme-mode')");
+    await click(byText(".titlebar button", "Settings")); await wait("document.getElementById('theme-mode')");
     await ev(`const e=document.getElementById('theme-mode');e.value=${JSON.stringify(mode)};e.dispatchEvent(new Event('change',{bubbles:true}))`);
     await wait(`document.documentElement.dataset.theme===${JSON.stringify(mode)}`); await click(byText("dialog[open] button", "Cancel")); await wait("!document.querySelector('dialog[open]')");
   };

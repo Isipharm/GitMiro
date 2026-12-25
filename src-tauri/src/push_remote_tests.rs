@@ -108,8 +108,16 @@ fn a_refused_tag_does_not_hide_that_the_branch_went() {
     let theirs = repo.text(&["--git-dir", &server, "rev-parse", "v2"]);
     let refuse = "#!/bin/sh\ncase $1 in refs/tags/of/*) exit 1;; esac\n";
     hook(&Path::new(&server).join("hooks/update"), refuse);
-    let report = session.push(&repo, confirmed(&observed), None).unwrap();
+    let (report, log) = logged(|| session.push(&repo, confirmed(&observed), None));
+    let report = report.unwrap();
     assert_eq!(report["outcome"], "fast_forwarded");
+    assert!(
+        log.len() == 1
+            && log[0].contains("| \"'origin' refs/heads/main: tag '")
+            && log[0].contains("tag 'of/side': [remote rejected] (hook declined)")
+            && log[0].contains("tag 'v2': [rejected] (already exists)"),
+        "{log:?}"
+    );
     assert_eq!(report["tracking"]["state"], "updated");
     assert_eq!(repo.text(&["tag", "--list", "during"]), "during");
     let mut tags = report["tags"].as_array().unwrap().clone();

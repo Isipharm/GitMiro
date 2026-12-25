@@ -309,7 +309,7 @@ async function answersGroup() {
   write(slow, "slow.txt", "slOw\n"); write(slow, "only-in-slow.txt", "x\n");
   ipc.length = 0; refocus();
   for (const end = Date.now() + 5000; !called("refresh_repository_status") && Date.now() < end; await sleep(20));
-  await click(button(".repository-toolbar", "Clone"));
+  await click("document.querySelector('.tab-new')"); await click(button(".welcome-panel", "Clone"));
   await type("clone-source", other); await type("clone-parent", work); await type("clone-folder", "other-clone");
   await click(button("#clone-dialog footer", "Clone"));
   const shown = await wait("document.querySelector('.repository-heading h1')?.innerText==='other-clone'", 30000);

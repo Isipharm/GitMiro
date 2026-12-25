@@ -1,7 +1,9 @@
 // The commit selected in the history, shown in place of the local changes (issue #53), or a stash (issue #56). Read-only.
 import { invoke } from "@tauri-apps/api/core";
 import { type ReactNode, useEffect, useState } from "react";
+import { Avatar } from "./Avatar";
 import { type FileLists, ChangedFiles, FileKind, FileListButtons, useFileList } from "./ChangedFiles";
+import { useDates } from "./SettingsProvider";
 import type { Stash } from "./StashActions";
 
 type GitPath = { path: string; path_bytes: number[] };
@@ -42,6 +44,7 @@ export function CommitDetails({ path, commitId, stash, actions, fileActions, lis
   onOpen: (file: ChangedFile) => void;
   onClose: () => void;
 }) {
+  const write = useDates();
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState("");
@@ -82,8 +85,11 @@ export function CommitDetails({ path, commitId, stash, actions, fileActions, lis
           : <>
             <h2>{details.subject}</h2>
             {details.body && <pre className="commit-body" role="region" aria-label="Commit message body" tabIndex={0}>{details.body}</pre>}
-            <p>{details.author} <span className="muted">&lt;{details.email}&gt;</span></p>
-            <p className="muted">{new Date(details.date).toLocaleString()}</p>
+            <div className="commit-author">
+              <Avatar name={details.author} email={details.email} />
+              <p>{details.author} <span className="muted">&lt;{details.email}&gt;</span></p>
+              <p className="muted" title={write(details.date, "full")}>{write(details.date, "time")}</p>
+            </div>
             {details.parents.length > 1 && !stash && (
               <p className="muted">Merge commit: its changes are those made to its first parent, {details.parents[0].slice(0, 7)}.</p>
             )}

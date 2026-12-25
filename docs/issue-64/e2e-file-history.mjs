@@ -346,7 +346,7 @@ async function versionsGroup() {
   check("the buttons show with the focus too", await wait(`getComputedStyle(${named("History of docs/new.txt", UNSTAGED)}.parentElement).opacity==='1'`, 2000));
   await key("Enter", "Enter", 13, { text: "\r" });
   check("the history of a file takes the room of the repository", await historyOf("docs/new.txt") && await focused() === "file-history-close" && !await shows("document.querySelector('.reference-sidebar')") && !await shows(`document.querySelector(${JSON.stringify(UNSTAGED)})`), await focused());
-  check("a version is a subject, then its author and its date, then its id", await ev("const [a,b,c]=[...document.querySelector('.version-list li').children].map((e)=>e.getBoundingClientRect());return a.bottom<=b.top&&b.bottom<=c.top&&a.left===b.left&&b.left===c.left"));
+  check("a version is a subject, then its author and its date, then its id", await ev("const [a,b,c]=[...document.querySelectorAll('.version-list li:first-child>:not(.avatar)')].map((e)=>e.getBoundingClientRect());return a.bottom<=b.top&&b.bottom<=c.top&&a.left===b.left&&b.left===c.left"));
   check("its versions, the newest first, through the rename and the merge", await versions() === "Edit in the middle,Merge the side,Rename and edit | renamed from old name.txt,On the side,Base | added" && /^docs\/new\.txt 5 versions$/.test(flat(await text(".file-history > header > div"))), `${await versions()} / ${flat(await text(".file-history > header > div"))}`);
   check("the newest one is shown, with what it changed", await wait("document.querySelector('.file-history .diff-line')") && /-\s?line 6,\+\s?six/.test(await diffLines()), await diffLines());
   await shot("file-history");

@@ -14,7 +14,7 @@ use std::{
 /// For the askpass that ssh-keygen starts: the key it signs with, and whether the last passphrase was wrong.
 const SIGNING_KEY: &str = "GITMIRO_SIGNING_KEY";
 const ASKED_AGAIN: &str = "GITMIRO_ASKED_AGAIN";
-const CANCELLED: &str = "Cancelled: no passphrase was given";
+pub(crate) const CANCELLED: &str = "Cancelled: no passphrase was given";
 /// What Git gives back when it asks again.
 const ASKED: &str = "state[]=gitmiro:asked";
 

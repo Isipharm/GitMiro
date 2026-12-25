@@ -42,7 +42,7 @@ async function detailsGroup() {
   check("a click anywhere on its row shows the commit in place of the local changes",
     shown.includes(changes.slice(0, 7)) && shown.includes("Rework the files") && !await has("#commit-message"), shown.slice(0, 160));
   check("author, mail, date and the body as plain text", /GM-112 <gm112@example\.invalid>/.test(shown) && shown.includes("<b>Not HTML</b>")
-    && shown.includes(await ev(`return new Date(${JSON.stringify(git(repo, "log", "-1", "--format=%aI", changes))}).toLocaleString()`)));
+    && /Today \d+\D\d\d/.test(shown));
   const listed = await ev("return [...document.querySelectorAll('[aria-label=\"Files changed\"] li')].map((li)=>li.innerText.replace(/\\s+/g,' ').trim())");
   check("the changed files, by path, with their state", JSON.stringify(listed.map((line) => line.toLowerCase()))
     === JSON.stringify(["added [1].txt", "removed gone.txt", "modified image.bin", "modified kept.txt", "added large.txt", "renamed src/renamed/new name.txt"]), listed.join(" | "));

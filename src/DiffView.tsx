@@ -170,7 +170,7 @@ function Lines({ hunk, hunkIndex = 0, path, split, controls }: { hunk: Hunk; hun
 }
 
 /** The height of `.diff-line`, and how many lines of a long file are rendered together. */
-const LINE_HEIGHT = 11 * 1.7;
+export const LINE_HEIGHT = 11 * 1.7;
 export const PART = 200;
 
 /** `count` lines, rendered by `children`. They only hold their place until they come near the view: a long file opens as

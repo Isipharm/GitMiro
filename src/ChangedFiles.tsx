@@ -3,7 +3,7 @@
 //
 // The tree is a list of buttons that fold and unfold, not an ARIA `tree`: that pattern has no key to reach the buttons of a
 // row (Stage, Show in file explorer). So both views have the same rows, keys and actions.
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useMemo, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useLayoutEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { type FolderRow, arrowKey, fileRows, folderCount, matching } from "./changed-files";
 
@@ -18,10 +18,14 @@ type Shown = {
 };
 const EVERYTHING: Shown = { filters: {}, folded: { local: new Set(), commit: new Set() } };
 
-/** How the lists show. Kept by the app: the details of a commit are mounted again for each commit. */
-export function useFileLists() {
-  const [tree, setTree] = useState(() => { try { return localStorage.getItem(TREE_KEY) === "true"; } catch { return false; } });
+const readTree = () => { try { return localStorage.getItem(TREE_KEY) === "true"; } catch { return false; } };
+
+/** How the lists of a tab show. Kept by its page: the details of a commit are mounted again for each commit. */
+export function useFileLists(tabShown: boolean) {
+  const [tree, setTree] = useState(readTree);
   const [shown, setShown] = useState(EVERYTHING);
+  // The choice may have been made in another tab.
+  useLayoutEffect(() => { if (tabShown) setTree(readTree()); }, [tabShown]);
   return {
     tree,
     shown,
@@ -35,8 +39,6 @@ export function useFileLists() {
         // Only forgotten at the next start.
       }
     },
-    /** For another repository. */
-    reset: () => setShown(EVERYTHING),
   };
 }
 export type FileLists = ReturnType<typeof useFileLists>;

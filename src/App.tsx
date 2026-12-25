@@ -1,10 +1,11 @@
 import "./App.css";
 import { open } from "@tauri-apps/plugin-dialog";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type CSSProperties, type MouseEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { type CSSProperties, type MouseEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
+import { createAutoRefresh, keepInPlace, nextFocus, trackHold } from "./auto-refresh";
 import { type FolderRow, folderBytes } from "./changed-files";
 import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
 import { BlameView } from "./Blame";
@@ -22,6 +23,7 @@ import {
   type Branch,
   type BranchAction,
   type Branches,
+  type GitReference,
   type Head,
   type Invoke,
   type Mutation,
@@ -29,6 +31,7 @@ import {
   branchBadges,
   branchMutation,
   commitBlocker,
+  commitLabels,
   createRequestGuard,
   defaultUpstream,
   headMoved,
@@ -62,8 +65,10 @@ import {
 } from "./operations";
 import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, RemoteDetails, RemoteDialog, remoteActions } from "./RemoteActions";
 import { type Stash, type StashAction, StashButtons, StashDialog, StashList } from "./StashActions";
-import { BackToParent, SubmoduleActions, useSubmodules } from "./SubmoduleActions";
+import { SubmoduleActions, useSubmodules } from "./SubmoduleActions";
 import { type SyncHandle, SyncActions } from "./SyncActions";
+import { TabBar, TabPage } from "./TabBar";
+import { type Tabs, closeTab, holdRepository, keepTabs, nameOf, openTab, readTabs, selectTab, stepTab } from "./tabs";
 import { type TagHandle, TagActions } from "./TagActions";
 import type { CheckoutPreparation } from "./tag-actions";
 import { type MenuGroups, branchMenu, commitFileMenu, commitMenu, copyPaths, fileMenu, systemPath } from "./menus";
@@ -110,14 +115,15 @@ import {
   unstagesAllOfNewFile,
 } from "./diff-selection";
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
+import { moved } from "./drag";
 import { FileHistory, FileHistoryButtons } from "./FileHistory";
 import { reachableCommitIds } from "./history-filter";
 import { HistorySearch, useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
 import { startReading } from "./reading";
 import { isNearEnd } from "./scroll";
-import { type LoadedSettings, type Settings, applyTheme, resolveTheme } from "./theme";
-import { ThemeDialog, useSystemLight } from "./ThemeSettings";
+import { SettingsButton } from "./SettingsDialog";
+import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
 
 type GraphState = Record<string, string>;
 
@@ -164,6 +170,11 @@ type RepositoryStatus = {
   operation: OperationState;
   /** The actions Rust offers for `operation`; their preparation can still refuse them. */
   operation_actions: Action[];
+  /** The last change on disk that this status covers (issue #66). */
+  seen: number;
+  /** Another text once a branch, a tag, a stash or a remote changed, and one for the remotes alone. */
+  refs: string;
+  remotes: string;
 };
 /** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
 type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string };
@@ -181,12 +192,10 @@ type Commit = {
   references: GitReference[];
 };
 
-type GitReference = { id: string; name: string; kind: "local" | "remote" | "tag" };
-
 type CommitPage = Pick<RepositorySummary, "commits" | "has_more_commits" | "next_skip" | "graph_state">;
 
 const GRAPH_LANE_WIDTH = 18;
-const COMMIT_ROW_HEIGHT = 50;
+const COMMIT_ROW_HEIGHT = { spaced: 50, compact: 40 };
 /** To show a commit, all those before it are loaded: up to this many, as in lib.rs. */
 const MAX_LISTED_COMMITS = 20_000;
 const REFERENCE_GROUPS: Array<{ kind: GitReference["kind"]; label: string }> = [
@@ -198,9 +207,9 @@ function referenceKey(reference: GitReference) {
   return `${reference.kind}:${reference.name}`;
 }
 
-function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean; colors: string[] }) {
+function CommitGraph({ commit, stash, colors, height }: { commit: Commit; stash: boolean; colors: string[]; height: number }) {
   const laneX = (lane: number) => GRAPH_LANE_WIDTH * (lane + 1);
-  const centerY = COMMIT_ROW_HEIGHT / 2;
+  const centerY = height / 2;
   const color = (lane: number) => colors[lane % colors.length];
 
   return (
@@ -209,10 +218,10 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
         <line x1={laneX(commit.lane)} y1="0" x2={laneX(commit.lane)} y2={centerY} stroke={color(commit.lane)} />
       )}
       {commit.passing_lanes.map((lane) => (
-        <line key={`pass-${lane}`} x1={laneX(lane)} y1="0" x2={laneX(lane)} y2={COMMIT_ROW_HEIGHT} stroke={color(lane)} />
+        <line key={`pass-${lane}`} x1={laneX(lane)} y1="0" x2={laneX(lane)} y2={height} stroke={color(lane)} />
       ))}
       {commit.parents.length > 0 && (
-        <line x1={laneX(commit.lane)} y1={centerY} x2={laneX(commit.lane)} y2={COMMIT_ROW_HEIGHT} stroke={color(commit.lane)} />
+        <line x1={laneX(commit.lane)} y1={centerY} x2={laneX(commit.lane)} y2={height} stroke={color(commit.lane)} />
       )}
       {commit.forking_off_lanes.map((lane) => (
         <path
@@ -224,7 +233,7 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
       {commit.merging_lanes.map((lane) => (
         <path
           key={`merge-${lane}`}
-          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY + 14}, ${laneX(lane)} ${COMMIT_ROW_HEIGHT - 14}, ${laneX(lane)} ${COMMIT_ROW_HEIGHT}`}
+          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY + 14}, ${laneX(lane)} ${height - 14}, ${laneX(lane)} ${height}`}
           stroke={color(lane)}
         />
       ))}
@@ -241,20 +250,32 @@ function CommitGraph({ commit, stash, colors }: { commit: Commit; stash: boolean
 
 /** Drawn again only when something in it changes: otherwise each letter typed anywhere draws all the commits loaded. */
 const CommitRow = memo(function CommitRow({ commit, className, selected, stash, colors, onSelect }: { commit: Commit; className: string; selected: boolean; stash: boolean; colors: string[]; onSelect: (id: string) => void }) {
+  const settings = useSettings();
   return (
     <li id={`history-commit-${commit.id}`} aria-current={selected ? "true" : undefined} className={className || undefined}>
-      <CommitGraph commit={commit} stash={stash} colors={colors} />
+      <CommitGraph commit={commit} stash={stash} colors={colors} height={COMMIT_ROW_HEIGHT[settings.lines_height]} />
       <code>{commit.id.slice(0, 7)}</code>
       <span className="commit-refs">
         {stash && <span className="ref-chip ref-stash">stash</span>}
-        {commit.references.map((reference) => (
-          <span className={`ref-chip ref-${reference.kind}`} data-reference={referenceKey(reference)} key={`${reference.kind}-${reference.name}`}>
+        {commitLabels(commit.references, settings.merge_tracked_branches_in_log).map((reference) => (
+          <span
+            className={`ref-chip ref-${reference.kind}${reference.followed ? " row-tip" : ""}`}
+            data-reference={referenceKey(reference)}
+            title={reference.followed ? `${reference.name} is up to date with ${reference.upstream}` : undefined}
+            onClick={reference.followed ? () => onSelect(commit.id) : undefined}
+            key={`${reference.kind}-${reference.name}`}
+          >
             {reference.name}
+            {reference.followed && (
+              <svg role="img" aria-label={`and ${reference.upstream}`} viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
+                <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4a7.5 7.5 0 0 0-6.65 4.04A6 6 0 0 0 6 20h13a5 5 0 0 0 .35-9.96" />
+              </svg>
+            )}
           </span>
         ))}
       </span>
       <button type="button" className="commit-subject commit-target-button" aria-pressed={selected} onClick={() => onSelect(commit.id)}>{commit.subject}</button>
-      <span className="commit-meta">{commit.author} · {new Date(commit.date).toLocaleString()}</span>
+      <span className="commit-meta">{commit.author} · <RowDay date={commit.date} onPress={() => onSelect(commit.id)} /></span>
     </li>
   );
 });
@@ -280,6 +301,7 @@ type FileOfCommit = { path: string; pathBytes: number[]; commitId: string | null
 
 const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
 const RECENT_REPOSITORIES_KEY = "gitmiro.recentRepositories";
+const held = trackHold(window);
 
 function readRecentRepositories(): string[] {
   try {
@@ -290,16 +312,38 @@ function readRecentRepositories(): string[] {
   }
 }
 
-function App({ initialSettings }: { initialSettings: LoadedSettings }) {
-  const [settings, setSettings] = useState(initialSettings.settings);
-  // The theme the dialog shows before it is saved; null shows the saved one.
-  const [themePreview, setThemePreview] = useState<Settings | null>(null);
-  const [themeDialogOpen, setThemeDialogOpen] = useState(false);
-  const systemLight = useSystemLight();
-  const theme = useMemo(() => resolveTheme(themePreview ?? settings, systemLight), [themePreview, settings, systemLight]);
+/** What the window asks of the page of a tab. */
+type Page = {
+  /** Before the tab goes. False when something still runs there, which the page says: the tab stays. */
+  close: () => Promise<boolean>;
+  say: (text: string) => void;
+};
+
+/** What the page of a tab asks of the window. */
+type TabHost = {
+  pages: Map<number, Page>;
+  /** The tab `id` has opened the repository at `path`. False when it has to go: another one has that repository. */
+  hold: (id: number, path: string) => boolean;
+  /** Shows the repository at `path` in a tab of its own. */
+  open: (path: string) => void;
+};
+
+/**
+ * The page of a tab: its repository, the same for as long as the tab lasts, or the welcome page until there is one. It opens
+ * `start` first. Only the page `shown` is in the document, and says what it does in `statusLine`; the others wait.
+ */
+const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine, recentRepositories, setRecentRepositories, tabs }: {
+  id: number;
+  start: string | null;
+  shown: boolean;
+  statusLine: HTMLElement | null;
+  recentRepositories: string[];
+  setRecentRepositories: (change: (paths: string[]) => string[]) => void;
+  tabs: TabHost;
+}) {
+  const { settings, theme } = useWindowSettings();
   const [repository, setRepository] = useState<RepositorySummary | null>(null);
-  const [repositoryEpoch, setRepositoryEpoch] = useState(0);
-  const [recentRepositories, setRecentRepositories] = useState(readRecentRepositories);
+  const [starting, setStarting] = useState(start !== null);
   const [recentFilter, setRecentFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -321,7 +365,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   // Opening a diff selects its file alone; Ctrl and Shift clicks select more files to stage or unstage together.
   const [fileSelection, setFileSelection] = useState<FileSelection | null>(null);
   // Issue #65: a list or a tree, the filter of each list, the folders folded.
-  const fileLists = useFileLists();
+  const fileLists = useFileLists(shown);
   const localFiles = {
     staged: useFileList(fileLists, "staged", repository?.status.staged),
     unstaged: useFileList(fileLists, "unstaged", repository?.status.unstaged),
@@ -353,18 +397,21 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [bringSubmodules, setBringSubmodules] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [cloneError, setCloneError] = useState<string | null>(null);
-  const [openGeneration, setOpenGeneration] = useState(0);
   // What the last operation is doing or did, announced politely; errors use their own role="alert" messages.
-  const [activity, setActivity] = useState(initialSettings.notice ?? "");
+  const [activity, setActivity] = useState("");
   const selectedDiffRef = useRef<typeof selectedDiff>(null);
   const openingRef = useRef(false);
   const loadingMoreRef = useRef(false);
   const loadMoreFailedRef = useRef(false);
+  const shownRef = useRef(shown);
   const repositoryPathRef = useRef<string | null>(null);
   const repositoryRef = useRef<RepositorySummary | null>(null);
-  // The operation at the last full read. A later status may already show another step: until a full read shows it too, each
-  // focus asks for one, since a second focus can drop the read the first one started.
-  const readOperationRef = useRef("");
+  const soughtRef = useRef(sought);
+  // The status of the last full read. A later one may already show another step of the operation, or other references: until
+  // a full read shows them too, each focus asks for one, since a second focus can drop the read the first one started.
+  const readStatusRef = useRef<RepositoryStatus | null>(null);
+  // How many reads of the repository are running.
+  const readingRef = useRef(0);
   const fileDiffRef = useRef<FileDiff | null>(null);
   const identityOpenerRef = useRef<HTMLElement | null>(null);
   const [keepSide, setKeepSide] = useState<KeepSide | null>(null);
@@ -376,7 +423,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const stashOpenerRef = useRef<HTMLElement | null>(null);
   const blameOpenerRef = useRef<HTMLElement | null>(null);
   const fileHistoryOpenerRef = useRef<HTMLElement | null>(null);
-  const themeOpenerRef = useRef<HTMLElement | null>(null);
   const cloneOpenerRef = useRef<HTMLElement | null>(null);
   // Issue #73: the open menu, and what the menus call in the sections that keep their own state.
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -426,17 +472,25 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const amendKey = compose.mode === "amend" && repository ? JSON.stringify([repository.path, repository.history_head]) : null;
   const amendKeyRef = useRef<string | null>(null);
   const draftBeforeAmendRef = useRef("");
+  shownRef.current = shown;
   repositoryPathRef.current = repository?.path ?? null;
   repositoryRef.current = repository;
+  soughtRef.current = sought;
   fileDiffRef.current = fileDiff;
 
-  // Before paint, so a theme change never shows a frame of the old colors.
-  useLayoutEffect(() => applyTheme(theme), [theme]);
+  useEffect(() => {
+    if (start !== null) void openRepository({ path: start, opener: null });
+  }, []);
 
   // Only when a repository is opened: status refreshes replace `repository` and must not move the focus.
   useEffect(() => {
-    if (openGeneration > 0) repositoryHeadingRef.current?.focus();
-  }, [openGeneration]);
+    if (repository) repositoryHeadingRef.current?.focus();
+  }, [repository?.path]);
+
+  // What changed while another tab was shown.
+  useEffect(() => {
+    if (shown) void refreshStatusAndDiff();
+  }, [shown]);
 
   // Reaching an edit stop fills the box with the message of the commit it amends; leaving it (HEAD moved, the rebase went
   // on or ended) puts back what the user was writing before, so that message never goes to another commit.
@@ -469,7 +523,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   useEffect(() => conflictDraftsRef.current.clear(), [repository?.path, operationKey(operation)]);
 
   useEffect(() => {
-    if (!repository) return;
+    if (!repository || !shown) return;
     let active = true;
     let unlisten: (() => void) | undefined;
     void getCurrentWindow().onFocusChanged(({ payload: focused }) => {
@@ -482,7 +536,36 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       active = false;
       unlisten?.();
     };
-  }, [repository?.path]);
+  }, [repository?.path, shown]);
+
+  // Issue #66: what an editor or a terminal changes shows without coming back to the window. The watch starts again when the
+  // index is shown as locked: it only tells the end of a lock that was there when it started.
+  useEffect(() => {
+    if (!repository) return;
+    let active = true;
+    const refresh = createAutoRefresh({
+      refresh: () => refreshStatusAndDiff(),
+      blocked: () => !shownRef.current || readingRef.current > 0 || busy(),
+      // Nothing is covered while the history and the lists are still to be read again.
+      seen: () => {
+        const shown = repositoryRef.current;
+        return !shown || outdated(shown, shown.status) ? 0 : shown.status.seen;
+      },
+    });
+    const unwatched = (reason: string) => {
+      if (active) setActivity(`${reason}. Changes made elsewhere show when you come back to this window`);
+    };
+    const onChange = new Channel<number | null>((change) => {
+      if (change === null) unwatched("This repository can no longer be watched");
+      else refresh.changed(change);
+    });
+    invoke("watch_repository", { path: repository.path, onChange })
+      .catch((error) => unwatched(`This repository cannot be watched (${String(error).replace(/\.$/, "")})`));
+    return () => {
+      active = false;
+      refresh.stop();
+    };
+  }, [repository?.path, repository?.status.operation.index_locked]);
 
   // A clone error takes the focus: that announces it (a live region as well would read it twice), and a held Enter
   // cannot resubmit the form from there.
@@ -495,7 +578,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   useEffect(() => {
     const target = focusTargetRef.current;
     // A diff reloading after an action has not rendered the controls the target may name yet.
-    if (!target || opening || committing || changingStatus || cloning || diffLoading) return;
+    if (!target || !shown || opening || committing || changingStatus || cloning || diffLoading) return;
     focusTargetRef.current = null;
     // A control disabled in this very render still holds the focus until Chromium's next frame: it counts as lost.
     const active = document.activeElement;
@@ -509,6 +592,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   // Handled on the document so they work wherever the focus is, <body> included. Only refs and setters are used, so
   // the functions captured by the first render stay valid.
   useEffect(() => {
+    if (!shown) return;
     function handleKey(event: globalThis.KeyboardEvent) {
       const dialog = document.querySelector("dialog[open]");
       if (event.key === "Escape" && dialog) {
@@ -552,7 +636,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
     document.addEventListener("keydown", handleKey);
     return () => document.removeEventListener("keydown", handleKey);
-  }, []);
+  }, [shown]);
 
   // Closes a dialog and gives the focus back to the control that opened it.
   function closeDialog(close: (prompt: null) => void, openerRef: { current: HTMLElement | null }) {
@@ -573,7 +657,17 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   function openClonePrompt() {
     cloneOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setCloneError(null);
-    setClonePrompt({ source: "", parent: "", folder: "", submodules: true });
+    setClonePrompt({ source: "", parent: settings.clone_default_directory, folder: "", submodules: true });
+  }
+
+  async function openTerminal(path: string) {
+    setError(null);
+    try {
+      await invoke("open_terminal", { path });
+      setActivity("Opened a terminal");
+    } catch (error) {
+      setError(String(error));
+    }
   }
 
   async function chooseCloneParent() {
@@ -613,16 +707,17 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setClonePrompt(null);
     // The clone is kept even if opening it fails; that error shows like any other open error. It is also kept if one of its
     // submodules fails: they come once it is open.
-    if (await openRepository(destination, cloneOpenerRef.current)) setBringSubmodules(clonePrompt.submodules);
+    if (await openRepository({ path: destination, opener: cloneOpenerRef.current })) setBringSubmodules(clonePrompt.submodules);
   }
 
-  /** Tells whether it is open now. */
-  async function openRepository(
-    path?: string,
-    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null,
-  ) {
-    // A fetch keeps its repository until it ends, so it can still be followed and cancelled.
-    if (openingRef.current || committingRef.current || changingStatusRef.current || fetchingRef.current) return;
+  /** Opens the repository at `path`, or the one of the folder that the user chooses, made first for `create`. Tells whether it
+   * is open now. */
+  async function openRepository({ path, create = false, opener = document.activeElement instanceof HTMLElement ? document.activeElement : null }: {
+    path?: string;
+    create?: boolean;
+    opener?: HTMLElement | null;
+  } = {}) {
+    if (openingRef.current) return;
     openingRef.current = true;
     setOpening(true);
     setError(null);
@@ -630,58 +725,32 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     try {
       const chosen = path ?? await open({ directory: true, multiple: false });
       if (!chosen || Array.isArray(chosen)) return;
-      setActivity(`Opening ${chosen}…`);
+      // The start of a tab goes without saying: the window may have something to say then.
+      if (!starting) setActivity(`Opening ${chosen}…`);
+      if (create) await invoke("init_repository", { path: chosen });
       const opened = await invoke<RepositorySummary>("open_repository", { path: chosen });
-      setActivity(`Opened ${opened.name} on ${opened.branch}`);
-      resetHistoryPaging();
-      setHistoryFilter("");
-      search.setText(undefined);
-      setBlamed(null);
-      setFileHistory(null);
-      fileLists.reset();
-      statusRefreshRef.current++;
-      setStatusError(null);
-      setRevealError(null);
-      selectCommit(null); // also ends a pending diff load, which would otherwise hold every focus move back
-      clearPersistTimer();
+      if (!tabs.hold(id, opened.path)) return;
+      if (!starting) setActivity(`Opened ${opened.name} on ${opened.branch}`);
       // During an operation the draft on disk is a message Git wrote for one of its commits, not the user's.
       const mode = composer(opened.status.operation, []).mode;
       setCommitMessage(mode === "commit" ? opened.commit.draft : mode === "amend" ? amendMessage(opened.commit) : "");
       amendKeyRef.current = mode === "amend" ? JSON.stringify([opened.path, opened.history_head]) : null;
-      draftBeforeAmendRef.current = "";
-      setIsAmend(false);
-      setCommitError(null);
-      setIdentityPrompt(null);
-      setRepositoryEpoch((epoch) => epoch + 1);
       setRepository(opened);
-      readOperationRef.current = operationKey(opened.status.operation);
-      // Branch answers still pending belong to the repository shown before, even when it is this one reopened.
+      readStatusRef.current = opened.status;
       branchGuard.setRepository(opened.path);
       operationGuard.setRepository(opened.path);
-      setOperationPrompt(null);
-      setOperationResult(null);
-      setBranches(null);
-      setBranchesError(null);
-      setBranchPrompt(null);
-      void loadBranches(opened.path);
       remoteGuard.setRepository(opened.path);
-      setRemotes(null);
-      setRemotesError(null);
-      setSelectedRemote(null);
-      setRemotePrompt(null);
-      setFetchPrompt(null);
-      setFetchRun(null);
+      void loadBranches(opened.path);
       void loadRemotes(opened.path);
-      setBringSubmodules(false);
-      setOpenGeneration((generation) => generation + 1);
       setRecentRepositories((current) => [opened.path, ...current.filter((recent) => recent !== opened.path)]);
       return true;
     } catch (error) {
       setError(String(error));
-      setActivity("");
+      if (!starting) setActivity("");
     } finally {
       openingRef.current = false;
       setOpening(false);
+      setStarting(false);
     }
   }
 
@@ -787,13 +856,16 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   }
 
   // Shows a summary read after a commit or a branch action, keeping what the user was doing: the commit draft, the
-  // history filter while its reference still exists, and the open diff, which follows its file.
-  function showSummary(updated: RepositorySummary, headMayHaveMoved = true) {
+  // history filter while its reference still exists, and the open diff, which follows its file. `quiet`: nobody asked for
+  // it; the errors stay, and the open diff only changes if it is another one.
+  function showSummary(updated: RepositorySummary, headMayHaveMoved = true, quiet = false) {
     const shown = repositoryRef.current;
-    const moved = shown?.path === updated.path
-      && (headMoved(shown, updated.status.head) || readOperationRef.current !== operationKey(updated.status.operation));
+    const read = readStatusRef.current;
+    const newStep = !!read && operationKey(read.operation) !== operationKey(updated.status.operation);
+    const moved = shown?.path === updated.path && (headMoved(shown, updated.status.head) || newStep);
     setRepository(updated);
-    readOperationRef.current = operationKey(updated.status.operation);
+    readStatusRef.current = updated.status;
+    if (read?.remotes !== updated.status.remotes) void loadRemotes(updated.path);
     // An amend targets the HEAD commit it was ticked on: a branch action or a terminal may have moved HEAD to another one.
     if (headMayHaveMoved || moved) {
       setIsAmend(false);
@@ -809,16 +881,20 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
     // The history and status were replaced: earlier errors no longer apply either.
     resetHistoryPaging();
-    setError(null);
-    setStatusError(updated.autostash_kept
-      ? `Your local changes could not be put back as they were: they stay in the stash.${updated.status.operation.conflicts.length ? " Resolve and stage the conflicts." : ""}`
-      : null);
+    if (!quiet) {
+      setError(null);
+      setStatusError(updated.autostash_kept
+        ? `Your local changes could not be put back as they were: they stay in the stash.${updated.status.operation.conflicts.length ? " Resolve and stage the conflicts." : ""}`
+        : null);
+    }
     setHistoryFilter((filter) => updated.history_refs.references.some((reference) => referenceKey(reference) === filter) ? filter : "");
     // A stash deleted since is no commit of the history either.
     const listed = (summary: RepositorySummary | null, id: string | null) => summary?.history_refs.stashes.some((stash) => stash.id === id);
     setHistoryTargetCommit((id) => listed(shown, id) && !listed(updated, id) ? null : id);
     const selection = selectedDiffRef.current;
-    if (selection) {
+    // A conflict of another step is read in full, with its blocks.
+    if (quiet && !(newStep && fileDiffRef.current?.kind === "conflict")) refreshOpenDiff(updated.status);
+    else if (selection) {
       const entry = updated.status[selection.group].find((candidate) => samePathBytes(candidate.path_bytes, selection.pathBytes));
       if (entry) void viewFileDiff(entry, selection.group);
       else closeFileDiff();
@@ -932,9 +1008,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       error: null,
       name: action === "rename" && branch ? branch.name : action === "track" && branch ? trackingName(branch) : "",
       target: "",
-      fastForward: true,
-      rebase: false,
-      autostash: true,
+      fastForward: settings.fast_forward_merge,
+      rebase: settings.pull_with_rebase,
+      autostash: settings.auto_stash_on_merge,
       reset: "mixed",
       kept: [],
       steps: [],
@@ -985,7 +1061,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     focusTargetRef.current = () => document.getElementById("branch-reload") ?? document.getElementById("branch-cancel");
     branchNetworkRef.current = mutation.args.operationId ?? null;
     const result = await runBranchMutation<RepositorySummary>(invoke as Invoke, path, mutation);
-    if (branchNetworkRef.current) void loadRemotes(path);
     branchNetworkRef.current = null;
     changingStatusRef.current = false;
     setChangingStatus(false);
@@ -1099,16 +1174,51 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
   }
 
-  // Reads the repository again after a fetch or a remote removal (remote-tracking refs changed) or an operation that
-  // moved in a terminal, keeping the draft, filter, diff, and amend unless HEAD may have moved. Skipped while another action runs: that action reads it again itself.
-  async function reloadRepository(path: string, headMayHaveMoved = false) {
-    if (changingStatusRef.current || committingRef.current || openingRef.current) return;
+  // Whether the user, or something they asked for, is in the middle of something: a change nobody asked for waits.
+  function busy() {
+    return changingStatusRef.current || committingRef.current || openingRef.current || fetchingRef.current
+      || loadingMoreRef.current || !!soughtRef.current || held() || !!document.querySelector("dialog[open]");
+  }
+
+  // Whether the history and the lists shown are no longer those of `status`: a terminal moved HEAD, changed a branch, a tag,
+  // a stash or a remote, or started, moved or ended an operation.
+  function outdated(shown: RepositorySummary, status: RepositoryStatus) {
+    const read = readStatusRef.current;
+    return headMoved(shown, status.head) || !read || operationKey(read.operation) !== operationKey(status.operation) || read.refs !== status.refs;
+  }
+
+  // Shows what was read again without an action of the user: the rows in sight and the focus stay where they are.
+  function showInPlace(show: () => void) {
+    if (!shownRef.current) return show();
+    focusTargetRef.current ??= nextFocus();
+    keepInPlace(() => flushSync(show));
+  }
+
+  // Reads the repository again after a fetch or a remote removal (remote-tracking refs changed) or a change made in a
+  // terminal, keeping the draft, filter, diff, and amend unless HEAD may have moved. Skipped while another action runs: that
+  // action reads it again itself. False when it is not shown (see `refreshStatusAndDiff`, also for `quiet`).
+  async function reloadRepository(path: string, headMayHaveMoved = false, quiet = false) {
+    if (changingStatusRef.current || committingRef.current || openingRef.current) return false;
     const refreshId = ++statusRefreshRef.current;
+    const current = () => refreshId === statusRefreshRef.current && repositoryPathRef.current === path;
+    readingRef.current++;
     try {
-      const updated = await invoke<RepositorySummary>("open_repository", { path });
-      if (refreshId === statusRefreshRef.current && repositoryPathRef.current === path) showSummary(updated, headMayHaveMoved);
+      let updated = await invoke<RepositorySummary>("open_repository", { path });
+      // As far back as the history shown: the reader keeps their place in it. What fails is left to "Load older commits".
+      const listed = repositoryRef.current?.next_skip ?? 0;
+      while (current() && updated.has_more_commits && updated.next_skip < listed) {
+        const page = await readNextPage(updated, listed - 1).catch(() => null);
+        if (!page) break;
+        updated = withPage(updated, page);
+      }
+      if (!current() || (quiet && busy())) return false;
+      showInPlace(() => showSummary(updated, headMayHaveMoved, quiet));
+      return true;
     } catch (error) {
-      if (refreshId === statusRefreshRef.current) setError(`Could not read the repository again: ${error}. Open it again to see its state.`);
+      if (current() && !quiet) setError(`Could not read the repository again: ${error}. Open it again to see its state.`);
+      return false;
+    } finally {
+      readingRef.current--;
     }
   }
 
@@ -1206,13 +1316,13 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   }
 
   // As in the Kotlin application: fetches every remote with prune, then offers to delete the local branches whose remote
-  // branch is gone, unless the user went on to something else meanwhile.
+  // branch is gone, unless the user went on to something else or to another tab meanwhile.
   async function pruneBranches(opener: HTMLElement) {
     if (!repository) return;
     const snapshot = await invoke<Remotes>("list_remotes", { path: repository.path }).catch((error) => setRemotesError(String(error)));
     if (!snapshot || repositoryPathRef.current !== repository.path) return;
     const report = await startFetch({ ...newFetchPrompt(null), snapshot, prune: true });
-    if (report?.remotes.some((remote) => remote.outcome === "fetched") && !document.querySelector("dialog[open]")) {
+    if (report?.remotes.some((remote) => remote.outcome === "fetched") && shownRef.current && !document.querySelector("dialog[open]")) {
       openBranchDialog("prune", null, opener);
     }
   }
@@ -1282,7 +1392,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   }
 
   function refreshAfterFetch(path: string) {
-    void loadRemotes(path);
     void loadBranches(path);
     void reloadRepository(path);
   }
@@ -1307,14 +1416,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     });
   }
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(RECENT_REPOSITORIES_KEY, JSON.stringify(recentRepositories));
-    } catch {
-      // Recent paths are a convenience; unavailable storage must not block opening a repository.
-    }
-  }, [recentRepositories]);
-
   const filteredRecentRepositories = recentRepositories.filter((path) =>
     path.toLocaleLowerCase().includes(recentFilter.toLocaleLowerCase()),
   );
@@ -1326,10 +1427,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   ]), [branches]);
   const branchBusy = opening || changingStatus || committing || syncNetworkBusy;
 
-  const openSubmodule = (path: string) => void openRepository(`${repository?.path}/${path}`);
+  const openSubmodule = (path: string) => tabs.open(`${repository?.path}/${path}`);
   /** For the diff of a submodule that is here: in an empty folder, Git would find this repository again. */
   const openSubmoduleButton = (path: string) => submodules.read?.list.some((submodule) => submodule.initialized && submodule.path === path) && (
-    <button className="button button-secondary" type="button" title={fetching ? FETCH_RUNNING : undefined} disabled={branchBusy || fetching} onClick={() => openSubmodule(path)}>
+    <button className="button button-secondary" type="button" title="Show it in another tab" onClick={() => openSubmodule(path)}>
       Open submodule
     </button>
   );
@@ -1420,7 +1521,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setSought(commit);
   });
   useEffect(() => {
-    if (!sought || !repository || loadingMore) return;
+    if (!sought || !repository || loadingMore || !shown) return;
     const row = document.getElementById(`history-commit-${sought.id}`);
     if (!row && sought.position === undefined) {
       return startReading<SearchResults>("search_history", { path: repository.path, historyRefs: repository.history_refs, text: sought.id, tip: null }, ({ results }) => {
@@ -1443,7 +1544,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     row?.scrollIntoView({ block: "center" });
     if (sought.focus) focusTargetRef.current = () => row?.querySelector("button");
     setSought(null);
-  }, [sought, loadingMore]);
+  }, [sought, loadingMore, shown]);
 
   function showBlamedCommit(id: string) {
     // The commits that Git makes for a stash are not in the history: they lead to it.
@@ -1564,6 +1665,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }));
   }
 
+  const readNextPage = ({ path, history_refs: historyRefs, next_skip: skip, graph_state: graphState }: RepositorySummary, until?: number) =>
+    invoke<CommitPage>("load_more_commits", { path, historyRefs, skip, until, graphState });
+  const withPage = (summary: RepositorySummary, page: CommitPage): RepositorySummary =>
+    ({ ...summary, ...page, commits: [...summary.commits, ...page.commits] });
+
   /** A page, or all the commits down to the place `until`. */
   async function loadMoreCommits(until?: number) {
     if (!repository || !repository.has_more_commits || loadingMoreRef.current) return;
@@ -1573,24 +1679,11 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     setError(null);
     setActivity("Loading older commits…");
     try {
-      const page = await invoke<CommitPage>("load_more_commits", {
-        path: repository.path,
-        historyRefs: repository.history_refs,
-        skip: repository.next_skip,
-        until,
-        graphState: repository.graph_state,
-      });
+      const page = await readNextPage(repository, until);
       if (requestId === historyRequestRef.current) {
         setActivity(`Loaded ${page.commits.length} older commits`);
         setRepository((current) => current?.path === repository.path && current.history_head === repository.history_head
-          ? {
-            ...current,
-            commits: [...current.commits, ...page.commits],
-            has_more_commits: page.has_more_commits,
-            next_skip: page.next_skip,
-            graph_state: page.graph_state,
-          }
-          : current);
+          ? withPage(current, page) : current);
       }
     } catch (error) {
       if (requestId === historyRequestRef.current) {
@@ -1687,14 +1780,15 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     return group;
   }
 
-  // After a status refresh that the user did not ask for (window focus): an open diff follows its file without
+  // After a refresh that the user did not ask for (window focus, change on disk): an open diff follows its file without
   // flashing, and keeps its selection while its snapshot and hunks are unchanged. Only refs, setters and the
-  // repository path are used, so the effect's copy of this function stays valid.
+  // repository path are used, so the effects' copies of this function stay valid.
   function refreshOpenDiff(status: RepositoryStatus) {
     const current = selectedDiffRef.current;
     if (!current || !repository) return;
     if (diffGroupAfterChange(status, current.pathBytes, current.group) !== current.group) {
-      focusHunkAction(0); // a control of the closed diff may have held the focus (else the message box takes it)
+      // A control of the closed diff may have held the focus (else the message box takes it).
+      if (document.activeElement !== document.body) focusHunkAction(0);
       followFileDiff(status, current);
       return;
     }
@@ -1787,27 +1881,33 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     }
   }
 
-  // Re-reads the status, then the open diff: on window focus, and from Reload diff after an error. Only refs, setters
-  // and the repository path are used, so the focus effect's copy of this function stays valid.
-  async function refreshStatusAndDiff(onError: (message: string) => void) {
-    if (!repository || changingStatusRef.current || committingRef.current) return;
+  // Re-reads the status, then the open diff: on window focus, from Reload diff after an error, and when something changed on
+  // disk. That last one has no `onError`: it is quiet, leaves the errors shown, and gives up when the user has started
+  // something meanwhile. False when it failed or gave up: it is to be done again. Only refs, setters and the repository path
+  // are used, so the effects' copies of this function stay valid.
+  async function refreshStatusAndDiff(onError?: (message: string) => void) {
+    if (!repository || changingStatusRef.current || committingRef.current) return false;
     const targetPath = repository.path;
     const refreshId = ++statusRefreshRef.current;
+    readingRef.current++;
     try {
       const status = await invoke<RepositoryStatus>("refresh_repository_status", { path: targetPath });
-      if (refreshId !== statusRefreshRef.current || repositoryPathRef.current !== targetPath) return;
-      setStatusError(null);
       const shown = repositoryRef.current;
-      const moved = !!shown && (headMoved(shown, status.head) || readOperationRef.current !== operationKey(status.operation));
-      setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo);
+      if (refreshId !== statusRefreshRef.current || shown?.path !== targetPath || (!onError && busy())) return false;
+      if (onError) setStatusError(null);
+      showInPlace(() => setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo));
       setOperationPrompt((prompt) => dropStale(prompt, status));
-      // HEAD moved, or an operation started, moved or ended, in a terminal: history and branches are no longer those shown.
-      if (moved) {
+      if (outdated(shown, status)) {
         void loadBranches(targetPath);
-        void reloadRepository(targetPath, true);
-      } else refreshOpenDiff(status);
+        return await reloadRepository(targetPath, false, !onError);
+      }
+      refreshOpenDiff(status);
+      return true;
     } catch (error) {
-      if (refreshId === statusRefreshRef.current) onError(String(error));
+      if (refreshId === statusRefreshRef.current) onError?.(String(error));
+      return false;
+    } finally {
+      readingRef.current--;
     }
   }
 
@@ -1958,23 +2058,35 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
     );
   }
 
+  async function close() {
+    // It could no longer be followed nor cancelled.
+    if (changingStatusRef.current || committingRef.current || fetchingRef.current) {
+      setActivity("Something is still running here: close this tab once it is done");
+      return false;
+    }
+    if (!repository) return true;
+    try {
+      if (commitPersistTimerRef.current !== null) {
+        clearPersistTimer();
+        await invoke("persist_commit_message", { path: repository.path, message: commitMessage, amendOf });
+      }
+      await invoke("close_repository", { path: repository.path });
+      return true;
+    } catch (error) {
+      setError(String(error));
+      return false;
+    }
+  }
+
+  // At each render: `close` saves the message as it is now.
+  useEffect(() => {
+    tabs.pages.set(id, { close, say: setActivity });
+    return () => void tabs.pages.delete(id);
+  });
+
   return (
-    <main className="app-shell" aria-label="GitMiro">
-      {/* First in the document: Escape answers the first open dialog, and this one opens above the others. */}
-      <Credentials />
-      <header className="titlebar" data-tauri-drag-region>
-        <span className="wordmark">GitMiro</span>
-        <p className="activity" role="status">{activity}</p>
-        <button
-          className="button button-secondary titlebar-button"
-          onClick={() => {
-            themeOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-            setThemeDialogOpen(true);
-          }}
-        >
-          Theme
-        </button>
-      </header>
+    <>
+      {shown && statusLine && createPortal(<span title={activity}>{activity}</span>, statusLine)}
       {repository ? (
         <section className="repository-view">
           <header className="repository-toolbar">
@@ -1986,14 +2098,8 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               <span className="branch-label">{repository.branch}</span>
             </div>
             <div className="actions">
-              <BackToParent key={repositoryEpoch} path={repository.path} busy={branchBusy || fetching} onOpen={(parent) => void openRepository(parent)} />
-              <button className="button button-secondary" onClick={openClonePrompt} disabled={opening || changingStatus || committing || fetching}
-                title={fetching ? FETCH_RUNNING : undefined}>
-                Clone
-              </button>
-              <button className="button button-secondary" onClick={() => void openRepository()} disabled={opening || changingStatus || committing || fetching}
-                title={fetching ? FETCH_RUNNING : undefined}>
-                {opening ? "Opening…" : "Open another"}
+              <button className="button button-secondary" title="Open a terminal in the folder of the repository" onClick={() => void openTerminal(repository.path)}>
+                Terminal
               </button>
             </div>
           </header>
@@ -2052,7 +2158,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 branches={branches}
                 remotes={remotes}
                 networkBusy={fetching || syncNetworkBusy}
-                locked={opening || changingStatus || committing}
+                locked={opening || changingStatus || committing || !shown}
                 onNetwork={syncNetwork}
                 onFinished={syncFinished}
                 onPull={(branch, opener) => openBranchDialog("pull", branch, opener)}
@@ -2159,7 +2265,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               <TagActions
                 path={repository.path}
                 target={(!selectedStash && historyTargetCommit) || repository.history_head || ""}
-                refreshKey={`${repositoryEpoch}|${repository.history_refs.references.filter((reference) => reference.kind === "tag").map((reference) => `${reference.name}:${reference.id}`).join("\n")}`}
+                refreshKey={repository.history_refs.references.filter((reference) => reference.kind === "tag").map((reference) => `${reference.name}:${reference.id}`).join("\n")}
                 selectedCommit={selectedHistoryCommit}
                 busy={branchBusy || fetching}
                 onNavigate={(_refname, commitId) => {
@@ -2190,7 +2296,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 onStash={openStashDialog}
               />
               <SubmoduleActions
-                key={repositoryEpoch}
                 path={repository.path}
                 submodules={submodules}
                 changes={repository.status.unstaged}
@@ -2393,7 +2498,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     <div className="commit-history" onScroll={(event) => {
                       // The list scrolls here, not the window. After a failed page the button retries.
                       if (!loadMoreFailedRef.current && isNearEnd(event.currentTarget)) void loadMoreCommits();
-                    }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px` } as CSSProperties}>
+                    }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px`, "--commit-row": `${COMMIT_ROW_HEIGHT[settings.lines_height]}px` } as CSSProperties}>
                       <ol className="commit-list">
                         {repository.commits.map((commit) => (
                           <CommitRow
@@ -2546,7 +2651,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               {statusError && <p className="error-message" role="alert">{statusError}</p>}
               {revealError && <p className="error-message" role="alert">{revealError}</p>}
               <div className="status-panels">
-                {(["staged", "unstaged"] as const).map((group) => {
+                {(settings.swap_status_panes ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const).map((group) => {
                   const entries = repository.status[group];
                   const title = group === "staged" ? "Staged" : "Unstaged";
                   const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
@@ -2685,16 +2790,24 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
             </aside>}
           </div>
         </section>
+      ) : starting ? (
+        <section className="welcome-panel">
+          <h1>Opening {nameOf(start)}…</h1>
+          <p>{start}</p>
+        </section>
       ) : (
         <section className="welcome-panel">
           <h1>Open a repository</h1>
-          <p>Choose a local Git repository, or clone one, to view its branch and recent commits.</p>
+          <p>Choose a local Git repository, clone one or start a new one, to view its branch and recent commits.</p>
           <div className="actions">
             <button className="button button-primary" onClick={() => void openRepository()} disabled={opening} autoFocus={recentRepositories.length === 0}>
               {opening ? "Opening…" : "Open repository"}
             </button>
             <button className="button button-secondary" onClick={openClonePrompt} disabled={opening}>
               Clone repository
+            </button>
+            <button className="button button-secondary" title="Make a repository of a folder" onClick={() => void openRepository({ create: true })} disabled={opening}>
+              Start a local repository
             </button>
           </div>
           {error && <p className="error-message" role="alert">{error}</p>}
@@ -2726,7 +2839,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                       <button
                         ref={(element) => { recentRepositoryRefs.current[index] = element; }}
                         className="recent-repository"
-                        onClick={() => void openRepository(path)}
+                        onClick={() => void openRepository({ path })}
                         disabled={opening}
                         onKeyDown={(event) => {
                           if (event.key === "ArrowDown" && index < filteredRecentRepositories.length - 1) {
@@ -2739,7 +2852,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                           }
                         }}
                       >
-                        <strong>{path.split(/[\\/]/).filter(Boolean).slice(-1)[0] ?? path}</strong>
+                        <strong>{nameOf(path)}</strong>
                         <span>{path}</span>
                       </button>
                       <button
@@ -2887,20 +3000,6 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
           </form>
         </dialog>
       )}
-      {themeDialogOpen && (
-        <ThemeDialog
-          saved={settings}
-          notice={initialSettings.notice}
-          onPreview={setThemePreview}
-          onSaved={(saved) => {
-            setSettings(saved);
-            setThemePreview(null);
-            setActivity("Theme saved");
-            closeDialog(() => setThemeDialogOpen(false), themeOpenerRef);
-          }}
-          onClose={() => closeDialog(() => setThemeDialogOpen(false), themeOpenerRef)}
-        />
-      )}
       {clonePrompt && (
         <dialog id="clone-dialog" className="dialog" aria-labelledby="clone-title" ref={showModal}>
           <form
@@ -2982,6 +3081,114 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
           </form>
         </dialog>
       )}
+    </>
+  );
+});
+
+/** The window: its title bar, which holds the tabs, and the page of each. */
+function App() {
+  const { settings, notice } = useWindowSettings();
+  const [recentRepositories, setRecentRepositories] = useState(readRecentRepositories);
+  const [statusLine, setStatusLine] = useState<HTMLElement | null>(null);
+  const [tabs, setTabs] = useState<Tabs | null>(null);
+  // As the last change left them: another one can come before they are drawn.
+  const tabsRef = useRef<Tabs | null>(null);
+  const [host] = useState<TabHost>(() => ({
+    pages: new Map(),
+    hold(id, path) {
+      change((tabs) => holdRepository(tabs, id, path));
+      return !!tabsRef.current?.list.some((tab) => tab.id === id);
+    },
+    open: (path) => change((tabs) => openTab(tabs, path)),
+  }));
+  const title = nameOf(tabs?.list.find(({ id }) => id === tabs.selected)?.path ?? null);
+
+  // Only refs and setters are used, here and in `close`: those of the first render stay valid.
+  function change(next: (tabs: Tabs) => Tabs) {
+    if (!tabsRef.current) return;
+    tabsRef.current = next(tabsRef.current);
+    setTabs(tabsRef.current);
+    keepTabs(tabsRef.current);
+  }
+
+  async function close(id: number) {
+    // One that was never shown has no page.
+    const closed = await host.pages.get(id)?.close() ?? true;
+    flushSync(() => change((tabs) => closed ? closeTab(tabs, id) : selectTab(tabs, id))); // what keeps it is said on its page
+  }
+
+  const say = (text: string) => host.pages.get(tabsRef.current?.selected ?? 0)?.say(text);
+
+  useEffect(() => {
+    void invoke<string | null>("folder_argument").catch(() => null).then((folder) => {
+      if (tabsRef.current) return; // React runs effects twice in development
+      tabsRef.current = readTabs(folder);
+      change((tabs) => tabs);
+    });
+    function handleKey(event: globalThis.KeyboardEvent) {
+      const { key, ctrlKey, metaKey, shiftKey, altKey, repeat } = event;
+      if (document.querySelector("dialog[open]")) return;
+      const command = (ctrlKey || metaKey) && !shiftKey && !altKey && !repeat ? key.toLowerCase() : "";
+      // Option and an arrow move by a word on macOS.
+      const arrows = altKey && !ctrlKey && !metaKey && !shiftKey && !navigator.platform.startsWith("Mac");
+      const step = arrows ? { ArrowLeft: -1, ArrowRight: 1 }[key] : key === "Tab" && ctrlKey && !metaKey && !altKey ? (shiftKey ? -1 : 1) : undefined;
+      if (command === "t") change((tabs) => openTab(tabs));
+      else if (command === "w" && tabsRef.current) void close(tabsRef.current.selected);
+      else if (step) change((tabs) => stepTab(tabs, step));
+      else return;
+      event.preventDefault();
+    }
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, []);
+
+  useEffect(() => void getCurrentWindow().setTitle(`GitMiro - ${title}`), [title]);
+
+  // Why the settings are not those of the file.
+  useEffect(() => {
+    if (tabs && notice) say(notice);
+  }, [!tabs]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(RECENT_REPOSITORIES_KEY, JSON.stringify(recentRepositories));
+    } catch {
+      // Recent paths are a convenience; unavailable storage must not block opening a repository.
+    }
+  }, [recentRepositories]);
+
+  return (
+    <main className="app-shell" aria-label="GitMiro" data-lines={settings.lines_height}>
+      {/* First in the document: Escape answers the first open dialog, and this one opens above the others. */}
+      <Credentials />
+      <header className="titlebar" data-tauri-drag-region>
+        <span className="wordmark">GitMiro</span>
+        {tabs && (
+          <TabBar
+            tabs={tabs}
+            onSelect={(id) => change((tabs) => selectTab(tabs, id))}
+            onClose={close}
+            onMove={(from, to) => change((tabs) => ({ ...tabs, list: moved(tabs.list, from, to) }))}
+            onNew={() => change((tabs) => openTab(tabs))}
+          />
+        )}
+        <p className="activity" role="status" ref={setStatusLine} />
+        <SettingsButton onSaved={() => say("Settings saved")} />
+      </header>
+      {/* In the order the tabs were made: a page that moves in the document loses the focus and how far it is scrolled. */}
+      {tabs?.list.filter(({ seen }) => seen).sort((one, other) => one.id - other.id).map(({ id, path }) => (
+        <TabPage id={id} shown={id === tabs.selected} key={id}>
+          <RepositoryTab
+            id={id}
+            start={path}
+            shown={id === tabs.selected}
+            statusLine={statusLine}
+            recentRepositories={recentRepositories}
+            setRecentRepositories={setRecentRepositories}
+            tabs={host}
+          />
+        </TabPage>
+      ))}
     </main>
   );
 }

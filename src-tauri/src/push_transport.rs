@@ -425,14 +425,18 @@ impl Transport {
                 writeln!(script, "export {key}=\"${{{saved}}}\"").expect("writing to a String");
             }
         }
-        // Git LFS uploads from this hook, and may need a password (`credentials.rs`).
+        // Git LFS uploads from this hook: it may need a password (`credentials.rs`) and the proxy (`network.rs`).
         script.push_str(
             r#"
-if [ -n "${GITMIRO_HELPER-}" ]; then
+add() {
+    [ -n "$2" ] || return 0
     count=${GIT_CONFIG_COUNT:-0}
-    export "GIT_CONFIG_KEY_$count=credential.helper" "GIT_CONFIG_VALUE_$count=$GITMIRO_HELPER"
+    export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2"
     export GIT_CONFIG_COUNT=$((count + 1))
-fi
+}
+add http.proxy "${GITMIRO_PROXY-}"
+add http.sslVerify "${GITMIRO_SSL_VERIFY-}"
+add credential.helper "${GITMIRO_HELPER-}"
 hook=$GITMIRO_PRE_PUSH
 if [ ! -x "$hook" ] && [ "$GITMIRO_WINDOWS" = 1 ]; then
     hook=$hook.exe

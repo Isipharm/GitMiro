@@ -2,10 +2,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
+import { showAndGiveBack } from "./dialog";
 
 type Question = {
   id: number;
-  kind: "http" | "certificate" | "key" | "sign" | "host" | "other";
+  kind: "http" | "proxy" | "certificate" | "key" | "sign" | "host" | "other";
   /** The server, the key or the question itself. It comes from outside: only ever shown as text. */
   target: string;
   username: string | null;
@@ -21,6 +22,12 @@ const TEXTS: Record<Question["kind"], { title: string; intro: string; label?: st
     label: "Password",
     refusal: "The server refused this user name or password. Try again.",
   },
+  proxy: {
+    title: "Sign in to the proxy",
+    intro: "The proxy of the settings asks for a user name and a password:",
+    label: "Password",
+    refusal: "The proxy refused this user name or password. Try again.",
+  },
   certificate: { title: "Unlock the certificate", intro: "A passphrase protects this client certificate:", ...PASSPHRASE },
   key: { title: "Unlock the SSH key", intro: "A passphrase protects this key:", ...PASSPHRASE },
   sign: { title: "Unlock the signing key", intro: "A passphrase protects the key that signs:", ...PASSPHRASE },
@@ -28,17 +35,11 @@ const TEXTS: Record<Question["kind"], { title: string; intro: string; label?: st
   other: { title: "OpenSSH needs an answer", intro: "It asks:", label: "Answer", refusal: "This answer was refused. Try again." },
 };
 
-/** Closed by hand when React removes it: the browser then gives the focus back to where it was. */
-function show(dialog: HTMLDialogElement) {
-  dialog.showModal();
-  dialog.querySelector<HTMLElement>("[data-first]")?.focus();
-  return () => dialog.close();
-}
-
 /** Escape presses Cancel. */
 function CredentialDialog({ question, onClose }: { question: Question; onClose: () => void }) {
   const { id, kind, target, username } = question;
   const { title, intro, label, refusal } = TEXTS[kind];
+  const named = kind === "http" || kind === "proxy";
   const [message, setMessage] = useState(question.again ? refusal : undefined);
   const [visible, setVisible] = useState(false);
   // What is typed stays in the fields, never in the state of the page.
@@ -56,7 +57,7 @@ function CredentialDialog({ question, onClose }: { question: Question; onClose: 
   }
 
   return (
-    <dialog className="dialog branch-dialog" aria-labelledby="credential-title" aria-describedby="credential-body" ref={show}>
+    <dialog className="dialog branch-dialog" aria-labelledby="credential-title" aria-describedby="credential-body" ref={showAndGiveBack}>
       <form onSubmit={(event) => { event.preventDefault(); void answer(label ? secretRef.current?.value : "yes"); }}>
         <h2 id="credential-title">{title}</h2>
         <div id="credential-body" className="conflict-confirm">
@@ -64,7 +65,7 @@ function CredentialDialog({ question, onClose }: { question: Question; onClose: 
           <p className="credential-target">{target}</p>
           {message && <p className="error-message">{message}</p>}
         </div>
-        {kind === "http" && <>
+        {named && <>
           <label htmlFor="credential-name">User name</label>
           <input
             {...field}
@@ -87,7 +88,7 @@ function CredentialDialog({ question, onClose }: { question: Question; onClose: 
               id="credential-secret"
               ref={secretRef}
               type={visible ? "text" : "password"}
-              data-first={kind === "http" && !username ? undefined : ""}
+              data-first={named && !username ? undefined : ""}
             />
             <button
               className="button button-secondary"

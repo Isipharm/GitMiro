@@ -65,9 +65,12 @@ async function statesGroup() {
   const fixture = traced(), started = () => traced() - fixture;
   await openRepository(plain); await wait(`/No submodule/.test(document.querySelector('${SIDE}')?.innerText)`);
   check("a repository without submodules says so, and starts no Git for them", flat(await text(SIDE)) === "SUBMODULES Add submodule… No submodule." && started() === 0, `${flat(await text(SIDE))} / ${started()}`);
+  const from = ipc.length, reads = () => ipc.slice(from).filter(({ name, end }) => name === "list_submodules" && end !== null).length;
   await openRepository(repo);
   check("each submodule is listed with its state", await lists(`${LIB} not initialized,tool not initialized`), await items());
-  check("two processes read them", started() === 2, String(started()));
+  // The page reads the repository once more when it starts to follow what changes on disk (issue #66).
+  for (const end = Date.now() + 20000; reads() < 2 && Date.now() < end; await sleep(50)) { /* not yet */ }
+  check("two processes read them, each time", started() === 2 * reads(), `${started()} for ${reads()} readings`);
 
   await select(LIB);
   const shown = flat(await text(DETAILS));
@@ -123,9 +126,8 @@ async function statesGroup() {
 async function insideGroup() {
   const server = await startGitServer(work, env), all = libraries(), repo = project(server, all), folder = join(repo, "tool");
   await openRepository(repo); await select("tool"); await click(act("Initialize")); await said("Submodule tool initialized");
-  check("the way back is not offered outside of a submodule", !await ev("return /Back to/.test(document.querySelector('.repository-toolbar').innerText)"));
   await ev(`${item("tool")}.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
-  check("a double click opens the submodule as a repository", await opened("tool") && await wait("/Back to project/.test(document.querySelector('.repository-toolbar').innerText)"), await text(".repository-toolbar"));
+  check("a double click opens the submodule as a repository, in its own tab", await opened("tool") && await ev("return [...document.querySelectorAll('.tab-bar [role=tab]')].map((tab)=>tab.textContent).join()") === "project,tool");
   check("its history is there, and its HEAD is detached", await subjects() === "Second,Base" && await wait("/detached/i.test(document.querySelector('.branch-head').innerText)"), `${await subjects()} / ${flat(await text(".branch-head"))}`);
   await shot("inside");
   write(folder, "new.txt", "new\n"); await gainFocus();
@@ -139,7 +141,7 @@ async function insideGroup() {
   check("a merge that stopped there has its banner, and its conflict", await wait("/Merge/.test(document.querySelector('.operation-banner')?.innerText)") && await wait(`/Conflicting\\s+tool.txt/.test(document.querySelector(${JSON.stringify(UNSTAGED)}).innerText)`), `${flat(await banner())} / ${await listed(UNSTAGED)}`);
   git(folder, "merge", "--abort"); await gainFocus(); await wait("!document.querySelector('.operation-banner')");
 
-  await click(button(".repository-toolbar", "Back to project"));
+  await click(button(".tab-bar", "project"));
   check("one click comes back to the parent, which shows what changed", await opened("project") && await lists(`${LIB} not initialized,tool other commit`) && await listed(UNSTAGED) === "Modified tool", `${await items()} / ${await listed(UNSTAGED)}`);
   await click(name("View diff for tool")); await click(button(".file-diff-heading", "Open submodule"));
   check("its diff opens it too", await opened("tool"));
@@ -218,7 +220,7 @@ async function cloneGroup() {
   const server = await startGitServer(work, env), all = libraries(), repo = project(server, all, [["broken", "../nowhere.git", head(all.tool.repo)]]);
   git(work, "clone", "-q", "--bare", repo, join(work, "project.git"));
   const start = async (folder, submodules = true) => {
-    await click(button("body", "Clone")); await wait("document.getElementById('clone-source')");
+    await click("document.querySelector('.tab-new')"); await click(button("body", "Clone")); await wait("document.getElementById('clone-source')");
     await type("clone-source", server.url("project.git")); await type("clone-parent", work); await type("clone-folder", folder);
     const ticked = await ev(`return ${box("Clone submodules recursively")}.checked`);
     if (!submodules) await click(box("Clone submodules recursively"));
@@ -278,7 +280,7 @@ async function privateGroup() {
   check("above the dialog of an addition, Escape only answers the question", kept === "Cancelled. Nothing was changed" && await focusOn("submodule-url") && !existsSync(join(repo, "deep")) && modules(repo) === "" && state(repo) === "", kept);
   await escape();
 
-  await click(button("body", "Clone")); await wait("document.getElementById('clone-source')");
+  await click("document.querySelector('.tab-new')"); await click(button("body", "Clone")); await wait("document.getElementById('clone-source')");
   await type("clone-source", server.url("project.git")); await type("clone-parent", work); await type("clone-folder", "whole");
   await click("document.querySelector('#clone-dialog [type=submit]')"); await asked();
   for (const value of ["tester", "right"]) { await cdp("Input.insertText", { text: value }); await key("Enter", "Enter", 13, { text: "\r" }); }

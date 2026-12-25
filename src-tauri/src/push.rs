@@ -7,19 +7,20 @@ pub(crate) use execution::{Progress, PushReport, RemoteCheck, confirmed_push, de
 use crate::{
     CANCELLED, Collect, MAX_HISTORY_REFS_BYTES, Stop,
     branches::UpstreamConfig,
-    execute, execute_asking, fetch, git_in, git_output, is_object_id, network_error,
+    execute, execute_asking, fetch, git_in, git_output, is_object_id, log, network_error,
     push_transport::{Config, Scratch, Transport, unsupported_repo_env},
     remotes, tags,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
+    fmt::{self, Display, Formatter},
     io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError, atomic::Ordering},
 };
 
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Mode {
     Normal,
@@ -69,6 +70,30 @@ impl Issue {
     pub(crate) fn unavailable(message: impl Into<String>) -> Self {
         Self::Unavailable {
             message: message.into(),
+        }
+    }
+}
+
+impl From<String> for Issue {
+    fn from(message: String) -> Self {
+        Self::unavailable(message)
+    }
+}
+
+/// For the log, which filters what Git printed; the page has its own words, without it.
+impl Display for Issue {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SecurityRefusal { message } | Self::Unavailable { message } => {
+                formatter.write_str(message)
+            }
+            Self::RemoteUnknown {
+                reason: UnknownReason::Cancelled,
+            } => formatter.write_str(CANCELLED),
+            Self::RemoteUnknown { reason } => {
+                write!(formatter, "{reason:?}\n{}", log::last_printed())
+            }
+            Self::SnapshotStale | Self::ConfirmationMismatch => write!(formatter, "{self:?}"),
         }
     }
 }
@@ -766,6 +791,9 @@ pub(crate) fn observe(
             }
         }
     };
+    if let Preparation::SecurityRefusal { message, .. } = &preparation {
+        log::failed("Could not push", root, message);
+    }
     Ok(RemoteObservation {
         operation_id: operation_id.to_owned(),
         target: intent.target.clone(),

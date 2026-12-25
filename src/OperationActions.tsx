@@ -225,7 +225,6 @@ export function OperationDialog({ prompt, state, noIdentity, onChange, onCancel,
           {action === "continue" && preparation.message_editable && <>
             <label htmlFor="operation-message">Commit message</label>
             <textarea id="operation-message" rows={5} value={prompt.message} disabled={running} onChange={(event) => onChange({ message: event.target.value })} />
-            <p className="muted">Git removes the lines that start with # when it commits.</p>
           </>}
           {action === "continue" && !preparation.message_editable && preparation.message && <>
             <h3>Commit message (kept as it is)</h3>

@@ -109,9 +109,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let app, ws, seq = 1;
 const pending = new Map();
 const ipc = []; // the Tauri commands the page called, from the WebView's own network log
+const on = {}; // what a script does of the DevTools events, by name
 const cdp = (method, params = {}) => new Promise((resolve) => { const id = seq++; pending.set(id, resolve); ws.send(JSON.stringify({ id, method, params })); });
-async function launch() {
-  app = spawn(target.exe, [], { env: { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: webviewData }, stdio: "ignore" });
+async function launch(argv = [], cwd = undefined) {
+  app = spawn(target.exe, argv, { cwd, env: { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: webviewData }, stdio: "ignore" });
   let url;
   for (let i = 0; i < 150 && !url; i++) {
     try { url = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((page) => page.type === "page")?.webSocketDebuggerUrl; } catch { /* not listening yet */ }
@@ -122,6 +123,7 @@ async function launch() {
   await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = () => no(Error("DevTools connect failed")); });
   ws.onmessage = ({ data }) => {
     const message = JSON.parse(data);
+    if (!message.id) on[message.method]?.(message.params);
     if (message.id) { pending.get(message.id)?.(message); pending.delete(message.id); }
     else if (message.method === "Network.requestWillBeSent" && message.params.request.method === "POST") {
       const at = message.params.request.url.match(/^http:\/\/ipc\.localhost\/(.+)$/);
@@ -132,6 +134,7 @@ async function launch() {
     }
   };
   for (const domain of ["Runtime", "Page", "Network"]) await cdp(`${domain}.enable`);
+  await cdp("Network.setBlockedURLs", { urls: ["https://www.gravatar.com/*"] }); // no avatar is asked for outside
   await cdp("Page.addScriptToEvaluateOnNewDocument", { source: "(()=>{const real=window.fetch;window.fetch=(url,options)=>{if(/event(%7C|\\|)listen$/.test(String(url))){const {event,handler}=JSON.parse(options.body);if(event==='tauri://focus')window.focusListener=handler}return real(url,options)}})()" });
   await wait("document.querySelector('.titlebar')");
 }
@@ -167,7 +170,7 @@ async function shot(name) {
   }
 }
 async function openRepository(repo) {
-  await ev(`localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(repo)}]))`);
+  await ev(`localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(repo)}]));localStorage.removeItem('gitmiro.tabs')`);
   await cdp("Page.reload"); await sleep(200);
   await wait("document.querySelector('.recent-repository')");
   await ev("document.querySelector('.recent-repository').click()");
@@ -240,4 +243,4 @@ async function askBranch(name, action, confirm) {
 const refusal = async () => { await wait(`document.querySelector('${DIALOG} [role=alert]')`); return flat(await text(`${DIALOG} [role=alert]`)); };
 
 export { DIALOG, STAGED, UNSTAGED, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
-  has, head, id, ipc, key, last, launch, listed, openDialog, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, type, wait, withRemote, work, write };
+  has, head, id, ipc, key, last, launch, listed, on, openDialog, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, withRemote, work, write };

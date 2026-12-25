@@ -33,6 +33,7 @@ const env = {
   ...process.env,
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
   WEBVIEW2_USER_DATA_FOLDER: join(work, "webview-data"),
+  GITMIRO_DATA_DIR: join(work, "app-data"), // the log of a debug build (issue #71)
   GIT_CONFIG_GLOBAL: join(work, "empty-gitconfig"),
   GIT_CONFIG_NOSYSTEM: "1",
 };
@@ -111,7 +112,7 @@ try {
   // Seed recents and reload so the welcome screen lists the fixtures.
   await waitFor("document.body");
   const paths = ["big", "merge", "plain", "noid"].map((n) => join(fixtures, n));
-  await ev(`localStorage.setItem('gitmiro.recentRepositories', ${JSON.stringify(JSON.stringify(paths))}); location.reload();`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', ${JSON.stringify(JSON.stringify(paths))}); location.reload();`);
   await sleep(500);
   check("welcome screen lists the recent fixtures", await waitFor("document.querySelectorAll('.recent-repository').length===4"));
 
@@ -194,8 +195,7 @@ try {
   await ev("document.getElementById('commit-message').focus()");
   await ev("[...document.querySelectorAll('.button-primary')].find(b=>b.textContent==='Commit staged changes').click()");
   await waitFor("document.querySelector('.commit-composer .button-primary')?.textContent==='Committing…'");
-  const during = await ev("return {open:[...document.querySelectorAll('.repository-toolbar button')].every(b=>b.disabled), actions:[...document.querySelectorAll('.status-action')].filter(b=>/^(Unstage|Stage)/.test(b.getAttribute('aria-label')||'')).every(b=>b.disabled)}");
-  check("while committing: Open another is disabled", during.open === true);
+  const during = await ev("return {actions:[...document.querySelectorAll('.status-action')].filter(b=>/^(Unstage|Stage)/.test(b.getAttribute('aria-label')||'')).every(b=>b.disabled)}");
   check("while committing: stage/unstage buttons are disabled", during.actions === true);
   check("while committing: the status line says so", (await statusLine()) === "Committing…", await statusLine());
   check("slow commit finishes", await waitFor("!document.querySelector('.commit-composer .button-primary')?.textContent.includes('Committing')", 20000));
@@ -251,7 +251,7 @@ try {
   // --- GM-69: welcome screen, failed open and removal of a recent entry with the keyboard
   const notRepo = join(work, "not-a-repository");
   mkdirSync(notRepo, { recursive: true });
-  await ev(`localStorage.setItem('gitmiro.recentRepositories', ${JSON.stringify(JSON.stringify([notRepo, join(fixtures, "big")]))}); location.reload();`);
+  await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', ${JSON.stringify(JSON.stringify([notRepo, join(fixtures, "big")]))}); location.reload();`);
   await sleep(500);
   await waitFor("document.querySelectorAll('.recent-repository').length===2");
   await ev("document.querySelector('.recent-repository').focus()");

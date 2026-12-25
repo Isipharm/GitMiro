@@ -1,5 +1,11 @@
 use super::*;
-use crate::{regression_tests::TempRepo, test_dirs::TempDir};
+use crate::{
+    log::tests::logged,
+    network::tests::proxied,
+    regression_tests::TempRepo,
+    settings::{self, ProxyType, Settings},
+    test_dirs::TempDir,
+};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -582,8 +588,15 @@ fn tracking_hook_refusal_preserves_push_success_and_skips_upstream() {
     let mut request = request("refs/heads/topic", Mode::Normal);
     request.set_upstream = true;
     let token = session.confirmation(&repo, request.clone());
-    let result = session.push(&repo, &token, None).unwrap();
+    let (result, log) = logged(|| session.push(&repo, &token, None));
+    let result = result.unwrap();
     assert_eq!(result["outcome"], "published", "{result}");
+    assert!(
+        log.len() == 1
+            && log[0].contains("Could not confirm the local tracking ref update")
+            && log[0].contains("aborted by"),
+        "{log:?}"
+    );
     assert_eq!(result["tracking"]["state"], "unconfirmed");
     assert_eq!(result["upstream"]["state"], "skipped");
     assert_eq!(
@@ -604,8 +617,15 @@ fn tracking_hook_refusal_preserves_push_success_and_skips_upstream() {
     );
     request.destination = "refs/heads/topic-lock".to_owned();
     let token = session.confirmation(&repo, request);
-    let result = session.push(&repo, &token, None).unwrap();
+    let (result, log) = logged(|| session.push(&repo, &token, None));
+    let result = result.unwrap();
     assert_eq!(result["outcome"], "published");
+    assert!(
+        log.len() == 1
+            && log[0].contains("Could not confirm the upstream configuration")
+            && log[0].contains("could not lock config file"),
+        "{log:?}"
+    );
     assert_eq!(result["tracking"]["state"], "updated");
     assert_eq!(result["upstream"]["state"], "unconfirmed");
     assert!(
@@ -617,24 +637,65 @@ fn tracking_hook_refusal_preserves_push_success_and_skips_upstream() {
     std::fs::remove_file(repo.path.join(".git/config.lock")).unwrap();
 }
 
+/// Issue #70: Git LFS sends its files from this hook, with the configuration of the user but the network of the settings.
+#[test]
+fn the_pre_push_hook_gets_the_network_of_the_settings() {
+    let repo = TempRepo::new();
+    repo.commit_file("file", "base", "base");
+    let target = TempDir::new("gh70-hook");
+    let remote = bare(&repo, &target, "server.git");
+    repo.git(&["remote", "add", "origin", &remote]);
+    let read =
+        "git config --get-regexp '^(http.(proxy|sslverify)|gitmiro.test)$' > .git/network || :\n";
+    hook(
+        &repo.path.join(".git/hooks/pre-push"),
+        &format!("#!/bin/sh\n{read}"),
+    );
+    config(&repo, "gitmiro.test", "kept");
+    let session = Session::default();
+    let push = |branch: &str| {
+        let token = session.confirmation(
+            &repo,
+            request(&format!("refs/heads/{branch}"), Mode::Normal),
+        );
+        let result = session.push(&repo, &token, None).unwrap();
+        assert_eq!(result["outcome"], "published", "{result}");
+        std::fs::read_to_string(repo.path.join(".git/network")).unwrap()
+    };
+    assert_eq!(push("one"), "gitmiro.test kept\n");
+    let settings = proxied(ProxyType::Socks, "proxy.example", 1080, Some("me"));
+    settings::tests::CURRENT.set(Some(Settings {
+        verify_ssl: false,
+        ..settings
+    }));
+    assert_eq!(
+        push("two"),
+        "gitmiro.test kept\nhttp.proxy socks5h://me@proxy.example:1080\nhttp.sslverify false\n"
+    );
+}
+
 #[test]
 fn push_slot_excludes_sync_and_index_writers_until_drop() {
-    let state = crate::AppState::default();
-    let running = state.0.fetches.start_push("push-test").unwrap();
-    assert!(state.0.fetches.start("fetch-test").is_err());
-    assert!(state.0.fetches.start_pull("pull-test").is_err());
-    assert!(crate::no_pull_running(&state).unwrap_err().contains("push"));
-    assert!(state.0.fetches.cancel("push-test"));
+    let repository = crate::Repository::default();
+    let running = repository.fetches.start_push("push-test").unwrap();
+    assert!(repository.fetches.start("fetch-test").is_err());
+    assert!(repository.fetches.start_pull("pull-test").is_err());
+    assert!(
+        crate::no_pull_running(&repository)
+            .unwrap_err()
+            .contains("push")
+    );
+    assert!(repository.fetches.cancel("push-test"));
     assert!(running.cancel.load(Ordering::Relaxed));
     drop(running);
-    assert!(crate::no_pull_running(&state).is_ok());
-    let fetch = state.0.fetches.start("fetch-test").unwrap();
-    assert!(state.0.fetches.start_push("push-test").is_err());
+    assert!(crate::no_pull_running(&repository).is_ok());
+    let fetch = repository.fetches.start("fetch-test").unwrap();
+    assert!(repository.fetches.start_push("push-test").is_err());
     drop(fetch);
-    let pull = state.0.fetches.start_pull("pull-test").unwrap();
-    assert!(state.0.fetches.start_push("push-test").is_err());
+    let pull = repository.fetches.start_pull("pull-test").unwrap();
+    assert!(repository.fetches.start_push("push-test").is_err());
     drop(pull);
-    assert!(state.0.fetches.start_push("push-test").is_ok());
+    assert!(repository.fetches.start_push("push-test").is_ok());
 }
 
 #[test]
@@ -734,16 +795,31 @@ fn client_hook_and_server_refusals_do_not_advance_the_remote() {
     hook(&pre_push, refusal);
     let session = Session::default();
     let main = || request("refs/heads/main", Mode::Normal);
+    let push = |token: &str| {
+        let (report, log) = logged(|| session.push(&repo, token, None));
+        let report = report.unwrap();
+        assert!(!format!("{report}{log:?}").contains("secret-rejection-message"));
+        (report, log)
+    };
     let token = session.confirmation(&repo, main());
-    let result = session.push(&repo, &token, None).unwrap();
+    let (result, log) = push(&token);
     assert_eq!(result["outcome"], "hook_rejected", "{result}");
-    assert!(!result.to_string().contains("secret-rejection-message"));
+    assert!(
+        log.len() == 1
+            && log[0].contains(r"The pre-push hook failed\n'origin' refs/heads/main: HookRejected"),
+        "{log:?}"
+    );
     std::fs::remove_file(pre_push).unwrap();
     hook(&Path::new(&server).join("hooks/pre-receive"), refusal);
     let token = session.confirmation(&repo, main());
-    let result = session.push(&repo, &token, None).unwrap();
+    let (result, log) = push(&token);
     assert_eq!(result["outcome"], "server_rejected", "{result}");
-    assert!(!result.to_string().contains("secret-rejection-message"));
+    assert!(
+        log.len() == 1
+            && log[0].contains("\"'origin' refs/heads/main: ServerRejected")
+            && log[0].contains("[remote rejected] (pre-receive hook declined)"),
+        "{log:?}"
+    );
     assert_eq!(
         repo.text(&["--git-dir", &server, "rev-parse", "refs/heads/main"]),
         base
@@ -864,7 +940,11 @@ fn interrupt_push(
     ready: &Path,
 ) -> serde_json::Value {
     let report = std::thread::scope(|scope| {
-        let push = scope.spawn(|| session.push(repo, token, None).unwrap());
+        let push = scope.spawn(|| {
+            let (report, log) = logged(|| session.push(repo, token, None));
+            assert!(log.is_empty(), "{log:?}");
+            report.unwrap()
+        });
         let deadline = std::time::Instant::now() + Duration::from_secs(40);
         while !ready.is_file() && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(25));
@@ -1382,13 +1462,15 @@ fn observation_and_confirmation_bind_full_snapshot_and_exact_remote_ref() {
     let preview = session
         .preview(&repo, request("refs/heads/absent", Mode::ForceWithLease))
         .unwrap();
+    let (refused, log) = logged(|| session.observe(&repo, &preview.preview_token));
     assert!(matches!(
-        session
-            .observe(&repo, &preview.preview_token)
-            .unwrap()
-            .preparation,
+        refused.unwrap().preparation,
         Preparation::SecurityRefusal { .. }
     ));
+    assert!(
+        log.len() == 1 && log[0].contains("Force-with-lease requires an existing remote branch"),
+        "{log:?}"
+    );
 
     let preview = session.preview(&repo, request_main.clone()).unwrap();
     config(&repo, "remote.origin.pushurl", "missing-push-repository");
