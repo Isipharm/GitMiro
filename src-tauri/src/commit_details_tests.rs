@@ -1,9 +1,9 @@
-use super::{ChangedFile, CommitDetails, commit_details, file_diff, parse_details};
+use super::{ChangedFile, CommitDetails, changed_file, commit_details, file_diff, parse_details};
 use crate::{FileDiff, FileDiffKind, StatusKind, regression_tests::TempRepo, status_entry};
 use std::fs;
 
 /// Settings that would change what `git show` prints, or run a program.
-const HOSTILE_CONFIG: [(&str, &str); 11] = [
+pub(crate) const HOSTILE_CONFIG: [(&str, &str); 11] = [
     ("color.ui", "always"),
     ("diff.context", "0"),
     ("diff.external", "gitmiro-must-not-run-this"),
@@ -248,4 +248,19 @@ fn a_cut_list_keeps_its_complete_files() {
     assert!(details.truncated);
     assert!(parse_details(output, false).is_none());
     assert!(parse_details(&output[..12], true).is_none());
+}
+
+#[test]
+fn a_submodule_is_told_by_its_modes() {
+    let id = &"160000".repeat(7)[..40]; // the id of a blob may hold the same digits
+    let submodule = |modes: &str| {
+        let record = format!("{modes} {id} {id} M");
+        changed_file(record.as_bytes(), b"a", None)
+            .unwrap()
+            .entry
+            .submodule
+    };
+    assert!(submodule(":100644 160000") && submodule(":160000 000000"));
+    assert!(submodule("::100644 100644 160000"));
+    assert!(!submodule(":100644 100644") && !submodule("::100644 100644 100644"));
 }
