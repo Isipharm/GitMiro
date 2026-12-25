@@ -205,17 +205,6 @@ fn find(root: &Path, path: &[u8]) -> Result<Submodule, String> {
         .ok_or_else(|| "This submodule is no longer in the index. Nothing was changed".to_owned())
 }
 
-/// The repository that `root` is a submodule of.
-pub(crate) fn parent(root: &Path) -> Result<Option<String>, String> {
-    // No Git runs for a repository that is not inside another one.
-    let mut above = root.ancestors().skip(1);
-    if !above.any(|folder| folder.join(".git").exists()) {
-        return Ok(None);
-    }
-    let parent = git_text(root, &["rev-parse", "--show-superproject-working-tree"])?;
-    Ok(Some(parent).filter(|parent| !parent.is_empty()))
-}
-
 /// The folder of a submodule that is here, and its repository. Without a valid one, Git would answer for the parent, and act on it.
 fn opened(root: &Path, submodule: &Submodule) -> Result<(PathBuf, PathBuf), String> {
     let folder = root.join(git_path_os_string(&submodule.path_bytes)?);
