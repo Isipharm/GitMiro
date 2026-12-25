@@ -9,10 +9,12 @@ export type Row<T> = FileRow<T> | FolderRow<T>;
 // A Mac can store an accent as a letter and a mark: a keyboard types one character.
 const plain = (text: string) => text.normalize().toLowerCase();
 
+/** Whether a text holds that of a filter, whatever the case and the spaces around it. */
+export const holds = (text: string, filter: string) => plain(text).includes(plain(filter.trim()));
+
 /** The files whose path holds the text of the filter. */
 export function matching<T extends { path: string }>(files: T[], filter = ""): T[] {
-  const text = plain(filter.trim());
-  return text ? files.filter(({ path }) => plain(path).includes(text)) : files;
+  return filter.trim() ? files.filter(({ path }) => holds(path, filter)) : files;
 }
 
 /** The rows that show, in order; the filter keeps `kept` of the `files`. As in the Kotlin app, the tree has one row for each

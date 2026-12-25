@@ -1,7 +1,9 @@
 // Issue #56: the stashes in the sidebar, what the one shown in place of the local changes offers, and their dialog.
 import { type MouseEvent, useState } from "react";
+import { holds } from "./changed-files";
 import { showModal, showOnCancel } from "./dialog";
 import { useDates } from "./SettingsProvider";
+import { Section } from "./SidePanel";
 
 /** An entry of the stash (`stash.rs`), named by its commit. Its parents: the commit it was made on, its index, then its
  * new files if there were any. */
@@ -9,8 +11,10 @@ export type Stash = { id: string; parents: string[]; message: string; date: stri
 export type StashAction = "push" | "apply" | "pop" | "drop";
 
 /** The last one first. A click shows a stash in place of the local changes, a second one the local changes again. */
-export function StashList({ stashes, selected, busy, blocked, onSelect, onStash, onMenu }: {
+export function StashList({ stashes, filter, selected, busy, blocked, onSelect, onStash, onMenu }: {
   stashes: Stash[];
+  /** Of the side panel. */
+  filter: string;
   selected?: Stash;
   busy: boolean;
   /** Why nothing can be stashed now. */
@@ -20,9 +24,9 @@ export function StashList({ stashes, selected, busy, blocked, onSelect, onStash,
   onMenu: (event: MouseEvent, stash: Stash) => void;
 }) {
   const write = useDates();
+  const kept = stashes.filter(({ message }) => holds(message, filter));
   return (
-    <section className="reference-group" aria-label="Stashes">
-      <h2>Stashes</h2>
+    <Section label="Stashes" count={kept.length}>
       <div className="branch-actions">
         <button className="status-action" type="button" title={blocked} disabled={busy || !!blocked} onClick={(event) => onStash(event.currentTarget)}>
           Stash all…
@@ -30,7 +34,7 @@ export function StashList({ stashes, selected, busy, blocked, onSelect, onStash,
       </div>
       {!stashes.length && <p className="muted">No stash.</p>}
       <ul>
-        {stashes.map((stash) => (
+        {kept.map((stash) => (
           <li key={stash.id} onContextMenu={(event) => onMenu(event, stash)}>
             <button
               className={stash === selected ? "reference-item reference-item-selected" : "reference-item"}
@@ -45,7 +49,7 @@ export function StashList({ stashes, selected, busy, blocked, onSelect, onStash,
           </li>
         ))}
       </ul>
-    </section>
+    </Section>
   );
 }
 

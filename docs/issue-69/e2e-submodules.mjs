@@ -64,7 +64,7 @@ async function statesGroup() {
   const traced = () => readdirSync(trace).map((file) => readFileSync(join(trace, file), "utf8")).filter((log) => /"ls-files","--stage"|"\.gitmodules"/.test(log)).length;
   const fixture = traced(), started = () => traced() - fixture;
   await openRepository(plain); await wait(`/No submodule/.test(document.querySelector('${SIDE}')?.innerText)`);
-  check("a repository without submodules says so, and starts no Git for them", flat(await text(SIDE)) === "SUBMODULES Add submodule… No submodule." && started() === 0, `${flat(await text(SIDE))} / ${started()}`);
+  check("a repository without submodules says so, and starts no Git for them", flat(await text(SIDE)) === "SUBMODULES 0 Add submodule… No submodule." && started() === 0, `${flat(await text(SIDE))} / ${started()}`);
   const from = ipc.length, reads = () => ipc.slice(from).filter(({ name, end }) => name === "list_submodules" && end !== null).length;
   await openRepository(repo);
   check("each submodule is listed with its state", await lists(`${LIB} not initialized,tool not initialized`), await items());

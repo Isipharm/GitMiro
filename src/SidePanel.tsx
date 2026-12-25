@@ -1,0 +1,111 @@
+// Issue #73: the sections of the side panel, which fold, and the widths of the panes around the history.
+import { type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useState } from "react";
+
+export function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
+      <path d={open ? "M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z" : "M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"} />
+    </svg>
+  );
+}
+
+/** Its title folds it and says how many it holds, of those that the filter keeps. */
+export function Section({ id, className, label, count, folded = false, always, children }: {
+  id?: string;
+  className?: string;
+  label: string;
+  /** Nothing until it is known. */
+  count?: number;
+  /** How it starts. */
+  folded?: boolean;
+  /** Shows also when it is folded: what runs, what failed, the dialogs. */
+  always?: ReactNode;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(!folded);
+  return (
+    <section id={id} className={["reference-group", className].filter(Boolean).join(" ")} aria-label={label}>
+      <h2>
+        <button className="reference-title" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Chevron open={open} />
+          {label} <span className="status-count">{count}</span>
+        </button>
+      </h2>
+      {always}
+      {open && children}
+    </section>
+  );
+}
+
+type Widths = { left: number; right: number };
+const WIDTHS_KEY = "gitmiro.paneWidths";
+const LEAST = 150;
+/** A pane leaves room to the history, however small the window is. App.css has the same limit. */
+const most = () => Math.round(window.innerWidth * 0.4);
+
+function readWidths(): Widths {
+  const widths = { left: 240, right: 320 };
+  try {
+    const kept = JSON.parse(localStorage.getItem(WIDTHS_KEY) ?? "{}");
+    for (const side of ["left", "right"] as const) if (kept[side] >= LEAST) widths[side] = Number(kept[side]);
+  } catch {
+    // As at the first start.
+  }
+  return widths;
+}
+
+/** The same in every tab: the page of a tab reads them again when it shows. */
+export function usePaneWidths(tabShown: boolean) {
+  const [widths, setWidths] = useState(readWidths);
+  useLayoutEffect(() => { if (tabShown) setWidths(readWidths()); }, [tabShown]);
+  return [widths, setWidths] as const;
+}
+
+/** The edge of a pane, which the mouse drags and the arrows move. It is a child of what has the widths in its style. */
+export function PaneEdge({ side, widths, setWidths }: { side: keyof Widths; widths: Widths; setWidths: (widths: Widths) => void }) {
+  const limited = (width: number) => Math.round(Math.max(LEAST, Math.min(width, most())));
+
+  function keep(width: number) {
+    const next = { ...widths, [side]: limited(width) };
+    setWidths(next);
+    try {
+      localStorage.setItem(WIDTHS_KEY, JSON.stringify(next));
+    } catch {
+      // Only forgotten at the next start.
+    }
+  }
+
+  function widthAt({ clientX, currentTarget }: PointerEvent) {
+    const { left, right } = currentTarget.parentElement!.getBoundingClientRect();
+    return limited(side === "left" ? clientX - left : right - clientX);
+  }
+
+  function handleKey(event: KeyboardEvent) {
+    const width = limited(widths[side]);
+    const step = side === "left" ? 16 : -16;
+    const next = { ArrowLeft: width - step, ArrowRight: width + step, Home: LEAST, End: most() }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    keep(next);
+  }
+
+  return (
+    <div
+      className={`pane-edge pane-edge-${side}`}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={side === "left" ? "Width of the side panel" : "Width of the changes panel"}
+      aria-valuenow={limited(widths[side])}
+      aria-valuemin={LEAST}
+      aria-valuemax={most()}
+      tabIndex={0}
+      onKeyDown={handleKey}
+      onPointerDown={(event) => event.button === 0 && event.currentTarget.setPointerCapture(event.pointerId)}
+      onPointerMove={(event) => {
+        // The page is only drawn again once it is over.
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.parentElement!.style.setProperty(`--${side}`, `${widthAt(event)}px`);
+      }}
+      onLostPointerCapture={(event) => keep(widthAt(event))}
+    />
+  );
+}

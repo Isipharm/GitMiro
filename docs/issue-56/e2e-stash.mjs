@@ -29,7 +29,7 @@ async function changesGroup() {
   const before = state(repo), base = `WIP on main: ${git(repo, "log", "-1", "--format=%h %s")}`;
   await openRepository(repo);
   await ev("const box=document.getElementById('commit-message');box.focus()"); await cdp("Input.insertText", { text: "A draft" });
-  check("no stash yet", flat(await text(SIDE)) === "STASHES Stash all… No stash.", flat(await text(SIDE)));
+  check("no stash yet", flat(await text(SIDE)) === "STASHES 0 Stash all… No stash.", flat(await text(SIDE)));
 
   await click(STASH);
   check("one click puts every change aside, new files too", await said("Stashed all changes") && state(repo) === "" && content(repo, "gone.txt") === "gone.txt\n" && !existsSync(join(repo, "folder")) && await listed(STAGED) === "" && await listed(UNSTAGED) === "", state(repo));
