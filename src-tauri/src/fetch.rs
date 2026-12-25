@@ -96,7 +96,7 @@ pub(crate) struct Fetches(Mutex<Slots>);
 
 #[derive(Default)]
 struct Slots {
-    /// Pull and push also block the index and branch writers.
+    /// Pull, push and submodules also block the index and branch writers.
     running: Option<(String, Arc<AtomicBool>, Operation)>,
     cancelled_early: Option<String>,
 }
@@ -106,6 +106,8 @@ enum Operation {
     Fetch,
     Pull,
     Push,
+    /// A submodule, whether it takes the network or not (issue #69).
+    Submodule,
 }
 
 /// The slot of the running fetch, freed when dropped, whatever the way the fetch ended.
@@ -138,6 +140,10 @@ impl Fetches {
 
     pub(crate) fn start_push(&self, operation_id: &str) -> Result<Running<'_>, String> {
         self.take(operation_id, Operation::Push)
+    }
+
+    pub(crate) fn start_submodule(&self, operation_id: &str) -> Result<Running<'_>, String> {
+        self.take(operation_id, Operation::Submodule)
     }
 
     fn take(&self, operation_id: &str, operation: Operation) -> Result<Running<'_>, String> {
@@ -198,6 +204,13 @@ impl Fetches {
             .running
             .as_ref()
             .is_some_and(|(_, _, operation)| *operation == Operation::Push)
+    }
+
+    pub(crate) fn submodule_running(&self) -> bool {
+        self.slots()
+            .running
+            .as_ref()
+            .is_some_and(|(_, _, operation)| *operation == Operation::Submodule)
     }
 }
 

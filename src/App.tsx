@@ -60,6 +60,7 @@ import {
 } from "./operations";
 import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, RemoteDetails, RemoteDialog } from "./RemoteActions";
 import { type Stash, type StashAction, StashButtons, StashDialog, StashList } from "./StashActions";
+import { BackToParent, SubmoduleActions, useSubmodules } from "./SubmoduleActions";
 import { SyncActions } from "./SyncActions";
 import { TagActions } from "./TagActions";
 import type { CheckoutPreparation } from "./tag-actions";
@@ -263,6 +264,8 @@ const FILE_ACTIONS = {
 const isPlainChange = ({ kind, path }: StatusEntry) => kind !== "conflicting" && !path.endsWith("/");
 /** Unstaged changes of a submodule are in its folder, which nothing here touches. */
 const isDiscardable = (group: StatusGroup, entry: StatusEntry) => isPlainChange(entry) && (group === "staged" || !entry.submodule);
+/** Staging a submodule records its commit: there is nothing to stage while it is the same. */
+const isOnlyInside = ({ kind, other_commit, changed_inside }: StatusEntry) => kind === "modified" && changed_inside && !other_commit;
 
 /** What a stash action says while it runs, then once done. */
 const STASH_WORDS = {
@@ -343,7 +346,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   const [commitError, setCommitError] = useState<string | null>(null);
   const [identityPrompt, setIdentityPrompt] = useState<{ name: string; email: string; save: boolean } | null>(null);
   const [identityError, setIdentityError] = useState<string | null>(null);
-  const [clonePrompt, setClonePrompt] = useState<{ source: string; parent: string; folder: string } | null>(null);
+  const [clonePrompt, setClonePrompt] = useState<{ source: string; parent: string; folder: string; submodules: boolean } | null>(null);
+  // Issue #69: those of the repository, and whether it was just cloned with them.
+  const submodules = useSubmodules(repository?.path, repository?.status);
+  const [bringSubmodules, setBringSubmodules] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [cloneError, setCloneError] = useState<string | null>(null);
   const [openGeneration, setOpenGeneration] = useState(0);
@@ -562,7 +568,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   function openClonePrompt() {
     cloneOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setCloneError(null);
-    setClonePrompt({ source: "", parent: "", folder: "" });
+    setClonePrompt({ source: "", parent: "", folder: "", submodules: true });
   }
 
   async function chooseCloneParent() {
@@ -600,10 +606,12 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setCloning(false);
     }
     setClonePrompt(null);
-    // The clone is kept even if opening it fails; that error shows like any other open error.
-    await openRepository(destination, cloneOpenerRef.current);
+    // The clone is kept even if opening it fails; that error shows like any other open error. It is also kept if one of its
+    // submodules fails: they come once it is open.
+    if (await openRepository(destination, cloneOpenerRef.current)) setBringSubmodules(clonePrompt.submodules);
   }
 
+  /** Tells whether it is open now. */
   async function openRepository(
     path?: string,
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null,
@@ -659,8 +667,10 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
       setFetchPrompt(null);
       setFetchRun(null);
       void loadRemotes(opened.path);
+      setBringSubmodules(false);
       setOpenGeneration((generation) => generation + 1);
       setRecentRepositories((current) => [opened.path, ...current.filter((recent) => recent !== opened.path)]);
+      return true;
     } catch (error) {
       setError(String(error));
       setActivity("");
@@ -1306,6 +1316,14 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
   ]), [branches]);
   const branchBusy = opening || changingStatus || committing || syncNetworkBusy;
 
+  const openSubmodule = (path: string) => void openRepository(`${repository?.path}/${path}`);
+  /** For the diff of a submodule that is here: in an empty folder, Git would find this repository again. */
+  const openSubmoduleButton = (path: string) => submodules.read?.list.some((submodule) => submodule.initialized && submodule.path === path) && (
+    <button className="button button-secondary" type="button" title={fetching ? FETCH_RUNNING : undefined} disabled={branchBusy || fetching} onClick={() => openSubmodule(path)}>
+      Open submodule
+    </button>
+  );
+
   // Remote-tracking branches go under the remote whose refs Rust listed them in; the others (no remote listed yet,
   // leftovers of a removed remote) are shown after them.
   const remoteReferences = repository?.history_refs.references.filter((reference) => reference.kind === "remote") ?? [];
@@ -1875,6 +1893,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
               <span className="branch-label">{repository.branch}</span>
             </div>
             <div className="actions">
+              <BackToParent key={repositoryEpoch} path={repository.path} busy={branchBusy || fetching} onOpen={(parent) => void openRepository(parent)} />
               <button className="button button-secondary" onClick={openClonePrompt} disabled={opening || changingStatus || committing || fetching}
                 title={fetching ? FETCH_RUNNING : undefined}>
                 Clone
@@ -2077,6 +2096,22 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 }}
                 onStash={openStashDialog}
               />
+              <SubmoduleActions
+                key={repositoryEpoch}
+                path={repository.path}
+                submodules={submodules}
+                changes={repository.status.unstaged}
+                busy={branchBusy || fetching}
+                bring={bringSubmodules}
+                onNetwork={(busy) => {
+                  statusRefreshRef.current++; // a read that the action before started would be refused: this one has its own
+                  syncNetwork(busy);
+                }}
+                onStep={setActivity}
+                onFinished={syncFinished}
+                onFocus={(target) => { focusTargetRef.current = target; }}
+                onOpen={openSubmodule}
+              />
             </aside>
             <section className={blamed && !blamed.minimized && !fileHistory ? "history-panel blame-open" : "history-panel"} aria-label="Commit history">
               {historyTargetCommit && commitFile ? (
@@ -2086,6 +2121,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                   commitId={historyTargetCommit}
                   source={selectedStash ? "Stash" : "Commit"}
                   file={commitFile}
+                  actions={openSubmoduleButton(commitFile.path)}
                   onBack={() => {
                     focusTargetRef.current = () => document.getElementById(changedFileId(commitFile)) ?? document.getElementById("commit-back");
                     setCommitFile(null);
@@ -2118,6 +2154,7 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                     >
                       Show in file explorer
                     </button>
+                    {openSubmoduleButton(selectedDiff.path)}
                     {shownEntry && isDiscardable(selectedDiff.group, shownEntry) && ([
                       [selectedDiff.group, "Discard changes…", selectedDiff.group === "staged" || shownEntry.kind !== "added"],
                       ["delete", "Delete file…", selectedDiff.group === "unstaged" && shownEntry.kind !== "removed"],
@@ -2540,8 +2577,9 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                                     className="status-action"
                                     type="button"
                                     aria-label={`${entry.kind === "conflicting" ? "Stage resolution for" : "Stage"} ${entry.path}`}
+                                    title={isOnlyInside(entry) ? "Commit its changes in the submodule first" : undefined}
                                     onClick={() => void changeFiles("stage", [entry])}
-                                    disabled={changingStatus || committing}
+                                    disabled={changingStatus || committing || isOnlyInside(entry)}
                                   >
                                     {entry.kind === "conflicting" ? "Stage resolution" : "Stage"}
                                   </button>
@@ -2826,6 +2864,15 @@ function App({ initialSettings }: { initialSettings: LoadedSettings }) {
                 setClonePrompt({ ...clonePrompt, folder: event.target.value });
               }}
             />
+            <label className="amend-option">
+              <input
+                type="checkbox"
+                checked={clonePrompt.submodules}
+                disabled={cloning}
+                onChange={(event) => setClonePrompt({ ...clonePrompt, submodules: event.target.checked })}
+              />
+              Clone submodules recursively
+            </label>
             {cloneError && <p id="clone-error" className="error-message" tabIndex={-1}>{cloneError}</p>}
             <footer>
               {/* Inside the dialog, since the titlebar status is inert behind it; always rendered so the change is announced. */}
