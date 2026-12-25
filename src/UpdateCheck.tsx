@@ -13,8 +13,8 @@ export function Updates() {
   const [running, setRunning] = useState("");
   const [newer, setNewer] = useState<string | null>(null);
   const [shown, setShown] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
   const [answer, setAnswer] = useState({ text: "", why: "" });
+  const checking = answer.text === "Checking…";
 
   useEffect(() => {
     void getVersion().then(setRunning);
@@ -26,7 +26,6 @@ export function Updates() {
   }, []);
 
   async function check() {
-    setChecking(true);
     setAnswer({ text: "Checking…", why: "" });
     try {
       const found = await findNewer();
@@ -36,7 +35,6 @@ export function Updates() {
     } catch (error) {
       setAnswer({ text: "Check failed", why: String(error) });
     }
-    setChecking(false);
   }
 
   return (

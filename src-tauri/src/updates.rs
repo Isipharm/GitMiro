@@ -30,14 +30,10 @@ pub(crate) fn check() -> Result<Option<String>, String> {
 }
 
 /// A release as GitHub gives it: `body` says what changed, in Markdown.
-#[derive(Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Release {
     tag_name: String,
     body: Option<String>,
-    #[serde(skip_serializing)]
-    draft: bool,
-    #[serde(skip_serializing)]
-    prerelease: bool,
 }
 
 /// The releases since this one, the last one first.
@@ -46,10 +42,7 @@ pub(crate) fn changes() -> Result<Vec<Release>, String> {
         Some(address) => read(&address)?,
         None => Vec::new(),
     };
-    releases.retain(|release| {
-        let newer = release.tag_name.strip_prefix('v').is_some_and(is_newer);
-        newer && !release.draft && !release.prerelease
-    });
+    releases.retain(|release| release.tag_name.strip_prefix('v').is_some_and(is_newer));
     Ok(releases)
 }
 
@@ -147,32 +140,16 @@ fn curl(address: &str, output: &Path) -> Result<Vec<u8>, String> {
     #[cfg(not(windows))]
     let program = "curl";
     let mut command = Command::new(program);
-    // No configuration of the user, which could turn the checks off. It stops when nothing comes for 30 seconds.
-    command.args([
-        "--disable",
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--location",
-    ]);
-    command.args([
-        "--connect-timeout",
-        "20",
-        "--speed-limit",
-        "1",
-        "--speed-time",
-        "30",
-    ]);
-    command.args([
-        "--proto",
-        if cfg!(debug_assertions) {
-            "=http,https"
-        } else {
-            "=https"
-        },
-    ]);
+    // `--disable`: no configuration of the user, which could turn the checks off. It stops when nothing comes for 30 seconds.
     // Networks that look inside HTTPS often block the lists of revoked certificates.
-    command.arg("--ssl-revoke-best-effort");
+    let options = "--disable --silent --show-error --fail --location --connect-timeout 20 --speed-limit 1 \
+        --speed-time 30 --ssl-revoke-best-effort --proto";
+    let protocols = if cfg!(debug_assertions) {
+        "=http,https"
+    } else {
+        "=https"
+    };
+    command.args(options.split_whitespace()).arg(protocols);
     // ponytail: a proxy that wants a password refuses; the page of the release is still one click away.
     if let Some((proxy, _)) = network::proxy(&settings::current()) {
         command.args(["--proxy", &proxy]);

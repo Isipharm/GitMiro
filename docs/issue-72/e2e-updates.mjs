@@ -61,16 +61,15 @@ const UPDATES = ".updates", CHECK = "document.querySelector('.updates-check')", 
 const said = (expected) => wait(`document.querySelector('${UPDATES} [role=status]').textContent===${JSON.stringify(expected)}`, 15000);
 
 async function updateGroup() {
-  const running = JSON.parse(readFileSync(fileURLToPath(new URL("../../src-tauri/tauri.conf.json", import.meta.url)))).version
-    ?? readFileSync(new URL("../../src-tauri/Cargo.toml", import.meta.url), "utf8").match(/^version = "(.+)"/m)[1];
+  const running = readFileSync(new URL("../../src-tauri/Cargo.toml", import.meta.url), "utf8").match(/^version = "(.+)"/m)[1];
   // The installer: it says how it was started.
   writeFileSync(join(work, "setup.rs"), 'fn main(){let me=std::env::current_exe().unwrap();let args:Vec<String>=std::env::args().skip(1).collect();std::fs::write(me.with_file_name("started.txt"),format!("{} in {}",args.join(" "),std::env::current_dir().unwrap().display())).unwrap();}');
   execFileSync("rustc", ["-o", join(work, "setup.exe"), join(work, "setup.rs")], { stdio: "ignore" });
   const installer = readFileSync(join(work, "setup.exe"));
-  const release = (version, body, more = {}) => ({ tag_name: `v${version}`, body, draft: false, prerelease: false, assets: [], ...more });
+  const release = (version, body) => ({ tag_name: `v${version}`, body, draft: false, prerelease: false, assets: [] });
   const releases = [
-    release("99.2.0", "Not yet", { draft: true }), release("99.1.0", "## What's Changed\r\n* feat(app): something new by @someone in https://github.com/Isipharm/GitMiro/pull/12\r\n\r\n**Full Changelog**: https://example.invalid"),
-    release("99.0.0-rc1", "A trial", { prerelease: true }), release("99.0.0", null), release(running, "The one that runs"), release("2.0.5", "The Kotlin one"),
+    release("99.1.0", "## What's Changed\r\n* feat(app): something new by @someone in https://github.com/Isipharm/GitMiro/pull/12\r\n\r\n**Full Changelog**: https://example.invalid"),
+    release("99.0.0-rc1", "A trial"), release("99.0.0", null), release(running, "The one that runs"), release("2.0.5", "The Kotlin one"),
   ];
   let latest = running, works = true, held = null; const asked = [];
   const server = createServer((request, response) => {

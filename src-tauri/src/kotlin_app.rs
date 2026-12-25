@@ -34,7 +34,7 @@ pub(crate) fn page_storage() -> BTreeMap<&'static str, String> {
     let is = |name: &str, value: Value| settings.get(name) == Some(&value);
     let selected = preference("latest/Repository/Tab/Selected");
     let selected = selected.and_then(|index| index.parse::<usize>().ok());
-    let mut storage = BTreeMap::from([
+    [
         (
             "gitmiro.diffLayout",
             json!({
@@ -57,11 +57,9 @@ pub(crate) fn page_storage() -> BTreeMap<&'static str, String> {
                 "selected": selected.unwrap_or_default(),
             }),
         ),
-    ]);
-    storage
-        .iter_mut()
-        .map(|(name, value)| (*name, value.to_string()))
-        .collect()
+    ]
+    .map(|(name, value)| (name, value.to_string()))
+    .into()
 }
 
 fn file() -> Option<PathBuf> {

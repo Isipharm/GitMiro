@@ -4248,9 +4248,7 @@ fn settings_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// Shows the log of GitMiro in the file manager (issue #71).
 #[tauri::command]
 async fn show_logs() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(log::show)
-        .await
-        .map_err(|error| error.to_string())?
+    in_background(log::show).await
 }
 
 // File I/O (`sync_all`, rename) and the save lock run off the async runtime, as every other blocking command.
