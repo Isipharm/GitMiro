@@ -34,10 +34,10 @@ Git operation through the Git CLI; there is no Kotlin, Gradle or JGit code here.
 ## Layout
 
 ```
-src/              React/TypeScript UI
+src/              React/TypeScript UI. index.css: colors and fonts; styles/: one sheet per area; icons.tsx: every icon
 src-tauri/        Rust backend (src/lib.rs: Tauri commands and Git CLI calls), tauri.conf.json, capabilities/
 tests/            frontend tests (node:test, run with --experimental-strip-types)
-assets/fonts/     Geist Regular and SemiBold (Git LFS) + OFL.txt
+assets/fonts/     Geist and Geist Mono (Git LFS) + OFL.txt
 assets/icons/     app icons used by the Tauri bundle
 gitmiro.iss       the Windows installer (Inno Setup)
 docs/             ADR-001, GM-66 benchmark report and scripts (docs/perf/gm66/)

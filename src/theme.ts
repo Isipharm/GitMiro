@@ -208,15 +208,16 @@ export function kotlinTokens(theme: KotlinTheme): ResolvedTheme {
   for (const [token, key, minimum] of TEXT_TOKENS) {
     // On the columns, what has the accent also has a text of its own.
     const surfaces = token === "--accent" ? [window, panel] : [window, frame, panel, side];
-    const worstOnSurfaces = (candidate: Rgba) => Math.min(...surfaces.map((surface) => contrast(candidate, surface)));
     shown[token] = over(color(key), panel);
     const ratio = Math.min(...surfaces.map((surface) => contrast(over(color(key), surface), surface)));
     if (ratio >= minimum) {
       tokens[token] = css(color(key));
       continue;
     }
-    const target = worstOnSurfaces(BLACK) > worstOnSurfaces(WHITE) ? BLACK : WHITE;
-    shown[token] = nudge(shown[token], target, (candidate) => worstOnSurfaces(candidate) >= minimum);
+    // On how many of them: a theme can have light and dark ones, where no color can be read everywhere.
+    const readable = (text: Rgba) => surfaces.filter((surface) => contrast(text, surface) >= minimum).length;
+    const target = readable(BLACK) > readable(WHITE) ? BLACK : WHITE;
+    shown[token] = nudge(shown[token], target, (candidate) => readable(candidate) >= readable(target));
     report(key, ratio, shown[token], "background/surface");
     tokens[token] = css(shown[token]);
   }

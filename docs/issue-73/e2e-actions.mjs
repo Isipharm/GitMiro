@@ -306,6 +306,9 @@ async function toolbar() {
   await cdp("Emulation.setDeviceMetricsOverride", { width: 800, height: 560, deviceScaleFactor: 1, mobile: false }); await sleep(200);
   check("at the smallest size of the window the toolbar is one line, with nothing cut", await ev("const bar=document.querySelector('.repository-toolbar'),r=document.querySelector('.toolbar').getBoundingClientRect();return bar.scrollWidth<=bar.clientWidth&&r.right<=document.getElementById('open-settings').getBoundingClientRect().left&&r.height<=40"));
   await shot("toolbar-narrow");
+  // At 200 % it has half of this: the icons alone, which keep their names.
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 400, height: 280, deviceScaleFactor: 2, mobile: false }); await sleep(200);
+  check("in half of it the buttons keep their names, and their place", await tools() === "Fetch, Pull, Push 2, Prune" && await ev("const bar=document.querySelector('.repository-toolbar');return bar.scrollWidth<=bar.clientWidth&&document.querySelector('.tool-label').clientWidth<=1"), await tools());
   await cdp("Emulation.clearDeviceMetricsOverride");
   git(repo, "switch", "-q", "-c", "local"); await press("F5"); await wait("document.querySelector('.reference-item-current .reference-name')?.textContent==='local'");
   await click(arrow("Push"));

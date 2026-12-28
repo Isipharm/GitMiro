@@ -3,7 +3,7 @@
 // Usage: node docs/issue-66/e2e-auto-refresh.mjs <exe> <out-dir> [files|refs|operations|submodules|quiet|bursts|still|views|busy|limits|measures]
 // `measures` needs GITMIRO_BIG, a repository of 50,000 files where `target/` is ignored.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DIALOG, STAGED, UNSTAGED, alerted, app, branch, button, cdp, check, choose, clickOn as click, closed, commit, create, env, escape, ev, gainFocus, git, head, id, ipc, key, main, openMore, openRepository, run, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
@@ -441,6 +441,8 @@ async function limitsGroup() {
   cpSync(other, away, { recursive: true }); rmSync(other, { recursive: true });
   check("a repository that is removed: the page says once, quietly, that it no longer follows it", await said(NO_LONGER) && await alerted() === "", `${await text(".activity")} / ${await alerted()}`);
   await sleep(1500);
+  const logged = readFileSync(join(work, "app-data", "logs", "gitmiro.log"), "utf8").trim().split("\n").at(-1);
+  check("the log says why (debug build)", /ERROR Could not go on watching the repository \| ".*other" \| ".+"$/.test(logged), logged);
   check("once", await ev(`return window.activities.filter((text)=>text===${JSON.stringify(NO_LONGER)}).length`) === 1, await ev("return window.activities.join(' | ')"));
   await shot("no-longer-watched");
   await gainFocus();
