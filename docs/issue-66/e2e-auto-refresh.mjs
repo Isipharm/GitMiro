@@ -6,7 +6,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, alerted, app, branch, button, cdp, check, clickOn as click, closed, commit, create, env, escape, ev, gainFocus, git, head, id, ipc, key, main, openRepository, run, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, alerted, app, branch, button, cdp, check, choose, clickOn as click, closed, commit, create, env, escape, ev, gainFocus, git, head, id, ipc, key, main, openMore, openRepository, run, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
 // One file for each Git process that the app starts, and none for those of this script.
 const traces = join(work, "traces");
@@ -373,7 +373,7 @@ async function busyGroup() {
 
   // The dialog of the interactive rebase (issue #62), with commits moved and a message typed: even the return to the window
   // changes nothing in it.
-  await click("document.querySelectorAll('.commit-list .commit-subject')[3]"); await click(button(".commit-details", "Interactive rebase…"));
+  await click("document.querySelectorAll('.commit-list .commit-subject')[3]"); await openMore(".commit-actions"); await choose("Interactive rebase…");
   const steps = `${DIALOG} .rebase-steps li`;
   await wait(`document.querySelectorAll('${steps}').length>1`); await calm();
   await ev(`[...document.querySelectorAll('${steps} .rebase-handle')].at(-1).focus()`); await key("ArrowUp", "ArrowUp", 38);

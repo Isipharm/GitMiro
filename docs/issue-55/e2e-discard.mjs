@@ -4,14 +4,21 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { STAGED, UNSTAGED, button, cdp, check, clickOn as click, closed, commit, content, create, escape, ev, flat, gainFocus, git, has, key, main, openRepository, run, said, shot, state, text, wait, write } from "../gm112/harness.mjs";
+import { STAGED, UNSTAGED, button, cdp, check, choose, clickOn as click, closed, commit, content, create, escape, ev, flat, gainFocus, git, has, key, main, menu, openMenu, openMore, openRepository, run, said, shot, state, text, wait, write } from "../gm112/harness.mjs";
 
 const CTRL = 2;
 const row = (list, path) => `[...document.querySelectorAll(${JSON.stringify(`${list} li`)})].find((li)=>li.querySelector('code').textContent===${JSON.stringify(path)})`;
 const file = (list, path) => `${row(list, path)}.querySelector('.status-file')`;
 const listed = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>li.querySelector('code').textContent).join()`);
-/** The icon that discards the files selected in a list, or all of them. */
-const icon = (list) => `document.querySelector(${JSON.stringify(`${list} .status-heading [aria-label^="Discard"]`)})`;
+/** All the files of a list are discarded from the "…" of its heading, those selected from the menu of one of them. */
+const ALL = "Discard all changes…";
+const discardAll = async (list) => { await openMore(list); await choose(ALL); };
+/** What this "…" says of it: nothing when no file can be discarded. */
+const offered = async (list) => {
+  if (!await has(`${list} [aria-label="More actions"]`)) return "";
+  await openMore(list); const found = (await menu()).match(/Discard.*/)?.[0] ?? "";
+  await escape(); return found;
+};
 const named = (label) => `document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)})`;
 const asked = () => wait("document.querySelector('dialog[open] #discard-title')");
 const dialog = async () => { await asked(); return flat(await text("dialog[open]")); };
@@ -66,28 +73,28 @@ async function filesGroup() {
   const top = () => ev(`return ${row(UNSTAGED, "b.txt")}.getBoundingClientRect().top`), still = await top();
   await mouse(row(UNSTAGED, "b.txt"), CTRL); await mouse(row(UNSTAGED, "folder/new é.txt"), CTRL);
   check("the rows do not move when several are selected", await top() === still && / Stage 2 files$/.test((await text(`${UNSTAGED} .status-heading`)).replace(/\s+/g, " ").trim()));
-  await click(icon(UNSTAGED));
+  await openMenu(row(UNSTAGED, "b.txt")); await choose("Discard 2 files…");
   check("several files: the dialog lists what happens to each", await dialog() === "Discard unstaged changes? The files go back to what is staged, or to the last commit when nothing is. Staged changes stay. New files are deleted; ignored files stay. 2 files. This cannot be undone. Restored b.txt Deleted folder/new é.txt Cancel Discard", await dialog());
   await shot("discard-files");
   await confirm();
   check("these files are discarded and no other", await said("Discarded the changes of 2 files") && content(repo, "b.txt") === "b.txt\n" && !existsSync(join(repo, "folder")) && await listed(UNSTAGED) === "gone.txt" && await listed(STAGED) === "both.txt,s.txt,staged new.txt,t.txt", `${await listed(UNSTAGED)} / ${await listed(STAGED)}`);
 
   await mouse(row(STAGED, "s.txt"), CTRL); await mouse(row(STAGED, "t.txt"), CTRL); write(repo, "t.txt", "not staged\n");
-  await click(icon(STAGED));
+  await openMenu(row(STAGED, "t.txt")); await choose("Discard 2 files…");
   check("staged: the dialog warns about the unstaged changes too", await dialog() === "Discard staged changes? The files go back to the last commit. Their unstaged changes are lost too. 2 files. This cannot be undone. Reverted s.txt Reverted t.txt Cancel Discard", await dialog());
   await confirm();
   check("they go back to the last commit", await said("Discarded the changes of 2 files") && content(repo, "s.txt") === "s.txt\n" && content(repo, "t.txt") === "t.txt\n" && await listed(STAGED) === "both.txt,staged new.txt", await listed(STAGED));
 
-  await click(icon(UNSTAGED)); await asked(); await confirm();
+  await discardAll(UNSTAGED); await asked(); await confirm();
   check("all unstaged: the staged changes stay", await said("Discarded the changes of gone.txt") && content(repo, "gone.txt") === "gone.txt\n" && await listed(UNSTAGED) === "" && await listed(STAGED) === "both.txt,staged new.txt" && content(repo, "both.txt") === "changed\n");
-  check("nothing left to discard there", await ev(`return ${icon(UNSTAGED)}.disabled`));
-  await click(icon(STAGED)); await asked(); await confirm();
+  check("nothing left to discard there", await offered(UNSTAGED) === "" && await offered(STAGED) === ALL, await offered(UNSTAGED));
+  await discardAll(STAGED); await asked(); await confirm();
   check("all staged: the folder is clean, ignored files stay", await said("Discarded the changes of 2 files") && state(repo) === "" && content(repo, "both.txt") === "both.txt\n" && content(repo, "staged new.txt") === null && content(repo, "kept.log") === "log\n", state(repo));
 
   // The folder changes in a terminal between the list and the confirmation.
   write(repo, "a.txt", "changed\n"); write(repo, "b.txt", "changed\n");
   await openRepository(repo);
-  await click(icon(UNSTAGED)); await asked();
+  await discardAll(UNSTAGED); await asked();
   rmSync(join(repo, "a.txt")); write(repo, "a.txt/inside.txt", "precious\n"); write(repo, "later.txt", "written since\n");
   await confirm();
   check("what took the place of a file is kept, the other files are discarded, and the page says so", await wait("/a\\.txt.*a folder has taken its place/s.test(document.querySelector('.status-column [role=alert]')?.innerText)") && content(repo, "a.txt/inside.txt") === "precious\n" && content(repo, "b.txt") === "b.txt\n", await text(".status-column [role=alert]"));
@@ -146,16 +153,18 @@ async function operationsGroup() {
   const off = (expression) => ev(`const b=${expression};return b.disabled&&b.title`);
   await openRepository(repo);
   await click(file(UNSTAGED, "local.txt")); await shows("local.txt");
-  const controls = [icon(STAGED), icon(UNSTAGED), button(".file-diff-heading", "Discard changes…"), button(".file-diff-heading", "Delete file…"), named("Discard hunk 1 of 1"), button(".diff-toolbar", "Discard…")];
+  const controls = [button(".file-diff-heading", "Discard changes…"), button(".file-diff-heading", "Delete file…"), named("Discard hunk 1 of 1"), button(".diff-toolbar", "Discard…")];
   const reasons = await Promise.all(controls.map(off));
   check("during a merge every discard is off, and says why", reasons.every((reason) => reason === "Finish or abort the merge before discarding changes"), reasons.join(" | "));
+  const all = [await offered(STAGED), await offered(UNSTAGED)];
+  check("those of a whole list too", all.every((entry) => entry === `${ALL} (Finish or abort the merge before discarding changes)`), all.join(" | "));
   await shot("discard-merge");
   git(repo, "checkout", "-q", "--", "local.txt"); git(repo, "merge", "--abort");
 
   git(repo, "switch", "-q", "topic"); run(repo, ["rebase", "main"]);
   write(repo, "local.txt", "changed\n");
   await openRepository(repo);
-  check("during a rebase too", await off(icon(UNSTAGED)) === "Finish or abort the rebase before discarding changes", String(await off(icon(UNSTAGED))));
+  check("during a rebase too", await offered(UNSTAGED) === `${ALL} (Finish or abort the rebase before discarding changes)`, await offered(UNSTAGED));
   git(repo, "checkout", "-q", "--", "local.txt"); git(repo, "rebase", "--abort");
 
   // Conflicts without an operation, as a stash that does not apply leaves them.
@@ -165,12 +174,12 @@ async function operationsGroup() {
   const conflict = () => git(repo, "ls-files", "--unmerged") + content(repo, "conflict.txt");
   const before = conflict();
   await openRepository(repo);
-  await click(icon(UNSTAGED));
+  await discardAll(UNSTAGED);
   check("conflicts left by a stash do not block, and are not in the list", / 1 file\. .* Reverted local\.txt Cancel/.test(await dialog()), await dialog());
   await confirm();
   check("the conflict stays as it was", await said("Discarded the changes of local.txt") && content(repo, "local.txt") === "base\n" && conflict() === before && await listed(UNSTAGED) === "conflict.txt");
   await click(file(UNSTAGED, "conflict.txt")); await shows("conflict.txt");
-  check("a conflict has its own actions: no discard on it", !await ev(`return !!${button(".file-diff-heading", "Discard changes…")}`) && await ev(`return ${icon(UNSTAGED)}.disabled`));
+  check("a conflict has its own actions: no discard on it", !await ev(`return !!${button(".file-diff-heading", "Discard changes…")}`) && await offered(UNSTAGED) === "");
 
   // A submodule and a repository inside the folder.
   const library = create("library", { "lib.txt": "one\n" });
@@ -180,13 +189,13 @@ async function operationsGroup() {
   write(outer, "a.txt", "changed\n"); git(outer, "add", "a.txt");
   mkdirSync(join(outer, "nested")); git(join(outer, "nested"), "init", "-q"); write(outer, "nested/n.txt", "n\n");
   await openRepository(outer);
-  check("a nested repository alone: nothing to discard", await listed(UNSTAGED) === "nested/" && await ev(`return ${icon(UNSTAGED)}.disabled`), await listed(UNSTAGED));
-  await click(icon(STAGED));
+  check("a nested repository alone: nothing to discard", await listed(UNSTAGED) === "nested/" && await offered(UNSTAGED) === "", await listed(UNSTAGED));
+  await discardAll(STAGED);
   check("a submodule is only unstaged, and the dialog says so", /The folders of submodules do not change\. 2 files\. This cannot be undone\. Reverted a\.txt Unstaged sub Cancel/.test(await dialog()), await dialog());
   const inside = git(join(outer, "sub"), "rev-parse", "HEAD");
   await confirm();
   check("its folder keeps its commit and its files", await said("Discarded the changes of 2 files") && git(join(outer, "sub"), "rev-parse", "HEAD") === inside && content(outer, "sub/lib.txt") === "two\n" && content(outer, "a.txt") === "a\n" && await listed(STAGED) === "" && content(outer, "nested/n.txt") === "n\n", await listed(UNSTAGED));
-  check("the submodule, now unstaged, is not discardable either", await listed(UNSTAGED) === "nested/,sub" && await ev(`return ${icon(UNSTAGED)}.disabled`), await listed(UNSTAGED));
+  check("the submodule, now unstaged, is not discardable either", await listed(UNSTAGED) === "nested/,sub" && await offered(UNSTAGED) === "", await listed(UNSTAGED));
 
   await cdp("Emulation.setDeviceMetricsOverride", { width: 800, height: 560, deviceScaleFactor: 1, mobile: false });
   write(outer, "a.txt", "changed\n");
