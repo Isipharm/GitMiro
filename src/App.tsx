@@ -1677,8 +1677,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const row = (event.target as Element).closest("li");
     const commit = repository?.commits.find(({ id }) => row?.id === `history-commit-${id}`);
     if (!repository || !commit) return;
-    // The button of a commit covers its whole row, the names of the branches too.
-    const chip = document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.matches("[data-reference]"));
+    // The button of a commit covers its whole row, the names of the branches too. The keyboard, which has no button, is on the commit.
+    const chip = event.button < 0 ? undefined : document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.matches("[data-reference]"));
     const reference = commit.references.find((reference) => referenceKey(reference) === chip?.getAttribute("data-reference"));
     const stash = stashes.find(({ id }) => id === commit.id);
     if (reference) openMenu(event, reference.name, referenceMenu(reference));

@@ -494,7 +494,7 @@
 }
 
 .pane-edge-graph:focus-visible {
-  --line: var(--accent);
+  --line: var(--accent-ink);
 }
 
 .graph-scroll {

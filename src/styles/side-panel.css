@@ -154,7 +154,7 @@
 }
 
 .branch-badge-current::before {
-  color: var(--accent-ink);
+  color: color-mix(in srgb, var(--accent-ink) 85%, var(--ink));
   font: 600 10px Geist, "Segoe UI", sans-serif;
   content: "HEAD" / "";
 }
