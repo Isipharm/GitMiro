@@ -88,8 +88,9 @@
   color: var(--ink);
 }
 
-/* What stages or unstages the whole list. */
+/* What stages or unstages the whole list, or the selected files: their number, for more words would cut the title short. */
 .status-heading .status-all {
+  display: block;
   margin: 0 2px;
   padding: 0 12px;
   color: var(--ink-muted);
@@ -198,7 +199,7 @@
 }
 
 .status-pane .commit-target-button:focus-visible::after {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-ink);
   outline-offset: -2px;
 }
 
@@ -236,13 +237,14 @@
   position: absolute;
   right: 12px;
   padding: 2px 8px;
-  border-color: currentColor;
+  border-color: var(--accent);
   border-radius: 8px;
-  color: var(--accent);
+  color: var(--accent-ink);
   background: var(--surface-window);
 }
 
 .status-pane li > .status-action[data-group="staged"] {
+  border-color: currentColor;
   color: var(--error);
 }
 
@@ -302,7 +304,7 @@
 }
 
 .status-pane .file-filter:has(input:focus-visible) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-ink);
   outline-offset: -1px;
 }
 
@@ -506,6 +508,11 @@
     grid-row: 4;
   }
 
+  /* One button is enough for the choice that the two lists share. */
+  .status-pane + .status-pane .file-view {
+    display: none;
+  }
+
   .commit-composer {
     align-content: start;
     border-top: 0;
@@ -542,7 +549,7 @@
   }
 }
 
-/* The two lists are side by side too: one button is enough for the choice they share. */
+/* The two lists are side by side too. */
 @media (min-width: 701px) and (max-width: 900px) {
   .status-panels {
     min-height: 0;
@@ -552,9 +559,5 @@
   .status-pane + .status-pane {
     border-top: 0;
     border-left: 1px solid var(--divider);
-  }
-
-  .status-pane + .status-pane .file-view {
-    display: none;
   }
 }

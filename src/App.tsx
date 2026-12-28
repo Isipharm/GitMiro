@@ -2898,11 +2898,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                           <button
                             className="status-action status-all"
                             type="button"
-                            title={hidden ? `${verb} ${several ? "the selected files" : "all changes"}${included}` : undefined}
+                            title={several || hidden ? `${verb} ${several ? "the selected files" : "all changes"}${hidden ? included : ""}` : undefined}
                             onClick={() => void changeFiles(action, several ? selected : selectable, !several)}
                             disabled={busy || !(selectable.length || truncated) || nothingFound}
                           >
-                            {several ? `${verb} ${selected.length} files` : `${verb} all${hidden && !truncated ? ` ${selectable.length}` : ""}`}
+                            {several ? <>{verb} {selected.length}<span className="unseen"> files</span></>
+                              : hidden && !truncated ? <>{verb}<span className="unseen"> all</span> {selectable.length}</> : `${verb} all`}
                           </button>
                           {more.flat().some(Boolean) && (
                             <button

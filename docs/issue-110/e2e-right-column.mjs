@@ -12,9 +12,12 @@ const labelled = (scope, label) => `document.querySelector(${JSON.stringify(`${s
 const file = (list, path) => labelled(list, `View diff for ${path}`);
 const enter = () => key("Enter", "Enter", 13, { text: "\r" });
 const size = (width, height) => cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-async function hover(expression) {
-  const at = expression ? await ev(`const r=${expression}.getBoundingClientRect();return {x:r.left+r.width/3,y:r.top+r.height/2}`) : { x: 5, y: 5 };
-  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+const place = (expression) => ev(`const e=${expression};e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:r.left+r.width/3,y:r.top+r.height/2}`);
+const hover = async (expression) => cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...expression ? await place(expression) : { x: 5, y: 5 } });
+/** A click with Shift held: every file from the last one clicked on. */
+async function extendTo(expression) {
+  const at = await place(expression);
+  for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1, modifiers: 8 });
 }
 const opacity = (expression) => ev(`return getComputedStyle(${expression}).opacity`);
 /** The parts of the column from top to bottom: each starts where the one above it ends, the last one ends with the column. */
@@ -95,6 +98,15 @@ async function changes() {
   await size(1280, 720);
   await click(button(".commit-composer", "Commit")); await wait("document.getElementById('commit-message').value===''");
   check("committed", git(repo, "log", "-1", "--format=%s") === "Read it again" && content(repo, "top.ts") === "2\n" && await alerted() === "", await alerted());
+
+  // Many files selected.
+  for (let index = 0; index < 120; index += 1) write(repo, `many/file-${index}.txt`, "new\n");
+  await openRepository(repo);
+  const heading = () => ev(`const e=document.querySelector(${JSON.stringify(`${UNSTAGED} .status-heading`)}),title=e.querySelector('h2 > span'),all=e.querySelector('.status-all');return [all.innerText,e.offsetHeight,all.offsetHeight,title.scrollWidth<=title.clientWidth].join()`);
+  const one = await heading();
+  await click(file(UNSTAGED, "many/file-0.txt")); await extendTo(file(UNSTAGED, "many/file-99.txt"));
+  await wait(`/files$/.test(document.querySelector(${JSON.stringify(`${UNSTAGED} .status-all`)}).innerText)`);
+  check("the button tells how many files are selected, and cuts nothing of the heading", one === "Stage all,49,28,true" && await heading() === "Stage 120 files,49,28,true", `${one}, then ${await heading()}`);
 }
 
 async function commitGroup() {
