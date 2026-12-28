@@ -1,4 +1,4 @@
-/* The history: its heading with the search, and its rows with the graph. */
+/* The history: its search, its filters, then the rows of the local changes and of the commits, with the graph. */
 
 .history-panel {
   display: flex;
@@ -7,11 +7,146 @@
   flex-direction: column;
 }
 
-.commit-history {
+.history-view {
+  display: flex;
   min-height: 0;
   flex: 1;
-  overflow-x: auto;
-  overflow-y: auto;
+  flex-direction: column;
+  container: history / inline-size;
+}
+
+.history-search,
+.commit-history-heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.history-search {
+  height: 53px;
+  background: var(--surface);
+}
+
+.commit-history-heading {
+  height: 45px;
+}
+
+.history-search .search-field {
+  min-width: 0;
+  flex: 1;
+}
+
+.history-search .search-field input {
+  min-width: 60px;
+  flex: 1;
+}
+
+.history-search :is(.status-count, .error-message) {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* « 2 of 3 », as the original app writes it. */
+.history-place {
+  font-size: 0;
+}
+
+.history-place::before {
+  content: attr(data-place) / "";
+  font: 11px var(--mono);
+}
+
+.history-button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ink-muted);
+  background: none;
+  cursor: pointer;
+}
+
+.history-button:hover {
+  background: var(--surface-hover);
+}
+
+.history-button[aria-disabled="true"] {
+  background: none;
+  opacity: 0.5;
+  cursor: default;
+}
+
+.history-button[aria-label="Previous result"] .icon {
+  transform: rotate(180deg);
+}
+
+#history-search-open {
+  margin-left: auto;
+}
+
+.history-filter {
+  display: flex;
+  min-width: 0;
+  height: 28px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  color: var(--ink-muted);
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.history-filter span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-filter .icon {
+  color: var(--ink-muted);
+}
+
+.history-filter:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.history-filter-active,
+.history-filter-active:hover {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.history-list {
+  /* The graph is cut when it is wider. */
+  --graph-column: min(var(--graph), 40cqi);
+  /* The color of what is not a text, as light as in the original app: that of the texts is darker. */
+  --mark: oklch(from var(--secondary) max(l, 0.62) c h);
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex: 1;
+}
+
+.commit-history {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden auto;
+  padding: 0 6px;
 }
 
 .commit-list {
@@ -20,88 +155,145 @@
   list-style: none;
 }
 
-.commit-list li {
+/* From the graph to the hash; the last four in the order of what shows, not in that of the page. */
+.commit-list li,
+.pending-row {
   display: grid;
-  grid-template-columns: var(--graph-width) 72px minmax(0, auto) minmax(0, 1fr);
-  grid-template-rows: repeat(2, calc(var(--commit-row) / 2));
+  width: 100%;
+  height: var(--commit-row);
+  grid-template-columns: var(--graph-column) minmax(0, auto) minmax(120px, 1fr) auto auto;
   align-items: center;
-  border-top: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.commit-list li {
+  padding-right: 4px;
   content-visibility: auto;
   contain-intrinsic-size: auto var(--commit-row);
 }
 
+.commit-list li > *,
+.pending-row > * {
+  grid-row: 1;
+}
+
+.commit-list li:hover,
+.pending-row:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+.commit-list li.commit-found-shown {
+  background: color-mix(in srgb, var(--mark) 10%, transparent);
+}
+
+.pending-row[aria-pressed="true"] {
+  background: var(--accent-soft);
+}
+
 .commit-list li.commit-selected,
 .version-list .commit-selected {
-  background: var(--surface-hover);
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
+  background: linear-gradient(var(--accent) 0 0) 0 0 / 2px 100% no-repeat var(--accent-soft);
 }
 
+/* Issue #64: the results of the search. */
+.commit-found::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--graph-column) + 8px);
+  width: 4px;
+  background: var(--mark);
+  content: "";
+}
+
+/* Above the button that covers the row, for the tooltip of the node; that of the row gets the other clicks. */
 .commit-graph {
-  grid-row: 1 / 3;
-  width: var(--graph-width);
+  position: relative;
+  z-index: 1;
+  grid-column: 1;
+  width: var(--graph-column);
   height: var(--commit-row);
-  overflow: visible;
+  pointer-events: none;
 }
 
-.commit-graph line,
-.commit-graph path {
+/* CommitHistory scrolls it when the column is too narrow. */
+.commit-graph g {
+  transform: translateX(var(--graph-shift, 0px));
+}
+
+.commit-graph path,
+.commit-graph circle[stroke] {
   fill: none;
   stroke-width: 2;
 }
 
-.graph-stash {
+.commit-graph .graph-stash {
   fill: var(--surface-window);
-  stroke-width: 2;
 }
 
-.commit-list code {
-  grid-column: 2;
-  grid-row: 1;
-  color: var(--ink-muted);
-  font: 12px var(--mono);
+.graph-pending {
+  stroke-dasharray: 3 2;
+}
+
+.commit-graph [fill] {
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 .commit-refs {
   display: flex;
   min-width: 0;
-  gap: 4px;
+  grid-column: 2;
   overflow: hidden;
+  padding-left: 16px;
 }
 
-.commit-refs:not(:empty) {
-  padding-right: 6px;
-}
-
+/* `--chip`: the color of the kind of reference, for its tint, its border and, nearer to that of the texts, its name. */
 .ref-chip {
-  max-width: 180px;
-  overflow: hidden;
-  padding: 2px 5px;
-  border-radius: 4px;
-  color: var(--ink-muted);
-  background: var(--surface-hover);
-  font: 10px var(--mono);
-  text-overflow: ellipsis;
+  --chip: var(--accent);
+  display: flex;
+  min-width: 40px;
+  height: 22px;
+  align-items: center;
+  gap: 5px;
+  margin: 0 3px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--chip) 40%, transparent);
+  border-radius: 6px;
+  color: color-mix(in srgb, var(--chip) 66%, var(--ink));
+  background: color-mix(in srgb, var(--chip) 14%, transparent);
+  font-size: 11.5px;
+  font-weight: 500;
   white-space: nowrap;
 }
 
-.ref-chip svg {
-  margin-left: 3px;
-  vertical-align: -2px;
+.ref-current {
+  --chip: var(--current-branch);
 }
 
-.ref-tag {
+:root[data-theme="light"] .ref-local:not(.ref-current) {
   color: var(--accent-ink);
-  background: var(--accent-soft);
 }
 
-.commit-subject {
-  grid-column: 4;
-  grid-row: 1;
+.ref-tag,
+.ref-stash {
+  --chip: var(--mark);
+  order: -1; /* before the branches */
+}
+
+.ref-remote {
+  border-color: color-mix(in srgb, var(--ink) 14%, transparent);
+  color: var(--ink-muted);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.ref-name {
   overflow: hidden;
-  color: var(--ink);
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.ref-followed {
+  color: var(--ink-muted);
 }
 
 /* Above the button that covers its row, to have a tooltip; it presses that button. */
@@ -111,56 +303,201 @@
   cursor: pointer;
 }
 
-/* Issue #64: the results of the search, and the one shown. */
-.commit-list li.commit-found {
-  box-shadow: inset 4px 0 var(--accent);
+.commit-subject {
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.commit-list li.commit-found-shown {
-  background: var(--accent-soft);
+.commit-list .commit-subject {
+  grid-column: 3;
+  padding: 0 12px 0 8px;
+  color: var(--ink);
 }
 
-.commit-history-heading .history-search {
-  flex: 1 1 320px;
-  gap: 4px;
-  margin: 0;
+.commit-head .commit-subject {
+  font-weight: 600;
 }
 
-.history-search .status-count {
-  min-width: 64px;
-  margin-inline: 4px;
-}
-
-.history-search .error-message {
-  font-size: 11px;
-}
-
-.commit-dimmed .commit-subject {
+.commit-list .commit-dimmed .commit-subject {
   color: var(--ink-muted);
+}
+
+/* The focus shows around the whole row. */
+.commit-list .commit-subject:focus-visible {
+  outline: none;
+}
+
+.commit-list .commit-subject:focus-visible::after {
+  border-radius: 8px;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .commit-meta {
-  grid-column: 4;
-  grid-row: 2;
-  color: var(--ink-muted);
-  font-size: 12px;
-}
-
-.load-more {
-  align-self: center;
-  margin: 12px;
-}
-
-.commit-history-heading {
   display: flex;
-  flex-wrap: wrap; /* the search goes under the title rather than hiding it */
-  min-height: 44px;
+  grid-column: 4;
+}
+
+.commit-meta > span,
+.commit-list code {
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* As wide as in the original app once there is room. */
+.commit-by {
+  width: clamp(72px, 14cqi, 120px);
+  padding-right: 8px;
+}
+
+.commit-meta .row-tip {
+  width: clamp(76px, 12cqi, 96px);
+}
+
+.commit-list code {
+  width: clamp(54px, 10cqi, 76px);
+  grid-column: 5;
+  font-family: var(--mono);
+}
+
+/* What a narrow history gives up, in this order: the hash, the date, the author, then the names of the references. It keeps the
+   message, and the readers of a screen keep them all. */
+@container history (max-width: 520px) {
+  .commit-list code {
+    position: absolute;
+    width: 1px;
+    clip-path: inset(50%);
+  }
+}
+
+@container history (max-width: 400px) {
+  .commit-meta .row-tip {
+    position: absolute;
+    width: 1px;
+    clip-path: inset(50%);
+  }
+}
+
+@container history (max-width: 320px) {
+  .commit-meta {
+    position: absolute;
+    width: 1px;
+    clip-path: inset(50%);
+  }
+
+  .history-search,
+  .commit-history-heading {
+    gap: 4px;
+    padding: 0 8px;
+  }
+
+  .history-search .search-field > .icon,
+  .history-filter .icon {
+    display: none;
+  }
+}
+
+.pending-row {
+  padding: 0 16px 0 0;
+  border: 0;
+  color: var(--ink);
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pending-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.pending-text {
+  overflow: hidden;
+  grid-column: 2 / 4;
+  padding-left: 24px;
+  color: var(--ink-muted);
+  font-style: italic;
+  font-synthesis: style; /* Geist has no such style */
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-counts {
+  display: flex;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.pending-counts > span {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.pending-counts .status-kind {
+  width: auto;
+  font: 500 11px var(--mono);
+}
+
+/* Room under the last commit, where what loads the older ones is. */
+.history-end {
+  display: grid;
+  min-height: 80px;
+  place-items: center;
+}
+
+.history-top {
+  position: absolute;
+  z-index: 1;
+  top: 16px;
+  left: 50%;
+  display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--border);
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 14px;
+  color: var(--on-accent);
+  background: var(--accent);
+  font: inherit;
+  letter-spacing: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transform: translateX(-50%);
 }
 
-.repository-view .commit-history-heading h2 {
-  margin: 0 auto 0 0;
+.history-top:focus-visible {
+  outline-offset: 2px;
+}
+
+/* A line between the graph and the rest, always in sight. */
+.pane-edge-graph {
+  --line: var(--scrollbar);
+  left: var(--graph-column);
+  width: 8px;
+  background: linear-gradient(var(--line) 0 0) center / 1px 100% no-repeat;
+}
+
+.pane-edge-graph:is(:hover, :active, :focus-visible) {
+  --line: var(--scrollbar-hover);
+  background: linear-gradient(var(--line) 0 0) center / 2px 100% no-repeat;
+}
+
+.pane-edge-graph:focus-visible {
+  --line: var(--accent);
+}
+
+.graph-scroll {
+  position: absolute;
+  z-index: 1;
+  bottom: 4px;
+  left: 4px;
+  overflow: auto hidden;
+  width: calc(var(--graph-column) - 4px);
 }

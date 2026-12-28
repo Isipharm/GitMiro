@@ -1,6 +1,7 @@
 /* The side panel: its filter, its sections, their rows, and what a fetch or a remote says there. */
 
 .reference-sidebar {
+  position: relative; /* what it hides scrolls with it, instead of making the page higher */
   scroll-padding-top: 56px;
 }
 
@@ -19,6 +20,11 @@
   height: 30px;
   align-items: center;
   padding: 0 6px;
+  border-radius: 7px;
+}
+
+.reference-heading:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
 
 .reference-heading > h2 {
@@ -97,7 +103,7 @@
 }
 
 .reference-item:hover {
-  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  background: var(--surface-hover);
 }
 
 .reference-item-selected,

@@ -1,4 +1,4 @@
-// Issue #73: the sections of the side panel, which fold, and the widths of the panes around the history.
+// Issue #73: the sections of the side panel, which fold, and the widths of the panes around the history and of its graph.
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
 import type { MenuItem } from "./menus";
@@ -49,17 +49,19 @@ export function Section({ id, className, label, count, folded = false, action, a
   );
 }
 
-type Widths = { left: number; right: number };
+export type Widths = { left: number; right: number; graph: number };
 const WIDTHS_KEY = "gitmiro.paneWidths";
-const LEAST = 150;
+const FIRST: Widths = { left: 240, right: 320, graph: 80 };
+const LEAST: Widths = { left: 150, right: 150, graph: 60 };
+const LABELS = { left: "Width of the side panel", right: "Width of the changes panel", graph: "Width of the graph" };
 /** A pane leaves room to the history, however small the window is. shell.css has the same limit. */
 const most = () => Math.round(window.innerWidth * 0.4);
 
 function readWidths(): Widths {
-  const widths = { left: 240, right: 320 };
+  const widths = { ...FIRST };
   try {
     const kept = JSON.parse(localStorage.getItem(WIDTHS_KEY) ?? "{}");
-    for (const side of ["left", "right"] as const) if (kept[side] >= LEAST) widths[side] = Number(kept[side]);
+    for (const side of ["left", "right", "graph"] as const) if (kept[side] >= LEAST[side]) widths[side] = Number(kept[side]);
   } catch {
     // As at the first start.
   }
@@ -75,7 +77,7 @@ export function usePaneWidths(tabShown: boolean) {
 
 /** The edge of a pane, which the mouse drags and the arrows move. It is a child of what has the widths in its style. */
 export function PaneEdge({ side, widths, setWidths }: { side: keyof Widths; widths: Widths; setWidths: (widths: Widths) => void }) {
-  const limited = (width: number) => Math.round(Math.max(LEAST, Math.min(width, most())));
+  const limited = (width: number) => Math.round(Math.max(LEAST[side], Math.min(width, most())));
   /** The width that the pointer gives, and how far from the edge it was pressed. */
   const dragRef = useRef({ width: 0, gap: 0 });
 
@@ -91,13 +93,13 @@ export function PaneEdge({ side, widths, setWidths }: { side: keyof Widths; widt
 
   function widthAt({ clientX, currentTarget }: PointerEvent) {
     const { left, right } = currentTarget.parentElement!.getBoundingClientRect();
-    return side === "left" ? clientX - left : right - clientX;
+    return side === "right" ? right - clientX : clientX - left;
   }
 
   function handleKey(event: KeyboardEvent) {
     const width = limited(widths[side]);
-    const step = side === "left" ? 16 : -16;
-    const next = { ArrowLeft: width - step, ArrowRight: width + step, Home: LEAST, End: most() }[event.key];
+    const step = side === "right" ? -16 : 16;
+    const next = { ArrowLeft: width - step, ArrowRight: width + step, Home: LEAST[side], End: most() }[event.key];
     if (next === undefined) return;
     event.preventDefault();
     keep(next);
@@ -108,9 +110,9 @@ export function PaneEdge({ side, widths, setWidths }: { side: keyof Widths; widt
       className={`pane-edge pane-edge-${side}`}
       role="separator"
       aria-orientation="vertical"
-      aria-label={side === "left" ? "Width of the side panel" : "Width of the changes panel"}
+      aria-label={LABELS[side]}
       aria-valuenow={limited(widths[side])}
-      aria-valuemin={LEAST}
+      aria-valuemin={LEAST[side]}
       aria-valuemax={most()}
       tabIndex={0}
       onKeyDown={handleKey}

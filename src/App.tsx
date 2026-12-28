@@ -40,7 +40,6 @@ import {
   branchMutation,
   branchText,
   commitBlocker,
-  commitLabels,
   createRequestGuard,
   defaultUpstream,
   headMoved,
@@ -134,13 +133,13 @@ import {
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
 import { moved } from "./drag";
 import { FileHistory, FileHistoryButtons } from "./FileHistory";
-import { reachableCommitIds } from "./history-filter";
-import { HistorySearch, useHistorySearch } from "./HistorySearch";
+import { type HistoryFilter, keptCommits } from "./history-filter";
+import { type HistoryCommit, CommitHistory, byName, referenceKey } from "./History";
+import { useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
 import { startReading } from "./reading";
-import { isNearEnd } from "./scroll";
 import { SettingsButton } from "./SettingsDialog";
-import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
+import { useWindowSettings } from "./SettingsProvider";
 import { shortcutOf, shortcutText, withShortcut } from "./shortcuts";
 
 type GraphState = Record<string, string>;
@@ -152,7 +151,7 @@ type RepositorySummary = {
   history_head: string | null;
   history_refs: { tips: string[]; references: GitReference[]; stashes: Stash[] };
   commit: CommitMetadata;
-  commits: Commit[];
+  commits: HistoryCommit[];
   has_more_commits: boolean;
   /** Where the next page starts: some commits of a stash are not shown. */
   next_skip: number;
@@ -199,104 +198,14 @@ type RepositoryStatus = {
 };
 /** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
 type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string };
-type Commit = {
-  id: string;
-  subject: string;
-  author: string;
-  date: string;
-  parents: string[];
-  lane: number;
-  passing_lanes: number[];
-  merging_lanes: number[];
-  forking_off_lanes: number[];
-  child_count: number;
-  references: GitReference[];
-};
+
+/** They have a row of the history, and a lane of its graph. */
+const hasChanges = ({ staged, unstaged }: RepositoryStatus) => staged.length + unstaged.length > 0;
 
 type CommitPage = Pick<RepositorySummary, "commits" | "has_more_commits" | "next_skip" | "graph_state">;
 
-const GRAPH_LANE_WIDTH = 18;
-const COMMIT_ROW_HEIGHT = { spaced: 50, compact: 40 };
 /** To show a commit, all those before it are loaded: up to this many, as in lib.rs. */
 const MAX_LISTED_COMMITS = 20_000;
-const byName = new Intl.Collator(undefined, { sensitivity: "base" });
-
-function referenceKey(reference: GitReference) {
-  return `${reference.kind}:${reference.name}`;
-}
-
-function CommitGraph({ commit, stash, colors, height }: { commit: Commit; stash: boolean; colors: string[]; height: number }) {
-  const laneX = (lane: number) => GRAPH_LANE_WIDTH * (lane + 1);
-  const centerY = height / 2;
-  const color = (lane: number) => colors[lane % colors.length];
-
-  return (
-    <svg className="commit-graph" aria-hidden="true">
-      {commit.child_count > 0 && (
-        <line x1={laneX(commit.lane)} y1="0" x2={laneX(commit.lane)} y2={centerY} stroke={color(commit.lane)} />
-      )}
-      {commit.passing_lanes.map((lane) => (
-        <line key={`pass-${lane}`} x1={laneX(lane)} y1="0" x2={laneX(lane)} y2={height} stroke={color(lane)} />
-      ))}
-      {commit.parents.length > 0 && (
-        <line x1={laneX(commit.lane)} y1={centerY} x2={laneX(commit.lane)} y2={height} stroke={color(commit.lane)} />
-      )}
-      {commit.forking_off_lanes.map((lane) => (
-        <path
-          key={`fork-${lane}`}
-          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY - 14}, ${laneX(lane)} 14, ${laneX(lane)} 0`}
-          stroke={color(lane)}
-        />
-      ))}
-      {commit.merging_lanes.map((lane) => (
-        <path
-          key={`merge-${lane}`}
-          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY + 14}, ${laneX(lane)} ${height - 14}, ${laneX(lane)} ${height}`}
-          stroke={color(lane)}
-        />
-      ))}
-      {commit.parents.length > 1 ? (
-        <rect x={laneX(commit.lane) - 5} y={centerY - 5} width="10" height="10" rx="3" fill={color(commit.lane)} />
-      ) : stash ? (
-        <circle className="graph-stash" cx={laneX(commit.lane)} cy={centerY} r="4" stroke={color(commit.lane)} />
-      ) : (
-        <circle cx={laneX(commit.lane)} cy={centerY} r="5" fill={color(commit.lane)} />
-      )}
-    </svg>
-  );
-}
-
-/** Drawn again only when something in it changes: otherwise each letter typed anywhere draws all the commits loaded. */
-const CommitRow = memo(function CommitRow({ commit, className, selected, stash, colors, onSelect }: { commit: Commit; className: string; selected: boolean; stash: boolean; colors: string[]; onSelect: (id: string) => void }) {
-  const settings = useSettings();
-  return (
-    <li id={`history-commit-${commit.id}`} aria-current={selected ? "true" : undefined} className={className || undefined}>
-      <CommitGraph commit={commit} stash={stash} colors={colors} height={COMMIT_ROW_HEIGHT[settings.lines_height]} />
-      <code>{commit.id.slice(0, 7)}</code>
-      <span className="commit-refs">
-        {stash && <span className="ref-chip ref-stash">stash</span>}
-        {commitLabels(commit.references, settings.merge_tracked_branches_in_log).map((reference) => (
-          <span
-            className={`ref-chip ref-${reference.kind}${reference.followed ? " row-tip" : ""}`}
-            data-reference={referenceKey(reference)}
-            title={reference.followed ? `${reference.name} is up to date with ${reference.upstream}` : undefined}
-            onClick={reference.followed ? () => onSelect(commit.id) : undefined}
-            key={`${reference.kind}-${reference.name}`}
-          >
-            {reference.name}
-            {reference.followed && (
-              <svg role="img" aria-label={`and ${reference.upstream}`} viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
-                <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4a7.5 7.5 0 0 0-6.65 4.04A6 6 0 0 0 6 20h13a5 5 0 0 0 .35-9.96" />
-              </svg>
-            )}
-          </span>
-        ))}
-      </span>
-      <button type="button" className="commit-subject commit-target-button" aria-pressed={selected} onClick={() => onSelect(commit.id)}>{commit.subject}</button>
-      <span className="commit-meta">{commit.author} · <RowDay date={commit.date} onPress={() => onSelect(commit.id)} /></span>
-    </li>
-  );
-});
 
 /** What each action on whole files runs, the list the files come from, the one an open diff follows them to, its words. */
 const FILE_ACTIONS = {
@@ -370,7 +279,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   setRecentRepositories: (change: (paths: string[]) => string[]) => void;
   tabs: TabHost;
 }) {
-  const { settings, theme } = useWindowSettings();
+  const { settings } = useWindowSettings();
   const [repository, setRepository] = useState<RepositorySummary | null>(null);
   const [starting, setStarting] = useState(start !== null);
   const [recentFilter, setRecentFilter] = useState("");
@@ -379,6 +288,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [revealError, setRevealError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [historyFilter, setHistoryFilter] = useState("");
+  const [otherFilters, setOtherFilters] = useState<Omit<HistoryFilter, "tip">>({});
   // The commit whose details replace the local changes, also the default target of a new tag; then its file being read.
   const [historyTargetCommit, setHistoryTargetCommit] = useState<string | null>(null);
   const [commitFile, setCommitFile] = useState<ChangedFile | null>(null);
@@ -1223,7 +1133,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // a stash or a remote, or started, moved or ended an operation.
   function outdated(shown: RepositorySummary, status: RepositoryStatus) {
     const read = readStatusRef.current;
-    return headMoved(shown, status.head) || !read || operationKey(read.operation) !== operationKey(status.operation) || read.refs !== status.refs;
+    return headMoved(shown, status.head) || !read || operationKey(read.operation) !== operationKey(status.operation) || read.refs !== status.refs
+      // The graph keeps a lane for the local changes, down to the last commit of the branch when it is not the first one.
+      || (shown.commits[0]?.id !== shown.history_head && hasChanges(read) !== hasChanges(status));
   }
 
   // Shows what was read again without an action of the user: the rows in sight and the focus stay where they are.
@@ -1544,10 +1456,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     (reference) => referenceKey(reference) === historyFilter,
   );
   const selectedHistoryCommit = repository?.commits.find((commit) => commit.id === historyTargetCommit) ?? null;
-  const reachableCommits = useMemo(() => {
-    if (!repository || !historyFilter || !branchReference) return null;
-    return reachableCommitIds(repository.commits, branchReference.id);
-  }, [repository?.commits, branchReference, historyFilter]);
+  const shownCommits = useMemo(() => repository && keptCommits(repository.commits, { tip: branchReference?.id, ...otherFilters }),
+    [repository?.commits, branchReference, otherFilters]);
 
   // When the commit is selected, when older commits bring its row, and when the history comes back after one of its diffs;
   // not when more commits load below it, which would pull the list back while the user scrolls.
@@ -1632,7 +1542,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   function openMenu(event: MouseEvent, label: string, groups: MenuGroups) {
     event.preventDefault();
     event.stopPropagation(); // the branches of a remote are in its row
-    (event.target as Element).closest("li")?.querySelector("button")?.focus({ preventScroll: true });
+    const pressed = event.target as Element;
+    (pressed.closest("li")?.querySelector("button") ?? pressed.closest("button"))?.focus({ preventScroll: true });
     if (groups.flat().some(Boolean)) setMenu({ label, groups, x: event.clientX, y: event.clientY });
   }
 
@@ -1710,6 +1621,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     { label: "Apply", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("apply", opener, stash) },
     { label: "Pop", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, stash) },
     { label: "Delete…", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, stash) },
+  ]];
+
+  const changesMenu = (): MenuGroups => [[
+    { label: "Stash all changes", ...commands.stash },
+    { label: "Stash with message…", blocked: nothingToStash ?? branchBusy, run: (opener) => openStashDialog(opener) },
   ]];
 
   /** Nothing until the branches or the tags are read. */
@@ -1957,6 +1873,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     selectCommit(id);
     setActivity(`Showing commit ${id.slice(0, 7)}`);
   }, []);
+
+  function showChanges() {
+    selectCommit(null);
+    setActivity("Showing the local changes");
+  }
 
   function backToHistory() {
     const selection = selectedDiffRef.current;
@@ -2664,44 +2585,32 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   )}
                 </div>
               ) : (
-                <>
-                  <div className="commit-history-heading">
-                    <h2>Commit history</h2>
-                    <HistorySearch search={search} subject={repository.commits.find(({ id }) => id === search.search?.results[search.search.current]?.id)?.subject} />
-                  </div>
-                  {repository.commits.length ? (
-                    <div className="commit-history" onScroll={(event) => {
-                      // The list scrolls here, not the window. After a failed page the button retries.
-                      if (!loadMoreFailedRef.current && isNearEnd(event.currentTarget)) void loadMoreCommits();
-                    }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px`, "--commit-row": `${COMMIT_ROW_HEIGHT[settings.lines_height]}px` } as CSSProperties}>
-                      <ol className="commit-list" onContextMenu={openHistoryMenu}>
-                        {repository.commits.map((commit) => (
-                          <CommitRow
-                            commit={commit}
-                            className={[reachableCommits && !reachableCommits.has(commit.id) ? "commit-dimmed" : "", search.mark(commit.id), historyTargetCommit === commit.id ? "commit-selected" : ""].filter(Boolean).join(" ")}
-                            selected={historyTargetCommit === commit.id}
-                            stash={stashIds.has(commit.id)}
-                            colors={theme.graphColors}
-                            onSelect={showCommit}
-                            key={commit.id}
-                          />
-                        ))}
-                      </ol>
-                    </div>
-                  ) : <p className="muted">No commits yet.</p>}
-                  {repository.has_more_commits && (
-                    <button
-                      className="button button-secondary load-more"
-                      onClick={() => {
-                        loadMoreFailedRef.current = false;
-                        void loadMoreCommits();
-                      }}
-                      disabled={loadingMore}
-                    >
-                      {loadingMore ? "Loading…" : "Load older commits"}
-                    </button>
-                  )}
-                </>
+                <CommitHistory
+                  repository={repository}
+                  selected={historyTargetCommit}
+                  stashes={stashIds}
+                  kept={shownCommits}
+                  filters={{ branch: branchReference, ...otherFilters }}
+                  onFilter={(change) => {
+                    if ("branch" in change) setHistoryFilter(change.branch ? referenceKey(change.branch) : "");
+                    else setOtherFilters((filters) => ({ ...filters, ...change }));
+                  }}
+                  search={search}
+                  widths={paneWidths}
+                  setWidths={setPaneWidths}
+                  loadingMore={loadingMore}
+                  onSelect={showCommit}
+                  onChanges={showChanges}
+                  onMenu={openHistoryMenu}
+                  onChangesMenu={(event) => openMenu(event, "Uncommitted changes", changesMenu())}
+                  onMenuUnder={openMenuUnder}
+                  // After a failed page the button retries: scrolling must not hammer Git.
+                  onEnd={() => { if (!loadMoreFailedRef.current) void loadMoreCommits(); }}
+                  onMore={() => {
+                    loadMoreFailedRef.current = false;
+                    void loadMoreCommits();
+                  }}
+                />
               )}
               {blamed && (
                 <BlameView
