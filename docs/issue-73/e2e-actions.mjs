@@ -273,15 +273,15 @@ async function toolbar() {
   const alone = create("alone", { "f.txt": "1\n" });
   await openRepository(alone);
   const none = "(Not available without a remote repository)";
-  check("without a remote, the network says why it is off", await tools() === `Fetch ${none}, Pull ${none}, Push ${none}, Prune ${none}, Branch, Stash (There is nothing to stash), Terminal`, await tools());
-  check("nor do their menus open, nor does the button of the side panel", await ev(`return ${arrow("Pull")}.disabled&&${arrow("Push")}.disabled&&${arrow("Stash")}.disabled&&${button(SIDE, "Push…")}.disabled`));
+  check("without a remote, the network says why it is off", await tools() === `Fetch ${none}, Pull ${none}, Push ${none}, Prune ${none}`, await tools());
+  check("nor do their menus open, nor does the button of the side panel", await ev(`return ${arrow("Pull")}.disabled&&${arrow("Push")}.disabled&&${button(SIDE, "Push…")}.disabled`));
 
   const { repo, push } = withRemote({ "f.txt": "1\n" });
   push("Theirs", { "theirs.txt": "1\n" }); git(repo, "fetch", "-q"); git(repo, "tag", "v1");
   commit(repo, "One", { "a.txt": "1\n" }); commit(repo, "Two", { "a.txt": "2\n" });
   write(repo, "f.txt", "changed\n");
   await openRepository(repo);
-  check("with one: every tool, and how many commits are ahead", await wait(`${tool("Push")}?.innerText.replace(/\\s+/g,' ')==='Push 2'`) && await tools() === "Fetch, Pull, Push 2, Prune, Branch, Stash, Terminal", await tools());
+  check("with one: every tool, and how many commits are ahead", await wait(`${tool("Push")}?.innerText.replace(/\\s+/g,' ')==='Push 2'`) && await tools() === "Fetch, Pull, Push 2, Prune", await tools());
   await shot("toolbar");
   await click(tool("Fetch")); check("Fetch asks as before", await heading() === "Fetch every remote", await heading()); await escape();
   check("and gives the focus back", await focused(tool("Fetch")));
@@ -302,22 +302,13 @@ async function toolbar() {
   check("with the tags", await heading() === "Push branch" && await ev(`return ${box("Push the tags too")}.checked`)); await escape();
   await click(arrow("Push")); await choose("Force push…");
   check("forced", await heading() === "Force push with lease"); await escape();
-  await click(tool("Branch")); check("Branch", await heading() === "Create a branch", await heading()); await escape();
 
-  await click(tool("Stash"));
-  check("Stash puts the changes aside at once", await said("Stashed all changes") && state(repo) === "" && await wait(`${tool("Stash")}.disabled`), state(repo));
-  await click(arrow("Stash"));
-  await offers("then only the last stash can come back", "×Stash with message…, Pop last stash");
-  await choose("Pop last stash");
-  check("and does", await said("Applied the stash, then deleted it") && content(repo, "f.txt") === "changed\n");
-  await click(arrow("Stash")); await choose("Stash with message…");
-  check("a message for a new one", await heading() === "Stash all changes"); await escape();
-
-  // Narrow: the icons alone, which keep their names.
   await cdp("Emulation.setDeviceMetricsOverride", { width: 800, height: 560, deviceScaleFactor: 1, mobile: false }); await sleep(200);
-  check("at the smallest size of the window the toolbar is one line, with nothing cut", await ev("const bar=document.querySelector('.repository-toolbar'),r=document.querySelector('.toolbar').getBoundingClientRect();return bar.scrollWidth<=bar.clientWidth&&r.right<=innerWidth&&r.height<40&&document.querySelector('h1').getBoundingClientRect().width>20"));
-  check("the buttons keep their names", await tools() === "Fetch, Pull, Push 2, Prune, Branch, Stash, Terminal", await tools());
+  check("at the smallest size of the window the toolbar is one line, with nothing cut", await ev("const bar=document.querySelector('.repository-toolbar'),r=document.querySelector('.toolbar').getBoundingClientRect();return bar.scrollWidth<=bar.clientWidth&&r.right<=document.getElementById('open-settings').getBoundingClientRect().left&&r.height<=40"));
   await shot("toolbar-narrow");
+  // At 200 % it has half of this: the icons alone, which keep their names.
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 400, height: 280, deviceScaleFactor: 2, mobile: false }); await sleep(200);
+  check("in half of it the buttons keep their names, and their place", await tools() === "Fetch, Pull, Push 2, Prune" && await ev("const bar=document.querySelector('.repository-toolbar');return bar.scrollWidth<=bar.clientWidth&&document.querySelector('.tool-label').clientWidth<=1"), await tools());
   await cdp("Emulation.clearDeviceMetricsOverride");
   git(repo, "switch", "-q", "-c", "local"); await press("F5"); await wait("document.querySelector('.reference-item-current .reference-name')?.textContent==='local'");
   await click(arrow("Push"));
@@ -421,10 +412,9 @@ async function shortcuts() {
   const other = create("second", { "f.txt": "1\n" });
   await cdp("Page.addScriptToEvaluateOnNewDocument", { source: PICKER });
   const stashed = () => git(repo, "stash", "list", "--format=%gs").split("\n").map((name) => name.split(":")[0]).join();
-  await openRepository(repo); await wait(`!${tool("Branch")}.disabled&&!${tool("Pull")}.disabled`);
+  await openRepository(repo); await wait(`!${tool("Pull")}.disabled`);
   await ev("window.samePage=true");
-  check("the tooltip of a button has its shortcut", await tip("Pull") === "Pull current branch (Ctrl+U)" && await tip("Push") === "Push current branch changes (Ctrl+P)" && await tip("Branch") === "Create a new branch (Ctrl+B)");
-  check("unless it cannot be used: it says why", await tip("Stash") === "There is nothing to stash", await tip("Stash"));
+  check("the tooltip of a button has its shortcut", await tip("Pull") === "Pull current branch (Ctrl+U)" && await tip("Push") === "Push current branch changes (Ctrl+P)");
   write(repo, "f.txt", "2\n"); await press("F5");
   check("F5 reads the repository again", await said("Repository read again") && await listed(UNSTAGED) === "Modified f.txt" && await ev("return window.samePage"), await listed(UNSTAGED));
   write(repo, "g.txt", "2\n"); await press("Ctrl+R");
@@ -451,7 +441,7 @@ async function shortcuts() {
 
   await press("Ctrl+S");
   check("Ctrl+S stashes without a message", await said("Stashed all changes") && state(repo) === "" && stashed() === "WIP on main", `${state(repo)} / ${stashed()}`);
-  await wait(`${tool("Stash")}.title==='There is nothing to stash'`); const asked = ipc.length; await press("Ctrl+S"); await sleep(300);
+  await wait(`!document.querySelector("${UNSTAGED} li")`); const asked = ipc.length; await press("Ctrl+S"); await sleep(300);
   check("with nothing to stash it does nothing", !ipc.slice(asked).some(({ name }) => /stash/.test(name)) && stashed() === "WIP on main");
   write(repo, "f.txt", "3\n"); git(repo, "stash", "push", "-q", "-u", "-m", "Second"); await gainFocus(); await wait(reference("Stashes", "On main: Second"));
   await press("Ctrl+Shift+S", 4);
@@ -462,7 +452,7 @@ async function shortcuts() {
   check("in an empty tab there is nothing to do them on", await left([...WEBVIEW, "Ctrl+B", "Ctrl+Shift+S"]) === "" && !await has(DIALOG) && await alerted() === "");
   await ev(`window.chosen=${JSON.stringify(other)}`); await press("Ctrl+O");
   check("Ctrl+O opens the folder that is chosen", await wait("document.querySelector('.repository-heading h1')?.textContent==='second'"));
-  await wait(`!${tool("Branch")}.disabled`); write(other, "f.txt", "other\n"); await press("F5"); await wait(file(UNSTAGED, "f.txt"));
+  await wait("document.querySelector('.commit-list .commit-subject')"); write(other, "f.txt", "other\n"); await press("F5"); await wait(file(UNSTAGED, "f.txt"));
   const before = state(repo);
   await press("Ctrl+S");
   check("the shown repository is stashed, not that of the other tab", await wait(`!${file(UNSTAGED, "f.txt")}`) && state(other) === "" && state(repo) === before && before !== "", `${state(other)} / ${state(repo)}`);
@@ -532,12 +522,12 @@ async function quickActions() {
   await cdp("Page.addScriptToEvaluateOnNewDocument", { source: "(()=>{const real=window.fetch;window.fetch=(url,options)=>/open_repository_folder$/.test(String(url))?(window.opened=options.body,Promise.resolve(new Response('null',{headers:{'Content-Type':'application/json','Tauri-Response':'ok'}}))):real(url,options)})()" });
   await openRepository(repo);
   await click(ACTIONS);
-  check("the first action is selected", await quick() === "> Open repository in file manager, Clone new repository, Refresh repository data, Signoff config" && await focused("document.querySelector('.quick-actions input')"), await quick());
+  check("the first action is selected", await quick() === "> Open repository in file manager, Open repository in terminal, Clone new repository, Refresh repository data, Signoff config" && await focused("document.querySelector('.quick-actions input')"), await quick());
   await shot("quick-actions");
   await up(); check("the arrows stop at the ends", (await quick()).startsWith("> Open")); for (let at = 0; at < 5; at++) await down();
   check("at the last one too", (await quick()).endsWith("> Signoff config"), await quick());
   await cdp("Input.insertText", { text: "RE" });
-  check("the filter selects the first one it leaves", await quick() === "> Open repository in file manager, Clone new repository, Refresh repository data", await quick());
+  check("the filter selects the first one it leaves", await quick() === "> Open repository in file manager, Open repository in terminal, Clone new repository, Refresh repository data", await quick());
   await cdp("Input.insertText", { text: "f" }); await enter();
   check("Enter runs it, and does not open them again", await said("Repository read again") && await focused(ACTIONS) && !await has(DIALOG));
   await click(ACTIONS); await cdp("Input.insertText", { text: "xyz" }); await enter();

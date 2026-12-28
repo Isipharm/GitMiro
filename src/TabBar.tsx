@@ -1,7 +1,8 @@
 // Issue #68: the tabs of the window, and what holds the page of each.
-import { type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Component, type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { placeOf } from "./drag";
+import { Icon } from "./icons";
 import { type Tabs, nameOf } from "./tabs";
 
 /** A press that moves less than that is a click. */
@@ -98,13 +99,30 @@ export function TabBar({ tabs: { list, selected }, onSelect, onClose, onMove, on
               {nameOf(path)}
             </button>
             {/* For the mouse: the keyboard has Delete. */}
-            <button type="button" className="tab-close" aria-hidden="true" tabIndex={-1} title="Close the tab" onClick={() => void onClose(id)}>×</button>
+            <button type="button" className="tab-close" aria-hidden="true" tabIndex={-1} title="Close the tab" onClick={() => void onClose(id)}><Icon name="close" size={14} /></button>
           </div>
         ))}
       </div>
-      <button className="tab-new" type="button" aria-label="New tab" title="Open a repository" onMouseDown={(event) => event.preventDefault()} onClick={onNew}>+</button>
+      <button className="tab-new" type="button" aria-label="New tab" title="Open a repository" onMouseDown={(event) => event.preventDefault()} onClick={onNew}><Icon name="add" size={18} /></button>
     </div>
   );
+}
+
+/** A page that React fails to draw takes nothing else with it: the tabs, and the buttons of the window, stay. */
+class PageBoundary extends Component<{ children: ReactNode }, { error?: unknown }> {
+  state: { error?: unknown } = {};
+  static getDerivedStateFromError = (error: unknown) => ({ error });
+
+  render() {
+    if (!("error" in this.state)) return this.props.children;
+    return (
+      <section className="welcome-panel">
+        <h1>GitMiro cannot show this tab</h1>
+        <p>Close it, then open the repository again.</p>
+        <p className="error-message" role="alert">{String(this.state.error)}</p>
+      </section>
+    );
+  }
 }
 
 /**
@@ -143,7 +161,7 @@ export function TabPage({ id, shown, children }: { id: number; shown: boolean; c
     <>
       {/* Before what the page holds: an element that takes the focus, or a dialog that opens, must already be in the document. */}
       {shown && <div id={`tab-page-${id}`} role="tabpanel" aria-labelledby={`tab-${id}`} ref={show} />}
-      {createPortal(children, page)}
+      {createPortal(<PageBoundary>{children}</PageBoundary>, page)}
     </>
   );
 }

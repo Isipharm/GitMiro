@@ -213,7 +213,7 @@ const shot = async (name) => {
 const active = () => ev("const a=document.activeElement; return a ? (a.id || a.getAttribute('aria-label') || a.textContent.trim()) : null");
 const text = (selector) => ev(`return document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
 const page = () => ev("return document.documentElement.outerHTML");
-const activity = () => text(".titlebar [role=status]");
+const activity = () => text(".activity");
 const remoteItem = (name) => `[...document.querySelectorAll('.remotes-group button[aria-expanded]')].find(b => b.querySelector('.remote-name')?.textContent === ${JSON.stringify(name)})`;
 const refItem = (name) => `[...document.querySelectorAll('.reference-item')].find(b => b.querySelector('.reference-name')?.textContent === ${JSON.stringify(name)})`;
 const button = (scope, label) => `[...document.querySelectorAll(${JSON.stringify(scope + " button")})].find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
@@ -251,7 +251,7 @@ async function fetchRemote(name, prune = false) {
 }
 /** Shows the page in a theme through the preview of the settings, then cancels (nothing saved). */
 async function themedShot(mode, name, json = null) {
-  await ev(`${button(".titlebar", "Settings")}.click()`);
+  await ev(`document.getElementById('open-settings').click()`);
   await waitFor("document.getElementById('theme-mode')");
   await ev(`const s=document.getElementById('theme-mode'); s.value=${JSON.stringify(mode)}; s.dispatchEvent(new Event('change', { bubbles: true }))`);
   if (json) {
@@ -410,7 +410,7 @@ try {
   await ev(`document.querySelector('[aria-label="Stage a.txt"]').click()`);
   check("staged during the fetch", await waitFor("document.querySelector('[aria-label=\"Unstage a.txt\"]')"));
   await ev(`${button(".commit-composer", "Commit staged changes")}.click()`);
-  check("committed during the fetch", await waitFor("document.querySelector('.titlebar [role=status]')?.textContent.startsWith('Committed')") && git("log", "-1", "--format=%s").trim() === "Draft kept across fetches");
+  check("committed during the fetch", await waitFor("document.querySelector('.activity')?.textContent.startsWith('Committed')") && git("log", "-1", "--format=%s").trim() === "Draft kept across fetches");
   check("fetch still running after the commit", await ev("return !!document.getElementById('fetch-cancel')"));
   writeFileSync(join(repo, "b.txt"), "b\n"); // for 8b: the refresh that follows this fetch shows it (GM-112)
   await mouseClick("document.getElementById('fetch-cancel')");
@@ -437,11 +437,11 @@ try {
   await waitFor("document.querySelector('[aria-label=\"Unstage b.txt\"]')");
   await type("commit-message", "Committed while a fetch ended");
   await press("Enter", 2); // Ctrl+Enter
-  check("commit running (hook)", await waitFor("document.querySelector('.titlebar [role=status]')?.textContent === 'Committing…'"));
+  check("commit running (hook)", await waitFor("document.querySelector('.activity')?.textContent === 'Committing…'"));
   await ev("document.getElementById('fetch-cancel').click()");
   check("fetch ended during the commit", await fetchDone() && git("log", "-1", "--format=%s").trim() !== "Committed while a fetch ended");
   check("commit status line not replaced by the fetch summary", !(await activity()).startsWith("Fetch cancelled"), await activity());
-  check("commit done, its status and focus kept", await waitFor("document.querySelector('.titlebar [role=status]')?.textContent.startsWith('Committed')", 20000)
+  check("commit done, its status and focus kept", await waitFor("document.querySelector('.activity')?.textContent.startsWith('Committed')", 20000)
     && await waitFor("document.activeElement?.id === 'commit-message'"), `${await activity()} / ${await active()}`);
   check("deferred refresh: history and branches read again", await waitFor(`document.querySelector('.history-panel')?.textContent.includes('Committed while a fetch ended')
     && ${refItem("main")}?.textContent.includes('↑2')`));

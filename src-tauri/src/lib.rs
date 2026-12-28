@@ -4437,6 +4437,11 @@ pub fn askpass() -> Option<i32> {
 }
 
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    // The page draws the title bar (`WindowButtons.tsx`); elsewhere that of the system stays, above the one of the page.
+    if cfg!(windows) {
+        context.config_mut().app.windows[0].decorations = false;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
@@ -4539,7 +4544,7 @@ pub fn run() {
             #[cfg(windows)]
             install_update
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("failed to run GitMiro");
 }
 

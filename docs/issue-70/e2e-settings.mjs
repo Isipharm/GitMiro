@@ -16,7 +16,7 @@ import { DIALOG, askBranch, box, button, cdp, check, click, clickOn, closed, com
 
 const DATA = env.GITMIRO_DATA_DIR, FILE = join(DATA, "settings.json");
 const stored = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : null;
-const SETTINGS = button(".titlebar", "Settings"), SAVE = button(".settings-dialog footer", "Save"), STATUS = ".settings-dialog footer [role=status]";
+const SETTINGS = "document.getElementById('open-settings')", SAVE = button(".settings-dialog footer", "Save"), STATUS = ".settings-dialog footer [role=status]";
 const section = (name) => clickOn(button(".settings-body nav", name));
 const shown = () => ev("return document.querySelector('.settings-body [aria-current]')?.textContent");
 async function openSettings(name) { await clickOn(SETTINGS); await wait("document.querySelector('.settings-dialog[open]')"); if (name) await section(name); }
@@ -308,17 +308,18 @@ async function networkGroup() {
 }
 
 async function terminalGroup() {
-  const repo = create("dépôt & co", { "f.txt": "one\n" }), where = join(work, "where"), TERMINAL = button(".repository-toolbar", "Terminal");
+  const repo = create("dépôt & co", { "f.txt": "one\n" }), where = join(work, "where");
+  const openTerminal = async () => { await clickOn(button(".bottom-bar", "Actions")); await clickOn("document.querySelector('.quick-actions li:nth-child(2)')"); };
   // Node without a console, that runs `probe.cjs` in place of a script.
   const program = join(work, "a terminal.exe"), node = readFileSync(process.execPath); node.writeUInt16LE(2, node.readUInt32LE(0x3c) + 92); writeFileSync(program, node);
-  await openRepository(repo); await openSettings("Tools"); await type("terminal_path", program); await save(); await clickOn(TERMINAL);
+  await openRepository(repo); await openSettings("Tools"); await type("terminal_path", program); await save(); await openTerminal();
   check("the terminal of the settings opens", await said("Opened a terminal"));
   for (let step = 0; step < 100 && !existsSync(where); step++) await sleep(100);
   check("in the folder of the repository", existsSync(where) && readFileSync(where, "utf8") === repo, existsSync(where) && readFileSync(where, "utf8"));
-  check("the focus stays on the button", await focusOn("Terminal")); await shot("terminal");
+  check("the focus is back on the button of the actions", await focusOn("Actions")); await shot("terminal");
   writeFileSync(join(repo, "planted.exe"), node);
   for (const name of ["planted", ".\\planted.exe", join(work, "nothing.exe")]) {
-    await openSettings("Tools"); await type("terminal_path", name); await save(); await clickOn(TERMINAL);
+    await openSettings("Tools"); await type("terminal_path", name); await save(); await openTerminal();
     await wait("document.querySelector('.repository-error')");
     const error = flat(await text(".repository-error"));
     check("a program that is not found is said, and never looked for in the repository", error === `'${name}' was not found: choose another terminal in the settings`, error);

@@ -106,11 +106,11 @@ test("CSS, script and prototype injection attempts are refused and never reach a
     const text = README_FIXED.replace('"isLight"', `${JSON.stringify(key)}: "FF000000", "isLight"`);
     assert.match(errorsOf(text)[0], /Unknown key/, key);
   }
-  // Every token a Kotlin theme sets is a hex color or one of two fixed derived values.
+  // Every token a Kotlin theme sets is a hex color.
   for (const theme of [DARK_BLUE, parseKotlinTheme(README_FIXED).theme]) {
     for (const [name, value] of Object.entries(kotlinTokens(theme).tokens)) {
       assert.match(name, /^--[a-z-]+$/);
-      assert.match(value, /^(#[0-9a-f]{6}([0-9a-f]{2})?|color-mix\(in srgb, var\(--ink\) (8|14)%, var\(--surface\)\))$/, `${name}: ${value}`);
+      assert.match(value, /^#[0-9a-f]{6}([0-9a-f]{2})?$/, `${name}: ${value}`);
     }
   }
 });
@@ -124,12 +124,16 @@ test("the five modes resolve to the expected palette", () => {
   assert.equal(resolve("dark", true).base, "dark");
   for (const graphite of ["system", "light", "dark"]) {
     assert.deepEqual(resolve(graphite, true).tokens, {}, "Graphite stays in index.css");
-    assert.deepEqual(resolve(graphite, true).graphColors, DEFAULT_GRAPH_COLORS);
+    assert.equal(resolve(graphite, true).graphColors[0], graphite === "dark" ? "#8b7cff" : "#6e5be8", "but the colors of its graph");
   }
   const darkBlue = resolve("dark_blue", true);
   assert.equal(darkBlue.base, "dark");
   assert.equal(darkBlue.tokens["--surface-window"], "#10161e");
-  assert.equal(darkBlue.tokens["--surface"], "#1d2630");
+  assert.equal(darkBlue.tokens["--surface-frame"], "#1d2630");
+  assert.equal(darkBlue.tokens["--surface"], "#1a2b3d");
+  assert.equal(darkBlue.tokens["--surface-side"], "#0a335c");
+  assert.equal(darkBlue.tokens["--accent"], "#1a78d0", "a little lighter than its #0169cb, which does not show on a panel");
+  assert.equal(darkBlue.tokens["--accent-ink"], "#9fd1ff");
   assert.equal(darkBlue.tokens["--ink"], "#ffffff");
   assert.equal(darkBlue.tokens["--diff-added"], "#566f5aaa");
   const customResolved = resolve("custom", false);
@@ -145,7 +149,7 @@ test("unreadable custom colors are nudged until text reaches 4.5:1, and the chan
   Object.assign(theme, { onBackground: "FFE7F2D3", onPrimary: "FF456B00", diffLineAdded: "FF141F00" });
   const { tokens, adjustments } = kotlinTokens(parseKotlinTheme(JSON.stringify(theme)).theme);
   const rgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).concat(1);
-  for (const surface of ["--surface-window", "--surface"]) {
+  for (const surface of ["--surface-window", "--surface-frame", "--surface", "--surface-side"]) {
     assert.ok(contrast(rgb(tokens["--ink"]), rgb(tokens[surface])) >= 4.5, surface);
   }
   assert.ok(contrast(rgb(tokens["--on-accent"]), rgb(tokens["--accent"])) >= 4.5);
@@ -153,26 +157,31 @@ test("unreadable custom colors are nudged until text reaches 4.5:1, and the chan
   assert.ok(adjustments.some((line) => line.startsWith("onBackground is hard to read")));
   assert.ok(adjustments.some((line) => line.startsWith("onPrimary is hard to read on primary")));
   assert.ok(adjustments.some((line) => line.startsWith("Text is hard to read on diffLineAdded")));
+  const { "--ink": ink } = kotlinTokens({ ...DARK_BLUE, tertiarySurface: "FFFFFFFF" }).tokens;
+  assert.equal(ink, "#ffffff", "white columns do not make the texts black on all that is dark");
 });
 
-test("syntax colors are readable on every line of a diff, in every built-in theme", () => {
+test("texts are readable on every surface of Graphite, and syntax colors on every line of a diff in every built-in theme", () => {
   const rgb = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).concat(hex.length > 7 ? parseInt(hex.slice(7), 16) / 255 : 1);
   const over = ([r, g, b, a], under) => [r, g, b].map((value, index) => value * a + under[index] * (1 - a)).concat(1);
   const graphite = readFileSync(new URL("../src/index.css", import.meta.url), "utf8").split(':root[data-theme="light"]');
-  const palettes = graphite.map((block) => {
-    const palette = Object.fromEntries([...block.matchAll(/(--[a-z-]+): (#[0-9a-f]{6});/g)].map(([, name, value]) => [name, value]));
-    // index.css mixes 14 % of these two into the lines.
-    return { ...palette, "--diff-added": `${palette["--success"]}24`, "--diff-removed": `${palette["--error"]}24` };
-  });
+  const palettes = graphite.map((block) => Object.fromEntries([...block.matchAll(/(--[a-z-]+): (#[0-9a-f]{6,8});/g)].map(([, name, value]) => [name, value])));
+  for (const palette of palettes) {
+    for (const text of ["--ink", "--ink-muted", "--accent-ink", "--secondary", "--error", "--success", "--status-modified", "--status-conflicting"]) {
+      for (const surface of ["--surface-window", "--surface-frame", "--surface", "--surface-side", "--accent-soft"]) {
+        assert.ok(contrast(rgb(palette[text]), rgb(palette[surface])) >= 4.5, `${text} on ${surface}`);
+      }
+    }
+  }
   const custom = JSON.parse(README_FIXED);
   Object.assign(custom, { diffKeyword: "FFE7F2D3", diffComment: "80FFFFFF" });
   const adjusted = kotlinTokens(custom);
   assert.equal(adjusted.adjustments.filter((line) => /^diff(Keyword|Comment) is hard to read on the lines of a diff/.test(line)).length, 2);
   for (const palette of [...palettes, kotlinTokens(DARK_BLUE).tokens, adjusted.tokens]) {
-    const panel = rgb(palette["--surface"]);
+    const under = rgb(palette["--surface-frame"]);
     for (const color of ["--diff-keyword", "--diff-annotation", "--diff-comment"]) {
-      for (const line of ["--surface", "--diff-added", "--diff-removed", "--accent-soft"]) {
-        const ratio = contrast(rgb(palette[color]), over(rgb(palette[line]), panel));
+      for (const line of ["--surface-frame", "--diff-added", "--diff-removed", "--accent-soft"]) {
+        const ratio = contrast(rgb(palette[color]), over(rgb(palette[line]), under));
         assert.ok(ratio >= 4.5, `${color} ${palette[color]} on ${line} ${palette[line]}: ${ratio.toFixed(2)}`);
       }
     }
@@ -192,7 +201,7 @@ test("applying a theme sets the base and replaces the previous theme's tokens", 
   properties.set("--graph-width", "40px"); // not a theme token, but cleared too: <html> carries no other
   applyTheme(resolveTheme({ theme: "dark_blue", custom_theme: null }, true), root);
   assert.equal(root.dataset.theme, "dark");
-  assert.equal(properties.get("--surface"), "#1d2630");
+  assert.equal(properties.get("--surface"), "#1a2b3d");
   applyTheme(resolveTheme({ theme: "system", custom_theme: null }, true), root);
   assert.equal(root.dataset.theme, "light");
   assert.equal(properties.size, 0, "Graphite leaves no Kotlin color behind");

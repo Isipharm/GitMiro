@@ -1,4 +1,11 @@
-import "./App.css";
+import "./styles/components.css";
+import "./styles/shell.css";
+import "./styles/side-panel.css";
+import "./styles/history.css";
+import "./styles/changes.css";
+import "./styles/diff.css";
+import "./styles/operations.css";
+import "./styles/dialogs.css";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -43,6 +50,7 @@ import {
   startedBy,
   trackingName,
 } from "./branches";
+import { Icon } from "./icons";
 import { Commit, OperationBanner, OperationDialog, OperationResult } from "./OperationActions";
 import {
   type Action,
@@ -75,6 +83,7 @@ import { type Tabs, closeTab, holdRepository, keepTabs, nameOf, openTab, readTab
 import { type TagHandle, TagActions } from "./TagActions";
 import { type Commands, Toolbar } from "./Toolbar";
 import { Updates } from "./UpdateCheck";
+import { WindowButtons } from "./WindowButtons";
 import type { CheckoutPreparation } from "./tag-actions";
 import { type MenuGroups, type MenuItem, branchMenu, commitFileMenu, commitMenu, copyPaths, fileMenu, systemPath } from "./menus";
 import {
@@ -127,7 +136,7 @@ import { HistorySearch, useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
 import { startReading } from "./reading";
 import { isNearEnd } from "./scroll";
-import { SettingsButton } from "./SettingsDialog";
+import { SettingsDialog } from "./SettingsDialog";
 import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
 import { shortcutOf, shortcutText } from "./shortcuts";
 
@@ -343,6 +352,8 @@ type TabHost = {
   open: (path: string) => void;
   /** Asks what to clone, in a new tab. */
   clone: () => void;
+  /** Opens the settings, which are those of the window. */
+  settings: () => void;
 };
 
 /**
@@ -786,7 +797,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   function removeRecentRepository(path: string, index: number) {
     setRecentRepositories((current) => current.filter((recent) => recent !== path));
     focusTargetRef.current = () =>
-      recentRepositoryRefs.current[index] ?? recentRepositoryRefs.current[index - 1] ?? document.getElementById("recent-filter");
+      recentRepositoryRefs.current[index] ?? recentRepositoryRefs.current[index - 1]
+      ?? document.getElementById("recent-filter") ?? document.getElementById("open-repository");
   }
 
   function clearPersistTimer() {
@@ -1790,13 +1802,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     prune: { blocked: network, run: (opener) => void pruneBranches(opener) },
     branch: { blocked: branches ? actionBlocker("create", null, branches.head) ?? branchBusy : true, run: (opener) => openBranchDialog("create", null, opener) },
     stash: { blocked: nothingToStash ?? branchBusy, run: (opener) => void changeStash("push", opener) },
-    stashMessage: { blocked: nothingToStash ?? branchBusy, run: openStashDialog },
     popStash: { blocked: stashBlocked ?? (stashes.length ? branchBusy : "There is no stash"), run: (opener) => void changeStash("pop", opener, stashes[0]) },
     terminal: { run: () => void openTerminal(repository?.path ?? "") },
   };
   commandsRef.current = commands;
   const quickActions: MenuItem[] = [
     { label: "Open repository in file manager", run: () => void openFolder() },
+    { label: "Open repository in terminal", ...commands.terminal },
     { label: "Clone new repository", run: tabs.clone },
     { label: "Refresh repository data", ...commands.refresh },
     { label: "Signoff config", run: () => void openBarWindow("sign-off") },
@@ -2281,6 +2293,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     return () => void tabs.pages.delete(id);
   });
 
+  const settingsButton = <button id="open-settings" type="button" title={shortcutText("settings")} onClick={tabs.settings}><Icon name="settings" size={18} />Settings</button>;
   // On the welcome page. Not when the user goes from tab to tab, and the repository of this one cannot be opened.
   const takesFocus = start === null || !inTabBar();
 
@@ -2294,14 +2307,14 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       {repository ? (
         <section className="repository-view">
           <header className="repository-toolbar">
-            <div className="repository-heading">
-              <div>
-                <h1 ref={repositoryHeadingRef} tabIndex={-1}>{repository.name}</h1>
-                <p className="repository-path">{repository.path}</p>
-              </div>
+            {/* The tab and the side panel show it: this is for who does not see them. */}
+            <div className="repository-heading visually-hidden">
+              <h1 ref={repositoryHeadingRef} tabIndex={-1}>{repository.name}</h1>
+              <p className="repository-path">{repository.path}</p>
               <span className="branch-label">{repository.branch}</span>
             </div>
             <Toolbar commands={commands} ahead={currentBranch?.upstream?.ahead ?? 0} rebase={settings.pull_with_rebase} onMenu={openMenuUnder} />
+            {settingsButton}
           </header>
           {/* A selected commit hides the column where the last three show. */}
           {[error, ...(historyTargetCommit ? [commitError, statusError, revealError] : [])].map((message, index) => message && (
@@ -3020,7 +3033,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       ) : (
         <section className="welcome-panel">
           <h1>Open a repository</h1>
-          <p>Choose a local Git repository, clone one or start a new one, to view its branch and recent commits.</p>
+          <p>Pick a folder, clone from a URL or reopen a recent repository.</p>
           <div className="actions">
             <button id="open-repository" className="button button-primary" title={shortcutText("open")} onClick={() => void openRepository()} disabled={opening} autoFocus={takesFocus && recentRepositories.length === 0}>
               {opening ? "Opening…" : "Open repository"}
@@ -3032,28 +3045,28 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               Start a local repository
             </button>
           </div>
+          <div className="welcome-links">{settingsButton}</div>
           {error && <p className="error-message" role="alert">{error}</p>}
-          <section className="recent-repositories" aria-label="Recent repositories">
-            <label htmlFor="recent-filter">Recent</label>
+          {recentRepositories.length === 0 ? <p>No recent repositories</p> : <section className="recent-repositories" aria-label="Recent repositories">
             <input
               id="recent-filter"
               type="search"
               placeholder="Search recent repositories"
               value={recentFilter}
               onChange={(event) => setRecentFilter(event.target.value)}
-              autoFocus={takesFocus && recentRepositories.length > 0}
+              autoFocus={takesFocus}
               onKeyDown={(event) => {
-                if (event.key === "ArrowDown" && filteredRecentRepositories.length > 0) {
+                if (filteredRecentRepositories.length === 0) return;
+                if (event.key === "ArrowDown") {
                   event.preventDefault();
                   recentRepositoryRefs.current[0]?.focus();
-                }
+                } else if (event.key === "Enter") void openRepository({ path: filteredRecentRepositories[0] });
               }}
             />
+            <label htmlFor="recent-filter">Recent</label>
             {/* shortcut: Keep all recent paths rendered; virtualize if measured list sizes slow the welcome screen. */}
-            {recentRepositories.length === 0 ? (
-              <p className="muted">No recent repositories.</p>
-            ) : filteredRecentRepositories.length === 0 ? (
-              <p className="muted">No matching repositories.</p>
+            {filteredRecentRepositories.length === 0 ? (
+              <p>No matching repositories.</p>
             ) : (
               <ul>
                 {filteredRecentRepositories.map((path, index) => (
@@ -3075,7 +3088,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                         }}
                       >
                         <strong>{nameOf(path)}</strong>
-                        <span>{path}</span>
+                        <span title={path}>{path}</span>
                       </button>
                       <button
                         className="recent-remove"
@@ -3083,13 +3096,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                         disabled={opening}
                         onClick={() => removeRecentRepository(path, index)}
                       >
-                        ×
+                        <Icon name="close" />
                       </button>
                     </li>
                 ))}
               </ul>
             )}
-          </section>
+          </section>}
         </section>
       )}
       {discardRequest && (
@@ -3318,6 +3331,7 @@ function App() {
   const [statusLine, setStatusLine] = useState<HTMLElement | null>(null);
   const [bottomBar, setBottomBar] = useState<HTMLElement | null>(null);
   const [tabs, setTabs] = useState<Tabs | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // As the last change left them: another one can come before they are drawn.
   const tabsRef = useRef<Tabs | null>(null);
   const [host] = useState<TabHost>(() => ({
@@ -3334,6 +3348,7 @@ function App() {
       flushSync(() => change((tabs) => openTab(tabs)));
       host.pages.get(tabsRef.current!.selected)?.clone();
     },
+    settings: () => setSettingsOpen(true),
   }));
   const title = nameOf(tabs?.list.find(({ id }) => id === tabs.selected)?.path ?? null);
 
@@ -3361,6 +3376,12 @@ function App() {
 
   const say = (text: string) => host.pages.get(tabsRef.current?.selected ?? 0)?.say(text);
 
+  function closeSettings() {
+    flushSync(() => setSettingsOpen(false));
+    // The button that opened them can be gone: its page showed the repository that it was opening.
+    if (document.activeElement === document.body) document.getElementById("open-settings")?.focus();
+  }
+
   useEffect(() => {
     void invoke<string | null>("folder_argument").catch(() => null).then((folder) => {
       if (tabsRef.current) return; // React runs effects twice in development
@@ -3369,7 +3390,7 @@ function App() {
     });
     function handleKey(event: globalThis.KeyboardEvent) {
       const { key, ctrlKey, metaKey, shiftKey, altKey, repeat } = event;
-      if (shortcutOf(event) === "settings" && !document.querySelector("dialog[open]")) return document.getElementById("open-settings")?.click();
+      if (shortcutOf(event) === "settings" && !document.querySelector("dialog[open]")) return setSettingsOpen(true);
       const command = (ctrlKey || metaKey) && !shiftKey && !altKey ? key.toLowerCase() : "";
       // Option and an arrow move by a word on macOS.
       const arrows = altKey && !ctrlKey && !metaKey && !shiftKey && !navigator.platform.startsWith("Mac");
@@ -3404,10 +3425,8 @@ function App() {
 
   return (
     <main className="app-shell" aria-label="GitMiro" data-lines={settings.lines_height}>
-      {/* First in the document: Escape answers the first open dialog, and this one opens above the others. */}
-      <Credentials />
-      <header className="titlebar" data-tauri-drag-region>
-        <span className="wordmark">GitMiro</span>
+      <header className="titlebar">
+        <Icon name="logo_branch" size={22} />
         {tabs && (
           <TabBar
             tabs={tabs}
@@ -3417,9 +3436,11 @@ function App() {
             onNew={() => change((tabs) => openTab(tabs))}
           />
         )}
-        <p className="activity" role="status" ref={setStatusLine} />
-        <SettingsButton onSaved={() => say("Settings saved")} />
+        {navigator.platform.startsWith("Win") && <WindowButtons />}
       </header>
+      {/* The first dialog of the document: Escape answers the first one that is open, and this one opens above the others. */}
+      <Credentials />
+      {settingsOpen && <SettingsDialog onSaved={() => say("Settings saved")} onClose={closeSettings} />}
       {/* In the order the tabs were made: a page that moves in the document loses the focus and how far it is scrolled. */}
       {tabs?.list.filter(({ seen }) => seen).sort((one, other) => one.id - other.id).map(({ id, path }) => (
         <TabPage id={id} shown={id === tabs.selected} key={id}>
@@ -3437,6 +3458,7 @@ function App() {
       ))}
       <footer className="bottom-bar">
         <div className="bottom-bar-page" ref={setBottomBar} />
+        <p className="activity" role="status" ref={setStatusLine} />
         <Updates />
       </footer>
     </main>

@@ -1,22 +1,43 @@
 @font-face {
   font-family: Geist;
   src: url("../assets/fonts/Geist-Regular.ttf") format("truetype");
-  font-style: normal;
   font-weight: 400;
   font-display: swap;
 }
 
 @font-face {
   font-family: Geist;
+  src: url("../assets/fonts/Geist-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: Geist;
   src: url("../assets/fonts/Geist-SemiBold.ttf") format("truetype");
-  font-style: normal;
   font-weight: 600;
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Geist Mono";
+  src: url("../assets/fonts/GeistMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("../assets/fonts/GeistMono-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-display: swap;
+}
+
+/* The two Graphite themes of the original app (`theme/Color.kt`); src/theme.ts maps the others to the same tokens. */
 :root {
   font-family: Geist, "Segoe UI", sans-serif;
   font-size: 13px;
+  letter-spacing: 0.1px;
   color: var(--ink);
   background: var(--surface-window);
   color-scheme: dark;
@@ -25,29 +46,40 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
+  --mono: "Geist Mono", ui-monospace, Consolas, monospace;
+
   --ink: #e7e8ec;
   --ink-muted: #9a9dab;
+  /* What the panes and the fields are on, then what is around them: the two bars of the window, the toolbar with the dialogs and
+     the menus, the columns on the sides. */
   --surface-window: #0e0f13;
+  --surface-frame: #0a0b0e;
   --surface: #14151a;
-  --surface-hover: #1c1e25;
-  --border: #292b33;
+  --surface-side: #111216;
   --accent: #8b7cff;
+  --accent-ink: #cfc9ff;
   --accent-hover: #a095ff;
   --on-accent: #0e0f13;
   --accent-soft: #1d1a33;
+  --secondary: #f0b44c;
   --error: #f87171;
-  --success: #66bb6a;
-
-  /* GM-79: tokens a Kotlin theme (Dark Blue, Custom) sets on its own; Graphite derives them. */
+  --success: #34d399;
   --status-removed: var(--error);
-  --status-modified: var(--ink-muted);
-  --status-conflicting: var(--error);
-  --diff-added: color-mix(in srgb, var(--success) 14%, transparent);
-  --diff-removed: color-mix(in srgb, var(--error) 14%, transparent);
+  --status-modified: #f0c06a;
+  --status-conflicting: #f0b44c;
+  --diff-added: #34d39921;
+  --diff-removed: #f8717121;
   --diff-keyword: #b6acff;
   --diff-annotation: #e5c07b;
   --diff-comment: #6f9d86;
-  --backdrop: rgb(0 0 0 / 36%);
+  --scrollbar: #2b2e38;
+  --scrollbar-hover: #4a4d5a;
+  --backdrop: #00000099;
+
+  /* On any of these surfaces. */
+  --surface-hover: color-mix(in srgb, var(--ink) 7%, transparent);
+  --divider: color-mix(in srgb, var(--ink) 8%, transparent);
+  --border: color-mix(in srgb, var(--ink) 12%, transparent);
 }
 
 /* The theme is chosen in src/theme.ts, which sets data-theme (System follows the OS there). */
@@ -57,20 +89,28 @@
   --ink: #15161a;
   --ink-muted: #5b5f6e;
   --surface-window: #ffffff;
-  --surface: #eceef2;
-  --surface-hover: #e2e4eb;
-  --border: #d7d9e1;
-  --accent: #5a47d6;
-  --accent-hover: #4936c4;
+  --surface-frame: #eceef2;
+  --surface: #f7f8fa;
+  --surface-side: #f2f3f6;
+  --accent: #6e5be8;
+  --accent-ink: #5a47d6;
+  --accent-hover: #5a47d6;
   --on-accent: #ffffff;
   --accent-soft: #edebfc;
+  /* Those that are read as text are darker than in the original app: 4.5:1 on each of the surfaces above. */
+  --secondary: #8a5a00;
   --error: #c4262d;
-  --success: #2a7030;
-
-  /* As in Kotlin GitMiro, but darker: they are read on the added and removed lines too. */
+  --success: #0b7549;
+  --status-modified: #8a5a00;
+  --status-conflicting: #8a5a00;
+  --diff-added: #12a16b1f;
+  --diff-removed: #d9363e1a;
   --diff-keyword: #4c3bbf;
   --diff-annotation: #7a4f00;
   --diff-comment: #12633a;
+  --scrollbar: #c9cbd6;
+  --scrollbar-hover: #9a9db0;
+  --backdrop: #14162859;
 }
 
 * {
@@ -83,4 +123,23 @@ body,
   width: 100%;
   min-height: 100%;
   margin: 0;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 5px;
+  background: var(--scrollbar) content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-hover);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
 }

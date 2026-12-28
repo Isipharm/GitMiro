@@ -134,7 +134,7 @@ const stored = () => (existsSync(settingsFile) ? JSON.parse(readFileSync(setting
 const MODES = ["system", "light", "dark", "dark_blue", "custom"];
 
 async function openThemeDialog() {
-  await ev("document.querySelector('.titlebar-button').focus()");
+  await ev("document.querySelector('#open-settings').focus()");
   await press("Enter");
   await waitFor("document.querySelector('.settings-dialog[open]')");
 }

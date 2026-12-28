@@ -1,6 +1,6 @@
 // Issue #68, Windows E2E: several repositories in tabs, found again at the next start, and a repository made of a folder, on a
 // real Tauri executable and real Git repositories (harness of GM-112). Only the folder picker of Windows is answered in its place.
-// Usage: node docs/issue-68/e2e-tabs.mjs <exe> <out-dir> [switch|background|saved|close|order|start|submodule|many]
+// Usage: node docs/issue-68/e2e-tabs.mjs <exe> <out-dir> [switch|background|saved|close|order|start|submodule|many|frame]
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -305,7 +305,7 @@ async function manyGroup() {
   await cdp("Page.reload"); await sleep(300); await wait("document.querySelector('.welcome-panel [role=alert]')");
   const inSight = (name) => ev(`const bar=document.querySelector('.tab-bar').getBoundingClientRect(),tab=${tab(name)}.parentElement.getBoundingClientRect();return tab.left>=bar.left-1&&tab.right<=bar.right+1`);
   check("among many tabs, the one that shows is in sight", await inSight("repository-24"), await tabs());
-  check("the messages keep some room, and the button stays there", await ev("const bar=document.querySelector('.titlebar').getBoundingClientRect(),end=(name)=>document.querySelector(name).getBoundingClientRect();return end('.activity').width>=150&&end('.tab-new').right<=end('.activity').left+1&&[...document.querySelectorAll('.titlebar-button')].every((button)=>button.getBoundingClientRect().right<=bar.right)"));
+  check("the buttons of the window stay there, with something to move it by", await ev("const box=(name)=>document.querySelector(name).getBoundingClientRect();return box('.tab-new').right<=box('.window-buttons').left-20&&box('.window-buttons').right<=innerWidth"));
   await shot("many");
   for (let i = 0; i < 30; i++) await previous();
   check("the first one comes into sight", await title("other") && await inSight("other"), await tabs());
@@ -314,4 +314,30 @@ async function manyGroup() {
   check("the wheel scrolls the tabs", await ev("return document.querySelector('.tab-bar').scrollLeft") > 0 && await tabs().then((shown) => shown.startsWith("[other]")));
 }
 
-await main(fileURLToPath(import.meta.url), { switch: switchGroup, background: backgroundGroup, saved: savedGroup, close: closeGroup, order: orderGroup, start: startGroup, submodule: submoduleGroup, many: manyGroup });
+/** What is the window's, whatever its page does (issue #108): the settings, the messages of the bottom bar and the buttons. */
+async function frameGroup() {
+  const one = make("one"), two = make("two"), SETTINGS = "document.getElementById('open-settings')", DIALOG_OPEN = "document.querySelector('.settings-dialog')?.open===true";
+  await welcome(one, two);
+  // The answer of the commands `window.held` waits for `window.goOn()`; `window.changed` can change it.
+  await ev("const real=window.fetch;window.fetch=async(url,options)=>{const answer=await real(url,options);if(!/open_repository$/.test(String(url)))return answer;if(window.held)await new Promise((go)=>{window.goOn=go});if(!window.changed)return answer;const body=await answer.json();window.changed(body);return new Response(JSON.stringify(body),{headers:answer.headers})}");
+  await ev("window.held=true"); await click(recent(one)); await wait("window.goOn"); await click(SETTINGS); await wait("document.getElementById('theme-mode')");
+  await ev("const box=document.getElementById('theme-mode');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(box,'light');box.dispatchEvent(new Event('change',{bubbles:true}));window.held=false;window.goOn()");
+  check("the settings stay open, with what is chosen, when the repository behind them opens", await title("one") && await ev(`return ${DIALOG_OPEN}&&document.getElementById('theme-mode').value==='light'&&document.documentElement.dataset.theme==='light'`));
+  await escape();
+  check("then the focus is on the button of the page that came, and the colors are back", await focusOn("open-settings") && await ev("return document.documentElement.dataset.theme") !== "light");
+
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 400, height: 280, deviceScaleFactor: 2, mobile: false }); await sleep(200);
+  check("in a small window the messages keep their room: the author gives way", await ev("const bar=document.querySelector('.bottom-bar');return document.querySelector('.activity').getBoundingClientRect().width>=150&&bar.scrollWidth<=bar.clientWidth"));
+  await shot("bottom-bar-narrow"); await cdp("Emulation.clearDeviceMetricsOverride");
+
+  await control("t"); await ev("window.changed=(opened)=>{opened.status.staged=null}"); await click(recent(two));
+  check("a page that cannot be drawn says so", await wait("document.querySelector('.welcome-panel h1')?.textContent==='GitMiro cannot show this tab'"));
+  await shot("broken"); await ev("window.changed=null");
+  check("and leaves the tabs and the buttons of the window", await shows("one [two]") && await ev("return document.querySelectorAll('.window-buttons button').length") === 3);
+  await control("w");
+  check("its tab closes, and the other one goes on", await shows("[one]") && await title("one"));
+  await control("t"); await pick(two);
+  check("its repository opens again", await shows("one [two]") && await alerted() === "", await alerted());
+}
+
+await main(fileURLToPath(import.meta.url), { switch: switchGroup, background: backgroundGroup, saved: savedGroup, close: closeGroup, order: orderGroup, start: startGroup, submodule: submoduleGroup, many: manyGroup, frame: frameGroup });

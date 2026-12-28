@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 import { holds } from "./changed-files";
 import { showAndGiveBack } from "./dialog";
+import { Icon } from "./icons";
 import type { MenuItem } from "./menus";
 
 export type Identity = { name: string | null; email: string | null };
@@ -15,15 +16,11 @@ export function BottomBar({ name, email, onAuthor, onActions }: { name?: string;
   return (
     <>
       <button type="button" title="Edit your Git identity" onClick={onAuthor}>
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-          <path d="M12 6c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2m0 10c2.7 0 5.8 1.29 6 2H6c.23-.72 3.31-2 6-2m0-12C9.79 4 8 5.79 8 8s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm0 10c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
-        </svg>
         <span>{name ?? "Name not set"} &lt;{email ?? "Email not set"}&gt;</span>
+        <Icon name="edit" size={12} />
       </button>
       <button type="button" title="Additional actions" onClick={onActions}>
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-          <path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z" />
-        </svg>
+        <Icon name="bolt" />
         Actions
       </button>
     </>

@@ -99,7 +99,7 @@ const press = async (name, modifiers = 0) => {
 };
 const focusLabel = (label) => ev(`[...document.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')===${JSON.stringify(label)}).focus()`);
 const activeLabel = () => ev("const a=document.activeElement; return a ? (a.getAttribute('aria-label')||a.id||a.tagName) : null");
-const statusLine = () => ev("return document.querySelector('.titlebar [role=status]')?.textContent ?? null");
+const statusLine = () => ev("return document.querySelector('.activity')?.textContent ?? null");
 
 await send("Runtime.enable");
 await send("Log.enable");

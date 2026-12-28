@@ -1,0 +1,347 @@
+/* What opens over the page: the dialogs and the menus. */
+
+/* Issue #70: the settings. */
+.settings-dialog {
+  width: min(720px, calc(100% - 48px));
+}
+
+/* Always of the same height, whatever the section: a message takes its room from the settings. */
+.settings-dialog form {
+  display: flex;
+  height: min(620px, calc(100vh - 80px));
+  flex-direction: column;
+}
+
+.settings-body {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 18px;
+}
+
+.settings-body nav {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+}
+
+.settings-pane {
+  overflow-y: auto;
+  padding: 0 12px 0 6px; /* room for the outline of what has the focus */
+}
+
+.settings-pane fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+  margin: 0 0 26px;
+  padding: 0;
+  border: 0;
+}
+
+.settings-pane legend {
+  margin-bottom: 12px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.setting {
+  display: grid;
+  gap: 6px;
+}
+
+.setting p,
+.settings-pane fieldset > .muted {
+  margin: 0;
+  font-size: 12px;
+}
+
+.setting > button {
+  justify-self: start;
+}
+
+.setting .amend-option {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.setting .amend-option:has(:disabled) {
+  color: var(--ink-muted);
+}
+
+.setting .amend-option ~ p {
+  padding-left: 28px; /* under the text of the box */
+}
+
+.settings-dialog select,
+.settings-dialog input[type="number"] {
+  max-width: 260px;
+}
+
+.settings-dialog :is(input, select):disabled {
+  opacity: 0.6;
+}
+
+.settings-dialog footer {
+  align-items: center;
+}
+
+.settings-dialog footer p {
+  margin: 0 auto 0 0;
+}
+
+/* At a large scale the window has little room: the sections go above, and all scrolls together. */
+@media (max-width: 640px), (max-height: 460px) {
+  .settings-dialog form {
+    height: auto;
+  }
+
+  .settings-body {
+    display: block;
+  }
+
+  .settings-body nav {
+    display: flex;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+
+  .settings-body .reference-item {
+    width: auto;
+  }
+
+  .settings-pane {
+    overflow: visible;
+    padding: 0;
+  }
+}
+
+.settings-dialog textarea {
+  min-height: 220px;
+  resize: vertical;
+  font: 11px/1.5 var(--mono);
+}
+
+.settings-dialog ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.branch-dialog {
+  width: min(500px, calc(100% - 48px));
+}
+
+.branch-dialog code {
+  overflow-wrap: anywhere;
+}
+
+/* Issue #67: who asks for a password, whole and as it came. */
+.credential-target {
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+/* Issue #62: the commits of an interactive rebase. */
+.rebase-dialog {
+  width: min(760px, calc(100% - 48px));
+}
+
+/* GM-103: the detached tag checkout review inside the tag dialog. */
+.tag-checkout-review {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.tag-checkout-review h3 {
+  margin: 0 0 8px;
+  font-size: 1em;
+}
+
+/* GM-99: sync stays in the existing reference sidebar and uses the existing dialog language. */
+.sync-group > dl,
+.sync-dialog dl,
+.tag-publish-review dl {
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.7fr) minmax(0, 1.3fr);
+  gap: 0.35rem 0.7rem;
+  margin: 0.8rem 0;
+}
+
+.sync-group dt,
+.sync-dialog dt,
+.tag-publish-review dt { color: var(--ink-muted); }
+
+.sync-group dd,
+.sync-dialog dd,
+.tag-publish-review dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+
+.sync-dialog { width: min(46rem, calc(100vw - 2rem)); max-height: min(90vh, 58rem); overflow: auto; }
+
+.sync-dialog form { min-width: 0; }
+
+.sync-dialog input:not([type="checkbox"]),
+.sync-dialog select { width: 100%; min-width: 0; margin: 0.25rem 0 0.8rem; }
+
+.sync-dialog ul { max-height: 12rem; overflow: auto; padding-left: 1.25rem; }
+
+.sync-dialog code,
+.tag-publish-review code,
+.sync-id { overflow-wrap: anywhere; }
+
+.tag-publish-review select { width: 100%; min-width: 0; margin: 0.25rem 0 0.8rem; }
+
+.remote-details code,
+.fetch-panel code,
+.branch-dialog li code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.branch-dialog ul,
+.fetch-results ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+/* The menus. The dialog has no room of its own: an event on it is one outside the menu. */
+.context-menu {
+  right: auto;
+  bottom: auto;
+  overflow: visible;
+  max-width: 100vw;
+  max-height: 100vh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  background: none;
+}
+
+.context-menu::backdrop {
+  background: none;
+}
+
+.context-menu > div {
+  overflow: auto;
+  min-width: 220px;
+  max-height: 100vh;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 25%);
+}
+
+.context-menu hr {
+  margin: 6px 4px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.context-menu button {
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  color: inherit;
+  text-align: left;
+}
+
+.context-menu button:hover {
+  background: var(--surface-hover);
+}
+
+.context-menu .context-menu-danger {
+  color: var(--error);
+}
+
+.context-menu button[aria-disabled="true"] {
+  color: var(--ink-muted);
+  background: none;
+  opacity: 0.6;
+  cursor: default;
+}
+
+.identity {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr 1fr;
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.identity legend {
+  padding: 0 8px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.identity legend .muted {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.identity label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.save-dialog p.muted {
+  margin: 0;
+  font-size: 12px;
+}
+
+.quick-actions ul {
+  min-height: 160px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quick-actions li {
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.quick-actions li:hover {
+  background: var(--surface-hover);
+}
+
+.quick-actions li[aria-selected="true"] {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+
+.quick-actions li[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.updates-changes {
+  max-height: 45vh;
+  overflow: auto;
+}
+
+.updates-changes h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.updates-changes section p {
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}

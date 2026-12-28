@@ -173,7 +173,7 @@ async function confirmWrite(label) {
 }
 const MODES = ["system", "light", "dark", "dark_blue", "custom"];
 async function saveTheme(mode) {
-  await ev("document.querySelector('.titlebar-button').focus()");
+  await ev("document.querySelector('#open-settings').focus()");
   await press("Enter");
   await waitFor("document.querySelector('.settings-dialog[open]')");
   await ev("document.getElementById('theme-mode').focus()");
@@ -260,7 +260,7 @@ try {
   check("Escape closes it, focus back on Apply, nothing written",
     await waitFor("!document.querySelector('dialog[open]')") && (await active()) === "Apply resolution…" && same(snapshot("conflict.txt"), untouched));
   await confirmWrite("Write and stage");
-  check("activity announces the staged resolution", await waitFor("document.querySelector('.titlebar [role=status]').textContent.startsWith('Resolution of conflict.txt written and staged. Its previous content is backed up')"));
+  check("activity announces the staged resolution", await waitFor("document.querySelector('.activity').textContent.startsWith('Resolution of conflict.txt written and staged. Its previous content is backed up')"));
   check("file holds the edited result", read("conflict.txt") === edited);
   check("index holds it as the only stage", /^100644 [0-9a-f]{40} 0\tconflict.txt$/.test(stages("conflict.txt")) && git("show", ":0:conflict.txt") === edited);
   check("status lists it as staged", await waitFor(`[...document.querySelectorAll('.status-pane[aria-label="Staged changes"] code')].some(c => c.textContent === 'conflict.txt')`));
@@ -290,7 +290,7 @@ try {
   check("reload focuses the resolver heading", await waitFor("document.activeElement?.id === 'conflict-blocks-title'"));
   await confirmWrite("Write file only");
   const writtenOnly = "alpha\nbeta (incoming)\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\niota\nkappa (current)\n";
-  check("Write file only writes the file", await waitFor("document.querySelector('.titlebar [role=status]').textContent.startsWith('Resolution written to external.txt')") && read("external.txt") === writtenOnly);
+  check("Write file only writes the file", await waitFor("document.querySelector('.activity').textContent.startsWith('Resolution written to external.txt')") && read("external.txt") === writtenOnly);
   check("Write file only stages nothing (stages 1, 2, 3 kept)", stages("external.txt") === external.stages);
   check("the file is still listed as conflicting", await waitFor(`document.querySelectorAll('.status-conflicting').length === 3`));
   check("Write file only backed up the external edit exactly", backupsOf("external.txt").length === 1
@@ -327,7 +327,7 @@ try {
   await shot("9-confirm-backup");
   await press("Enter");
   const chosen = "alpha\nbeta (incoming)\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\niota\nkappa (current)\n";
-  check("activity says the previous content is backed up", await waitFor("document.querySelector('.titlebar [role=status]').textContent === 'Resolution of edited.txt written and staged. Its previous content is backed up in gitmiro/conflict-backups in the Git folder'"));
+  check("activity says the previous content is backed up", await waitFor("document.querySelector('.activity').textContent === 'Resolution of edited.txt written and staged. Its previous content is backed up in gitmiro/conflict-backups in the Git folder'"));
   check("file holds the chosen blocks", read("edited.txt") === chosen);
   check("index holds them as the only stage", /^100644 [0-9a-f]{40} 0\tedited.txt$/.test(stages("edited.txt")) && git("show", ":0:edited.txt") === chosen);
   const editedBackups = backupsOf("edited.txt");

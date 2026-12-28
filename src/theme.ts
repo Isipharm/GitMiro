@@ -28,8 +28,13 @@ export const THEME_MODES: Array<{ mode: ThemeMode; label: string }> = [
 export const MAX_THEME_BYTES = 64 * 1024;
 export const MAX_GRAPH_COLORS = 32;
 
-/** Kotlin `defaultGraphColors`, the graph colors of every built-in theme here. */
+/** Kotlin `defaultGraphColors`, for a theme that has none. */
 export const DEFAULT_GRAPH_COLORS = ["#42a5f5", "#ef5350", "#78909c", "#ff7043", "#66bb6a", "#ec407a"];
+/** Those of Kotlin `lightTheme` and `darkTheme`, whose other colors are in index.css. */
+const GRAPHITE_GRAPH_COLORS = {
+  light: ["#6e5be8", "#d6409f", "#12a16b", "#d98a0b", "#2f7de1", "#8b8fa0"],
+  dark: ["#8b7cff", "#f472b6", "#34d399", "#f0b44c", "#60a5fa", "#8f92a8"],
+};
 
 /** Kotlin `darkBlueTheme` (`theme/Color.kt` at 17ebdde5). Its `onPrimary` is written `0xFFFFFFFFF` there; Compose
  * keeps the low 32 bits, `FFFFFFFF`. No `graphColors`: the defaults. */
@@ -162,11 +167,13 @@ export type ResolvedTheme = {
   adjustments: string[];
 };
 
-/** Text tokens: [CSS token, Kotlin key, minimum contrast on both surfaces]. Text needs 4.5:1, the accent (focus
- * rings, selected markers) 3:1, as WCAG asks for text and UI components. */
+/** Text tokens: [CSS token, Kotlin key, minimum contrast on the surfaces]. Text needs 4.5:1, the accent (buttons, selected
+ * markers) 3:1, as WCAG asks for text and UI components. */
 const TEXT_TOKENS: Array<[string, ColorKey, number]> = [
   ["--ink", "onBackground", 4.5],
   ["--ink-muted", "onBackgroundSecondary", 4.5],
+  ["--accent-ink", "primaryVariant", 4.5],
+  ["--secondary", "secondary", 4.5],
   ["--error", "error", 4.5],
   ["--success", "addFile", 4.5],
   ["--status-removed", "deletedFile", 4.5],
@@ -176,37 +183,41 @@ const TEXT_TOKENS: Array<[string, ColorKey, number]> = [
 ];
 
 /** Maps a Kotlin scheme onto the CSS tokens, nudging colors that would make text unreadable. Kotlin keys without a
- * token (primaryVariant, secondary, onSecondary, onError, secondarySurface, tertiarySurface, scrollbars,
- * diffContent*) have no matching element in GitMiro Rust. */
+ * token (onSecondary, onError, diffContent*) have no matching element in GitMiro Rust. */
 export function kotlinTokens(theme: KotlinTheme): ResolvedTheme {
   const color = (key: ColorKey) => rgba(theme[key]);
   const canvas = theme.isLight ? WHITE : BLACK;
   const window = over(color("background"), canvas);
-  const panel = over(color("surface"), window);
-  const surfaces = [window, panel];
+  const frame = over(color("surface"), window);
+  const panel = over(color("secondarySurface"), window);
+  const side = over(color("tertiarySurface"), window);
   const adjustments: string[] = [];
   const tokens: Record<string, string> = {
     "--surface-window": css(window),
+    "--surface-frame": css(frame),
     "--surface": css(panel),
-    "--surface-hover": "color-mix(in srgb, var(--ink) 8%, var(--surface))",
-    // Kotlin draws borders with onBackground at 14% alpha.
-    "--border": "color-mix(in srgb, var(--ink) 14%, var(--surface))",
+    "--surface-side": css(side),
+    "--scrollbar": css(color("normalScrollbar")),
+    "--scrollbar-hover": css(color("hoverScrollbar")),
     "--backdrop": css(color("dialogOverlay")),
   };
   const report = (key: string, ratio: number, shown: Rgba, on: string) =>
     adjustments.push(`${key} is hard to read on ${on} (${ratio.toFixed(1)}:1); GitMiro shows ${css(shown)} instead.`);
 
-  const worstOnSurfaces = (candidate: Rgba) => Math.min(...surfaces.map((surface) => contrast(candidate, surface)));
   const shown: Record<string, Rgba> = {}; // each text color as drawn on a panel
   for (const [token, key, minimum] of TEXT_TOKENS) {
+    // On the columns, what has the accent also has a text of its own.
+    const surfaces = token === "--accent" ? [window, panel] : [window, frame, panel, side];
     shown[token] = over(color(key), panel);
     const ratio = Math.min(...surfaces.map((surface) => contrast(over(color(key), surface), surface)));
     if (ratio >= minimum) {
       tokens[token] = css(color(key));
       continue;
     }
-    const target = worstOnSurfaces(BLACK) > worstOnSurfaces(WHITE) ? BLACK : WHITE;
-    shown[token] = nudge(shown[token], target, (candidate) => worstOnSurfaces(candidate) >= minimum);
+    // On how many of them: a theme can have light and dark ones, where no color can be read everywhere.
+    const readable = (text: Rgba) => surfaces.filter((surface) => contrast(text, surface) >= minimum).length;
+    const target = readable(BLACK) > readable(WHITE) ? BLACK : WHITE;
+    shown[token] = nudge(shown[token], target, (candidate) => readable(candidate) >= readable(target));
     report(key, ratio, shown[token], "background/surface");
     tokens[token] = css(shown[token]);
   }
@@ -226,13 +237,13 @@ export function kotlinTokens(theme: KotlinTheme): ResolvedTheme {
   }
   tokens["--accent-hover"] = css(mix(accent, awayFrom(onAccent), 0.15));
 
-  // Backgrounds under ordinary text: selected rows and diff lines. Faded toward the panel until the text reads.
-  const diffLines = [panel];
+  // Backgrounds under ordinary text: selected rows and diff lines. Faded toward what is under them until the text reads.
+  const diffLines = [frame];
   for (const [token, key] of [["--accent-soft", "backgroundSelected"], ["--diff-added", "diffLineAdded"], ["--diff-removed", "diffLineRemoved"]] as const) {
-    const background = over(color(key), panel);
+    const background = over(color(key), frame);
     const ratio = contrast(ink, background);
     if (ratio < 4.5) {
-      const shown = nudge(background, panel, (candidate) => contrast(ink, candidate) >= 4.5);
+      const shown = nudge(background, frame, (candidate) => contrast(ink, candidate) >= 4.5);
       adjustments.push(`Text is hard to read on ${key} (${ratio.toFixed(1)}:1); GitMiro shows ${css(shown)} instead.`);
       tokens[token] = css(shown);
       diffLines.push(shown);
@@ -246,7 +257,7 @@ export function kotlinTokens(theme: KotlinTheme): ResolvedTheme {
   const worstOnLines = (candidate: Rgba) => Math.min(...diffLines.map((line) => contrast(candidate, line)));
   const target = worstOnLines(BLACK) > worstOnLines(WHITE) ? BLACK : WHITE;
   for (const [token, key] of [["--diff-keyword", "diffKeyword"], ["--diff-annotation", "diffAnnotation"], ["--diff-comment", "diffComment"]] as const) {
-    const asked = over(color(key), panel);
+    const asked = over(color(key), frame);
     const shown = nudge(asked, target, (candidate) => worstOnLines(candidate) >= 4.5);
     if (worstOnLines(asked) < 4.5) report(key, worstOnLines(asked), shown, "the lines of a diff");
     tokens[token] = css(shown);
@@ -259,8 +270,8 @@ export function kotlinTokens(theme: KotlinTheme): ResolvedTheme {
 export function resolveTheme(settings: ThemeChoice, systemLight: boolean): ResolvedTheme {
   if (settings.theme === "dark_blue") return kotlinTokens(DARK_BLUE);
   if (settings.theme === "custom" && settings.custom_theme) return kotlinTokens(settings.custom_theme);
-  const light = settings.theme === "light" || (settings.theme !== "dark" && systemLight);
-  return { base: light ? "light" : "dark", tokens: {}, graphColors: DEFAULT_GRAPH_COLORS, adjustments: [] };
+  const base = settings.theme === "light" || (settings.theme !== "dark" && systemLight) ? "light" : "dark";
+  return { base, tokens: {}, graphColors: GRAPHITE_GRAPH_COLORS[base], adjustments: [] };
 }
 
 /** Puts a resolved theme on <html>: the Graphite base by attribute, the Kotlin colors as custom properties (CSSOM, so

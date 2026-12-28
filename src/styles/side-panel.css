@@ -1,0 +1,212 @@
+/* The side panel: its sections, their rows, and what a fetch or a remote says there. */
+
+/* Not the title of a dialog that a section opens. */
+.reference-sidebar > .reference-group > h2 {
+  margin: 0 0 10px;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.reference-group + .reference-group {
+  margin-top: 18px;
+}
+
+.reference-sidebar ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reference-item {
+  display: flex;
+  width: 100%;
+  min-height: var(--reference-row);
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--ink-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.reference-item:hover,
+.reference-item-selected {
+  color: var(--ink);
+  background: var(--surface-hover);
+}
+
+.reference-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border: 1px solid var(--ink-muted);
+  border-radius: 50%;
+}
+
+.reference-item-selected .reference-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+/* GM-89: branch state in the sidebar and its confirmations. */
+.reference-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.branch-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--ink-muted);
+  background: var(--surface-window);
+  font: 10px var(--mono);
+}
+
+.branch-head p,
+.branch-details p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.branch-head .status-action {
+  margin-right: 6px;
+}
+
+.branch-details {
+  margin: 4px 0 8px 15px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+}
+
+.branch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.branch-error p {
+  margin: 0 0 8px;
+}
+
+/* GM-94: remotes and fetch in the sidebar and their dialogs. */
+.reference-group > .branch-actions {
+  margin-bottom: 8px;
+}
+
+.sync-warning { color: var(--warning, var(--error)); }
+
+.sync-group kbd { font-size: 0.75em; }
+
+.remote-name {
+  font-weight: 600;
+}
+
+.reference-sidebar .remote-branches {
+  margin-left: 8px;
+}
+
+.fetch-panel {
+  margin: 0 0 10px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.fetch-panel p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.fetch-panel progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin: 0 0 8px;
+  accent-color: var(--accent);
+}
+
+.fetch-results {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.fetch-results > li + li {
+  margin-top: 6px;
+}
+
+/* The side panel. Its filter stays in sight above what scrolls. */
+.reference-sidebar {
+  scroll-padding-top: 60px;
+}
+
+.reference-filter {
+  position: sticky;
+  z-index: 1;
+  top: -12px; /* counted from inside the padding */
+  margin: -12px -12px 6px;
+  padding: 12px 12px 8px;
+  background: var(--surface-side);
+}
+
+.reference-filter input {
+  min-height: 32px;
+  padding-block: 0;
+  font-size: 12px;
+}
+
+.reference-title {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  border-radius: 4px;
+  color: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-transform: inherit;
+}
+
+.reference-title .status-count {
+  margin-left: auto;
+}
+
+.reference-row {
+  display: flex;
+}
+
+.reference-fold {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--ink-muted);
+}
+
+.reference-title:hover,
+.reference-fold:hover {
+  color: var(--ink);
+}
+
+.reference-item-current {
+  color: var(--accent-ink);
+}
+
+.reference-item-current .reference-dot {
+  border-color: var(--accent);
+}
