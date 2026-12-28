@@ -1,5 +1,6 @@
 // What the diff view lays out (issue #63): the two versions side by side, the lines between the hunks, and the choices that
 // are kept from one file to the next.
+import { useSyncExternalStore } from "react";
 import { type DiffLine, type Hunk, numberLines } from "./diff-selection.ts";
 
 export type DiffLayout = { split: boolean; whole: boolean };
@@ -18,8 +19,24 @@ export function keepLayout(layout: DiffLayout) {
   try {
     localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
   } catch {
-    // Storage is full or refused: the choice lasts as long as the view.
+    // Storage is full or refused: the choice lasts as long as the page.
   }
+}
+
+let layout: DiffLayout | undefined;
+const views = new Set<() => void>();
+const follow = (view: () => void) => {
+  views.add(view);
+  return () => { views.delete(view); };
+};
+
+/** The choices of the user, the same ones for every diff on the page. */
+export const useLayout = () => useSyncExternalStore(follow, () => (layout ??= readLayout()));
+
+export function changeLayout(choice: Partial<DiffLayout>) {
+  layout = { ...readLayout(), ...layout, ...choice };
+  keepLayout(layout);
+  views.forEach((view) => view());
 }
 
 /** The blobs of the two versions, from the header of the diff; `null` for a version that does not exist. */
@@ -76,6 +93,12 @@ export function unchangedLines(hunks: Hunk[], text: string): Hunk[] {
     return lines;
   });
   return [...between, upTo(texts.length + 1)];
+}
+
+/** How many digits the highest line number of a hunk has. */
+export function digits({ old_start, new_start, lines }: Hunk) {
+  const count = (without: DiffLine["kind"]) => lines.filter(({ kind }) => kind !== without).length;
+  return String(Math.max(old_start + count("added"), new_start + count("removed")) - 1).length;
 }
 
 /** Cuts unchanged lines in parts of `size` lines at most, always at the same lines of the old version: a change elsewhere
