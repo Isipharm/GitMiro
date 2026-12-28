@@ -7,6 +7,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync,
 import { createServer } from "node:net";
 import { dirname, join, parse } from "node:path";
 import { createWorkDir } from "../gm89/e2e-workdir.mjs";
+import { rowMenu } from "./row-menu.mjs";
 
 /** `<script> <release-exe> <out-dir> [group]`. Without a group, runs each group in its own process, side by side. */
 export async function main(script, groups) {
@@ -238,10 +239,9 @@ const subjects = () => ev("return [...document.querySelectorAll('.commit-list .c
 /** A reference of the side panel, and a box of the dialog. */
 const branch = (name) => `[...document.querySelectorAll('.reference-item')].find((item)=>item.querySelector('.reference-name').textContent===${JSON.stringify(name)})`;
 const box = (label) => `[...document.querySelectorAll('${DIALOG} label')].find((e)=>e.textContent.includes(${JSON.stringify(label)}))?.querySelector('input')`;
-/** Opens the dialog of an action on a branch, once it has read the repository. */
+/** Opens the dialog of an action on a branch, from the menu of its row, once it has read the repository. */
 async function askBranch(name, action, confirm) {
-  if (!await ev(`return ${branch(name)}?.getAttribute('aria-pressed')==='true'`)) await clickOn(branch(name));
-  await clickOn(action);
+  await chooseOn(branch(name), action);
   await wait(`${button(DIALOG, confirm)}&&!${button(DIALOG, confirm)}.disabled`);
 }
 /** The menu of a row, by a real right click on its left, or the one of the "…" of a heading or of a commit. */
@@ -255,13 +255,13 @@ async function openMenu(expression) {
 async function openMore(scope) { await clickOn(`document.querySelector(${JSON.stringify(`${scope} [aria-label="More actions"]`)})`); await wait(MENU, 10000); }
 /** What the open menu offers: "|" between its groups, and why after what cannot be chosen. */
 const menu = () => ev(`return [...${MENU}.children].map((e)=>e.matches('hr')?'|':e.textContent+(e.getAttribute('aria-disabled')==='true'?' ('+e.title+')':'')).join(', ').replaceAll(', |, ',' | ')`);
+const { entry, whyNot, chooseOn } = rowMenu(cdp, ev, wait);
 async function choose(label) {
-  const entry = `[...${MENU}?.children??[]].find((e)=>e.textContent===${JSON.stringify(label)})`;
-  if (!await wait(`${entry}?.getAttribute('aria-disabled')==='false'`, 10000)) throw Error(`cannot choose ${label}: ${await menu()}`);
-  await ev(`${entry}.click()`);
+  if (!await wait(`${entry(label)}?.getAttribute('aria-disabled')==='false'`, 10000)) throw Error(`cannot choose ${label}: ${await menu()}`);
+  await ev(`${entry(label)}.click()`);
 }
 /** Why the dialog could not do it. */
 const refusal = async () => { await wait(`document.querySelector('${DIALOG} [role=alert]')`); return flat(await text(`${DIALOG} [role=alert]`)); };
 
-export { DIALOG, STAGED, UNFOLD, UNSTAGED, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, choose, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
-  has, head, id, ipc, key, last, launch, listed, listing, menu, on, openDialog, openMenu, openMore, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, withRemote, work, write };
+export { DIALOG, STAGED, UNFOLD, UNSTAGED, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, choose, chooseOn, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
+  has, head, id, ipc, key, last, launch, listed, listing, menu, on, openDialog, openMenu, openMore, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, whyNot, withRemote, work, write };

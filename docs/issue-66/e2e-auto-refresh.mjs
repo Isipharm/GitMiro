@@ -101,7 +101,7 @@ async function refsGroup() {
   await untouched();
 
   // Only the return to the window tells the page: it reads nothing by itself while a dialog is open.
-  await click(button(".tag-group", "New tag…")); await wait("document.activeElement.matches('dialog[open] input')");
+  await openMenu("document.querySelector('.commit-list .commit-subject')"); await choose("New tag…"); await wait("document.activeElement.matches('dialog[open] input')");
   await cdp("Input.insertText", { text: "v2" });
   write(repo, "a.txt", "again\n"); git(repo, "stash", "push", "-q", "-m", "seen on return"); git(repo, "tag", "elsewhere");
   await sleep(1500);
@@ -266,9 +266,10 @@ async function stillGroup() {
   await keepsSight("a file above those in sight does not move them", `${UNSTAGED} ul`, () => write(repo, "a first one.txt", "x\n"), `/a first one/.test(document.querySelector(${JSON.stringify(UNSTAGED)}).innerText)`);
   await scrollTo(".reference-sidebar", 900);
   await keepsSight("nor does a branch", ".reference-sidebar", () => git(repo, "branch", "a-first-one"), branch("a-first-one"));
-  while (await ev(`return !!${button(".history-panel", "Load older commits")}`)) {
+  const more = "document.querySelector('.load-more')"; // « Loading… » meanwhile
+  while (await ev(`return !!${more}`)) {
     const count = await ev("return document.querySelectorAll('.commit-list li').length");
-    await click(button(".history-panel", "Load older commits")); await wait(`document.querySelectorAll('.commit-list li').length>${count}`);
+    await click(more); await wait(`document.querySelectorAll('.commit-list li').length>${count}`);
   }
   await calm();
   await scrollTo(".commit-history", 40000);
@@ -356,13 +357,13 @@ async function busyGroup() {
   check("the focus goes to the next one, where a key changes nothing", await ev("return document.activeElement.getAttribute('aria-label')") === "View diff for file 11.txt", await ev("return document.activeElement.getAttribute('aria-label')||document.activeElement.outerHTML.slice(0,80)"));
 
   // In the middle of something.
-  await click(button(".branch-head", "New branch…")); await wait("document.querySelector('dialog[open]')"); await calm();
+  await click(button(".branches-group", "New branch…")); await wait("document.querySelector('dialog[open]')"); await calm();
   let from = ipc.length;
   write(repo, "during a dialog.txt", "x\n"); await sleep(2000);
   check("nothing is read while a dialog is open", ipc.length === from, asked(from));
   await escape(); await closed();
   check("then it shows", await wait(`/during a dialog/.test(document.querySelector(${JSON.stringify(UNSTAGED)}).innerText)`)); await calm();
-  const { x, y } = await ev("const {x,y}=document.querySelector('.history-panel h2').getBoundingClientRect();return {x:x+5,y:y+5}");
+  const { x, y } = await ev("const {right,y}=document.querySelector('.commit-history-heading').getBoundingClientRect();return {x:right-80,y:y+5}");
   const mouse = (type, buttons) => cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
   await mouse("mousePressed", 1);
   from = ipc.length;

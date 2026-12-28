@@ -4,9 +4,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, gitConfig, head, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, gitConfig, head, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, whyNot, write } from "../gm112/harness.mjs";
 
-const MERGE = button(".branch-details", "Merge into current…");
+const MERGE = "Merge into current…";
 const FAST = box("Fast-forward"), ASIDE = box("autostash");
 const ask = (name) => askBranch(name, MERGE, "Merge branch");
 const confirm = () => click(button(DIALOG, "Merge branch"));
@@ -22,14 +22,13 @@ async function mergeGroup() {
   const base = head(repo), topic = git(repo, "rev-parse", "--short=7", "topic");
   await openRepository(repo);
 
-  await click(branch("main"));
-  check("the current branch is not merged into itself", await ev(`const b=${MERGE};return b.disabled&&b.title`) === "main is the current branch.");
+  check("the current branch is not merged into itself: its menu does not offer it", await whyNot(branch("main"), MERGE) === null);
   await ask("topic");
   const asked = flat(await text(DIALOG));
   check("the dialog says what is merged into what", asked === `Merge topic into the current branch? topic (${topic}) is merged into main (${base.slice(0, 7)}). If they conflict, the merge stops: resolve the conflicts here, then continue it, or abort it. Refused, with nothing changed, if the repository changes before you confirm. Fast-forward when possible: no merge commit if the current branch has no commit of its own Cancel Merge branch`, asked);
   check("it opens on Cancel, with the fast-forward chosen, and nothing about local changes: there are none", await focusOn("branch-cancel") && await ev(`return ${FAST}.checked&&!${ASIDE}`));
   await escape();
-  check("Escape changes nothing and gives the focus back", head(repo) === base && await focusOn("Merge into current…"));
+  check("Escape changes nothing and gives the focus back", head(repo) === base && await focusOn("topic"));
   await ask("topic"); await shot("merge-dialog"); await confirm(); await closed();
   check("a branch only behind moves, without a merge commit", await said("Merged topic into main") && last(repo) === "Topic work < Base" && content(repo, "f.txt") === "topic\n" && state(repo) === "", last(repo));
   await ask("topic"); await confirm(); await closed();

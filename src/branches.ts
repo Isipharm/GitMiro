@@ -112,7 +112,16 @@ export function trackingText(branch: Branch): string | null {
   }
 }
 
-/** Short marks for the sidebar; the details under a selected branch spell them out. */
+/** What a branch of the sidebar is, in its tooltip. */
+export const branchText = (branch: Branch) => [
+  branch.name,
+  `${branch.current ? "Current branch at" : "At"} ${shortId(branch.id)}`,
+  trackingText(branch),
+  trackingState(branch) === "present" && "Ahead and behind are those of the last fetch.",
+  branch.worktree && `Checked out in another worktree: ${branch.worktree}`,
+].filter(Boolean).join("\n");
+
+/** Short marks for the sidebar, that `branchText` spells out. */
 export function branchBadges(branch: Branch): string[] {
   if (branch.symbolic_target) return [`→ ${branch.symbolic_target.replace(/^refs\/(heads|remotes)\//, "")}`];
   const badges = branch.current ? ["current"] : [];

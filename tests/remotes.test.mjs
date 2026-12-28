@@ -16,6 +16,7 @@ import {
   readRemoteSnapshot,
   remoteBadges,
   remoteMutation,
+  remoteText,
   retryable,
   runFetch,
   scopeText,
@@ -85,6 +86,17 @@ const report = (remotes, prune = false) => ({ operation_id: "fetch-1", prune, re
 test("shows several URLs, a push URL, a rewrite, an overlap and a refused fetch as marks", () => {
   assert.deepEqual(remoteBadges(origin), []);
   assert.deepEqual(remoteBadges(mirror), ["2 URLs", "push URL", "rewritten", "overlaps", "no fetch"]);
+  // The tooltip of its row spells them out.
+  assert.equal(remoteText(origin), [
+    "origin", "URL https://***@host/origin.git", "Refspecs +refs/heads/*:refs/remotes/origin/*", `Defined in ${scopeText(["local"])}. 1 remote-tracking ref.`,
+  ].join("\n"));
+  assert.equal(remoteText(mirror), [
+    "mirror", "URL https://host/a.git?***", "URL https://host/b.git", "Push URL ssh://***@host/a.git",
+    "Git contacts https://proxy/a.git?*** (rewritten by insteadOf)", "Refspecs +refs/heads/*:refs/remotes/mirror/*",
+    `Defined in ${scopeText(["global", "local"])}. 1 remote-tracking ref.`, "Its refs overlap those of origin.",
+    "Fetch refused: its remote-tracking refs overlap those of 'origin'.", "Edit refused: it has several URLs or push URLs.",
+    "Remove refused: it is set outside this repository's own config (global).",
+  ].join("\n"));
   assert.equal(scopeText(["local", "included", "global", "elsewhere"]),
     "this repository's config, a file the repository's config includes, your global Git config, elsewhere");
   assert.ok(ownsRef(origin, "refs/remotes/origin/main"));

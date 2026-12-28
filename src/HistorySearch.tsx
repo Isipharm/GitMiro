@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type Found, type Search, type SearchResults, answered, countText, shownResult } from "./history-search";
+import { Icon } from "./icons";
 import { startReading } from "./reading";
 import type { Stash } from "./StashActions";
 
@@ -81,46 +82,43 @@ export function useHistorySearch(repository: Repository | null, branch: { id: st
   };
 }
 
-/** The button of the heading of the history, or the field once it is open. `subject` is the one of the result shown. */
-export function HistorySearch({ search: { text, setText, open, close, search, searching, error, branch, step }, subject }: { search: ReturnType<typeof useHistorySearch>; subject?: string }) {
-  if (text === undefined) {
-    return (
-      <button id="history-search-open" className="status-action" type="button" aria-label="Search commits" title="Search commits (Ctrl+F)" onClick={open}>
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-          <path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
-        </svg>
-      </button>
-    );
-  }
+/** The bar above the history, once it is open. `subject` is the one of the result shown. */
+export function HistorySearch({ search: { text, setText, close, search, searching, error, branch, step }, subject }: { search: ReturnType<typeof useHistorySearch>; subject?: string }) {
+  if (text === undefined) return null;
   return (
-    <div className="file-filter history-search" role="search" aria-label="Commits">
-      <input
-        id="history-search"
-        type="search"
-        aria-label="Search by message, author name or commit ID"
-        placeholder="Message, author name or commit ID"
-        value={text}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") step(event.shiftKey ? -1 : 1);
-          else if (event.key === "ArrowDown") {
-            const row = search && document.querySelector<HTMLElement>(`#history-commit-${search.results[search.current]?.id} button`);
-            if (!row) return;
-            event.preventDefault();
-            row.focus();
-          }
-        }}
-      />
-      {error ? <span className="error-message" role="alert">{error}</span> : (
-        <span className="status-count" role="status" title={search?.incomplete ? "The oldest commits were not searched" : undefined}>
-          {searching ? "Searching…" : search && countText(search, branch)}
-          {!searching && subject && <span className="visually-hidden">: {subject}</span>}
-        </span>
-      )}
-      {([["Previous result", -1, "M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14z"], ["Next result", 1, "M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"]] as const).map(([label, by, path]) => (
+    <div className="history-search" role="search" aria-label="Commits">
+      <label className="search-field">
+        <Icon name="search" size={14} />
+        <input
+          id="history-search"
+          type="text"
+          aria-label="Search by message, author name or commit ID"
+          placeholder="Search by message, author name or commit ID"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") step(event.shiftKey ? -1 : 1);
+            else if (event.key === "ArrowDown") {
+              const row = search && document.querySelector<HTMLElement>(`#history-commit-${search.results[search.current]?.id} button`);
+              if (!row) return;
+              event.preventDefault();
+              row.focus();
+            }
+          }}
+        />
+        {error ? <span className="error-message" role="alert" title={error}>{error}</span> : (
+          <span className="status-count" role="status" title={search?.incomplete ? "The oldest commits were not searched" : undefined}>
+            {searching ? "Searching…" : search && (
+              <span className={search.results.length ? "history-place" : undefined} data-place={countText(search).replace(" of ", "/")}>{countText(search, branch)}</span>
+            )}
+            {!searching && subject && <span className="visually-hidden">: {subject}</span>}
+          </span>
+        )}
+      </label>
+      {([["Previous result", -1], ["Next result", 1]] as const).map(([label, by]) => (
         // Not disabled at either end: the button would lose the focus.
         <button
-          className="status-action"
+          className="history-button"
           type="button"
           aria-label={label}
           title={`${label} (${by > 0 ? "Enter" : "Shift+Enter"})`}
@@ -128,13 +126,11 @@ export function HistorySearch({ search: { text, setText, open, close, search, se
           onClick={() => step(by)}
           key={label}
         >
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d={path} /></svg>
+          <Icon name="dropdown" size={16} />
         </button>
       ))}
-      <button id="history-search-close" className="status-action" type="button" aria-label="Close search" title="Close search (Escape)" onClick={close}>
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true">
-          <path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
-        </svg>
+      <button id="history-search-close" className="history-button" type="button" aria-label="Close search" title="Close search (Escape)" onClick={close}>
+        <Icon name="close" size={16} />
       </button>
     </div>
   );

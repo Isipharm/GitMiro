@@ -4,9 +4,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, head, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, head, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, whyNot, write } from "../gm112/harness.mjs";
 
-const REBASE = button(".branch-details", "Rebase current onto it…"), ASIDE = box("autostash");
+const REBASE = "Rebase current onto it…", ASIDE = box("autostash");
 const ask = (name) => askBranch(name, REBASE, "Rebase branch");
 const confirm = () => click(button(DIALOG, "Rebase branch"));
 /** The commits of the current branch, the last one first. */
@@ -24,14 +24,13 @@ async function rebaseGroup() {
   const base = head(repo), topic = git(repo, "rev-parse", "--short=7", "topic"), side = git(repo, "rev-parse", "side");
   await openRepository(repo);
 
-  await click(branch("main"));
-  check("the current branch is not rebased onto itself", await ev(`const b=${REBASE};return b.disabled&&b.title`) === "main is the current branch.");
+  check("the current branch is not rebased onto itself: its menu does not offer it", await whyNot(branch("main"), REBASE) === null);
   await ask("topic");
   const asked = flat(await text(DIALOG));
   check("the dialog says what becomes of the commits", asked === `Rebase the current branch onto topic? The commits that only main (${base.slice(0, 7)}) has are made again, one by one and without merge commits, on top of topic (${topic}). If one conflicts, the rebase stops: resolve the conflicts here, then continue it, skip the commit, or abort it. The commits get new ids: those that were already pushed then need a force push. Refused, with nothing changed, if the repository changes before you confirm. Cancel Rebase branch`, asked);
   check("it opens on Cancel", await focusOn("branch-cancel"));
   await shot("rebase-dialog"); await escape();
-  check("Escape changes nothing and gives the focus back", head(repo) === base && await focusOn("Rebase current onto it…"));
+  check("Escape changes nothing and gives the focus back", head(repo) === base && await focusOn("topic"));
   await ask("topic"); await confirm(); await closed();
   check("the commits are made again on top of the branch, without the merge commit", await said("Rebased main onto topic") && ["Side work,Main work,Topic work,Base", "Main work,Side work,Topic work,Base"].includes(log(repo)) && content(repo, "f.txt") === "topic\n" && state(repo) === "", log(repo));
   check("only the current branch moved", git(repo, "rev-parse", "side") === side && git(repo, "symbolic-ref", "--short", "HEAD") === "main");

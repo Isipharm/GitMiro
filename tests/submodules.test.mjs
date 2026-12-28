@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { STATES, lossesText, missing, submoduleChange, submoduleStates } from "../src/submodules.ts";
+import { LETTERS, STATES, lossesText, missing, submoduleChange, submoduleStates, submoduleText } from "../src/submodules.ts";
 
 const bytes = (path) => [...Buffer.from(path)];
 const submodule = (path, change = {}) => ({ path, path_bytes: bytes(path), name: path, url: "https://host/lib.git", commit: "a".repeat(40), initialized: true, ...change });
@@ -13,7 +13,12 @@ test("the list tells the state of each submodule, the one that matters most firs
   assert.deepEqual(submoduleStates(submodule("a"), [entry("b", { other_commit: true }), entry("a", { submodule: false, changed_inside: true })]), []);
   const nothing = submodule("a", { name: null, url: null, commit: null, initialized: false });
   assert.deepEqual(submoduleStates(nothing, []), ["conflict", "not in .gitmodules", "not initialized"]);
-  for (const state of submoduleStates(nothing, [entry("a", { other_commit: true, changed_inside: true })])) assert.ok(STATES[state], state);
+  const all = submoduleStates(nothing, [entry("a", { other_commit: true, changed_inside: true })]);
+  for (const state of all) assert.ok(STATES[state], state);
+  // One letter each, for the row.
+  assert.equal(new Set(all.map((state) => LETTERS[state])).size, 5);
+  assert.equal(submoduleText(nothing, ["conflict"]), `a\n${STATES.conflict}`);
+  assert.equal(submoduleText(submodule("a"), []), "a\nGit shows no change in it.\nURL https://host/lib.git\nRecorded commit aaaaaaa");
 });
 
 test("only a submodule that is not here, with an address and a recorded commit, can be downloaded", () => {

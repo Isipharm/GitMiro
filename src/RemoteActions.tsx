@@ -12,15 +12,15 @@ import {
   outcomeText,
   progressText,
   retryable,
-  scopeText,
   shortId,
 } from "./remotes";
 import { showModal } from "./dialog";
+import { DialogHeader } from "./DialogHeader";
 
 export const FETCH_RUNNING = "A fetch is running: wait for it to finish or cancel it.";
 export const NO_REMOTE = "Not available without a remote repository";
 
-/** What a remote offers, for its details and its menu, each with why it is refused. */
+/** What the menu of a remote offers, each with why it is refused. */
 export function remoteActions(remote: Remote, fetching: boolean, onAction: (action: RemoteAction, opener: HTMLElement) => void, onFetch: Run) {
   const blocked = (reason: string | null) => (fetching ? FETCH_RUNNING : reason);
   return [
@@ -28,31 +28,6 @@ export function remoteActions(remote: Remote, fetching: boolean, onAction: (acti
     { label: "Edit…", blocked: blocked(remote.edit_blocked), run: (opener: HTMLElement) => onAction("edit", opener) },
     { label: "Remove…", blocked: blocked(remote.remove_blocked), run: (opener: HTMLElement) => onAction("remove", opener) },
   ];
-}
-
-/** Shown under the selected remote of the sidebar: its settings, why an action is refused, and every action. */
-export function RemoteDetails({ remote, busy, actions }: { remote: Remote; busy: boolean; actions: ReturnType<typeof remoteActions> }) {
-  return (
-    <div className="branch-details remote-details" role="group" aria-label={`Remote ${remote.name}`}>
-      {remote.urls.length ? remote.urls.map((url) => <p key={url}>URL <code>{url}</code></p>) : <p>No URL.</p>}
-      {remote.push_urls.map((url) => <p key={url}>Push URL <code>{url}</code></p>)}
-      {remote.effective_urls && <p>Git contacts <code>{remote.effective_urls.join(", ")}</code> (rewritten by <code>insteadOf</code>)</p>}
-      <p>Refspecs {remote.refspecs.length ? remote.refspecs.map((spec) => <code key={spec}>{spec} </code>) : "none"}</p>
-      <p>Defined in {scopeText(remote.scopes)}. {remote.refs.length} remote-tracking ref{remote.refs.length === 1 ? "" : "s"}.</p>
-      {remote.prune_configured && <p className="muted">Its Git config asks to prune on every fetch; GitMiro prunes only when you tick Prune.</p>}
-      {remote.collides_with.length > 0 && <p>Its refs overlap those of {remote.collides_with.join(", ")}.</p>}
-      {remote.fetch_blocked && <p className="muted">Fetch refused: {remote.fetch_blocked}.</p>}
-      {remote.edit_blocked && <p className="muted">Edit refused: {remote.edit_blocked}.</p>}
-      {remote.remove_blocked && remote.remove_blocked !== remote.edit_blocked && <p className="muted">Remove refused: {remote.remove_blocked}.</p>}
-      <div className="branch-actions">
-        {actions.map(({ label, blocked, run }) => (
-          <button key={label} className="status-action" type="button" title={blocked ?? undefined} disabled={busy || blocked !== null} onClick={(event) => run(event.currentTarget)}>
-            {label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 /** An add, edit or remove dialog: what it was opened on, its fresh read (null while reading), and what was typed. */
@@ -97,13 +72,12 @@ export function RemoteDialog({ prompt, busy, progress, onChange, onCancel, onCon
   const typed = action !== "remove";
   const invalid = typed && (!prompt.url.trim() || (action === "add" && !prompt.name.trim()));
   return (
-    <dialog className="dialog branch-dialog" aria-labelledby="remote-title" aria-describedby="remote-body" ref={showModal}>
+    <dialog className={`dialog branch-dialog${typed ? " remote-dialog" : ""}`} aria-labelledby="remote-title" aria-describedby="remote-body" ref={showModal}>
       <form onSubmit={(event) => {
         event.preventDefault();
         if (!busy && snapshot && !invalid) onConfirm();
       }}>
-        <h2 id="remote-title">{TITLES[action](name)}</h2>
-        <div id="remote-body" className="conflict-confirm">
+        <DialogHeader name="remote" icon={action === "remove" ? "delete" : "cloud"} tone={action === "remove" ? "danger" : undefined} title={TITLES[action](name)}>
           {!snapshot && !prompt.readError && !prompt.error && <p role="status">Reading the remotes…</p>}
           {snapshot && action === "add" && <p>The remote is only added: nothing is fetched. Git gives it the usual refspec
             (its branches go to <code>refs/remotes/&lt;name&gt;/</code>). Leave the push URL empty to push to the URL.</p>}
@@ -125,7 +99,7 @@ export function RemoteDialog({ prompt, busy, progress, onChange, onCancel, onCon
             </>}
           </>}
           {snapshot && <p className="muted">Refused, with nothing changed, if the remotes change before you confirm.</p>}
-        </div>
+        </DialogHeader>
         {typed && <>
           {action === "add" && <>
             <label htmlFor="remote-name">Name</label>
@@ -152,7 +126,7 @@ export function RemoteDialog({ prompt, busy, progress, onChange, onCancel, onCon
           <button id="remote-cancel" className="button button-secondary" type="button" data-cancel autoFocus disabled={busy} onClick={onCancel}>
             Cancel
           </button>
-          <button className="button button-primary" type="submit" disabled={busy || !snapshot || invalid}>{CONFIRMS[action]}</button>
+          <button className={`button ${typed ? "button-primary" : "button-danger"}`} type="submit" disabled={busy || !snapshot || invalid}>{CONFIRMS[action]}</button>
         </footer>
       </form>
     </dialog>
@@ -176,8 +150,7 @@ export function FetchDialog({ prompt, busy, onPrune, onCancel, onConfirm, onRelo
         event.preventDefault();
         if (!busy && snapshot && targets.length) onConfirm();
       }}>
-        <h2 id="fetch-title">{prompt.remote === null ? "Fetch every remote" : `Fetch ${prompt.remote}`}</h2>
-        <div id="fetch-body" className="conflict-confirm">
+        <DialogHeader name="fetch" icon="sync" title={prompt.remote === null ? "Fetch every remote" : `Fetch ${prompt.remote}`}>
           {!snapshot && !prompt.readError && <p role="status">Reading the remotes…</p>}
           {snapshot && <>
             <p>Git downloads the new commits and updates the remote-tracking branches only. Local branches, tags, the
@@ -186,7 +159,7 @@ export function FetchDialog({ prompt, busy, onPrune, onCancel, onConfirm, onRelo
               <li key={remote.name}><code>{remote.name}</code>{remote.fetch_blocked && <span className="muted"> will be refused: {remote.fetch_blocked}</span>}</li>
             ))}</ul> : <p>There is no remote to fetch.</p>}
           </>}
-        </div>
+        </DialogHeader>
         <label className="amend-option">
           <input id="fetch-prune" type="checkbox" checked={prune} disabled={busy || !snapshot} onChange={(event) => onPrune(event.target.checked)} />
           Prune: also delete remote-tracking branches whose branch is gone from the remote

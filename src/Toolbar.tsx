@@ -49,7 +49,7 @@ export function Toolbar({ commands, ahead, rebase, onMenu }: {
         { label: rebase ? "Pull with merge…" : "Pull with rebase…", ...commands.pullOther },
       ])}
       {tool("push", "Push", ahead ? `Push current branch changes: ${ahead} commit${ahead === 1 ? "" : "s"} ahead` : "Push current branch changes", [
-        { label: "Push including tags…", ...commands.pushTags },
+        { label: "Push including tags…", icon: "tag", ...commands.pushTags },
         { label: "Force push…", danger: true, ...commands.forcePush },
       ])}
       {tool("prune", "Prune", "Fetch, then delete the local branches whose remote branch was deleted")}

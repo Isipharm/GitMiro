@@ -21,9 +21,11 @@ const local = (name, extra = {}) => ({
 const originMain = { ...local("origin/main"), refname: "refs/remotes/origin/main" };
 
 test("the menu of a branch: what makes no sense on the current one is absent, not blocked", () => {
-  assert.deepEqual(shown(branchMenu(local("main", { current: true }), onMain, idle)), [["Rename…", "Set upstream…"], ["Copy branch name"]]);
+  assert.deepEqual(shown(branchMenu(local("main", { current: true }), onMain, idle)), [["New branch from here…"], ["Rename…", "Set upstream…"], ["Copy branch name"]]);
+  const followed = local("main", { current: true, config: { remote: "origin", merge: "refs/heads/main" } });
+  assert.deepEqual(shown(branchMenu(followed, onMain, idle))[1], ["Rename…", "Set upstream…", "Remove upstream…"]);
   assert.deepEqual(shown(branchMenu(local("topic"), onMain, idle)), [
-    ["Switch to…", "Merge into current…", "Rebase current onto it…"],
+    ["Switch to…", "New branch from here…", "Merge into current…", "Rebase current onto it…"],
     ["Rename…", "Set upstream…"],
     ["!Delete…"],
     ["Copy branch name"],

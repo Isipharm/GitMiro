@@ -2,6 +2,7 @@
 // of the last one. Everything shown comes from Rust; the words are in operations.ts.
 import { type MouseEvent, useState } from "react";
 import { showOnCancel } from "./dialog";
+import { DialogHeader } from "./DialogHeader";
 import {
   ACTION_LABEL,
   type Action,
@@ -164,6 +165,8 @@ function EffectGroupView({ group }: { group: EffectGroup }) {
   );
 }
 
+const ICONS = { continue: "start", skip: "chevron_right", abort: "undo" } as const;
+
 /** The confirmation. Opening it only reads; Cancel has the focus first and Escape presses it, except while Git runs (it
  * cannot be stopped then). There is no form: Enter never confirms from a field. The title and the buttons stay in view;
  * the body, and only the body, scrolls. */
@@ -187,7 +190,7 @@ export function OperationDialog({ prompt, state, noIdentity, onChange, onCancel,
   const [heading, ...rest] = prompt.error?.split("\n") ?? [];
   return (
     <dialog className="dialog operation-dialog" aria-labelledby="operation-dialog-title" aria-describedby="operation-dialog-text" ref={showOnCancel}>
-      <h2 id="operation-dialog-title">{promptTitle(action, operation)}</h2>
+      <DialogHeader name="operation-dialog" icon={ICONS[action]} tone={action === "continue" ? undefined : "danger"} title={promptTitle(action, operation)} />
       <div className="operation-dialog-body">
         {!preparation && !prompt.error && <p id="operation-dialog-text" role="status">Reading the repository…</p>}
         {prompt.error && (

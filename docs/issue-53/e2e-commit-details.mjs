@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { button, cdp, check, click, closed, commit, create, env, escape, ev, git, has, listed, main, openRepository, press, run, shot, sleep, text, type, wait, work, write } from "../gm112/harness.mjs";
+import { button, cdp, check, choose, click, closed, commit, create, env, escape, ev, git, has, listed, main, openMore, openRepository, press, run, shot, sleep, text, type, wait, work, write } from "../gm112/harness.mjs";
 
 const flat = (value) => value.replace(/\s+/g, " ").trim();
 const row = (id) => `document.querySelector('#history-commit-${id} button')`;
@@ -80,7 +80,7 @@ async function detailsGroup() {
   check("a merge: its changes against its first parent", (await panel()).includes(`first parent, ${changes.slice(0, 7)}`) && / 1 file \+1 −0 Added side\.txt/i.test(await panel()), (await panel()).slice(-120));
   await select(first);
   check("the first commit: every file added", / 4 files \+10 −0/.test(await panel()) && !/modified|removed/i.test(await panel()));
-  await click(button(".tag-group", "New tag"));
+  await openMore(".commit-actions"); await choose("New tag…");
   await wait("document.querySelector('dialog[open]')");
   check("a new tag still starts from the selected commit", (await text("dialog[open]")).includes(first));
   await click(button("dialog[open]", "Cancel")); await closed();
@@ -132,7 +132,7 @@ async function limitsGroup() {
   await click(button(".tag-group", "oldest"));
   await click(button("dialog[open]", "Show commit in history")); await closed();
   await wait("document.querySelector('.commit-details h2')");
-  await click(button(".tag-group", "New tag"));
+  await openMore(".commit-actions"); await choose("New tag…");
   await wait("document.querySelector('dialog[open]')");
   check("a commit out of the loaded history: its details, and a new tag starts from it", (await panel()).includes("Many files")
     && !await has(`#history-commit-${ids.at(-1)}`) && await ev("return document.querySelector('dialog[open] input[spellcheck=false]').value") === ids.at(-1));

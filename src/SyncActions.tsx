@@ -1,30 +1,26 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type SyntheticEvent } from "react";
-import { pullSource, type Branch, type Branches, type Invoke } from "./branches";
-import { NO_REMOTE } from "./RemoteActions";
+import type { Branches, Invoke } from "./branches";
+import { DialogHeader } from "./DialogHeader";
 import type { Listen, Remotes } from "./remotes";
 import { useSettings } from "./SettingsProvider";
-import { shortcutText } from "./shortcuts";
 import { errorMessage, newSyncOperationId, phaseText, pushLocalPreviewArgs, runPush, shortOid, type PushConfirmation, type PushGraph, type PushMode, type PushObservation, type PushPreview, type PushProgress, type PushReport, type PushTags, type RemoteCheck } from "./sync";
 
 /** Opens the push dialog, for the menus and the toolbar; `change`: what it starts with instead of its usual values. */
 export type SyncHandle = { push: (opener: HTMLElement | null, change?: Partial<Pick<PushDialog, "mode" | "remote" | "destination" | "tags">>) => void };
-type Props = { ref: Ref<SyncHandle>; path: string; branches: Branches | null; remotes: Remotes | null; networkBusy: boolean; locked: boolean; onNetwork: (busy: boolean) => void; onFinished: (path: string, message: string) => void; onPull: (branch: Branch, opener: HTMLElement | null) => void };
+type Props = { ref: Ref<SyncHandle>; path: string; branches: Branches | null; remotes: Remotes | null; networkBusy: boolean; locked: boolean; onNetwork: (busy: boolean) => void; onFinished: (path: string, message: string) => void };
 type PushDialog = { mode: PushMode; remote: string; destination: string; setUpstream: boolean; tags: boolean; upstreamBlocked: string | null; local: PushPreview | null; observation: PushObservation | null; confirmation: PushConfirmation | null; typed: string; report: PushReport | null; check: RemoteCheck | null; error: string | null; operationId: string | null; progress: PushProgress | null; cancelling: boolean };
 const branchOf = (b: Branches | null) => b?.local.find(x => x.current) ?? null;
 function Id({ id }: { id: string | null | undefined }) { return <code className="sync-id" title={id ?? "unknown"}>{shortOid(id)}</code>; }
 
-/** Push uses only the Rust snapshots and confirmation tokens returned by its IPC commands; Pull opens the dialog of the branches. */
-export function SyncActions({ ref, path, branches, remotes, networkBusy, locked, onNetwork, onFinished, onPull }: Props) {
+/** The push dialog: it uses only the Rust snapshots and confirmation tokens returned by its IPC commands. */
+export function SyncActions({ ref, path, branches, remotes, networkBusy, locked, onNetwork, onFinished }: Props) {
   const settings = useSettings();
   const [push, setPush] = useState<PushDialog | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const pushRef = useRef<HTMLDialogElement>(null);
   const branch = branchOf(branches);
-  const source = branches && pullSource(branches);
-  const noSource = typeof source === "string" ? source : null;
-  const noRemote = remotes && !remotes.remotes.length ? NO_REMOTE : null;
   const remoteNames = useMemo(() => remotes?.remotes.map(r => r.name) ?? [], [remotes]);
   const context = `${path}:${branches?.token ?? ""}:${remotes?.token ?? ""}`;
   const pushContextRef = useRef(context);
@@ -94,25 +90,14 @@ export function SyncActions({ ref, path, branches, remotes, networkBusy, locked,
     finally{onNetwork(false);onFinished(path,"Remote verification finished; repository state refreshed.");}
   }
   const onEscape = (event: SyntheticEvent<HTMLDialogElement>) => { event.preventDefault(); if(!operationBusy) close(); };
-  return <section className="reference-group sync-group" aria-label="Branch synchronization">
-    <h2>Sync</h2>
-    {branches?.head.state === "detached" && <p className="muted">Detached HEAD: pull and push require a current local branch.</p>}
-    {branch && <>
-      <p>Current branch <code>{branch.name}</code> · <Id id={branch.id}/></p>
-      {branch.upstream ? <p>Upstream <code>{branch.upstream.name}</code> · {branch.upstream.gone ? "missing" : `${branch.upstream.ahead ?? "?"} ahead / ${branch.upstream.behind ?? "?"} behind`} <span className="muted">(last fetched refs)</span></p> : <p>No upstream is configured.</p>}
-      {branch.upstream?.gone && <p className="sync-warning">The tracked remote branch is missing locally. Last fetched refs do not prove current server state.</p>}
-      <div className="branch-actions">
-        <button className="status-action" type="button" title={noSource??shortcutText("pull")} disabled={locked||operationBusy||noSource!==null} onClick={e=>onPull(source as Branch,e.currentTarget)}>Pull… <kbd>{shortcutText("pull")}</kbd></button>
-        <button className="status-action" type="button" title={noRemote??shortcutText("push")} disabled={locked||operationBusy||noRemote!==null} onClick={e=>openPush(e.currentTarget)}>Push… <kbd>{shortcutText("push")}</kbd></button>
-      </div>
-    </>}
+  return <>
     {push&&<dialog className="dialog branch-dialog sync-dialog" aria-labelledby="sync-push-title" ref={node=>{pushRef.current=node;if(node&&!node.open){node.showModal();node.querySelector<HTMLElement>("[data-cancel]")?.focus();}}} onCancel={onEscape}>
       <form onSubmit={e=>{e.preventDefault();if(push.report?.outcome==="remote_unknown")void verifyRemote();else if(push.confirmation)void executePush();else if(push.observation)void confirmPush();else if(push.local)void observeRemote();else void prepareLocal();}}>
-        <h2 id="sync-push-title">{push.mode==="force_with_lease"?"Force push with lease":"Push branch"}</h2>
+        <DialogHeader name="sync-push" icon="upload" tone={push.mode==="force_with_lease"?"danger":undefined} title={push.mode==="force_with_lease"?"Force push with lease":"Push branch"}>{branch&&<p>Send the commits of <code>{branch.name}</code> to a remote.</p>}</DialogHeader>
         {!push.observation&&!push.report&&<>
           <label htmlFor="sync-remote">Remote</label><select id="sync-remote" value={push.remote} disabled={!!push.operationId} onChange={e=>updatePush({remote:e.target.value})}><option value="">Choose a remote…</option>{remoteNames.map(n=><option key={n}>{n}</option>)}</select>
           <label htmlFor="sync-destination">Remote branch under refs/heads/</label><input id="sync-destination" value={push.destination} disabled={!!push.operationId} onChange={e=>updatePush({destination:e.target.value})}/>
-          <div className="branch-actions"><button type="button" className={push.mode==="normal"?"button button-primary":"button button-secondary"} onClick={()=>updatePush({mode:"normal"})}>Normal push</button><button type="button" className={push.mode==="force_with_lease"?"button button-danger":"button button-secondary"} onClick={()=>updatePush({mode:"force_with_lease"})}>Force-with-lease…</button></div>
+          <div className="diff-choice"><button type="button" aria-pressed={push.mode==="normal"} onClick={()=>updatePush({mode:"normal"})}>Normal push</button><button type="button" aria-pressed={push.mode==="force_with_lease"} onClick={()=>updatePush({mode:"force_with_lease"})}>Force-with-lease…</button></div>
           {push.mode==="force_with_lease"&&<p className="error-message">This rewrites the remote branch history. Commits listed as lost may no longer be reachable from this branch.</p>}
           <label className="amend-option"><input type="checkbox" checked={push.setUpstream} disabled={!!push.operationId||!push.remote||!push.destination||push.upstreamBlocked==="fetch_destination_not_shared"} onChange={e=>updatePush({setUpstream:e.target.checked})}/> Configure upstream after a successful push (optional)</label>
           <label className="amend-option"><input type="checkbox" checked={push.tags} disabled={!!push.operationId} onChange={e=>updatePush({tags:e.target.checked})}/> Push the tags too: those that the remote does not have</label>
@@ -136,7 +121,7 @@ export function SyncActions({ ref, path, branches, remotes, networkBusy, locked,
         </footer>
       </form>
     </dialog>}
-  </section>;
+  </>;
 }
 function Tags({tags}:{tags:PushTags}) { return <><p>{tags.new.length?`${tags.new.length} tag(s) will be created on the remote:`:"No tag to create on the remote."}</p>
   {tags.new.length>0&&<ul aria-label="Tags to push" tabIndex={0}>{tags.new.map(name=><li key={name}><code>{name}</code></li>)}</ul>}

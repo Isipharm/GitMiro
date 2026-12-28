@@ -3,6 +3,8 @@ import { type MouseEvent, type Ref, useEffect, useImperativeHandle, useLayoutEff
 import type { MenuGroups } from "./menus";
 import { type CheckoutPreparation, checkoutConfirmable, checkoutHeadLabel, deleteSnapshotMatches } from "./tag-actions";
 import { holds } from "./changed-files";
+import { DialogHeader } from "./DialogHeader";
+import { Icon } from "./icons";
 import { useDates } from "./SettingsProvider";
 import { Section } from "./SidePanel";
 import { TagPublish } from "./TagPublish";
@@ -23,10 +25,9 @@ export type TagHandle = {
   /** That of a tag; empty until the tags are read. */
   menu: (name: string) => MenuGroups;
 };
-/** `target`: the commit a new tag starts from. */
 type Props = { ref: Ref<TagHandle>; onMenu: (event: MouseEvent, label: string, groups: MenuGroups) => void; onCopy: (name: string) => void; path: string;
   /** Of the side panel. */
-  filter: string; target: string; refreshKey: string; selectedCommit: { id: string; subject: string; author: string; date: string } | null; busy: boolean; onNavigate: (refname: string, commitId: string) => void; onChanged: () => void;
+  filter: string; refreshKey: string; selectedCommit: { id: string; subject: string; author: string; date: string } | null; busy: boolean; onNavigate: (refname: string, commitId: string) => void; onChanged: () => void;
   /** Runs the confirmed detached checkout and refreshes the repository; resolves to the error, if any. */
   onCheckout: (preparation: CheckoutPreparation) => Promise<string | null>;
   /** GM-103 publication: remote names and the token of the remote list they come from; the sync network callbacks. */
@@ -34,14 +35,14 @@ type Props = { ref: Ref<TagHandle>; onMenu: (event: MouseEvent, label: string, g
 
 const NO_COMMIT = "This tag does not resolve to a commit";
 
-export function TagActions({ ref, onMenu, onCopy, path, filter, target, refreshKey, selectedCommit, busy, onNavigate, onChanged, onCheckout, remotes, remotesToken, onNetwork, onFinished }: Props) {
+export function TagActions({ ref, onMenu, onCopy, path, filter, refreshKey, selectedCommit, busy, onNavigate, onChanged, onCheckout, remotes, remotesToken, onNetwork, onFinished }: Props) {
   const write = useDates();
   const [list, setList] = useState<TagList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<Tag | null>(null);
   const [name, setName] = useState("");
-  const [commitId, setCommitId] = useState(target);
+  const [commitId, setCommitId] = useState("");
   const [mode, setMode] = useState<TagMode>("lightweight");
   const [message, setMessage] = useState("");
   const [sign, setSign] = useState(false);
@@ -170,10 +171,10 @@ export function TagActions({ ref, onMenu, onCopy, path, filter, target, refreshK
   /** Its dialog says what the action does and asks for the confirmation. */
   const menuOf = (tag: Tag): MenuGroups => [
     [
-      { label: "Checkout tag…", blocked: tag.commit_id ? busy || working : NO_COMMIT, run: (from) => { show(tag, from); void prepareCheckout(tag); } },
-      { label: "Delete…", danger: true, blocked: busy || working || !tag.mutable, run: (from) => { show(tag, from); void prepareDelete(tag); } },
+      { label: "Checkout tag…", icon: "start", blocked: tag.commit_id ? busy || working : NO_COMMIT, run: (from) => { show(tag, from); void prepareCheckout(tag); } },
+      { label: "Delete…", icon: "delete", danger: true, blocked: busy || working || !tag.mutable, run: (from) => { show(tag, from); void prepareDelete(tag); } },
     ],
-    [{ label: "Copy tag name", blocked: !tag.name, run: () => onCopy(tag.name ?? "") }],
+    [{ label: "Copy tag name", icon: "copy", blocked: !tag.name, run: () => onCopy(tag.name ?? "") }],
   ];
   useImperativeHandle(ref, () => ({
     create: openCreate,
@@ -185,34 +186,41 @@ export function TagActions({ ref, onMenu, onCopy, path, filter, target, refreshK
   const kept = list?.tags.filter((tag) => holds(tag.name ?? "", filter)) ?? [];
   const always = <>
     {notice && <p className="muted" role="status">{notice}</p>}
-    {error && !createOpen && !selected && <p className="error-message" role="alert">{error}</p>}
+    {error && !createOpen && !selected && <>
+      <p className="error-message" role="alert">{error}</p>
+      <button className="status-action" type="button" onClick={() => void reload()}>Reload tags</button>
+    </>}
     {checkoutFailure && !selected && <p className="error-message" role="alert">{checkoutFailure}</p>}
-    <dialog ref={createDialog} className="branch-dialog" aria-labelledby="tag-create-title" onCancel={(e) => { e.preventDefault(); if (!working) closeCreate(); }}>
+    <dialog ref={createDialog} className="dialog branch-dialog" aria-labelledby="tag-create-title" onCancel={(e) => { e.preventDefault(); if (!working) closeCreate(); }}>
       <form method="dialog" onSubmit={(e) => { e.preventDefault(); void create(); }}>
-        <h2 id="tag-create-title">Create local tag</h2>
-        <label>Tag name<input autoFocus required value={name} onChange={(e) => { setName(e.target.value); setCreatePreparation(null); }} disabled={working} /></label>
+        <DialogHeader name="tag-create" icon="tag" title="Create local tag"><p>Create a new tag on the specified commit</p></DialogHeader>
+        <label className="field">Tag name<input autoFocus required value={name} onChange={(e) => { setName(e.target.value); setCreatePreparation(null); }} disabled={working} /></label>
         {selectedCommit && selectedCommit.id === commitId && <p>Selected history commit: <strong>{selectedCommit.subject}</strong> · {selectedCommit.author} · {write(selectedCommit.date, "time")}<br /><code>{selectedCommit.id}</code></p>}
-        <label>Target commit ID<input required spellCheck={false} value={commitId} onChange={(e) => { setCommitId(e.target.value); setCreatePreparation(null); }} disabled={working} /></label>
-        <label>Type<select value={mode} onChange={(e) => { setMode(e.target.value as TagMode); setCreatePreparation(null); }} disabled={working}><option value="lightweight">Lightweight</option><option value="annotated">Annotated</option></select></label>
-        {mode === "annotated" && <><label>Message<textarea value={message} onChange={(e) => { setMessage(e.target.value); setCreatePreparation(null); }} disabled={working} /></label><label><input type="checkbox" checked={sign} onChange={(e) => { setSign(e.target.checked); setCreatePreparation(null); }} disabled={working} /> Sign this tag</label></>}
+        <label className="field">Target commit ID<input required spellCheck={false} value={commitId} onChange={(e) => { setCommitId(e.target.value); setCreatePreparation(null); }} disabled={working} /></label>
+        <label className="field">Type<select value={mode} onChange={(e) => { setMode(e.target.value as TagMode); setCreatePreparation(null); }} disabled={working}><option value="lightweight">Lightweight</option><option value="annotated">Annotated</option></select></label>
+        {mode === "annotated" && <><label className="field">Message<textarea value={message} onChange={(e) => { setMessage(e.target.value); setCreatePreparation(null); }} disabled={working} /></label><label className="amend-option"><input type="checkbox" checked={sign} onChange={(e) => { setSign(e.target.checked); setCreatePreparation(null); }} disabled={working} /> Sign this tag</label></>}
         {createPreparation && <p role="status">Signature policy: {createPreparation.signature_required ? "required; this tag must be signed" : sign ? "sign this annotated tag" : "optional; this tag will not be signed"}. Review before creating.</p>}
         {error && <p className="error-message" role="alert">{error}</p>}
-        <div className="branch-dialog-actions"><button className="button button-secondary" type="button" data-cancel disabled={working} onClick={closeCreate}>Cancel</button>{createPreparation ? <button className="button button-primary" type="submit" disabled={working || busy || (createPreparation.signature_required && !sign)}>{working ? "Creating…" : "Confirm creation"}</button> : <button className="button button-primary" type="button" disabled={working || busy || !name.trim() || !commitId.trim()} onClick={() => void prepareCreate()}>{working ? "Reviewing…" : "Review creation"}</button>}</div>
+        <footer><button className="button button-secondary" type="button" data-cancel disabled={working} onClick={closeCreate}>Cancel</button>{createPreparation ? <button className="button button-primary" type="submit" disabled={working || busy || (createPreparation.signature_required && !sign)}>{working ? "Creating…" : "Confirm creation"}</button> : <button className="button button-primary" type="button" disabled={working || busy || !name.trim() || !commitId.trim()} onClick={() => void prepareCreate()}>{working ? "Reviewing…" : "Review creation"}</button>}</footer>
       </form>
     </dialog>
-      <dialog ref={actionDialog} className="branch-dialog" aria-labelledby="tag-detail-title" onCancel={(e) => { e.preventDefault(); if (!working) closeAction(); }}>
-      {selected && <div><h2 id="tag-detail-title">{selected.name ?? "Tag details"}</h2>
+      <dialog ref={actionDialog} className="dialog branch-dialog" aria-labelledby="tag-detail-title" onCancel={(e) => { e.preventDefault(); if (!working) closeAction(); }}>
+      {selected && <><DialogHeader name="tag-detail" icon={confirmDelete ? "delete" : "tag"} tone={confirmDelete ? "danger" : undefined} title={selected.name ?? "Tag details"}>
         <p>Type: {selected.mode ?? "Unknown"} · Direct OID: <code>{selected.ref_object_id ?? "unavailable"}</code>{selected.tag_object_id && <> · Tag object OID: <code>{selected.tag_object_id}</code></>}</p>
         {selected.target_object_id && <p>Direct target: {selected.target_object_type ?? "object"} <code>{selected.target_object_id}</code></p>}
         {selected.commit_id ? <p>Final commit: <code>{selected.commit_id}</code></p> : <p className="muted">{selected.unavailable_reason ?? "No commit target is available."}</p>}
         {selected.tagger && <p>Tagger: {selected.tagger}{selected.tagger_date ? ` · ${selected.tagger_date}` : ""}</p>}
         {selected.signature_present && <p className="muted">Signature block detected; signature not verified.</p>}
         {selected.message_has_invalid_utf8 && <p className="muted">Annotation contains non-UTF-8 bytes; displayed with replacement characters.</p>}
+        </DialogHeader>
         {selected.message && <pre className="tag-message">{selected.message}</pre>}
+        {(error ?? checkoutFailure) && <p className="error-message" role="alert">{error ?? checkoutFailure}</p>}
         {publishOpen ? <TagPublish path={path} tag={selected} remotes={remotes} remotesToken={remotesToken} busy={busy || working} onNetwork={onNetwork} onFinished={onFinished} onClose={closePublish} /> : <>
-        {selected.commit_id && <button className="status-action" type="button" onClick={() => { onNavigate(selected.refname ?? "", selected.commit_id!); closeAction(); }}>Show commit in history</button>}
-        <button id="tag-publish" ref={publishButton} className="status-action" type="button" disabled={working || busy || !selected.mutable || !!checkoutPreparation || confirmDelete} title={selected.mutable ? undefined : "Only a direct, readable local tag can be published"} onClick={() => { setError(null); setPublishOpen(true); }}>Publish tag…</button>
-        <button id="tag-checkout" className="status-action" type="button" disabled={working || busy || !selected.commit_id || !selected.refname} title={selected.commit_id ? undefined : NO_COMMIT} onClick={() => void prepareCheckout()}>Checkout tag…</button>
+        <div className="actions">
+        {selected.commit_id && <button className="button button-secondary" type="button" onClick={() => { onNavigate(selected.refname ?? "", selected.commit_id!); closeAction(); }}>Show commit in history</button>}
+        <button id="tag-publish" ref={publishButton} className="button button-secondary" type="button" disabled={working || busy || !selected.mutable || !!checkoutPreparation || confirmDelete} title={selected.mutable ? undefined : "Only a direct, readable local tag can be published"} onClick={() => { setError(null); setPublishOpen(true); }}>Publish tag…</button>
+        <button id="tag-checkout" className="button button-secondary" type="button" disabled={working || busy || !selected.commit_id || !selected.refname} title={selected.commit_id ? undefined : NO_COMMIT} onClick={() => void prepareCheckout()}>Checkout tag…</button>
+        </div>
         {checkoutPreparation && <div className="tag-checkout-review" role="alert" aria-labelledby="tag-checkout-title">
           <h3 id="tag-checkout-title">Check out tag {checkoutPreparation.name}?</h3>
           <p>Tag: <strong>{checkoutPreparation.name}</strong> (<code>{checkoutPreparation.refname}</code>, {checkoutPreparation.mode})</p>
@@ -221,22 +229,17 @@ export function TagActions({ ref, onMenu, onCopy, path, filter, target, refreshK
           <p>HEAD will be detached at this exact commit. No branch is created or moved; untracked and ignored files are kept.</p>
           {checkoutPreparation.blocker && <p className="error-message">Cannot check out: {checkoutPreparation.blocker}</p>}
         </div>}
-        {confirmDelete && <div role="alert"><p>Delete this local tag? Its target commit and other refs will remain unchanged.</p><p>{selected.name} · {selected.ref_object_id} · {selected.mode} · {selected.target_object_id}</p></div>}
-        <div className="branch-dialog-actions"><button ref={cancelButton} data-cancel autoFocus className="button button-secondary" type="button" disabled={working} onClick={confirmDelete ? () => { setConfirmDelete(false); setDeletePreparation(null); } : checkoutPreparation ? () => setCheckoutPreparation(null) : closeAction}>{confirmDelete ? "Keep tag" : checkoutPreparation ? "Cancel" : "Close"}</button>{checkoutPreparation ? <button id="tag-checkout-confirm" className="button button-primary" type="button" disabled={working || !checkoutConfirmable(selected, checkoutPreparation, busy)} onClick={() => void checkout()}>{working ? "Checking out…" : "Confirm checkout"}</button> : confirmDelete ? <button className="button button-primary" type="button" disabled={working || busy || !deletePreparation} onClick={() => void remove()}>Confirm delete</button> : <button className="button button-secondary" type="button" disabled={working || busy || !selected.mutable} onClick={() => void prepareDelete()}>Delete…</button>}</div></>}
-        {(error ?? checkoutFailure) && <p className="error-message" role="alert">{error ?? checkoutFailure}</p>}
-      </div>}
+        {confirmDelete && <div className="tag-checkout-review" role="alert"><p>Delete this local tag? Its target commit and other refs will remain unchanged.</p><p>{selected.name} · {selected.ref_object_id} · {selected.mode} · {selected.target_object_id}</p></div>}
+        <footer><button ref={cancelButton} data-cancel autoFocus className="button button-secondary" type="button" disabled={working} onClick={confirmDelete ? () => { setConfirmDelete(false); setDeletePreparation(null); } : checkoutPreparation ? () => setCheckoutPreparation(null) : closeAction}>{confirmDelete ? "Keep tag" : checkoutPreparation ? "Cancel" : "Close"}</button>{checkoutPreparation ? <button id="tag-checkout-confirm" className="button button-primary" type="button" disabled={working || !checkoutConfirmable(selected, checkoutPreparation, busy)} onClick={() => void checkout()}>{working ? "Checking out…" : "Confirm checkout"}</button> : confirmDelete ? <button className="button button-danger" type="button" disabled={working || busy || !deletePreparation} onClick={() => void remove()}>Confirm delete</button> : <button className="button button-secondary" type="button" disabled={working || busy || !selected.mutable} onClick={() => void prepareDelete()}>Delete…</button>}</footer></>}
+      </>}
     </dialog>
   </>;
   return <Section className="tag-group" label="Tags" count={list ? kept.length : undefined} folded always={always}>
-    <div className="branch-actions">
-      <button className="status-action" type="button" disabled={busy || working} onClick={(e) => openCreate(target, e.currentTarget)}>New tag…</button>
-      <button className="status-action" type="button" disabled={working} onClick={() => void reload()}>Reload</button>
-    </div>
     {!list && !error && <p className="muted">Reading tags…</p>}
-    {list && list.tags.length === 0 && <p className="muted">No local tags.</p>}
+    {list && list.tags.length === 0 && <p className="visually-hidden">No local tags.</p>}
     <ul>{kept.map((tag, i) => <li key={tag.refname ?? `invalid-${i}`} onContextMenu={(event) => onMenu(event, tag.name ?? "Tag", menuOf(tag))}>
-      <button className="reference-item" type="button" onClick={(e) => show(tag, e.currentTarget)}>
-        <span className="reference-dot" aria-hidden="true" /><span className="reference-name">{tag.name ?? "Unrepresentable tag"}</span>
+      <button className="reference-item" type="button" title={tag.name ?? undefined} onClick={(e) => show(tag, e.currentTarget)}>
+        <Icon name="tag" size={14} /><span className="reference-name">{tag.name ?? "Unrepresentable tag"}</span>
       </button>
     </li>)}</ul>
   </Section>;
