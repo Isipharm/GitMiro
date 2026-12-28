@@ -2773,7 +2773,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                       <div className="status-heading">
                         <h2><span>{attention && group === "unstaged" ? "Changes not staged" : title}</span> <span className="status-count">{entries.length}</span></h2>
                         <span className="status-actions">
-                          {canStash && (
+                          {canStash && !attention && ( // refused until the operation ends: the menu says so
                             <button
                               className="status-action"
                               type="button"

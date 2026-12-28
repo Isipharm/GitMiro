@@ -344,3 +344,36 @@ scenes of section 9, taken again, and four new ones: `rebase-result-small` (800x
 - HEAD moved outside an operation is not noticed on focus return: GM-112.
 - Window scales were emulated in DevTools, not set in Windows; a screen reader pass and the scenarios of section 11
   stay in GM-112.
+
+## 13. The look of the original app (issue #111, 2026-12-28)
+
+The screens of an operation are now those of the original app (`main`, 2.0.5). Sections 2, 3 and 5 to 8 still hold; this one
+replaces what sections 1, 4 and 12 say of the places and of the words. The differences that stay are in the issue.
+
+| Zone | What it shows |
+| --- | --- |
+| Banner | the operation ("Merging topic into main"), under it what is left to do; at the right "⋮" (Details), Abort, Skip and Continue |
+| Right column | the card "Needs your attention": the files in conflict, Resolve conflicts, and what comes next; then "Changes not staged" and the staged files. There is a message box only at an edit stop |
+| Middle, for a rebase | the commits that it makes again: applied, the one it stopped at, waiting. "Show the history" brings the history and the side panel back, with the progress in one line above |
+| A file in conflict | the conflicted files at the left; its two sides in the middle; the result under them |
+
+- `src/operations.ts` has the words, `src/Conflicts.tsx` the card and the list of the conflicted files, `src/RebaseSteps.tsx` the
+  commits of a rebase, `src/ConflictResolver.tsx` the two sides and the result.
+- Classes of `.repository-layout` choose the panes: `operation-stopped`, `operation-resolving`, `operation-steps`. A hidden pane
+  stays mounted, so the history keeps its scroll and what it loaded.
+- `RepositoryStatus.operation.progress` (`src-tauri/src/operation.rs`) is new, for a rebase of the merge backend: it comes from
+  the `done` and `git-rebase-todo` lists of Git. Only the lines that make a commit count, so "Commit 3 of 5" may differ from the step
+  that Git counts. The subjects are read from the commits, never from the lists, whose format is a setting of Git. At most 200
+  commits are told, around the one of the stop.
+- A box per line, per side of a conflict and per side of the file says what is kept; "⋮" on a conflict has the five whole
+  choices of GM-80, and "⋮" on the file has Reload conflict and the actions of its row. Once the result is edited by hand the
+  boxes no longer change it: a line says so until Discard edits.
+- A file that one side deleted opens with the choice of the original app, Delete file or Keep modified file. It is the whole-side
+  resolution of GM-81: same token, same backup.
+- An interactive rebase is planned over the whole page; it is still a modal dialog.
+- Below 900 px the card goes under the side panel, and the history keeps its whole height. The `layout` group of
+  `e2e-operations.mjs` measures it at the seven sizes of section 12: at 800x560, with the banner and the result of a Continue, at
+  least 180 px of commits show, those of the rebase as well as those of the history.
+
+Checks: `docs/gm111/e2e-operations.mjs` (its groups follow the new screens) and `docs/issue-111/e2e-conflicts.mjs` (boxes, result
+edited by hand, file deleted on one side). `docs/gm111/e2e-result.txt` and the captures above are those of GM-111.

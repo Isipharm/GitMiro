@@ -9,6 +9,11 @@ The whole-side resolution (`resolve_conflict_file`: Keep current / Keep incoming
 resolver. Since GM-81 it has the same guarantees (confirmation, snapshot token, backup, staging through `index.lock`):
 see [Whole-side resolution (GM-81)](#whole-side-resolution-gm-81).
 
+Since issue #111 the page looks like the original app: the two sides face to face with a box per line, the result under them, and
+the whole-side buttons in the head of each side ([GM-111, section 13](gm111-operation-ui.md#13-the-look-of-the-original-app-issue-111-2026-12-28)).
+What is below on the engine, the choices, the token and the backup still holds; what it says of the buttons, and `docs/gm80/`, are
+those of GM-80.
+
 ## Kotlin reference (read, not run, except its merge engine)
 
 | Source (`Isipharm/GitMiro@b80dad30`) | What it settles |

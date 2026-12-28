@@ -128,6 +128,10 @@
   background: none;
 }
 
+.operation-stopped .status-heading {
+  padding: 0;
+}
+
 .operation-stopped .status-pane-empty > :is(.status-heading, .status-heading ~ .muted) {
   display: none;
 }
@@ -225,6 +229,7 @@
   border-radius: 10px;
   color: var(--tone);
   background: color-mix(in srgb, var(--tone) 10%, transparent);
+  font-size: 11px;
   white-space: nowrap;
 }
 
@@ -241,10 +246,6 @@
   align-items: center;
   gap: 6px;
   margin-left: auto;
-}
-
-.conflict-actions .button {
-  min-height: 32px;
 }
 
 .conflict-heading .status-action,
@@ -645,11 +646,10 @@
 
 .rebase-progress progress {
   overflow: hidden;
-  height: 4px;
   min-width: 80px;
   flex: 1;
-  border-radius: 2px;
-  appearance: none;
+  background: none; /* the segment that moves is for what has no known end */
+  animation: none;
 }
 
 .rebase-progress ::-webkit-progress-bar {
