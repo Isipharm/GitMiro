@@ -46,7 +46,7 @@ async function dialogGroup() {
   check("a theme shows at once", await wait("document.documentElement.dataset.theme==='light'") && await text(STATUS) === "Unsaved changes");
   await set("scale_ui", "150"); await escape();
   check("Escape puts back what was saved, and writes nothing", await wait("document.documentElement.dataset.theme==='dark'") && !existsSync(FILE) && await ev("return innerWidth") === width);
-  check("the focus is back on the button", await focusOn("Settings"));
+  check("the focus is back on the button", await focusOn("open-settings"));
   await openSettings();
   check("the dialog starts again from what is saved", await value("theme-mode") === "system" && await value("scale_ui") === "100" && await text(STATUS) === "No changes");
 
@@ -64,7 +64,7 @@ async function dialogGroup() {
   await set("use_proxy", false); await section("Tools"); await type("terminal_path", "wt"); await save();
   const first = stored();
   check("Save writes all of them, a proxy that is not used aside", first?.version === 3 && first.terminal_path === "wt" && first.date_format_custom_format === "EEE d MMMM yyyy" && first.use_proxy === false && first.proxy_host_name === "", JSON.stringify(first));
-  check("then gives the focus back and says so", await focusOn("Settings") && await said("Settings saved"));
+  check("then gives the focus back and says so", await focusOn("open-settings") && await said("Settings saved"));
 
   await restart(); await openSettings("Tools");
   check("they are there after a restart", await value("terminal_path") === "wt" && await text(STATUS) === "No changes");

@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGitServer } from "../gm112/git-server.mjs";
-import { DIALOG, askBranch, button, cdp, check, clickOn as click, commit, content, create, env, ev, flat, focusOn, git, gitConfig, head, id, key, main, openDialog, openRepository, press, quit, refusal, run, said, shot, sleep, state, text, type, wait, work, write } from "../gm112/harness.mjs";
+import { DIALOG, UNFOLD, askBranch, button, cdp, check, clickOn as click, commit, content, create, env, ev, flat, focusOn, git, gitConfig, head, id, key, main, openDialog, openRepository, press, quit, refusal, run, said, shot, sleep, state, text, type, wait, work, write } from "../gm112/harness.mjs";
 
 const WRONG = "wrong-7c2e", RIGHT = "right-4b1d é", NEWER = "newer-9f3a";
 const slashed = (path) => path.replaceAll("\\", "/");
@@ -37,7 +37,7 @@ async function say(...texts) {
   for (const value of texts) { await cdp("Input.insertText", { text: value }); await key("Enter", "Enter", 13, { text: "\r" }); }
 }
 const FETCH = button(".remotes-group > .branch-actions", "Fetch all…"), SUMMARY = "document.getElementById('fetch-summary')";
-const fetchAll = async () => { await click(FETCH); await click(button(DIALOG, "Fetch")); await wait(`!${SUMMARY}`); };
+const fetchAll = async () => { await ev(UNFOLD); await click(FETCH); await click(button(DIALOG, "Fetch")); await wait(`!${SUMMARY}`); };
 const fetched = async () => { await wait(SUMMARY); return flat(await text(".fetch-panel")); };
 const sign = async (message) => { await type("commit-message", message); await click(button(".commit-composer", "Commit staged changes")); };
 const signed = async () => { await wait("document.getElementById('commit-message')?.value===''&&!document.getElementById('commit-message').disabled"); };

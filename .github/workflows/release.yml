@@ -1,0 +1,117 @@
+# Builds the Windows installer and portable ZIP, then publishes them as a GitHub release (issue #72).
+# Triggered by hand from the Actions tab ("Run workflow"), with the version to release.
+# The version must already be that of src-tauri/Cargo.toml.
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 3.0.1 (must be that of src-tauri/Cargo.toml)"
+        required: true
+        type: string
+      draft:
+        description: "Create the release as a draft, to review it before publishing"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build_windows:
+    runs-on: windows-latest
+    env:
+      # Passed through the environment instead of being inlined in scripts, so the input can't inject commands
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The fonts in assets/fonts are stored in Git LFS
+          lfs: true
+
+      - name: Check version
+        shell: pwsh
+        run: |
+          # Two digits at most after the first number: see appCode below
+          if ($env:VERSION -notmatch '^\d+\.\d{1,2}\.\d{1,2}$') { throw "Version '$env:VERSION' must look like 1.2.3" }
+          if ((Get-Content src-tauri/Cargo.toml -Raw) -notmatch "(?m)^version = `"$([regex]::Escape($env:VERSION))`"") {
+            throw "Version $env:VERSION is not that of src-tauri/Cargo.toml"
+          }
+          # The files of a release would be replaced by those of other sources, and nobody would be offered them
+          $released = git ls-remote origin "refs/tags/v$env:VERSION"
+          if ($released -and -not $released.StartsWith($env:GITHUB_SHA)) { throw "v$env:VERSION is already released: raise the version" }
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Build the application
+        run: npm run tauri build
+
+      # Inno Setup is preinstalled on windows-latest
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" gitmiro.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed with exit code $LASTEXITCODE" }
+
+      - name: Build the portable ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory portable/licenses
+          Copy-Item src-tauri/target/release/gitmiro.exe portable/GitMiro.exe
+          Copy-Item LICENSE portable/licenses/GitMiro-LICENSE.txt
+          Copy-Item assets/fonts/OFL.txt portable/licenses/Geist-OFL.txt
+          Compress-Archive -Path portable/* -DestinationPath "Output/GitMiro_Windows_Portable_$env:VERSION.zip"
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        working-directory: Output
+        run: |
+          Get-ChildItem -File | Where-Object Extension -in '.exe', '.zip' | ForEach-Object {
+            "$((Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower())  $($_.Name)" | Out-File -Encoding ascii "$($_.Name).sha256"
+          }
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: GitMiro ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          draft: ${{ inputs.draft }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            Output/GitMiro_Windows_Installer_*.exe
+            Output/GitMiro_Windows_Portable_*.zip
+            Output/*.sha256
+
+      # Announces the release to the installed apps, this one (src-tauri/src/updates.rs) and the Kotlin one. The secret is a SAS
+      # URL of the latest.json blob with write permission. Skipped for drafts, and when the secret isn't set.
+      - name: Update latest.json for update checks
+        if: ${{ !inputs.draft }}
+        shell: pwsh
+        env:
+          LATEST_JSON_SAS_URL: ${{ secrets.GITMIRO_LATEST_JSON_SAS_URL }}
+        run: |
+          if (-not $env:LATEST_JSON_SAS_URL) {
+            Write-Output "::warning::GITMIRO_LATEST_JSON_SAS_URL is not set, latest.json must be uploaded by hand"
+            exit 0
+          }
+
+          # The Kotlin app compares appCode, which was 15 for 2.0.5
+          $major, $minor, $patch = [int[]] $env:VERSION.Split('.')
+          $latest = [ordered]@{
+            appVersion = $env:VERSION
+            appCode = 10000 * $major + 100 * $minor + $patch
+            downloadUrl = "https://github.com/${{ github.repository }}/releases/tag/v$env:VERSION"
+          } | ConvertTo-Json
+          Write-Output $latest
+
+          Invoke-RestMethod -Method Put -Uri $env:LATEST_JSON_SAS_URL -Body $latest -ContentType "application/json" `
+            -Headers @{ "x-ms-blob-type" = "BlockBlob" }

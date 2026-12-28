@@ -10,12 +10,12 @@ section 4), which is not repeated here. Code: `src-tauri/src/settings.rs`, comma
 | Settings | `app_config_dir()/settings.json`: Windows `%APPDATA%\com.isipharm.gitmiro`, macOS `~/Library/Application Support/com.isipharm.gitmiro`, Linux `~/.config/com.isipharm.gitmiro` | `%USERPROFILE%\gitmiro\user_prefs.preferences_pb` (DataStore protobuf) | `gitnuro` folders |
 | Recent repositories | WebView `localStorage["gitmiro.recentRepositories"]`, in the WebView data folder (Windows and Linux: `app_local_data_dir()`, `%LOCALAPPDATA%\com.isipharm.gitmiro`; macOS: WKWebView default store) | `java.util.prefs` node `gitmiroConfig` (Windows registry) | idem with `gitnuro` names |
 | Logs (issue #71) | `app_log_dir()/gitmiro.log`: Windows `%LOCALAPPDATA%\com.isipharm.gitmiro\logs`, macOS `~/Library/Logs/com.isipharm.gitmiro`, Linux `~/.local/share/com.isipharm.gitmiro/logs` | `%LOCALAPPDATA%\gitmiro\logs\gitmiro.log` | `gitnuro.log` |
-| Temporary files | none | `%APPDATA%\gitmiro\tmp` | `gitnuro\tmp` |
+| Temporary files | the installer of a new version: `%TEMP%\gitmiro-update-<uuid>` (issue #72) | `%APPDATA%\gitmiro\tmp` | `gitnuro\tmp` |
 
 Paths are resolved by `tauri::path::PathResolver` (`app_config_dir` joins `dirs::config_dir()`, the Roaming known
 folder on Windows, with the identifier; checked in the `tauri-2.12.5` and `dirs-7.0.0` sources). The settings file is in
-another folder tree than the WebView data on Windows and Linux, and no folder named `gitmiro` or `gitnuro` is ever
-resolved, so Rust settings cannot collide with Kotlin GitMiro, Gitnuro or the recent repositories.
+another folder tree than the WebView data on Windows and Linux, and nothing is ever written in a folder named `gitmiro` or
+`gitnuro`, so Rust settings cannot collide with Kotlin GitMiro, Gitnuro or the recent repositories.
 
 Not created (YAGNI, no consumer today): temporary folder, cache.
 
@@ -44,7 +44,7 @@ Keys are written in alphabetical order (`serde_json` map); readers must not depe
 
 | Situation | Load | Save |
 |---|---|---|
-| No file (first launch) | defaults, no notice, nothing created | creates the folder and the file |
+| No file (first launch) | those of the [Kotlin GitMiro](#from-the-kotlin-gitmiro-issue-72), else the defaults; nothing created | creates the folder and the file |
 | Valid file | its settings | replaces it |
 | Older version | its settings, the defaults for those it lacks | replaces it |
 | Unknown value or field | the default for this one only + notice that names it | renames it to `settings.invalid-<unix seconds>.json`, then writes |
@@ -109,33 +109,19 @@ thing:
   remotes over HTTP and HTTPS, their submodules and Git LFS, not for SSH. Git LFS never asks for the password of a proxy (tried
   with 3.8.1): through one that needs a password, it only goes with a `http.<url>.proxy` of the user that holds it.
 
-## Import of Kotlin GitMiro preferences: not implemented (blocked)
+## From the Kotlin GitMiro (issue #72)
 
-GM-77 allows an import only from a verified sample. None is available:
+Windows only, as its releases. Code: `src-tauri/src/kotlin_app.rs`, and `takeOver()` in `src/main.tsx`. Nothing of it is
+changed, so it can be installed again and go on as it was. Both formats were checked on a real profile of 2.0.5.
 
-- No Kotlin GitMiro profile on the development machine: `%USERPROFILE%\gitmiro`, `%APPDATA%\gitmiro`,
-  `%LOCALAPPDATA%\gitmiro` and a `gitmiro` node under `HKCU\Software\JavaSoft\Prefs` do not exist (checked on
-  2026-12-11).
-- The DataStore protobuf layout was not checked against a real `user_prefs.preferences_pb`, and the `java.util.prefs`
-  registry encoding of the recent repositories is not verified (GM-44 limits).
-- No Rust protobuf reader is in the dependency tree.
+| What | Where it is | When it is read |
+|---|---|---|
+| The settings of version 3 above, which have the same names there | `%USERPROFILE%\gitmiro\user_prefs.preferences_pb`, a protobuf map of the DataStore library | at each start, until `settings.json` exists |
+| The recent repositories, the tabs and the selected one | `HKCU\Software\JavaSoft\Prefs\gitmiro/Config`, in the encoding of `java.util.prefs` | at the first start, when the page has no list of its own |
+| The diff in two columns, the whole file, the changed files as a tree | `user_prefs.preferences_pb` | the same |
 
-Missing to unblock: one real `user_prefs.preferences_pb` (and a registry export of `gitmiroConfig` if recents are
-wanted) from a Kotlin GitMiro install, with the secrets removed or the proxy disabled, plus the owner's choice of the
-keys to import.
-
-Proposed contract for the future import (not built):
-
-- Trigger: an explicit "Import Kotlin GitMiro settings" action, never at startup.
-- Source: `%USERPROFILE%\gitmiro\user_prefs.preferences_pb` opened read-only; never written, moved or locked longer
-  than the read. Gitnuro files are never read.
-- Keys (Kotlin `DataStoreAppSettingsRepository.kt` at `17ebdde5`): only keys that have a Rust setting at import time.
-  Since GM-79 that is `theme` (`light`, `dark`, `dark_blue`, `custom`, same names) and `custom_theme` (the raw Kotlin
-  JSON, imported only if it passes the GM-79 validation). Never imported: `proxy_host_password`, `proxy_host_user`, and any other credential or proxy
-  key.
-- Target: the import computes the new settings, then saves them with `save_settings` rules (atomic, never over a newer
-  or unreadable file). Before replacing an existing `settings.json`, it copies it to
-  `settings.before-import-<unix seconds>.json`.
-- Idempotent: importing twice gives the same `settings.json`; a failure before the rename leaves the old file.
-- Recent repositories: only after the registry encoding is verified; merged into the WebView list without removing
-  existing entries.
+- Not taken: the password of the proxy, which Git asks for; the scale, which was there that of the screen and of the user at
+  once; `push_with_lease`, since a forced push always has the lease here; and what this GitMiro has no setting for.
+- A value that cannot be used gives the default for this one only, and a notice names it.
+- Its theme is the dark one when it wrote none: that is its default, and not the one here.
+- The lists are read once: after its first start, this GitMiro keeps its own. A build of `npm run tauri dev` has its own too.

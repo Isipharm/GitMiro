@@ -1,9 +1,10 @@
 //! GitMiro settings (GM-77): one versioned JSON file, `settings.json`, in the Tauri app config directory
 //! (`%APPDATA%\com.isipharm.gitmiro` on Windows). It is separate from the WebView data (`%LOCALAPPDATA%\...`, where
-//! the recent repositories live) and from the Kotlin GitMiro (`gitmiro`) and Gitnuro folders, which are never read
-//! or written. See `docs/gm77-settings-storage.md`.
+//! the recent repositories live) and from the folders of the Kotlin GitMiro (`gitmiro`), only read (`kotlin_app.rs`), and
+//! of Gitnuro, never touched. See `docs/gm77-settings-storage.md`.
 //!
-//! Rules: loading never writes; a missing file means defaults; a file that cannot be read or that a newer GitMiro
+//! Rules: loading never writes; a missing file means the settings of the Kotlin GitMiro, else the defaults (issue #72); a
+//! file that cannot be read or that a newer GitMiro
 //! wrote is never replaced; a file with something invalid is kept under another name before the first save replaces it;
 //! a save writes a temporary file and renames it over the old one, so an interrupted save leaves the old file intact.
 //! Any change to `Settings` (a field, or a value of a field) must bump `CURRENT_VERSION`: an older GitMiro then leaves
@@ -429,7 +430,13 @@ fn read_stored(path: &Path) -> Stored {
 
 pub(crate) fn load(dir: &Path) -> LoadedSettings {
     match read_stored(&dir.join(FILE_NAME)) {
-        Stored::Missing => LoadedSettings::new(Settings::default(), None),
+        Stored::Missing => {
+            let (settings, refused) = read_fields(before());
+            let refused = refused.join(", ");
+            let notice =
+                format!("The previous GitMiro has settings that this one cannot use: {refused}");
+            LoadedSettings::new(settings, (!refused.is_empty()).then_some(notice))
+        }
         Stored::Valid(settings) => LoadedSettings::new(settings, None),
         Stored::Invalid(settings, reason) => LoadedSettings::new(
             settings,
@@ -439,6 +446,17 @@ pub(crate) fn load(dir: &Path) -> LoadedSettings {
         ),
         Stored::Locked(reason) => LoadedSettings::defaults(reason),
     }
+}
+
+/// The settings of the Kotlin GitMiro that this one has too.
+fn before() -> BTreeMap<String, Value> {
+    #[cfg(windows)]
+    let mut settings = crate::kotlin_app::settings();
+    #[cfg(not(windows))]
+    let mut settings = BTreeMap::new();
+    let known = serde_json::to_value(Settings::default()).expect("settings are plain data");
+    settings.retain(|name: &String, _| known.get(name).is_some());
+    settings
 }
 
 pub(crate) fn save(dir: &Path, settings: &Settings) -> Result<(), String> {

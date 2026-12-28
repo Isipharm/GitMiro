@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "GitMiro",
-  "version": "0.1.0",
   "identifier": "com.isipharm.gitmiro",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -42,7 +41,7 @@
     "resources": {
       "../assets/fonts/OFL.txt": "licenses/Geist-OFL.txt"
     },
-    "targets": "all",
+    "targets": ["app", "dmg", "deb", "rpm", "appimage"],
     "icon": [
       "../assets/icons/logo.png",
       "../assets/icons/icon.icns",

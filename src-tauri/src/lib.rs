@@ -32,6 +32,8 @@ mod hidden;
 mod history_search;
 mod identity;
 mod interactive_rebase;
+#[cfg(windows)]
+mod kotlin_app;
 mod log;
 mod merge;
 mod network;
@@ -48,6 +50,7 @@ mod stash;
 mod submodules;
 mod tags;
 mod terminal;
+mod updates;
 mod watch;
 
 const MAX_GIT_STDOUT_BYTES: usize = 512 * 1024;
@@ -2619,6 +2622,18 @@ impl AppState {
         Ok(())
     }
 
+    /// Whether something runs that would be cut if GitMiro closed now.
+    #[cfg(windows)]
+    fn is_busy(&self) -> bool {
+        self.open().values().any(|repository| {
+            let changing = matches!(
+                repository.mutation.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            );
+            changing || repository.fetches.is_running()
+        })
+    }
+
     /// Before `folder` is deleted: Windows would refuse it while a repository inside is watched, and its tab be left without it.
     fn none_open_in(&self, folder: &Path) -> Result<(), String> {
         let open = self.open();
@@ -4319,9 +4334,7 @@ fn settings_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// Shows the log of GitMiro in the file manager (issue #71).
 #[tauri::command]
 async fn show_logs() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(log::show)
-        .await
-        .map_err(|error| error.to_string())?
+    in_background(log::show).await
 }
 
 // File I/O (`sync_all`, rename) and the save lock run off the async runtime, as every other blocking command.
@@ -4362,6 +4375,58 @@ fn use_settings(app: &tauri::AppHandle, settings: settings::Settings) {
 async fn open_terminal(state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
     in_open_repository(state, path, false, "Could not open a terminal", |root| {
         terminal::open(&settings::current().terminal_path, root)
+    })
+    .await
+}
+
+/// What the Kotlin GitMiro kept, for the storage of the page at its first start (issue #72).
+#[tauri::command]
+fn storage_before() -> BTreeMap<&'static str, String> {
+    #[cfg(windows)]
+    let storage = kotlin_app::page_storage();
+    #[cfg(not(windows))]
+    let storage = BTreeMap::new();
+    storage
+}
+
+/// `reading`, off the async runtime.
+async fn in_background<T: Send + 'static>(
+    reading: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let done = tauri::async_runtime::spawn_blocking(reading).await;
+    done.map_err(|error| error.to_string())?
+}
+
+/// The version that could replace this one, if there is one.
+#[tauri::command]
+async fn check_version() -> Result<Option<String>, String> {
+    in_background(updates::check).await
+}
+
+/// What the releases since this version changed.
+#[tauri::command]
+async fn list_changes() -> Result<Vec<updates::Release>, String> {
+    in_background(updates::changes).await
+}
+
+#[tauri::command]
+async fn show_release(version: String) -> Result<(), String> {
+    in_background(move || updates::show(&version)).await
+}
+
+/// Closes GitMiro once the installer of `version` has started: it cannot replace a program that runs.
+#[cfg(windows)]
+#[tauri::command]
+async fn install_update(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    version: String,
+) -> Result<(), String> {
+    let state = state.inner().clone();
+    in_background(move || {
+        updates::install(&version, &|| state.is_busy())?;
+        app.exit(0);
+        Ok(())
     })
     .await
 }
@@ -4466,7 +4531,13 @@ pub fn run() {
             load_settings,
             save_settings,
             show_logs,
-            open_terminal
+            open_terminal,
+            storage_before,
+            check_version,
+            list_changes,
+            show_release,
+            #[cfg(windows)]
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("failed to run GitMiro");
