@@ -5,24 +5,19 @@ import {
   type BranchAction,
   type BranchInput,
   type BranchRequest,
-  type Head,
   type Lost,
   type Snapshot,
-  actionBlocker,
   aheadBehindText,
-  branchActions,
   configText,
   hasConfig,
   shortId,
   startedBy,
-  trackingText,
   upstreamTargets,
 } from "./branches";
 import { showModal } from "./dialog";
 import { Commit as NamedCommit } from "./OperationActions";
 import { RebaseSteps } from "./RebaseSteps";
 import { stepsBlocker } from "./rebase-steps";
-import { FETCH_RUNNING } from "./RemoteActions";
 
 /** A confirmation: what it was opened on, its fresh read (null while reading), and what the user typed or chose. */
 export type BranchPrompt = BranchRequest & BranchInput & {
@@ -56,33 +51,6 @@ export function ActionButtons({ actions, blocker, busy, onAction }: {
           {ACTION_LABELS[action]}…
         </button>
       ))}
-    </div>
-  );
-}
-
-/** Shown under the selected branch of the sidebar: its state and every action. */
-export function BranchDetails({ branch, head, busy, fetching, onAction }: {
-  branch: Branch;
-  head: Head;
-  busy: boolean;
-  fetching: boolean;
-  onAction: OnAction;
-}) {
-  const tracking = trackingText(branch);
-  const actions = branchActions(branch);
-  return (
-    <div className="branch-details" role="group" aria-label={`Branch ${branch.name}`}>
-      <p>{branch.current ? "Current branch at" : "At"} <code title={branch.id}>{shortId(branch.id)}</code></p>
-      {tracking && <p>{tracking}</p>}
-      {branch.worktree && <p>Checked out in another worktree: <code>{branch.worktree}</code></p>}
-      {actions.length > 0 && (
-        <ActionButtons
-          actions={actions}
-          blocker={(action) => actionBlocker(action, branch, head) ?? (action === "pull" && fetching ? FETCH_RUNNING : null)}
-          busy={busy}
-          onAction={onAction}
-        />
-      )}
     </div>
   );
 }

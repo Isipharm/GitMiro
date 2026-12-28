@@ -1,11 +1,12 @@
 // Issue #73: the sections of the side panel, which fold, and the widths of the panes around the history.
 import { type KeyboardEvent, type PointerEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons";
+import type { MenuItem } from "./menus";
 
-export const Chevron = ({ open }: { open: boolean }) => <Icon name={open ? "expand_more" : "chevron_right"} size={14} />;
+const Chevron = ({ open }: { open: boolean }) => <Icon name={open ? "expand_more" : "chevron_right"} size={14} />;
 
-/** Its title folds it and says how many it holds. */
-export function Section({ id, className, label, count, folded = false, always, children }: {
+/** Its title folds it and says how many it holds; `action`, if any, adds one. */
+export function Section({ id, className, label, count, folded = false, action, always, children }: {
   id?: string;
   className?: string;
   label: string;
@@ -13,6 +14,7 @@ export function Section({ id, className, label, count, folded = false, always, c
   count?: number;
   /** How it starts. */
   folded?: boolean;
+  action?: MenuItem & { id?: string; title?: string };
   /** Shows also when it is folded: what runs, what failed, the dialogs. */
   always?: ReactNode;
   children: ReactNode;
@@ -20,12 +22,27 @@ export function Section({ id, className, label, count, folded = false, always, c
   const [open, setOpen] = useState(!folded);
   return (
     <section id={id} className={["reference-group", className].filter(Boolean).join(" ")} aria-label={label}>
-      <h2>
-        <button className="reference-title" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <Chevron open={open} />
-          {label} <span className="status-count">{count}</span>
-        </button>
-      </h2>
+      <header className="reference-heading">
+        <h2>
+          <button className="reference-title" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <Chevron open={open} />
+            <span className="reference-label">{label}</span> <span className="status-count">{count}</span>
+          </button>
+        </h2>
+        {action && (
+          <button
+            id={action.id}
+            className="reference-add"
+            type="button"
+            title={typeof action.blocked === "string" ? action.blocked : action.title ?? action.label}
+            disabled={!!action.blocked}
+            onClick={(event) => action.run(event.currentTarget)}
+          >
+            <Icon name="add" size={16} />
+            <span className="visually-hidden">{action.label}</span>
+          </button>
+        )}
+      </header>
       {always}
       {open && children}
     </section>

@@ -25,7 +25,7 @@ import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails"
 import { Credentials } from "./CredentialDialog";
 import { showModal } from "./dialog";
 import { type ConflictVersion, type FileDiff, CommitFileDiff, FileDiffContent } from "./DiffView";
-import { ActionButtons, type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
+import { ActionButtons, type BranchPrompt, BranchDialog } from "./BranchActions";
 import {
   COMMIT_ACTIONS,
   type Branch,
@@ -38,6 +38,7 @@ import {
   actionBlocker,
   branchBadges,
   branchMutation,
+  branchText,
   commitBlocker,
   commitLabels,
   createRequestGuard,
@@ -49,6 +50,7 @@ import {
   runBranchMutation,
   startedBy,
   trackingName,
+  trackingState,
 } from "./branches";
 import { Icon } from "./icons";
 import { Commit, OperationBanner, OperationDialog, OperationResult } from "./OperationActions";
@@ -73,8 +75,8 @@ import {
   runOperation,
   sidesText,
 } from "./operations";
-import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, NO_REMOTE, RemoteDetails, RemoteDialog, remoteActions } from "./RemoteActions";
-import { Chevron, PaneEdge, Section, usePaneWidths } from "./SidePanel";
+import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, NO_REMOTE, RemoteDialog, remoteActions } from "./RemoteActions";
+import { PaneEdge, Section, usePaneWidths } from "./SidePanel";
 import { type Stash, type StashAction, StashButtons, StashDialog, StashList } from "./StashActions";
 import { SubmoduleActions, useSubmodules } from "./SubmoduleActions";
 import { type SyncHandle, SyncActions } from "./SyncActions";
@@ -104,6 +106,7 @@ import {
   readRemoteSnapshot,
   remoteBadges,
   remoteMutation,
+  remoteText,
   runFetch,
 } from "./remotes";
 import { planned } from "./rebase-steps";
@@ -138,7 +141,7 @@ import { startReading } from "./reading";
 import { isNearEnd } from "./scroll";
 import { SettingsButton } from "./SettingsDialog";
 import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
-import { shortcutOf, shortcutText } from "./shortcuts";
+import { shortcutOf, shortcutText, withShortcut } from "./shortcuts";
 
 type GraphState = Record<string, string>;
 
@@ -315,10 +318,8 @@ const STASH_WORDS = {
 type FileOfCommit = { path: string; pathBytes: number[]; commitId: string | null };
 
 const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
-/** Where the focus goes once the remotes have changed: the title of the section when it is folded. */
-function remotesButton() {
-  return document.querySelector<HTMLElement>("#remote-add") ?? document.querySelector<HTMLElement>(".remotes-group .reference-title");
-}
+/** Where the focus goes once the remotes have changed. */
+const remotesButton = () => document.getElementById("remote-add");
 
 const RECENT_REPOSITORIES_KEY = "gitmiro.recentRepositories";
 const held = trackHold(window);
@@ -483,7 +484,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // remote or fetch dialog, and the running or last fetch (one at a time, kept across views until dismissed).
   const [remotes, setRemotes] = useState<Remotes | null>(null);
   const [remotesError, setRemotesError] = useState<string | null>(null);
-  const [selectedRemote, setSelectedRemote] = useState<string | null>(null);
   const [remotePrompt, setRemotePrompt] = useState<RemotePrompt | null>(null);
   const [fetchPrompt, setFetchPrompt] = useState<FetchPrompt | null>(null);
   const [fetchRun, setFetchRun] = useState<FetchRun | null>(null);
@@ -1323,8 +1323,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     }
     setActivity(typeof done === "string" ? done : mutation.done);
     setRemotePrompt(null);
-    if (prompt.action === "add") setSelectedRemote(String(mutation.args.name));
-    if (prompt.action === "remove") setSelectedRemote(null);
     const opener = remoteOpenerRef.current;
     focusTargetRef.current = () => [opener, remotesButton()]
       .find((element) => element?.isConnected && !element.matches(":disabled"));
@@ -1487,8 +1485,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const branchesOf = (remote: Remote) => remoteReferences
     .filter(({ name }) => ownsRef(remote, `refs/remotes/${name}`) && holds(name.slice(remote.name.length + 1), refFilter));
 
-  // A sidebar reference: a click filters the history, the selected branch shows its details and actions.
-  function referenceItem(reference: GitReference) {
+  /** A sidebar reference: a click filters the history, its menu has its actions. `prefix`: what the row above it already says. */
+  function referenceItem(reference: GitReference, prefix = "") {
     const key = referenceKey(reference);
     const branch = branchByKey.get(key);
     // A double click opens the switch (or create-from-remote) confirmation; a click only filters.
@@ -1498,6 +1496,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         <button
           className={["reference-item", key === historyFilter && "reference-item-selected", branch?.current && "reference-item-current"].filter(Boolean).join(" ")}
           aria-pressed={key === historyFilter}
+          title={branch ? branchText(branch) : reference.name}
           onClick={() => setHistoryFilter(historyFilter === key ? "" : key)}
           onDoubleClick={(event) => {
             setHistoryFilter(key);
@@ -1506,19 +1505,16 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             }
           }}
         >
-          <span className="reference-dot" aria-hidden="true" />
-          <span className="reference-name">{reference.name}</span>
-          {branch && branchBadges(branch).map((badge) => <span className="branch-badge" key={badge}>{badge}</span>)}
+          <Icon name="branch" size={14} />
+          <span className="reference-name">
+            {prefix && <span className="visually-hidden">{prefix}</span>}
+            {reference.name.slice(prefix.length)}
+          </span>
+          {branch && branchBadges(branch).map((badge) => (
+            <span className={badge === "current" ? "branch-badge branch-badge-current" : "branch-badge"} key={badge}>{badge}</span>
+          ))}
+          {branch?.current && trackingState(branch) === "none" && !!remotes?.remotes.length && <span className="branch-badge">no upstream</span>}
         </button>
-        {key === historyFilter && branch && branches && (
-          <BranchDetails
-            branch={branch}
-            head={branches.head}
-            busy={branchBusy}
-            fetching={fetching}
-            onAction={(action, event) => openBranchDialog(action, branch, event.currentTarget)}
-          />
-        )}
       </li>
     );
   }
@@ -1704,11 +1700,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     });
   }
 
-  const actionsOfRemote = (remote: Remote) =>
-    remoteActions(remote, fetching, (action, opener) => openRemoteDialog(action, remote.name, opener), (opener) => openFetchDialog(remote.name, opener));
-
   function remoteMenu(remote: Remote): MenuGroups {
-    const [fetch, edit, remove] = actionsOfRemote(remote).map((action) => ({ ...action, blocked: action.blocked ?? branchBusy }));
+    const [fetch, edit, remove] = remoteActions(remote, fetching, (action, opener) => openRemoteDialog(action, remote.name, opener), (opener) => openFetchDialog(remote.name, opener))
+      .map((action) => ({ ...action, blocked: action.blocked ?? branchBusy }));
     return [[edit, { ...remove, danger: true }], [fetch]];
   }
 
@@ -2349,40 +2343,24 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           >
             <aside className="reference-sidebar" aria-label="Repository references">
               <div className="reference-filter">
-                <input
-                  id="reference-filter"
-                  type="search"
-                  aria-label="Filter refs"
-                  placeholder="Filter refs"
-                  value={refFilter}
-                  onChange={(event) => setRefFilter(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Escape") return;
-                    event.stopPropagation(); // the page would close the diff or the commit as well
-                    setRefFilter("");
-                    event.currentTarget.blur();
-                  }}
-                />
+                <label className="search-field">
+                  <Icon name="search" size={14} />
+                  <input
+                    id="reference-filter"
+                    type="search"
+                    aria-label="Filter refs"
+                    placeholder="Filter refs"
+                    value={refFilter}
+                    onChange={(event) => setRefFilter(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape") return;
+                      event.stopPropagation(); // the page would close the diff or the commit as well
+                      setRefFilter("");
+                      event.currentTarget.blur();
+                    }}
+                  />
+                </label>
               </div>
-              <section className="reference-group branch-head" aria-label="HEAD">
-                <h2>HEAD</h2>
-                {branches ? <p>{headText(branches.head)}</p> : !branchesError && <p className="muted">Reading the branches…</p>}
-                {branchesError && <>
-                  <p className="error-message" role="alert">Could not read the branches: {branchesError}</p>
-                  <button className="status-action" type="button" onClick={() => void loadBranches(repository.path)}>Reload branches</button>
-                </>}
-                {branches && (
-                  <button
-                    className="status-action"
-                    type="button"
-                    title={actionBlocker("create", null, branches.head) ?? undefined}
-                    disabled={branchBusy || actionBlocker("create", null, branches.head) !== null}
-                    onClick={(event) => openBranchDialog("create", null, event.currentTarget)}
-                  >
-                    New branch…
-                  </button>
-                )}
-              </section>
               <SyncActions
                 ref={syncRef}
                 path={repository.path}
@@ -2392,10 +2370,25 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 locked={opening || changingStatus || committing || !shown}
                 onNetwork={syncNetwork}
                 onFinished={syncFinished}
-                onPull={(branch, opener) => openBranchDialog("pull", branch, opener)}
               />
-              <Section label="Local branches" count={localReferences.length}>
-                <ul>{localReferences.map(referenceItem)}</ul>
+              <Section
+                className="branches-group"
+                label="Local branches"
+                count={localReferences.length}
+                action={{ label: "New branch…", title: withShortcut("Create a new branch", "branch"), ...commands.branch }}
+                always={
+                  <div className="branch-head">
+                    {/* The row of the current branch says it; there is none when HEAD is detached, or without any commit. */}
+                    {branches ? <p className={branches.head.state === "attached" ? "visually-hidden" : "muted"}>{headText(branches.head)}</p>
+                      : !branchesError && <p className="visually-hidden">Reading the branches…</p>}
+                    {branchesError && <>
+                      <p className="error-message" role="alert">Could not read the branches: {branchesError}</p>
+                      <button className="status-action" type="button" onClick={() => void loadBranches(repository.path)}>Reload branches</button>
+                    </>}
+                  </div>
+                }
+              >
+                <ul>{localReferences.map((reference) => referenceItem(reference))}</ul>
               </Section>
               <Section
                 className="remotes-group"
@@ -2403,6 +2396,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 // The filter keeps branches, which do not show as long as this is folded.
                 count={refFilter.trim() ? orphanReferences.length + (remotes?.remotes ?? []).flatMap(branchesOf).length : remotes?.remotes.length}
                 folded
+                action={{ id: "remote-add", label: "Add remote…", blocked: fetching ? FETCH_RUNNING : branchBusy || !remotes, run: (opener) => openRemoteDialog("add", null, opener) }}
                 always={<>
                   {fetchRun?.path === repository.path && (
                     <FetchPanel
@@ -2421,76 +2415,24 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   </>}
                 </>}
               >
-                <div className="branch-actions">
-                  <button
-                    id="remote-add"
-                    className="status-action"
-                    type="button"
-                    title={fetching ? FETCH_RUNNING : undefined}
-                    disabled={branchBusy || fetching || !remotes}
-                    onClick={(event) => openRemoteDialog("add", null, event.currentTarget)}
-                  >
-                    Add remote…
-                  </button>
-                  <button
-                    className="status-action"
-                    type="button"
-                    title={fetching ? FETCH_RUNNING : undefined}
-                    disabled={branchBusy || fetching || !remotes?.remotes.length}
-                    onClick={(event) => openFetchDialog(null, event.currentTarget)}
-                  >
-                    Fetch all…
-                  </button>
-                  <button
-                    className="status-action"
-                    type="button"
-                    title={fetching ? FETCH_RUNNING : "Fetch, then delete the local branches whose remote branch is gone"}
-                    disabled={branchBusy || fetching || !remotes?.remotes.length}
-                    onClick={(event) => void pruneBranches(event.currentTarget)}
-                  >
-                    Prune…
-                  </button>
-                  <button
-                    className="status-action"
-                    type="button"
-                    onClick={() => {
-                      void loadRemotes(repository.path);
-                      void loadBranches(repository.path);
-                    }}
-                  >
-                    Reload
-                  </button>
-                </div>
                 {!remotes && !remotesError && <p className="muted">Reading the remotes…</p>}
-                {remotes && !remotes.remotes.length && <p className="muted">No remote. Add one to fetch from it.</p>}
+                {remotes && !remotes.remotes.length && <p className="visually-hidden">No remote. Add one to fetch from it.</p>}
                 <ul>
                   {remotes?.remotes.map((remote) => (
                     <li key={remote.name} onContextMenu={(event) => openMenu(event, remote.name, remoteMenu(remote))}>
-                      <div className="reference-row">
-                        <button
-                          className={remote.name === selectedRemote ? "reference-item reference-item-selected" : "reference-item"}
-                          aria-expanded={remote.name === selectedRemote}
-                          onClick={() => setSelectedRemote(selectedRemote === remote.name ? null : remote.name)}
-                        >
-                          <span className="reference-name remote-name">{remote.name}</span>
-                          {remoteBadges(remote).map((badge) => <span className="branch-badge" key={badge}>{badge}</span>)}
-                        </button>
-                        <button
-                          className="reference-fold"
-                          type="button"
-                          aria-label={`Branches of ${remote.name}`}
-                          aria-expanded={!foldedRemotes.includes(remote.name)}
-                          onClick={() => setFoldedRemotes((folded) => folded.includes(remote.name) ? folded.filter((name) => name !== remote.name) : [...folded, remote.name])}
-                        >
-                          <Chevron open={!foldedRemotes.includes(remote.name)} />
-                        </button>
-                      </div>
-                      {remote.name === selectedRemote && (
-                        <RemoteDetails remote={remote} busy={branchBusy} actions={actionsOfRemote(remote)} />
-                      )}
+                      <button
+                        className="reference-item"
+                        aria-expanded={!foldedRemotes.includes(remote.name)}
+                        title={remoteText(remote)}
+                        onClick={() => setFoldedRemotes((folded) => folded.includes(remote.name) ? folded.filter((name) => name !== remote.name) : [...folded, remote.name])}
+                      >
+                        <Icon name="cloud" size={14} />
+                        <span className="reference-name remote-name">{remote.name}</span>
+                        {remoteBadges(remote).map((badge) => <span className="branch-badge" key={badge}>{badge}</span>)}
+                      </button>
                       {!foldedRemotes.includes(remote.name) && (
                         <ul className="remote-branches">
-                          {branchesOf(remote).map(referenceItem)}
+                          {branchesOf(remote).map((reference) => referenceItem(reference, `${remote.name}/`))}
                         </ul>
                       )}
                     </li>
@@ -2498,7 +2440,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 </ul>
                 {orphanReferences.length > 0 && <>
                   {remotes && <p className="muted">Remote-tracking branches of no listed remote:</p>}
-                  <ul>{orphanReferences.map(referenceItem)}</ul>
+                  <ul>{orphanReferences.map((reference) => referenceItem(reference))}</ul>
                 </>}
               </Section>
               <TagActions
@@ -2507,7 +2449,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 onCopy={(name) => void copy(name)}
                 path={repository.path}
                 filter={refFilter}
-                target={(!selectedStash && historyTargetCommit) || repository.history_head || ""}
                 refreshKey={repository.history_refs.references.filter((reference) => reference.kind === "tag").map((reference) => `${reference.name}:${reference.id}`).join("\n")}
                 selectedCommit={selectedHistoryCommit}
                 busy={branchBusy || fetching}
@@ -2531,13 +2472,10 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 stashes={stashes}
                 filter={refFilter}
                 selected={selectedStash}
-                busy={branchBusy}
-                blocked={nothingToStash}
                 onSelect={(stash) => {
                   selectCommit(stash?.id ?? null);
                   setActivity(stash ? `Showing stash ${stash.message}` : "");
                 }}
-                onStash={openStashDialog}
                 onMenu={(event, stash) => openMenu(event, stash.message, stashMenu(stash))}
               />
               <SubmoduleActions
@@ -2556,6 +2494,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 onFocus={(target) => { focusTargetRef.current = target; }}
                 onOpen={openSubmodule}
                 onMenu={openMenu}
+                onMenuUnder={openMenuUnder}
               />
             </aside>
             <PaneEdge side="left" widths={paneWidths} setWidths={setPaneWidths} />

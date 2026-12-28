@@ -12,7 +12,6 @@ import {
   outcomeText,
   progressText,
   retryable,
-  scopeText,
   shortId,
 } from "./remotes";
 import { showModal } from "./dialog";
@@ -20,7 +19,7 @@ import { showModal } from "./dialog";
 export const FETCH_RUNNING = "A fetch is running: wait for it to finish or cancel it.";
 export const NO_REMOTE = "Not available without a remote repository";
 
-/** What a remote offers, for its details and its menu, each with why it is refused. */
+/** What the menu of a remote offers, each with why it is refused. */
 export function remoteActions(remote: Remote, fetching: boolean, onAction: (action: RemoteAction, opener: HTMLElement) => void, onFetch: Run) {
   const blocked = (reason: string | null) => (fetching ? FETCH_RUNNING : reason);
   return [
@@ -28,31 +27,6 @@ export function remoteActions(remote: Remote, fetching: boolean, onAction: (acti
     { label: "Edit…", blocked: blocked(remote.edit_blocked), run: (opener: HTMLElement) => onAction("edit", opener) },
     { label: "Remove…", blocked: blocked(remote.remove_blocked), run: (opener: HTMLElement) => onAction("remove", opener) },
   ];
-}
-
-/** Shown under the selected remote of the sidebar: its settings, why an action is refused, and every action. */
-export function RemoteDetails({ remote, busy, actions }: { remote: Remote; busy: boolean; actions: ReturnType<typeof remoteActions> }) {
-  return (
-    <div className="branch-details remote-details" role="group" aria-label={`Remote ${remote.name}`}>
-      {remote.urls.length ? remote.urls.map((url) => <p key={url}>URL <code>{url}</code></p>) : <p>No URL.</p>}
-      {remote.push_urls.map((url) => <p key={url}>Push URL <code>{url}</code></p>)}
-      {remote.effective_urls && <p>Git contacts <code>{remote.effective_urls.join(", ")}</code> (rewritten by <code>insteadOf</code>)</p>}
-      <p>Refspecs {remote.refspecs.length ? remote.refspecs.map((spec) => <code key={spec}>{spec} </code>) : "none"}</p>
-      <p>Defined in {scopeText(remote.scopes)}. {remote.refs.length} remote-tracking ref{remote.refs.length === 1 ? "" : "s"}.</p>
-      {remote.prune_configured && <p className="muted">Its Git config asks to prune on every fetch; GitMiro prunes only when you tick Prune.</p>}
-      {remote.collides_with.length > 0 && <p>Its refs overlap those of {remote.collides_with.join(", ")}.</p>}
-      {remote.fetch_blocked && <p className="muted">Fetch refused: {remote.fetch_blocked}.</p>}
-      {remote.edit_blocked && <p className="muted">Edit refused: {remote.edit_blocked}.</p>}
-      {remote.remove_blocked && remote.remove_blocked !== remote.edit_blocked && <p className="muted">Remove refused: {remote.remove_blocked}.</p>}
-      <div className="branch-actions">
-        {actions.map(({ label, blocked, run }) => (
-          <button key={label} className="status-action" type="button" title={blocked ?? undefined} disabled={busy || blocked !== null} onClick={(event) => run(event.currentTarget)}>
-            {label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 /** An add, edit or remove dialog: what it was opened on, its fresh read (null while reading), and what was typed. */

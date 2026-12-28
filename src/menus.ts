@@ -1,6 +1,6 @@
 // Issue #73: what the menus offer, in the order of the Kotlin app. An entry has the words of the button that does the same, calls
 // the same function and is blocked for the same reason.
-import { type Branch, type BranchAction, type Commit, type Head, ACTION_LABELS, actionBlocker, branchActions, commitBlocker } from "./branches.ts";
+import { type Branch, type BranchAction, type Commit, type Head, ACTION_LABELS, actionBlocker, branchActions, commitBlocker, hasConfig } from "./branches.ts";
 import { type StatusEntry, type StatusGroup, fileDiscards, stageBlocker } from "./diff-selection.ts";
 
 /** What a choice does, given the control that the focus is on again. */
@@ -31,12 +31,12 @@ export function branchMenu(branch: Branch, head: Head, { busy, fetching, onActio
     };
   };
   return [
-    [entry("checkout"), entry("track"), entry("merge"), entry("rebase")],
+    [entry("checkout"), entry("track"), entry("create"), entry("merge"), entry("rebase")],
     [
       offered.includes("pull") && { label: "Push current to it…", blocked: head.state === "attached" ? busy || fetching : "No branch is checked out.", run: onPush },
       entry("pull"),
     ],
-    [entry("rename"), entry("upstream")],
+    [entry("rename"), entry("upstream"), hasConfig(branch) && entry("unupstream")],
     [entry("delete-remote", true), entry("delete", true)],
     [{ label: "Copy branch name", run: onCopy }],
   ];

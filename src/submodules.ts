@@ -1,4 +1,5 @@
 // Issue #69: what the page says of the submodules that `submodules.rs` lists, and what it can ask for them.
+import { shortId } from "./branches.ts";
 import { type StatusEntry, samePathBytes } from "./diff-selection.ts";
 
 export type Submodule = {
@@ -28,6 +29,9 @@ export const STATES = {
   changed: "It has changes of its own: open it to commit them.",
 };
 export type SubmoduleState = keyof typeof STATES;
+/** The letter that the Kotlin app shows after the name, that of what JGit calls missing, uninitialized, initialized or checked out
+ * at another revision. It does not know the conflicts. */
+export const LETTERS: Record<SubmoduleState, string> = { conflict: "C", "not in .gitmodules": "M", "not initialized": "U", "other commit": "R", changed: "I" };
 
 /** `changes` are the unstaged ones of the repository. */
 export function submoduleStates({ path_bytes, name, commit, initialized }: Submodule, changes: StatusEntry[]) {
@@ -41,6 +45,15 @@ export function submoduleStates({ path_bytes, name, commit, initialized }: Submo
   };
   return (Object.keys(states) as SubmoduleState[]).filter((state) => states[state]);
 }
+
+/** What a submodule is, in the tooltip of its row. */
+export const submoduleText = ({ path, url, commit }: Submodule, states: SubmoduleState[]) => [
+  path,
+  // What Git shows: `.gitmodules` can ask it to ignore the changes of a submodule.
+  ...states.length ? states.map((state) => STATES[state]) : ["Git shows no change in it."],
+  url && `URL ${url}`,
+  commit && `Recorded commit ${shortId(commit)}`,
+].filter(Boolean).join("\n");
 
 /** Those that are not here and that Git can download. */
 export const missing = (submodules: Submodule[]) =>
