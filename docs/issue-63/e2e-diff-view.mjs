@@ -10,11 +10,13 @@ import { STAGED, UNSTAGED, button, cdp, check, click, clickOn, closed, commit, c
 
 const named = (label) => `document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)})`;
 const file = (list, path) => `document.querySelector(${JSON.stringify(`${list} [aria-label="View diff for ${path}"]`)})`;
-const loaded = (path) => wait(`document.querySelector('.file-diff-heading h2')?.textContent===${JSON.stringify(path)}&&!/Loading/.test(document.querySelector('.file-diff-view').innerText)`);
+/** Nothing is being read, and the lines around the hunks are there: those up to 1000 px from the view come with the next frame. */
+const READY = `!/Loading/.test(document.querySelector('.file-diff-view').innerText)&&![...document.querySelectorAll('.diff-hunks-content > div:empty')].some((e)=>{const r=e.getBoundingClientRect(),v=e.closest('.diff-hunks').getBoundingClientRect();return r.bottom>v.top-1000&&r.top<v.bottom+1000})`;
+const loaded = (path) => wait(`document.querySelector('.file-diff-heading h2')?.textContent===${JSON.stringify(path)}&&${READY}`);
 async function open(list, path) { await clickOn(file(list, path)); if (!await loaded(path)) throw Error(`no diff of ${path}: ${await text(".history-panel")}`); }
 const choice = (label) => `[...document.querySelectorAll('.diff-choice label')].find((e)=>e.innerText.trim()===${JSON.stringify(label)})?.querySelector('input')`;
 const chosen = () => ev("return [...document.querySelectorAll('.diff-choice label')].filter((e)=>e.querySelector('input').checked).map((e)=>e.innerText.trim()).join()");
-async function choose(label) { await clickOn(choice(label)); await wait("!/Loading/.test(document.querySelector('.file-diff-view').innerText)"); }
+async function choose(label) { await clickOn(choice(label)); await wait(READY); }
 /** The lines shown, as `old new sign text`, a line of each side being joined by a bar. */
 const LINE = "((e)=>[...e.children].slice(1).map((c)=>c.textContent).join(' '))";
 const lines = (selector = ".diff-line") => ev(`return [...document.querySelectorAll(${JSON.stringify(selector)})].map(${LINE})`);
@@ -65,7 +67,8 @@ async function layoutsGroup() {
   check("a diff opens in one column, with its changes only", await chosen() === "Unified,Changes only" && !await has(".diff-row") && await ev("return document.querySelectorAll('.diff-hunk').length") === 3, await chosen());
   const words = (kind) => ev(`return [...new Set([...document.querySelectorAll('.syntax-${kind}')].map((e)=>e.textContent.trim()))]`);
   const keywords = await words("keyword");
-  check("the words of the language are colored, not those of a text or a name", ["public", "private", "readonly", "return", "string", "var"].every((word) => keywords.includes(word)) && !keywords.includes("for"), keywords.join());
+  check("the words of the language are colored, not those of a text or a name", ["public", "private", "readonly", "return", "string", "class"].every((word) => keywords.includes(word)) && !keywords.includes("for"), keywords.join());
+  check("nor those of what changed in a line, which are marked instead", !keywords.includes("var") && (await words("changed")).includes("var none ="), (await words("changed")).join());
   const comments = await words("comment");
   check("so are the comments, on several lines too", ["/* Prices are in cents:", "they are never rounded. */", "// no line"].every((comment) => comments.includes(comment)), comments.join(" "));
   await shot("unified");
