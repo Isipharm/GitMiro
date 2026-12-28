@@ -46,6 +46,7 @@
 .conflicted-files ul,
 .attention-card ul {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a long name does not widen it */
   gap: 4px;
   margin: 0;
   padding: 0;
@@ -75,24 +76,36 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-.conflicted-files button {
+.conflicted-files .commit-target-button[aria-pressed] {
   display: grid;
   min-width: 0;
   color: inherit;
 }
 
-.conflicted-files button > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* The folder gives its place up before the name does, as in the lists of the right column. */
+:is(.conflicted-files, .conflict-heading) code {
+  display: flex;
+  min-width: 0;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
   white-space: nowrap;
 }
 
-.conflicted-files button > :first-child {
-  color: var(--ink);
-  font-weight: 500;
+:is(.conflicted-files, .conflict-heading) code > span {
+  overflow: hidden;
+  flex: 0 1e6 auto;
+  color: inherit;
+  font-size: inherit;
+  text-overflow: ellipsis;
+}
+
+:is(.conflicted-files, .conflict-heading) code > :last-child {
+  flex-shrink: 1;
 }
 
 .conflict-count {
+  color: color-mix(in srgb, currentcolor 80%, var(--ink)); /* readable on the row that is open or pointed at */
   font-size: 11px;
 }
 
@@ -108,7 +121,7 @@
 }
 
 .operation-stopped .status-pane {
-  min-height: 0;
+  flex: none;
   gap: 14px;
   padding: 0;
   border: 0;
@@ -126,6 +139,7 @@
 
 .attention-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 14px;
   border: 1px solid var(--border);
@@ -203,28 +217,22 @@
   justify-content: flex-start;
 }
 
+/* A long path is cut, to keep the state and the buttons on its line; in a narrow window the buttons go under it. */
 .repository-view .conflict-heading h2 {
-  display: flex;
-  min-width: 0;
-  flex: 0 1 auto;
+  max-width: max(100% - 500px, 300px);
   margin: 0;
   font-family: inherit;
   font-size: 13px;
-  font-weight: 600;
 }
 
-.conflict-heading h2 > span {
-  overflow: hidden;
-  color: inherit;
-  font-size: inherit;
-  text-overflow: ellipsis;
-}
-
-/* The name stays, the folder is cut. */
-.conflict-heading h2 > .conflict-folder {
-  flex: 0 100 auto;
+.conflict-heading code {
   color: var(--ink-muted);
   font-weight: 400;
+}
+
+.conflict-heading code > :last-child {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .conflict-heading > .conflict-state {
@@ -233,7 +241,7 @@
   padding: 2px 8px;
   border-radius: 10px;
   color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
   white-space: nowrap;
 }
 
@@ -247,7 +255,6 @@
 
 .conflict-actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-left: auto;
@@ -442,7 +449,15 @@
 .conflict-text mark {
   border-radius: 3px;
   color: inherit;
-  background: color-mix(in srgb, var(--side) 34%, transparent);
+  background: color-mix(in srgb, var(--side) 28%, transparent);
+}
+
+/* On these stronger tints, only the color of the text is readable (4.5:1). */
+.conflict-picked::before,
+.conflict-kept::before,
+.conflict-picked .syntax-comment,
+.conflict-text mark * {
+  color: inherit;
 }
 
 .conflict-no-newline {
@@ -911,7 +926,7 @@
 }
 
 .rebase-steps [data-action="reword"] {
-  --tone: color-mix(in srgb, var(--accent), var(--success)); /* the blue that no token has */
+  --tone: color-mix(in srgb, var(--accent-ink), var(--success)); /* the blue that no token has */
 }
 
 .rebase-steps :is([data-action="squash"], [data-action="fixup"]) {
@@ -1292,9 +1307,9 @@
   }
 
   .operation-stopped > .status-column {
+    display: flex;
     grid-area: 2 / 1;
     max-height: none;
-    flex-direction: column;
     padding: 12px;
     border-right: 1px solid var(--divider);
   }

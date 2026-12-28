@@ -124,7 +124,7 @@ export function ConflictedFiles({ repository, files, left, shown, blocks, counts
             <li className={resolved ? "conflict-resolved" : undefined} key={fileKey(file.path_bytes)} onContextMenu={(event) => onMenu(event, file)}>
               <Icon name={resolved ? "done" : "warning"} />
               <button className="commit-target-button" type="button" aria-pressed={fileKey(file.path_bytes) === fileKey(shown)} title={`${file.path}\n${conflictText(file)}`} onClick={() => onOpen(file)}>
-                <span>{file.path}</span>
+                <FilePath path={file.path} />
                 <span className="conflict-count">{resolved ? "Resolved" : !blocks ? "Conflict" : blocks === 1 ? "1 conflict" : `${blocks} conflicts`}</span>
               </button>
             </li>

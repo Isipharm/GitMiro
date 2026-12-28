@@ -29,6 +29,7 @@ import {
   toggleSide,
   wholeChoice,
 } from "./conflict-blocks";
+import { FilePath } from "./ChangedFiles";
 import { type FileDiff, LineText } from "./DiffView";
 import { Icon } from "./icons";
 import type { MenuGroups } from "./menus";
@@ -194,10 +195,10 @@ export function ConflictView({ path, names, hint, color, diff, blocks, draft, bu
   if (ready && !work) setWork({ token: ready.token, ...restoreDraft(draft, ready.chunks), warned: false });
   const [confirming, setConfirming] = useState<string | null>(null);
   // Set by an action that removes the focused control: the first of these places takes the focus once rendered.
-  const focusRef = useRef<string | null>(null);
+  const focusRef = useRef<string[]>([]);
   useEffect(() => {
-    if (focusRef.current) document.querySelector<HTMLElement>(focusRef.current)?.focus();
-    focusRef.current = null;
+    focusRef.current.map((place) => document.querySelector<HTMLElement>(place)).find(Boolean)?.focus();
+    focusRef.current = [];
   });
   useEffect(() => {
     if (ready && work) onDraft({ chunks: JSON.stringify(ready.chunks), choices: work.choices, edited: work.edited });
@@ -227,7 +228,6 @@ export function ConflictView({ path, names, hint, color, diff, blocks, draft, bu
   const lineCount = !text ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
   const left = edited === null ? choices.filter((choice) => !choice).length : 0;
   const results = useMemo(() => (ready && work ? resultLines(ready.chunks, choices) : []), [ready, work?.choices]);
-  const folder = path.slice(0, path.lastIndexOf("/") + 1);
 
   const whole = (label: string, which: "current" | "incoming" | "current-incoming") => (
     <button className="button button-secondary" type="button" disabled={busy || edited !== null} onClick={() => change(() => list.map((block) => wholeChoice(block, which)))}>
@@ -299,7 +299,7 @@ export function ConflictView({ path, names, hint, color, diff, blocks, draft, bu
           <Icon name="arrow_back" size={16} />
         </button>
         <h2 id="conflict-blocks-title" tabIndex={-1} title={path}>
-          <span className="conflict-folder">{folder}</span><span>{path.slice(folder.length)}</span>
+          <FilePath path={path} />
         </h2>
         <span className={work && !left ? "conflict-state conflict-state-done" : "conflict-state"} role="status">
           {!work ? diff && "1 conflict" : !left ? "Resolved" : list.length === 1 ? "1 conflict" : `${left} of ${list.length} conflicts left`}
@@ -362,7 +362,7 @@ export function ConflictView({ path, names, hint, color, diff, blocks, draft, bu
                   disabled={busy}
                   onClick={() => {
                     setWork({ ...work, edited: null, warned: false });
-                    focusRef.current = ".conflict-edit, .conflict-chunks input:not(:disabled)";
+                    focusRef.current = [".conflict-edit", ".conflict-chunks input:not(:disabled)"];
                   }}
                 >
                   Discard edits
@@ -426,7 +426,7 @@ export function ConflictView({ path, names, hint, color, diff, blocks, draft, bu
               autoFocus
               onClick={() => {
                 setConfirming(null);
-                focusRef.current = "#conflict-apply";
+                focusRef.current = ["#conflict-apply"];
               }}
             >
               Cancel
