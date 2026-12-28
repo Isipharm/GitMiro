@@ -173,7 +173,8 @@ async function historyGroup() {
   const total = 1 + COMMITS + 2;
   const first = await rows(), hollow = first.filter((row) => row.startsWith("o "));
   check("the first page has one row for a stash", first.length === 498 && hollow.join() === "o [stash] On (no branch): recent", `${first.length} rows, ${hollow}`);
-  while (await ev(`return !!${button(".history-panel", "Load older commits")}`)) { const count = (await rows()).length; await click(button(".history-panel", "Load older commits")); await wait(`document.querySelectorAll('.commit-list li').length>${count}`); }
+  const more = "document.querySelector('.load-more')"; // « Loading… » meanwhile
+  while (await ev(`return !!${more}`)) { const count = (await rows()).length; await click(more); await wait(`document.querySelectorAll('.commit-list li').length>${count}`); }
   const all = await rows();
   check("every commit is there once, page after page, with both stashes", all.length === total && new Set(all).size === total && all.at(-1) === "Base", `${all.length} rows`);
   check("each stash is just above the commit it was made on", all[all.indexOf("o [stash] On (no branch): old") + 1] === "Commit 20" && all[all.indexOf("o [stash] On (no branch): recent") + 1] === "Commit 900", all.slice(-24, -20).join());

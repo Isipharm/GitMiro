@@ -70,9 +70,9 @@ note("keyboard: the history list scroller is not trapped (focus leaves .commit-h
 
 // Contrast of key text colors against their effective background
 const contrast = await ev(`
-  const parse=c=>c.match(/[\\d.]+/g).map(Number);
+  const context=new OffscreenCanvas(1,1).getContext('2d',{willReadFrequently:true}),parse=c=>{context.clearRect(0,0,1,1);context.fillStyle=c;context.fillRect(0,0,1,1);const [r,g,b,a]=context.getImageData(0,0,1,1).data;return [r,g,b,a/255]};
   const lum=([r,g,b])=>{const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b)};
-  const bgOf=e=>{while(e){const c=getComputedStyle(e).backgroundColor; const p=parse(c); if(p.length<4||p[3]>0.5) return p.slice(0,3); e=e.parentElement} return [255,255,255]};
+  const bgOf=e=>{while(e){const c=getComputedStyle(e).backgroundColor; const p=parse(c); if(p[3]>0.5) return p.slice(0,3); e=e.parentElement} return [255,255,255]};
   const rows=[];
   for(const [name,sel] of [['commit subject','.commit-subject'],['commit meta','.commit-meta'],['repo path','.repository-path'],['status kind','.status-kind'],['branch label','.branch-label'],['status count','.status-count'],['ref item','.reference-item'],['heading h2','.reference-group h2']]){
     const e=document.querySelector(sel); if(!e) continue;
@@ -90,9 +90,9 @@ for (const scheme of ["light", "dark"]) {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
   await sleep(200);
   const c = await ev(`
-    const parse=c=>c.match(/[\\d.]+/g).map(Number);
+    const context=new OffscreenCanvas(1,1).getContext('2d',{willReadFrequently:true}),parse=c=>{context.clearRect(0,0,1,1);context.fillStyle=c;context.fillRect(0,0,1,1);const [r,g,b,a]=context.getImageData(0,0,1,1).data;return [r,g,b,a/255]};
     const lum=([r,g,b])=>{const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b)};
-    const bgOf=e=>{while(e){const c=getComputedStyle(e).backgroundColor; const p=parse(c); if(p.length<4||p[3]>0.5) return p.slice(0,3); e=e.parentElement} return [255,255,255]};
+    const bgOf=e=>{while(e){const c=getComputedStyle(e).backgroundColor; const p=parse(c); if(p[3]>0.5) return p.slice(0,3); e=e.parentElement} return [255,255,255]};
     const worst=[]; for(const e of document.querySelectorAll('.commit-meta,.repository-path,.status-kind,.muted,.reference-item,.commit-subject,.status-action,.branch-label,.ref-chip,.button-primary')){const fg=parse(getComputedStyle(e).color).slice(0,3),bg=bgOf(e);const l1=lum(fg),l2=lum(bg);worst.push((Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05))}
     return Math.round(Math.min(...worst)*100)/100`);
   note(`contrast (${scheme} scheme): lowest ratio over common text classes >= 4.5`, c >= 4.5, `${c}:1`);

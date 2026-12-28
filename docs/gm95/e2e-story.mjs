@@ -346,7 +346,7 @@ try {
   check("Shift+Tab reaches Prune", (await active()) === "fetch-prune");
   const refsBefore = git("for-each-ref");
   await press("Escape");
-  check("cancel before launch: closed, focus back, nothing fetched", await closed() && (await active()) === "Fetch all…" && git("for-each-ref") === refsBefore);
+  check("cancel before launch: closed, focus back, nothing fetched", await closed() && (await active()) === "Fetch" && git("for-each-ref") === refsBefore);
 
   // 5. Fetch all with prune: rewritten, custom and negative refspecs, refused remotes, an authentication failure.
   before = local();
