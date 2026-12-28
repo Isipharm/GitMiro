@@ -21,6 +21,8 @@ export type Choices = Array<BlockChoice | null>;
 export type Resolution = { kind: "blocks"; choices: Choices } | { kind: "text"; text: string };
 export type WholeChoice = "current" | "incoming" | "current-incoming" | "incoming-current" | "neither";
 export type Side = "current" | "incoming";
+export const SIDES = ["current", "incoming"] as const;
+export const OTHER_SIDE: Record<Side, Side> = { current: "incoming", incoming: "current" };
 
 export const WHOLE_CHOICES: Array<[WholeChoice, string]> = [
   ["current", "Current"],
@@ -59,16 +61,66 @@ export function choiceLabel(block: ConflictBlock, choice: BlockChoice | null) {
   return whole?.[1] ?? "Selected lines";
 }
 
-/** Keeps or drops one line. A side that starts being kept goes after the other one, as in Kotlin; dropping the last
- * kept line makes the block undecided again, never "neither", which only its own button decides. */
-export function toggleLine(choice: BlockChoice | null, side: Side, index: number): BlockChoice | null {
+/** Keeps these lines of a side, the other side staying as it is. A side that starts being kept goes after the other one, as in
+ * Kotlin; without any line left the block is undecided again, never "neither", which only its own item decides. */
+function keepLines(choice: BlockChoice | null, side: Side, lines: number[]): BlockChoice | null {
   const base = choice ?? { current: [], incoming: [], incoming_first: false };
-  const lines = base[side];
-  const next = lines.includes(index) ? lines.filter((line) => line !== index) : [...lines, index].sort((a, b) => a - b);
-  const other = side === "current" ? base.incoming : base.current;
-  if (!next.length && !other.length) return null;
-  const incoming_first = lines.length ? base.incoming_first : (side === "current") === other.length > 0;
-  return { ...base, [side]: next, incoming_first };
+  const others = base[OTHER_SIDE[side]].length > 0;
+  if (!lines.length && !others) return null;
+  return { ...base, [side]: lines, incoming_first: base[side].length ? base.incoming_first : (side === "current") === others };
+}
+
+/** Keeps or drops one line. */
+export function toggleLine(choice: BlockChoice | null, side: Side, index: number): BlockChoice | null {
+  const lines = choice?.[side] ?? [];
+  return keepLines(choice, side, lines.includes(index) ? lines.filter((line) => line !== index) : [...lines, index].sort((a, b) => a - b));
+}
+
+/** How much of a side is kept. `null`: it has no line and the other one is kept, which tells nothing of it. */
+export function sideState(block: ConflictBlock, choice: BlockChoice | null, side: Side): "all" | "some" | "none" | null {
+  const kept = choice?.[side].length ?? 0;
+  if (kept) return kept < block[side].length ? "some" : "all";
+  if (block[side].length || !choice) return "none";
+  return choice[OTHER_SIDE[side]].length ? null : "all";
+}
+
+/** Keeps a whole side, or drops it once it is kept whole. */
+export function toggleSide(block: ConflictBlock, choice: BlockChoice | null, side: Side): BlockChoice | null {
+  const all = sideState(block, choice, side) === "all";
+  // To keep a side that has no line is to leave out the lines of the other one.
+  if (!block[side].length) return all ? null : wholeChoice(block, "neither");
+  return keepLines(choice, side, all ? [] : every(block[side]));
+}
+
+/** The same for all the blocks at once. */
+export function fileState(blocks: ConflictBlock[], choices: Choices, side: Side): "all" | "some" | "none" {
+  const states = blocks.map((block, index) => sideState(block, choices[index], side)).filter((state) => state !== null);
+  if (states.length && states.every((state) => state === "all")) return "all";
+  return states.some((state) => state !== "none") ? "some" : "none";
+}
+
+export function toggleFile(blocks: ConflictBlock[], choices: Choices, side: Side): Choices {
+  const all = fileState(blocks, choices, side) === "all";
+  const next = blocks.map((block, index) => {
+    const state = sideState(block, choices[index], side);
+    return state === null || (state === "all") !== all ? choices[index] : toggleSide(block, choices[index], side);
+  });
+  // The side has no line anywhere, and the other one is kept.
+  return next.some((choice, index) => choice !== choices[index]) ? next : blocks.map((block) => wholeChoice(block, side));
+}
+
+/** The part of a line that the one at the same place on the other side does not have, from one character to another. `null` for a
+ * line that has nothing else, or nothing of its own. */
+export function changedPart(line: string, other: string | undefined): [number, number] | null {
+  if (other === undefined || line === other) return null;
+  const most = Math.min(line.length, other.length);
+  let start = 0, end = 0;
+  while (start < most && line[start] === other[start]) start++;
+  while (end < most - start && line[line.length - 1 - end] === other[other.length - 1 - end]) end++;
+  // Never one half of a character that takes two.
+  if (/[\uD800-\uDBFF]$/.test(line.slice(0, start))) start--;
+  if (/^[\uDC00-\uDFFF]/.test(line.slice(line.length - end))) end--;
+  return start < line.length - end && (line.slice(0, start) + line.slice(line.length - end)).trim() ? [start, line.length - end] : null;
 }
 
 export type ResultLine = { text: string; block: number | null } | { undecided: number };

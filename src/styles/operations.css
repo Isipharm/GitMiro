@@ -205,72 +205,75 @@
   }
 }
 
-.conflict-preview {
-  display: grid;
-  min-height: 0;
-  flex: 1;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  overflow: auto;
-  padding: 10px 14px;
+/* A file in conflict: the lines of both sides, then the result under them. */
+.conflict-view {
+  --conflict-incoming: var(--success);
 }
 
-.conflict-version {
+.conflict-heading {
+  justify-content: flex-start;
+}
+
+.repository-view .conflict-heading h2 {
   display: flex;
   min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  flex: 0 1 auto;
+  margin: 0;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
 }
 
-.conflict-version > header {
+.conflict-heading h2 > span {
+  overflow: hidden;
+  color: inherit;
+  font-size: inherit;
+  text-overflow: ellipsis;
+}
+
+/* The name stays, the folder is cut. */
+.conflict-heading h2 > .conflict-folder {
+  flex: 0 100 auto;
+  color: var(--ink-muted);
+  font-weight: 400;
+}
+
+.conflict-heading > .conflict-state {
+  --tone: var(--status-conflicting);
+
+  padding: 2px 8px;
+  border-radius: 10px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  white-space: nowrap;
+}
+
+.conflict-heading > .conflict-state:empty {
+  display: none;
+}
+
+.conflict-heading > .conflict-state-done {
+  --tone: var(--success);
+}
+
+.conflict-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px;
-  border-bottom: 1px solid var(--border);
+  gap: 6px;
+  margin-left: auto;
 }
 
-.conflict-version h3 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 12px;
+.conflict-actions .button {
+  min-height: 32px;
 }
 
-.conflict-version > pre {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-  margin: 0;
-  padding: 10px;
-  color: var(--ink);
-  font: 11px/1.55 var(--mono);
-  white-space: pre;
-}
-
-.conflict-version > p {
-  padding: 10px;
-}
-
-/* GM-80: the whole-side previews, then the block resolver, scroll together. */
-.conflict-view {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  overflow: auto;
-}
-
-.conflict-view .conflict-preview {
-  flex: none;
-  overflow: visible;
-}
-
-.conflict-view .conflict-version > pre {
-  max-height: 220px;
+.conflict-heading .status-action,
+.conflict-block-actions {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border: 0;
 }
 
 .conflict-note {
@@ -280,51 +283,177 @@
 }
 
 .conflict-blocks {
-  margin: 0 14px 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.conflict-blocks-header,
-.conflict-result > header,
-.conflict-block > header {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-}
-
-.conflict-blocks h3 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 12px;
-}
-
-.conflict-blocks-header p {
-  margin: 0 auto 0 0;
-  color: var(--ink-muted);
-  font-size: 12px;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow-y: auto; /* in a low window, where the two halves keep a few lines each */
 }
 
 .conflict-chunks {
-  overflow-x: auto;
-  padding: 8px 0;
+  min-height: 130px;
+  flex: 3 1 0;
+  overflow-y: auto;
+}
+
+/* The two sides, half and half. */
+.conflict-block-sides,
+.conflict-preview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.conflict-block-sides > * {
+  min-width: 0;
+}
+
+.conflict-block-sides > :nth-child(2),
+.conflict-preview > :nth-child(2) {
+  border-left: 1px solid var(--divider);
+}
+
+.conflict-side-current {
+  --side: var(--conflict-current);
+}
+
+.conflict-side-incoming {
+  --side: var(--conflict-incoming);
+}
+
+.conflict-heads {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--surface-window);
+}
+
+.conflict-head {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 0 8px;
+  padding-right: 8px;
+  color: color-mix(in srgb, var(--side) 40%, var(--ink));
+  background: color-mix(in srgb, var(--side) 10%, transparent);
+  font-weight: 500;
+}
+
+.conflict-head > :is(label, h3) {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-self: stretch;
+  align-items: center;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.conflict-head > h3 {
+  padding-left: 12px;
+}
+
+.conflict-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--side);
+}
+
+.conflict-side-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Without blocks: the two versions, as they are. */
+.conflict-preview {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+
+.conflict-preview > .conflict-head {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  padding: 0;
+  background: none;
+}
+
+.conflict-preview > .conflict-head > h3 {
+  min-height: 36px;
+}
+
+.conflict-preview > .conflict-head > .status-action {
+  margin-right: 8px;
+}
+
+.conflict-preview > .conflict-head > :is(pre, p) {
+  overflow: auto;
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--divider);
+  color: var(--ink);
+  font: 11px/1.7 var(--mono);
+  tab-size: 4;
+}
+
+.conflict-view input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin: 0 9px;
+  accent-color: var(--side);
 }
 
 .conflict-line {
-  display: block;
+  display: flex;
   min-height: 1.7em;
-  padding: 0 10px;
   color: var(--ink);
   font: 11px/1.7 var(--mono);
-  white-space: pre;
+  counter-increment: line;
 }
 
 .conflict-common .conflict-line {
+  padding-left: 32px;
+}
+
+/* Far from the screen, a line only keeps its place. */
+.conflict-common .conflict-line,
+.conflict-preview-lines .conflict-line {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.7em;
+}
+
+.conflict-line::before {
+  width: 5ch;
+  flex: none;
+  margin-right: 12px;
   color: var(--ink-muted);
+  content: counter(line);
+  text-align: right;
+}
+
+.conflict-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.conflict-text .diff-text {
+  padding: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.conflict-text mark {
+  border-radius: 3px;
+  color: inherit;
+  background: color-mix(in srgb, var(--side) 34%, transparent);
 }
 
 .conflict-no-newline {
@@ -332,159 +461,200 @@
   font-style: italic;
 }
 
+/* The lines of the two sides are the rows of one grid: a long one that wraps keeps the others face to face. */
 .conflict-block {
-  margin: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface-window);
+  padding: 2px 0;
 }
 
-.conflict-block-undecided {
-  border-color: var(--status-conflicting);
-}
-
-.conflict-block > header strong {
-  color: var(--ink);
-  font-size: 12px;
-}
-
-.conflict-block-state {
-  margin-right: auto;
-  color: var(--ink-muted);
-  font-size: 11px;
-}
-
-.conflict-block-undecided .conflict-block-state {
-  color: var(--status-conflicting);
-}
-
-.conflict-block-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.conflict-block-actions [aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--ink);
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.conflict-block-sides {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.conflict-block > .conflict-block-sides {
+  grid-template-rows: repeat(var(--rows), minmax(26px, auto));
 }
 
 .conflict-side {
-  min-width: 0;
-  overflow-x: auto;
-  padding-bottom: 6px;
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+  background: color-mix(in srgb, var(--side) 6%, transparent);
 }
 
-.conflict-side + .conflict-side {
-  border-left: 1px solid var(--border);
-}
-
-.conflict-side h4 {
-  margin: 0;
-  padding: 4px 10px;
-  color: var(--ink-muted);
+.conflict-block-head {
+  display: flex;
+  align-items: center;
+  color: color-mix(in srgb, var(--side) 40%, var(--ink));
+  background: color-mix(in srgb, var(--side) 20%, transparent);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
-.conflict-side-current .conflict-pick {
-  background: var(--diff-removed);
-}
-
-.conflict-side-incoming .conflict-pick {
-  background: var(--diff-added);
+.conflict-block-head > label {
+  display: flex;
+  min-height: 26px;
+  flex: 1;
+  align-items: center;
 }
 
 .conflict-pick {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
+  align-items: baseline;
+  padding: 3px 8px 3px 0;
+  background: color-mix(in srgb, var(--side) 12%, transparent);
 }
 
-.conflict-pick input {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  margin: 3px 0 0;
-  accent-color: var(--accent);
+.conflict-pick::before {
+  order: 1;
 }
 
-.conflict-pick:has(input:checked) {
-  box-shadow: inset 3px 0 var(--accent);
+.conflict-pick > .conflict-text {
+  order: 2;
 }
 
-.conflict-empty-side {
-  margin: 0;
-  padding: 0 10px;
-  font-size: 11px;
+.conflict-pick > input {
+  align-self: center;
+}
+
+.conflict-pick.conflict-picked {
+  background: color-mix(in srgb, var(--side) 26%, transparent);
+}
+
+.conflict-block-head.conflict-picked {
+  background: color-mix(in srgb, var(--side) 34%, transparent);
+}
+
+.conflict-view label:has(input:enabled) {
+  cursor: pointer;
+}
+
+/* On what is pointed at or has the focus. */
+@media (hover: hover) {
+  .conflict-head:not(:hover, :focus-within) > .conflict-keep,
+  .conflict-block-head:not(:hover, :focus-within) > .conflict-block-actions {
+    opacity: 0;
+  }
 }
 
 .conflict-result {
+  display: flex;
+  min-height: 110px;
+  flex: 2 1 0;
+  flex-direction: column;
   border-top: 1px solid var(--border);
 }
 
-.conflict-result > header span {
+.conflict-result > header {
+  display: flex;
+  min-height: 36px;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
+}
+
+.repository-view .conflict-result h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.conflict-result > header > span {
   margin-right: auto;
+  color: var(--ink-muted);
   font-size: 11px;
 }
 
-.conflict-preview-lines {
-  max-height: 360px;
+.conflict-result > header > .conflict-edited {
+  color: var(--status-conflicting);
+}
+
+.conflict-result .button {
+  min-height: 28px;
+}
+
+.conflict-locked {
+  flex: none;
+  margin: 0;
+  padding: 6px 16px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--status-conflicting) 40%, transparent);
+}
+
+.conflict-preview-lines,
+.conflict-edit-lines {
+  min-height: 0;
+  flex: 1;
   overflow: auto;
-  padding: 8px 0;
-  background: var(--surface-window);
-  counter-reset: result-line;
-}
-
-.conflict-preview-lines > .conflict-line::before {
-  display: inline-block;
-  width: 5ch;
-  margin-right: 10px;
-  color: var(--ink-muted);
-  content: counter(result-line);
-  counter-increment: result-line;
-  text-align: right;
-}
-
-.conflict-preview-lines > .conflict-undecided::before {
-  content: "";
+  counter-reset: line;
 }
 
 .conflict-kept {
-  background: var(--accent-soft);
+  background: var(--diff-added);
 }
 
 .conflict-undecided {
-  color: var(--status-conflicting);
+  padding: 2px 16px;
+  color: var(--ink-muted);
+  background: color-mix(in srgb, var(--status-conflicting) 12%, transparent);
   font-style: italic;
 }
 
-.conflict-edit {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 260px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 0 0 8px 8px;
-  color: var(--ink);
+/* The numbers beside the text, which is as high as its lines: the two scroll together. */
+.conflict-edit-lines {
+  display: flex;
+  align-items: flex-start;
+}
+
+.conflict-edit-lines > pre {
+  position: sticky;
+  left: 0;
+  min-width: 5ch;
+  flex: none;
+  margin: 0;
+  padding-right: 12px;
+  color: var(--ink-muted);
   background: var(--surface-window);
   font: 11px/1.7 var(--mono);
-  resize: vertical;
+  text-align: right;
+}
+
+.conflict-edit {
+  min-width: 0;
+  min-height: 100%;
+  flex: 1 0 auto;
+  padding: 0 12px 0 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--ink);
+  background: none;
+  font: 11px/1.7 var(--mono);
+  resize: none;
   tab-size: 4;
+  field-sizing: content;
 }
 
 .conflict-edit:focus-visible,
 .conflict-preview-lines:focus-visible {
   outline: 2px solid var(--accent-ink);
   outline-offset: -2px;
+}
+
+/* "File deleted on one side", with the sign of the original app. */
+.deletion-dialog > .icon {
+  float: left;
+  padding: 10px;
+  margin-right: 12px;
+  border-radius: 50%;
+  color: var(--status-conflicting);
+  background: color-mix(in srgb, var(--status-conflicting) 14%, transparent);
+}
+
+.deletion-dialog > h2 {
+  min-height: 40px;
+  align-content: center;
+}
+
+.deletion-dialog > div {
+  clear: both;
 }
 
 .conflict-confirm p {

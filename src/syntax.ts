@@ -210,6 +210,16 @@ function startsInside(text: string, open: string, close: string): boolean {
     && !BEFORE_STRING.test(before) && !(open === "`" && /\w$/.test(before)); // html`…`
 }
 
+/** The part of a line from one character to another, with its colors. */
+export function tokensBetween(tokens: Token[], from: number, to: number): Token[] {
+  let at = 0;
+  return tokens.flatMap(({ text, kind }) => {
+    const part = text.slice(Math.max(0, from - at), Math.max(0, to - at));
+    at += text.length;
+    return part ? [{ text: part, kind }] : [];
+  });
+}
+
 /** The tokens of each line of a hunk of the file `path`. */
 export function highlight({ old_start, lines }: Hunk, path: string): Token[][] {
   const language = LANGUAGES.get(/\.[^.]*$/.exec(path)?.[0].toLowerCase() ?? "")?.();
