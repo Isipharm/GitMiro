@@ -2,7 +2,7 @@
 // undone, and moving the current branch to it, on a real Tauri executable and real Git repositories (harness of GM-112).
 // Usage: node docs/issue-60/e2e-commit-actions.mjs <exe> <out-dir> [commit|conflicts|reset]
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, act, alerted, banner, box, branch, button, check, choose, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, last, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, act, alerted, banner, box, branch, button, check, choose, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, id, last, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
 
 const DETAILS = ".commit-details", ACTIONS = ".commit-actions";
 const GO = ["Checkout", "Check out commit"], NEW = ["New branch from here…", "Create and switch"], PICK = ["Cherry-pick", "Cherry-pick commit"],
@@ -92,7 +92,7 @@ async function conflictsGroup() {
   }
 
   await ask(first, REVERT); await confirm(REVERT); await closed();
-  await click(button(".operation-banner", "Resolve conflicts")); await wait("document.querySelector('.conflict-blocks')");
+  await click(id("operation-resolve")); await wait("document.querySelector('.conflict-blocks')");
   await click(button("[aria-label='Incoming side']", "Keep incoming")); await wait(`document.querySelector('${DIALOG}')`); await click(button(`${DIALOG} footer`, "Keep incoming")); await closed();
   const continued = await act("continue");
   check("resolved then continued, the commit is there", last(repo) === "Revert \"First\" < Second" && content(repo, "f.txt") === "base\n" && state(repo) === "", `${last(repo)} / ${continued}`);

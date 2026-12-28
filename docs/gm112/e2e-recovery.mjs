@@ -158,7 +158,7 @@ async function commitsGroup() {
   await ev(`${composerButton}.click()`);
   check("commit prepared, then a merge started in a terminal on the same HEAD: refused, with its reason", await wait("/merge is in progress/i.test(document.querySelector('.commit-composer')?.innerText)") && head(repo) === base, await composerAlert());
   check("that refusal changed nothing: HEAD, refs, reflog, index, files, markers, messages, configuration", same(ready, repo), changed(ready[0], snapshot(repo)));
-  check("the page then shows the merge and its Continue", await wait("/Merge in progress/.test(document.querySelector('.operation-banner')?.innerText)") && await wait(enabled("composer-continue")));
+  check("the page then shows the merge and its Continue", await wait("/Merge in progress/.test(document.querySelector('.operation-banner')?.innerText)") && await wait(enabled("operation-continue")));
   await shot("commit-refused-merge-unseen");
   check("Continue still makes the merge commit", /Merge completed/.test(await act("continue")) && git(repo, "rev-list", "--parents", "-n", "1", "HEAD").split(" ").length === 3);
 
@@ -334,9 +334,9 @@ async function mergeGroup() {
   check("restart: opening and reopening changed nothing in Git", changed(before, snapshot(repo)) === "", changed(before, snapshot(repo)));
 
   await ev(`${labelled("Resolve a.txt")}?.click()??document.getElementById('operation-resolve').click()`);
-  await wait("document.querySelector('.conflict-block-actions button')");
-  await click(button(".conflict-block-actions", "Incoming"));
-  await click(button(".conflict-result", "Apply resolution"));
+  await wait(h.keeps("incoming"));
+  await click(h.keeps("incoming"));
+  await click(button(".conflict-result", "Mark as resolved"));
   await click(button("dialog[open]", "Write and stage"));
   check("ConflictResolver: the file is written and staged, the count follows, HEAD stays", await wait("/1 conflict\\b/.test(document.querySelector('.operation-banner').innerText)")
     && readFileSync(join(repo, "a.txt"), "utf8") === "topic\n" && git(repo, "diff", "--name-only", "--diff-filter=U") === "c.txt" && head(repo) === before.head);
@@ -445,13 +445,13 @@ async function stopsGroup() {
     const twice = create(`same-file-${reload}-${again}`, { "a.txt": "base\n" });
     git(twice, "switch", "-q", "-c", "topic"); commit(twice, "First", { "a.txt": "first\n" }); commit(twice, "Second", { "a.txt": "second\n" });
     git(twice, "switch", "-q", "main"); commit(twice, "Main", { "a.txt": "main\n" }); git(twice, "switch", "-q", "topic"); run(twice, ["rebase", "main"]);
-    await openRepository(twice); await press("operation-resolve"); await wait("document.querySelector('.conflict-block-actions button')");
-    await click(button(".conflict-block-actions", "Incoming")); await click(button(".conflict-result", "Edit result"));
-    await ev("document.querySelector('.conflict-result textarea').focus()"); await cdp("Input.insertText", { text: "typed for the first step" });
+    await openRepository(twice); await press("operation-resolve"); await wait(h.keeps("incoming"));
+    await click(h.keeps("incoming"));
+    await wait("document.querySelector('.conflict-edit')"); await ev("document.querySelector('.conflict-edit').focus()"); await cdp("Input.insertText", { text: "typed for the first step" });
     const typed = await wait("/Edited by hand/.test(document.querySelector('.conflict-result').innerText)");
     run(twice, ["rebase", "--skip"]);
     const second = "/second/.test(document.querySelector('.conflict-chunks')?.innerText)";
-    if (reload) { await press("conflict-reload"); await wait(second); }
+    if (reload) { await h.openMore(".conflict-heading"); await h.choose("Reload conflict"); await wait(second); }
     refocus(); await wait("/Step 2 of 2/.test(document.querySelector('.operation-banner')?.innerText)");
     if (again) refocus();
     check(`a hand-edited resolution is not carried to the next step on the same file${name}`,
@@ -550,7 +550,7 @@ async function sequencesGroup() {
   run(reverts, ["revert", "-n", r1, r2]);
   for (const repo of [picks, reverts]) {
     await openRepository(repo);
-    check(`--no-commit ${repo === picks ? "cherry-pick" : "revert"} sequence: explained, no action, no commit`, /started with --no-commit/.test(await banner()) && await actions() === "" && !await has("#commit-message") && !await has("#composer-continue"), flat(await banner()).slice(0, 200));
+    check(`--no-commit ${repo === picks ? "cherry-pick" : "revert"} sequence: explained, no action, no commit`, /started with --no-commit/.test(await banner()) && await actions() === "" && !await has("#commit-message") , flat(await banner()).slice(0, 200));
   }
 }
 

@@ -2,7 +2,7 @@
 // repository (harness of GM-112). The page's own focus listener is called, as Tauri does: the desktop keeps its focus.
 // Usage: node docs/issue-77/e2e-conflict-focus.mjs <exe> <out-dir>
 import { fileURLToPath } from "node:url";
-import { button, cdp, check, click, commit, create, ev, gainFocus, git, ipc, main, openRepository, run, shot, sleep, text, wait, write } from "../gm112/harness.mjs";
+import { button, cdp, check, click, commit, create, ev, gainFocus, git, ipc, keeps, main, openRepository, run, shot, sleep, text, wait, write } from "../gm112/harness.mjs";
 
 const file = (path) => `document.querySelector(${JSON.stringify(`[aria-label="View diff for ${path}"]`)})`;
 const RESOLVER = "document.querySelector('.conflict-blocks')";
@@ -45,7 +45,7 @@ async function conflict() {
   await shot("conflict-opened-with-focus");
 
   if (await ev(`return !${RESOLVER}`)) { await click("document.querySelector('#diff-back')"); await click(file("conflict.txt")); await wait(RESOLVER); }
-  await click(button(".conflict-block-actions", "Current"));
+  await click(keeps("current"));
   const chosen = await text(".conflict-blocks");
   await ev(`${RESOLVER}.dataset.kept="yes"`);
   await focusWindow();

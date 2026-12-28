@@ -98,7 +98,7 @@ async function conflictsGroup() {
   check("nothing can be stashed before it is resolved, and the page says why", await ev(`return ${STASH}.disabled&&${STASH}.title`) === "Resolve and stage the conflicts first" && await ev(`return ${button(SIDE, "Stash all…")}.title`) === "Resolve and stage the conflicts first");
   await shot("stash-conflict");
   await click(named("View diff for conflict.txt"));
-  check("both sides are there to choose from", await wait("document.querySelector('.conflict-blocks')") && /ours/.test(await text("[aria-label='Current side']")) && /stashed/.test(await text("[aria-label='Incoming side']")), await text(".conflict-preview"));
+  check("both sides are there to choose from", await wait("document.querySelector('.conflict-blocks')") && /ours/.test(await text(".conflict-block .conflict-side-current")) && /stashed/.test(await text(".conflict-block .conflict-side-incoming")), await text(".conflict-block"));
   await click(button("[aria-label='Incoming side']", "Keep incoming")); await wait("document.querySelector('dialog[open]')"); await click(button("dialog[open] footer", "Keep incoming")); await closed();
   check("resolved, the changes are those of the stash", await wait(`document.querySelector(${JSON.stringify(`${STAGED} li`)})`) && content(repo, "conflict.txt") === "stashed\n" && await wait(`!${STASH}.disabled`), state(repo));
 

@@ -6,7 +6,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, alerted, app, branch, button, cdp, check, choose, clickOn as click, closed, commit, create, env, escape, ev, gainFocus, git, head, id, ipc, key, listing, main, openMenu, openMore, openRepository, run, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, alerted, app, branch, button, cdp, check, choose, clickOn as click, closed, commit, create, env, escape, ev, gainFocus, git, head, id, ipc, keeps, key, listing, main, openMenu, openMore, openRepository, run, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
 // One file for each Git process that the app starts, and none for those of this script.
 const traces = join(work, "traces");
@@ -123,7 +123,7 @@ async function operationsGroup() {
   const lock = join(repo, ".git", "index.lock"), held = bannerSays("index.lock exists");
   writeFileSync(lock, ""); await gainFocus(); await wait(held); await calm();
   await shows("the end of a lock that the return to the window had shown", () => rmSync(lock), `!(${held})`);
-  await click(id("operation-resolve")); await click(button(".conflict-block-actions", "Incoming")); await click(button(".conflict-result", "Edit result"));
+  await click(id("operation-resolve")); await click(keeps("incoming")); await click("document.querySelector('.conflict-edit')");
   await wait("document.activeElement.className==='conflict-edit'"); await cdp("Input.insertText", { text: "by hand" });
   const resolution = "const {value,selectionStart}=document.activeElement;return value+'|'+selectionStart", typed = await ev(resolution);
   await shows("a file made while a conflict is resolved", () => write(repo, "beside.txt", "x\n"), `/beside\\.txt/.test(document.querySelector(${JSON.stringify(UNSTAGED)}).innerText)`);

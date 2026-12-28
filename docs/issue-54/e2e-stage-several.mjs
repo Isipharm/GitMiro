@@ -4,7 +4,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { button, cdp, check, click, closed, commit, create, escape, ev, git, has, key, main, openRepository, run, shot, sleep, text, wait, work, write } from "../gm112/harness.mjs";
+import { button, cdp, check, click, closed, commit, create, escape, ev, git, has, id, keeps, key, main, openRepository, run, shot, sleep, text, wait, work, write } from "../gm112/harness.mjs";
 
 const [CTRL, SHIFT] = [2, 8];
 const STAGED = "[aria-label='Staged changes']", UNSTAGED = "[aria-label='Unstaged changes']";
@@ -116,22 +116,24 @@ async function mergeGroup() {
   const before = conflict();
   await openRepository(repo);
   await click(file(UNSTAGED, "conflict.txt"));
-  await click(button(".conflict-block-actions", "Current"));
+  await click(keeps("current"));
   const resolver = await text(".conflict-blocks");
-  await mouse(row(UNSTAGED, "local.txt"), CTRL); await mouse(row(UNSTAGED, "conflict.txt"), CTRL); await mouse(row(UNSTAGED, "nested/"), CTRL); await mouse(row(UNSTAGED, "new.txt"), CTRL);
-  check("a conflict and a nested repository are not selected with the others", await marked(UNSTAGED) === "local.txt,new.txt" && / Stage 2 files$/.test(await heading(UNSTAGED)), await marked(UNSTAGED));
+  await click(id("diff-back")); // the files in conflict took the place of the lists
+  await mouse(row(UNSTAGED, "local.txt"), CTRL); await mouse(row(UNSTAGED, "nested/"), CTRL); await mouse(row(UNSTAGED, "new.txt"), CTRL);
+  check("a nested repository is not selected with the others, and the conflicts are apart", await marked(UNSTAGED) === "local.txt,new.txt" && / Stage 2 files$/.test(await heading(UNSTAGED)), await marked(UNSTAGED));
   await mouse(row(UNSTAGED, "new.txt"), CTRL); await mouse(row(UNSTAGED, "local.txt"), CTRL);
   await click(button(UNSTAGED, "Stage all"));
-  check("Stage all leaves the conflict and the nested repository", await said("Staged 2 files") && index(repo) === "conflict.txt,local.txt,merged.txt,new.txt,second.txt" && await listed(STAGED) === "local.txt,merged.txt,new.txt" && await listed(UNSTAGED) === "conflict.txt,nested/,second.txt", `${index(repo)} / ${await listed(UNSTAGED)}`);
+  check("Stage all leaves the conflict and the nested repository", await said("Staged 2 files") && index(repo) === "conflict.txt,local.txt,merged.txt,new.txt,second.txt" && await listed(STAGED) === "local.txt,merged.txt,new.txt" && await listed(UNSTAGED) === "conflict.txt,second.txt,nested/", `${index(repo)} / ${await listed(UNSTAGED)}`);
   check("the conflict and the merge are as they were", conflict() === before && git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD") === git(repo, "rev-parse", "topic"));
-  check("the resolution being prepared stays open, with its choices", await text(".conflict-blocks") === resolver && resolver.length > 0);
+  await click(file(UNSTAGED, "conflict.txt")); await wait("document.querySelector('.conflict-blocks')");
+  check("the resolution being prepared is there again, with its choices", await text(".conflict-blocks") === resolver && resolver.length > 0);
   check("only conflicts left: Stage all is off", await ev(`return ${button(UNSTAGED, "Stage all")}.disabled`));
   await shot("stage-all-merge");
   await click(button(STAGED, "Unstage all"));
   check("Unstage all keeps the conflict and the merge", await said("Unstaged 3 files") && conflict() === before && await listed(STAGED) === "" && git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD") === git(repo, "rev-parse", "topic"));
 
   // The other ways to settle a conflict change the status through the same code.
-  await click(button(".conflict-result", "Apply resolution")); await click(button("dialog[open]", "Write and stage")); await closed();
+  await click(button(".conflict-result", "Mark as resolved")); await click(button("dialog[open]", "Write and stage")); await closed();
   check("the resolution prepared before is written and staged", await wait(`!${row(UNSTAGED, "conflict.txt")}`) && git(repo, "diff", "--name-only", "--diff-filter=U") === "second.txt" && readFileSync(join(repo, "conflict.txt"), "utf8") === "ours\n");
   await click(file(UNSTAGED, "second.txt"));
   await click(button(".file-diff-view", "Keep incoming")); await click(button("dialog[open]", "Keep incoming")); await closed();

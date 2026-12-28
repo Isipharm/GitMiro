@@ -248,15 +248,14 @@ async function commitGroup() {
   await shows("a stash, with its new files", COMMIT, ["- src 2", "  A new.ts", "  - ui 1", "    M App.tsx"]);
 }
 
-/** A conflict, a nested repository and a submodule in a folder. */
+/** A conflict, a nested repository and a submodule in a folder. The conflict is that of a stash: those of a merge are apart (issue #111). */
 async function merge() {
   const both = (value) => ({ "src/conflict.txt": value });
   const repo = create("merge", { ...both("base\n"), "src/local.txt": "base\n", "src/deep/other.txt": "base\n" });
   const module = create("module", { "file.txt": "base\n" });
   git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", module, "src/sub"); commit(repo, "Submodule", {});
-  git(repo, "switch", "-qc", "topic"); commit(repo, "Topic", both("theirs\n"));
-  git(repo, "switch", "-q", "main"); commit(repo, "Ours", both("ours\n"));
-  run(repo, ["merge", "topic"]);
+  write(repo, "src/conflict.txt", "theirs\n"); git(repo, "stash"); commit(repo, "Ours", both("ours\n"));
+  run(repo, ["stash", "pop"]);
   write(repo, "src/local.txt", "changed\n"); write(repo, "src/deep/other.txt", "changed\n");
   commit(join(repo, "src/sub"), "Moved", { "file.txt": "changed\n" });
   mkdirSync(join(repo, "src/nested")); git(join(repo, "src/nested"), "init", "-q");
@@ -274,7 +273,7 @@ async function merge() {
   await openMenu(target(UNSTAGED, "src")); await choose(`Stage ${but}`);
   check("the folder is staged but the conflict and the nested repository", await said("Staged 3 files of src") && index(repo) === "src/conflict.txt,src/deep/other.txt,src/local.txt,src/sub", index(repo));
   await shows("which stay in the list", UNSTAGED, ["- src 2", "  U conflict.txt", "  A nested/"]);
-  check("the conflict and the merge are as they were; nothing left to stage in the folder", unmerged() === before && !!git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD") && (await offered(UNSTAGED, "src")).startsWith(`Stage ${but} (), `) && !await has(".status-column [role=alert]"));
+  check("the conflict is as it was; nothing left to stage in the folder", unmerged() === before && (await offered(UNSTAGED, "src")).startsWith(`Stage ${but} (), `) && !await has(".status-column [role=alert]"));
   await mouse(target(UNSTAGED, "src/conflict.txt"));
   check("the conflict opens from the tree", await wait("document.querySelector('.conflict-blocks')"));
   write(repo, "src/conflict.txt", "settled\n");

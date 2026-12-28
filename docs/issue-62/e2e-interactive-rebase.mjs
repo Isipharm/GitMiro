@@ -2,7 +2,7 @@
 // and real Git repositories (harness of GM-112). The mouse is the one of the WebView's DevTools, never that of the desktop.
 // Usage: node docs/issue-62/e2e-interactive-rebase.mjs <exe> <out-dir> [steps|stops]
 import { fileURLToPath } from "node:url";
-import { DIALOG, UNSTAGED, act, alerted, banner, box, button, cdp, check, choose as pick, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, key, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, UNSTAGED, act, alerted, banner, box, button, cdp, check, choose as pick, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, id, key, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
 
 const ACTIONS = ".commit-actions", LIST = `${DIALOG} .rebase-steps`, ACTION = "Interactive rebase…", CONFIRM = button(DIALOG, "Rebase commits");
 const short = (id) => id.slice(0, 7);
@@ -115,7 +115,7 @@ async function stopsGroup() {
   };
   check("a commit that conflicts stops it", await conflicting() && await listed(UNSTAGED) === "Conflicting f.txt" && await alerted() === "", await listed(UNSTAGED));
   await shot("conflict");
-  await click(button(".operation-banner", "Resolve conflicts")); await wait("document.querySelector('.conflict-blocks')");
+  await click(id("operation-resolve")); await wait("document.querySelector('.conflict-blocks')");
   await click(button("[aria-label='Incoming side']", "Keep incoming")); await wait(`document.querySelector('${DIALOG}')`); await click(button(`${DIALOG} footer`, "Keep incoming")); await closed();
   const resolved = await act("continue");
   check("resolved and continued, the rest follows", messages(repo, base) === "Five | Two\n\nWhy two" && content(repo, "f.txt") === "five\n" && content(repo, "one.txt") === "One\n" && content(repo, "three.txt") === null, `${messages(repo, base)} / ${resolved}`);

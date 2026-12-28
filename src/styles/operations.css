@@ -168,19 +168,8 @@
   white-space: nowrap;
 }
 
-.attention-card .status-file > :last-child {
-  overflow: hidden;
-  flex: 0 1 auto;
+.attention-card code > :last-child {
   font-weight: 500;
-  text-overflow: ellipsis;
-}
-
-/* The name stays, the folder is cut. */
-.attention-folder {
-  overflow: hidden;
-  flex: 0 100 auto;
-  color: var(--ink-muted);
-  text-overflow: ellipsis;
 }
 
 .attention-card .button {
@@ -618,6 +607,7 @@
 }
 
 .conflict-edit {
+  width: auto;
   min-width: 0;
   min-height: 100%;
   flex: 1 0 auto;
@@ -639,8 +629,13 @@
 }
 
 /* "File deleted on one side", with the sign of the original app. */
+.deletion-dialog {
+  width: min(480px, calc(100% - 48px));
+}
+
 .deletion-dialog > .icon {
   float: left;
+  box-sizing: content-box;
   padding: 10px;
   margin-right: 12px;
   border-radius: 50%;
@@ -650,6 +645,7 @@
 
 .deletion-dialog > h2 {
   min-height: 40px;
+  margin: 0 0 12px;
   align-content: center;
 }
 
@@ -801,30 +797,133 @@
   color: var(--status-conflicting);
 }
 
-.rebase-steps {
-  overflow: auto;
-  max-height: 45vh;
-  font-size: 12px;
+/* An interactive rebase takes the page under the tabs, as in the original app. Its buttons are at the top, beside the title. */
+.branch-dialog.rebase-dialog {
+  inset: 48px 0 0;
+  overflow: hidden;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-window);
 }
 
-.rebase-steps li {
-  border-radius: 4px;
+.rebase-dialog > form {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  overflow-y: auto; /* in a low window */
+}
+
+.rebase-dialog > form > * {
+  flex: none;
+  margin: 0;
+  padding: 0 18px;
+}
+
+/* Beside the buttons. */
+.rebase-dialog > form > :first-child {
+  min-height: 52px;
+  box-sizing: border-box;
+  padding: 18px 270px 8px 18px;
+}
+
+.rebase-dialog > form > .rebase-steps {
+  min-height: 140px;
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 18px 12px;
+  border: 0;
+  background: none;
+}
+
+.rebase-dialog #branch-body {
+  max-width: 100ch;
+  color: var(--ink-muted);
+}
+
+.rebase-dialog > form > :is(p, .amend-option, .branch-error) {
+  padding-block: 4px;
+}
+
+.rebase-dialog > form > :last-child {
+  position: absolute;
+  top: 12px;
+  right: 18px;
+  padding: 0;
+  background: var(--surface-window);
+}
+
+.rebase-labels,
+.rebase-dialog .rebase-steps li {
+  display: grid;
+  grid-template-columns: 16px 96px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+}
+
+.rebase-dialog .rebase-labels {
+  margin-top: 8px;
+  padding: 14px 32px 8px;
+  border-top: 1px solid var(--divider);
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.rebase-labels > :first-child {
+  grid-column: 2;
+}
+
+.rebase-dialog .rebase-steps li {
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 6px 14px;
+  border-radius: 12px;
+}
+
+.rebase-steps li:is(:hover, :focus-within) {
+  background: var(--surface-hover);
 }
 
 .rebase-steps .rebase-dragged {
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
+/* Each action has its color. */
 .rebase-steps select {
-  width: 92px;
+  --tone: var(--success);
+
+  width: 96px;
   min-height: 28px;
-  padding: 2px 6px;
+  padding: 2px 6px 2px 10px;
+  border-radius: 8px;
+  color: var(--tone);
+  font-size: 13px;
+  font-weight: 500;
+  text-transform: lowercase;
 }
 
-.rebase-steps span,
-.rebase-steps textarea {
-  flex: 1;
-  min-width: 0;
+.rebase-steps [data-action="reword"] {
+  --tone: color-mix(in srgb, var(--accent), var(--success)); /* the blue that no token has */
+}
+
+.rebase-steps :is([data-action="squash"], [data-action="fixup"]) {
+  --tone: var(--status-conflicting);
+}
+
+.rebase-steps [data-action="edit"] {
+  --tone: var(--accent-ink);
+}
+
+.rebase-steps [data-action="drop"] {
+  --tone: var(--error);
 }
 
 .rebase-steps span {
@@ -834,12 +933,17 @@
 }
 
 .rebase-steps textarea {
+  min-height: 40px;
+  max-height: 30vh;
+  box-sizing: border-box;
   resize: vertical;
+  field-sizing: content;
 }
 
-.rebase-steps li code {
-  flex: none;
+.rebase-dialog .rebase-steps li code {
   color: var(--ink-muted);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .rebase-steps .rebase-dropped {
@@ -848,7 +952,7 @@
 }
 
 .rebase-handle {
-  padding: 2px 6px;
+  padding: 2px 0;
   border: 0;
   border-radius: 4px;
   color: var(--ink-muted);
@@ -914,7 +1018,7 @@
   color: var(--tone);
 }
 
-.operation-more {
+.operation-toggle.operation-more {
   display: grid;
   width: 30px;
   height: 34px;

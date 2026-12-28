@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, gitConfig, head, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, gitConfig, head, id, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, write } from "../gm112/harness.mjs";
 
 const MERGE = button(".branch-details", "Merge into current…");
 const FAST = box("Fast-forward"), ASIDE = box("autostash");
@@ -62,7 +62,7 @@ async function conflictsGroup() {
   check("aborted, everything is as before", head(repo) === before && state(repo) === "" && !existsSync(join(repo, ".git", "MERGE_HEAD")), aborted);
 
   await ask("topic"); await confirm(); await closed();
-  await click(button(".operation-banner", "Resolve conflicts")); await wait("document.querySelector('.conflict-blocks')");
+  await click(id("operation-resolve")); await wait("document.querySelector('.conflict-blocks')");
   await click(button("[aria-label='Incoming side']", "Keep incoming")); await wait(`document.querySelector('${DIALOG}')`); await click(button(`${DIALOG} footer`, "Keep incoming")); await closed();
   const continued = await act("continue");
   check("resolved then continued, the merge commit is there", await wait("/Merge branch 'topic' into main/.test(document.querySelector('.commit-list')?.innerText)") && last(repo) === "Merge branch 'topic' into main < Main work < Topic work" && content(repo, "f.txt") === "topic\n", `${last(repo)} / ${continued}`);

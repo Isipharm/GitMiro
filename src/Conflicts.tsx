@@ -2,6 +2,7 @@
 // do, and the list beside an open file. Their rows have the keys and the menu of the other lists of files.
 import { invoke } from "@tauri-apps/api/core";
 import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
+import { FilePath } from "./ChangedFiles";
 import { type ConflictBlocks, blocksOf } from "./conflict-blocks";
 import { type StatusEntry, fileKey } from "./diff-selection";
 import { Icon } from "./icons";
@@ -47,12 +48,12 @@ export function Attention({ files, hint, resolved, busy, onOpen, onStage, onMenu
         {files.length > 0 && <>
           <ul aria-label="Files in conflict" onKeyDown={moveFocus}>
             {files.map((file) => {
-              const key = fileKey(file.path_bytes), name = file.path.lastIndexOf("/") + 1;
+              const key = fileKey(file.path_bytes);
               return (
                 <li key={key} onContextMenu={(event) => onMenu(event, file)}>
-                  <span className="visually-hidden">Conflicting</span>
+                  <span className="status-kind visually-hidden">Conflicting</span>
                   <button id={`diff-unstaged-${key}`} className="commit-target-button status-file" type="button" aria-label={`View diff for ${file.path}`} title={file.path} onClick={() => onOpen(file)}>
-                    <span className="attention-folder">{file.path.slice(0, name)}</span><span>{file.path.slice(name)}</span>
+                    <FilePath path={file.path} />
                   </button>
                   <span className="status-actions">
                     <button className="status-action" type="button" data-group="unstaged" aria-label={`Stage resolution for ${file.path}`} disabled={busy} onClick={() => onStage(file)}>Stage resolution</button>

@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, head, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, head, id, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, write } from "../gm112/harness.mjs";
 
 const REBASE = button(".branch-details", "Rebase current onto it…"), ASIDE = box("autostash");
 const ask = (name) => askBranch(name, REBASE, "Rebase branch");
@@ -63,7 +63,7 @@ async function conflictsGroup() {
 
   git(repo, "reset", "-q", "--hard", before); await openRepository(repo);
   await ask("topic"); await confirm(); await closed();
-  await click(button(".operation-banner", "Resolve conflicts")); await wait("document.querySelector('.conflict-blocks')");
+  await click(id("operation-resolve")); await wait("document.querySelector('.conflict-blocks')");
   write(repo, "f.txt", "both\n"); git(repo, "add", "f.txt"); await openRepository(repo);
   const continued = await act("continue");
   check("resolved then continued, the rebase ends", log(repo) === "Second,First,Topic work,Base" && content(repo, "f.txt") === "both\n" && state(repo) === "", `${log(repo)} / ${continued}`);

@@ -70,6 +70,7 @@ export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: bo
   }
 
   return <>
+    <div className="rebase-labels" aria-hidden="true"><span>Action</span><span>Commit</span><span>Hash</span></div>
     <ol className="operation-list rebase-steps" aria-label="Commits to make again, the oldest first"
       onPointerMove={drag} onLostPointerCapture={() => setDragged(null)}>
       {steps.map((step, index) => {
@@ -94,6 +95,7 @@ export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: bo
             </button>
             <select
               aria-label={`What becomes of “${name}”`}
+              data-action={action}
               value={action}
               disabled={busy}
               onChange={(event) => change(id, { action: event.target.value as StepAction })}
@@ -105,7 +107,7 @@ export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: bo
             {action === "reword"
               ? <textarea
                 aria-label={`New message of “${name}”`}
-                rows={3}
+                rows={2}
                 value={newMessage ?? message}
                 disabled={busy}
                 onChange={(event) => change(id, { newMessage: event.target.value })}
