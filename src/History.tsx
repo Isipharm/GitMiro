@@ -29,7 +29,7 @@ export type HistoryCommit = {
 };
 
 /** What the filters of the history keep: the commits of a branch, those of an author, those of the last days. */
-export type Filters = { branch?: GitReference; author?: string; days?: number };
+type Filters = { branch?: GitReference; author?: string; days?: number };
 
 const LANE = 18;
 const ROW = { spaced: 40, compact: 34 };
@@ -161,6 +161,8 @@ export function CommitHistory({ repository, selected, stashes, kept, filters, on
   const head = status.head.state === "detached" ? "HEAD" : repository.branch;
   const changes = [...status.staged, ...status.unstaged];
   const pending = PENDING[status.operation.kind] ?? (changes.length ? "Uncommitted changes" : null);
+  // Without any change, the graph has no lane from their row to the last commit of the branch.
+  const linked = headId && (changes.length > 0 || commits[0]?.id === headId);
   const shownResult = search.search?.results[search.search.current]?.id;
 
   const pill = (title: string, all: string, chosen: string | undefined, choices: () => MenuItem[]) => (
@@ -222,7 +224,7 @@ export function CommitHistory({ repository, selected, stashes, kept, filters, on
             <button className="pending-row" type="button" aria-pressed={!selected} onClick={onChanges} onContextMenu={onChangesMenu}>
               <svg className="commit-graph" aria-hidden="true">
                 <g>
-                  {headId && <path d={`M ${LANE} ${height / 2 + 5} V ${height}`} stroke={colors[0]} />}
+                  {linked && <path d={`M ${LANE} ${height / 2 + 5} V ${height}`} stroke={colors[0]} />}
                   <circle className="graph-pending" cx={LANE} cy={height / 2} r="5" stroke={colors[0]} />
                 </g>
               </svg>

@@ -2386,6 +2386,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 busy={branchBusy || fetching}
                 onNavigate={(_refname, commitId) => {
                   setHistoryFilter("");
+                  setOtherFilters({});
                   selectCommit(commitId);
                   if (repository.commits.some((commit) => commit.id === commitId)) {
                     setActivity(`Showing tag target commit ${commitId}`);

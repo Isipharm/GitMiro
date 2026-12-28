@@ -5,7 +5,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, UNSTAGED, alerted, branch, cdp, check, choose, chooseOn, clickOn as click, commit, create, escape, ev, flat, gainFocus, git, has, head, key, main, menu, openMenu, openRepository, run, said, shot, sleep, text, theme, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, UNSTAGED, alerted, branch, button, cdp, check, choose, chooseOn, clickOn as click, commit, create, escape, ev, flat, gainFocus, git, has, head, key, main, menu, openMenu, openRepository, run, said, shot, sleep, text, theme, wait, write } from "../gm112/harness.mjs";
 import { rowMenu } from "../gm112/row-menu.mjs";
 
 const PENDING = "document.querySelector('.pending-row')", LIST = "document.querySelector('.commit-history')";
@@ -73,6 +73,10 @@ async function changes() {
   check("HEAD, which has no branch, is named on its commit", await wait(`${li("On main")}?.querySelector('.ref-current')?.innerText==='HEAD'`));
   git(repo, "checkout", "-q", "--ours", "a.txt"); git(repo, "add", "a.txt"); await gainFocus();
   check("with nothing left to commit it still shows", await wait("document.querySelector('.pending-counts')?.innerText.trim()===''") && await ev(`return ${PENDING}.innerText.trim()`) === "Pending changes to rebase");
+  // Its line needs the lane that the graph only keeps for changes.
+  git(repo, "rebase", "--abort"); git(repo, "switch", "-qc", "newer", "main"); commit(repo, "Newer", { "d.txt": "1\n" }); git(repo, "switch", "-q", "main");
+  run(repo, ["merge", "--no-commit", "--no-ff", "-s", "ours", "topic"]); await gainFocus();
+  check("without any change, no line goes to a commit that is not its own", await wait(`${PENDING}?.innerText.trim()==='Pending changes to merge'&&${li("Newer")}`) && await lines(PENDING) === "" && await lane("Newer") === 18, await lines(PENDING));
   check("no error", !/could not|error/i.test(await alerted()), await alerted());
 }
 
@@ -85,7 +89,7 @@ function commitAgo(repo, message, days, author) {
 
 async function filters() {
   const repo = create("project", { "f.txt": "1\n" });
-  commitAgo(repo, "Long ago", 400, "Ann"); git(repo, "branch", "start");
+  commitAgo(repo, "Long ago", 400, "Ann"); git(repo, "branch", "start"); git(repo, "tag", "old");
   commitAgo(repo, "Last month", 20, "Bob"); commitAgo(repo, "This week", 3, "Ann"); git(repo, "branch", "topic"); commitAgo(repo, "Today", 0, "Bob");
   git(repo, "switch", "-q", "topic"); commitAgo(repo, "Today on topic", 0, "Ann"); git(repo, "switch", "-q", "main"); write(repo, "f.txt", "2\n");
   await openRepository(repo);
@@ -115,6 +119,9 @@ async function filters() {
   check("they stay when a diff opens then closes", await kept() === "Today" && await ev(`return ${pill("Filter by author")}.innerText`) === "Bob");
   await filtered("Filter by author", "Any author"); await filtered("Filter by date", "Any date");
   check("and go one after the other", await kept() === all, await kept());
+  await filtered("Filter by author", "Bob"); await filtered("Filter by date", "Last 7 days");
+  await click("document.querySelector('.tag-group .reference-item')"); await click(button(DIALOG, "Show commit in history"));
+  check("the commit of a tag shows whatever the filters were", await wait("document.querySelector('.commit-details h2')?.textContent==='Long ago'") && await kept() === all, await kept());
   await filtered("Filter by author", "Ann"); await openRepository(repo);
   check("a repository that is opened again has none", await kept() === all, await kept());
 }
@@ -140,7 +147,7 @@ async function graph() {
   const from = await place(EDGE);
   await mouse("mousePressed", from); await mouse("mouseMoved", { x: from.x + 70, y: from.y }, { buttons: 1 }); await mouse("mouseMoved", { x: from.x + 140, y: from.y }, { buttons: 1 }); await mouse("mouseReleased", { x: from.x + 140, y: from.y });
   check("its edge gives it another width", await width() === "220 px", await width());
-  check("all of it then shows, without a bar", await wait(`${BAR}.scrollWidth<=${BAR}.clientWidth&&${BAR}.scrollLeft===0`, 3000) && await moved(li("Commit 39")) === 0, await shift());
+  check("all of it then shows, without a bar", await wait(`${BAR}.scrollWidth<=${BAR}.clientWidth&&${LIST}.style.getPropertyValue('--graph-shift')==='0px'`, 3000) && await moved(li("Commit 39")) === 0, await shift());
   await shot("graph-wide");
   await ev(`${EDGE}.focus()`); await key("ArrowLeft", "ArrowLeft", 37);
   check("so does the keyboard", await width() === "204 px", await width());

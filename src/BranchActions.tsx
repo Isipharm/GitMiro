@@ -1,6 +1,4 @@
-import type { MouseEvent } from "react";
 import {
-  ACTION_LABELS,
   type Branch,
   type BranchAction,
   type BranchInput,
@@ -27,33 +25,6 @@ export type BranchPrompt = BranchRequest & BranchInput & {
   /** The confirmed action failed (the repository was reloaded): a new read and confirmation are needed. */
   error: string | null;
 };
-
-type OnAction = (action: BranchAction, event: MouseEvent<HTMLButtonElement>) => void;
-
-/** Each action, disabled with its reason when there is one. */
-export function ActionButtons({ actions, blocker, busy, onAction }: {
-  actions: BranchAction[];
-  blocker: (action: BranchAction) => string | null;
-  busy: boolean;
-  onAction: OnAction;
-}) {
-  return (
-    <div className="branch-actions">
-      {actions.map((action) => (
-        <button
-          key={action}
-          className="status-action"
-          type="button"
-          title={blocker(action) ?? undefined}
-          disabled={busy || blocker(action) !== null}
-          onClick={(event) => onAction(action, event)}
-        >
-          {ACTION_LABELS[action]}…
-        </button>
-      ))}
-    </div>
-  );
-}
 
 const TITLES: Record<BranchAction, (name: string) => string> = {
   checkout: (name) => `Switch to ${name}?`,
