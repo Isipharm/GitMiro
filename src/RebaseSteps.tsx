@@ -10,7 +10,8 @@ import { STEP_LABELS, type Step, type StepAction, canJoin, stepsBlocker, subject
 export function RebaseProgress({ progress, shown, onShow }: { progress: Progress; shown: boolean; onShow: (shown: boolean) => void }) {
   const { total, done, first, commits } = progress;
   const currentRef = useRef<HTMLLIElement>(null);
-  useEffect(() => currentRef.current?.scrollIntoView({ block: "nearest" }), [shown, done]);
+  // In braces: the WebView may return a promise, which React would take for what undoes the effect.
+  useEffect(() => { currentRef.current?.scrollIntoView({ block: "nearest" }); }, [shown, done]);
   const others = (count: number, where: string) => count > 0 && <li className="replayed-others">{count} {where}</li>;
   return (
     <div className={shown ? "rebase-progress" : "rebase-progress rebase-progress-line"}>
