@@ -1,46 +1,43 @@
 // Who last changed each line of a file (issue #64): of the one on disk, or of its version in a commit. It takes the place of
 // the history or of the diff. As in the Kotlin app, only a bar is left of it once something else is opened there: it comes
 // back as it was.
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, memo, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type Blame, type BlameBlock, blameParts, linesMoved } from "./blame-parts";
-import { LineText, LinesNearView, PART } from "./DiffView";
+import { CloseButton, FileHeading, LineText, LinesNearView, PART } from "./DiffView";
 import { startReading } from "./reading";
 import { useDates } from "./SettingsProvider";
 import { type Token, highlight } from "./syntax";
 
-const LINE_HEIGHT = 26;
+const LINE_HEIGHT = 35;
 
 const Block = memo(function Block({ blocks, tokens }: { blocks: BlameBlock[]; tokens: Token[][] }) {
   const write = useDates();
   return blocks.map(({ commit, from, count }) => {
-    const date = commit && commit.date * 1000;
+    const id = commit?.id.slice(0, 7), date = commit && write(commit.date * 1000, "full");
+    const about = commit ? `${commit.subject}\n${commit.author} · ${date}\nShow commit ${id} in the history` : undefined;
+    const said = <><span>{commit?.author}</span><span>{commit ? commit.subject : "Uncommitted change"}</span></>;
     return (
       <div className="blame-block" key={from}>
-        <div className="blame-cell">
-          {commit && date !== null ? (
-            <button
-              className="blame-commit"
-              type="button"
-              data-commit={commit.id}
-              aria-label={`${count > 1 ? `Lines ${from + 1} to ${from + count}` : `Line ${from + 1}`}: ${commit.subject}, by ${commit.author}, ${write(date, "full")}. Show commit ${commit.id.slice(0, 7)}`}
-              title={`${commit.subject}\n${commit.author} · ${write(date, "full")}\nShow commit ${commit.id.slice(0, 7)} in the history`}
-            >
-              <span>{commit.author}</span>
-              <span>{write(date, "day")}</span>
-              <code>{commit.id.slice(0, 7)}</code>
-              {count > 1 && <span className="blame-subject">{commit.subject}</span>}
-            </button>
-          ) : <span className="blame-commit">Uncommitted change</span>}
-        </div>
-        <div>
-          {tokens.slice(from, from + count).map((line, index) => (
-            <div className="diff-line" key={index}>
+        {tokens.slice(from, from + count).map((line, index) => (
+          <div className="diff-line" key={index}>
+            <div className="blame-cell">
               <span className="diff-number">{from + index + 1}</span>
-              <LineText tokens={line} />
+              {commit && !index ? (
+                <button
+                  className="blame-commit"
+                  type="button"
+                  data-commit={commit.id}
+                  aria-label={`${count > 1 ? `Lines ${from + 1} to ${from + count}` : `Line ${from + 1}`}: ${commit.subject}, by ${commit.author}, ${date}. Show commit ${id}`}
+                  title={about}
+                >
+                  {said}
+                </button>
+              ) : <span className="blame-commit" data-commit={commit?.id} title={about} aria-hidden={index > 0 || undefined}>{said}</span>}
             </div>
-          ))}
-        </div>
+            <LineText tokens={line} />
+          </div>
+        ))}
       </div>
     );
   });
@@ -109,18 +106,14 @@ export function BlameView({ repository, path, pathBytes, commitId, head, status,
     <section className={`blame-view${minimized ? " minimized" : ""}`} aria-label={`Blame of ${path}`}>
       {minimized ? (
         <div className="blame-bar">
-          <p title={path}>Blame of <code>{path}</code></p>
-          <button className="button button-secondary" type="button" onClick={onShow}>Show</button>
-          <button className="button button-secondary" type="button" onClick={onClose}>Close blame</button>
+          <p title={path}><small>Minimized file blame</small><span>{path}</span></p>
+          <button className="button button-primary" type="button" onClick={onShow}>Show</button>
+          <CloseButton name="Close blame" onClick={onClose} />
         </div>
       ) : (
-        <header className="file-diff-heading">
-          <button id="blame-close" className="button button-secondary" type="button" onClick={onClose}>Close blame</button>
-          <div>
-            <h2 title={path}>{path}</h2>
-            <span>{commitId ? `Blame in commit ${commitId.slice(0, 7)}` : "Blame of the local file"}</span>
-          </div>
-        </header>
+        <FileHeading path={path} id="blame-close" close="Close blame" onClose={onClose}>
+          <span className={commitId ? "muted" : "visually-hidden"}>{commitId ? `Blame in commit ${commitId.slice(0, 7)}` : "Blame of the local file"}</span>
+        </FileHeading>
       )}
       <div className="diff-hunks" ref={view} hidden={minimized} onClick={({ target }) => {
         const id = (target as Element).closest<HTMLElement>("[data-commit]")?.dataset.commit;
@@ -131,9 +124,9 @@ export function BlameView({ repository, path, pathBytes, commitId, head, status,
           : blame.binary ? <p className="muted diff-note" role="status">This file is not text: it has no lines to show.</p>
           : !parts.length ? <p className="muted diff-note" role="status">This file is empty.</p>
           : (
-            <div className="diff-hunks-content">
+            <div className="diff-hunks-content" style={{ "--digits": String(tokens.length).length } as CSSProperties}>
               {parts.map((blocks, index) => (
-                <LinesNearView count={blocks.reduce((sum, { count }) => sum + count, 0)} key={index}>
+                <LinesNearView count={blocks.reduce((sum, { count }) => sum + count, 0)} height={LINE_HEIGHT} key={index}>
                   {() => <Block blocks={blocks} tokens={tokens} />}
                 </LinesNearView>
               ))}

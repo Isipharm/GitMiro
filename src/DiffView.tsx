@@ -150,6 +150,23 @@ export function DiffHeader({ path, source, origin, diff, onBack, children }: { p
   );
 }
 
+export function CloseButton({ id, name, onClick }: { id?: string; name: string; onClick: () => void }) {
+  return <button id={id} className="file-close" type="button" onClick={onClick}><Icon name="close" size={24} /><span className="visually-hidden">{name}</span></button>;
+}
+
+/** Above the blame or the versions of the file `path`: `children` say more about them, and the button `id` closes them. */
+export function FileHeading({ path, id, close, onClose, children }: { path: string; id: string; close: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <header className="file-heading">
+      <div>
+        <h2 title={path}>{path}</h2>
+        {children}
+      </div>
+      <CloseButton id={id} name={close} onClick={onClose} />
+    </header>
+  );
+}
+
 /** The lines of a hunk, in one column or with a version on each side. With `controls`, added and removed lines carry a
  * native checkbox, and the whole line is its label. */
 function Lines({ hunk, hunkIndex = 0, path, split, controls }: { hunk: Hunk; hunkIndex?: number; path: string; split: boolean; controls?: LineControls }) {

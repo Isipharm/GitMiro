@@ -13,145 +13,6 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-.blame-view.minimized {
-  flex: none;
-}
-
-.blame-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-  font-size: 12px;
-}
-
-.blame-bar p {
-  overflow: hidden;
-  flex: 1;
-  margin: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.blame-bar code,
-.blame-commit code,
-.version-list code {
-  font-family: var(--mono);
-  font-size: 11px;
-}
-
-/* The commit of some lines, then the lines: it stays in view while they scroll, both ways. */
-.blame-block {
-  display: grid;
-  grid-template-columns: 230px auto;
-}
-
-.blame-block > * {
-  box-shadow: inset 0 1px var(--border);
-}
-
-.blame-cell {
-  position: sticky;
-  z-index: 1;
-  left: 0;
-  border-right: 1px solid var(--border);
-  background: var(--surface-window);
-}
-
-.blame-commit {
-  position: sticky;
-  top: 0;
-  display: grid;
-  width: 100%;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 0 8px;
-  padding: 0 10px;
-  border: 0;
-  color: var(--ink-muted);
-  background: transparent;
-  font: inherit;
-  font-size: 11px;
-  line-height: 1.7; /* as the lines */
-  text-align: left;
-}
-
-button.blame-commit {
-  cursor: pointer;
-}
-
-button.blame-commit:hover {
-  background: var(--surface-hover);
-}
-
-button.blame-commit:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.blame-commit > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.blame-commit > :first-child,
-.blame-commit .blame-subject {
-  color: var(--ink);
-}
-
-.blame-commit .blame-subject {
-  grid-column: 1 / -1;
-}
-
-.blame-view .diff-line {
-  grid-template-columns: calc(6ch + 8px) auto;
-  gap: 8px;
-}
-
-.file-versions {
-  display: grid;
-  min-height: 0;
-  flex: 1;
-  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
-}
-
-.version-list {
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
-  font-size: 12px;
-  list-style: none;
-}
-
-.version-list li {
-  position: relative; /* a .commit-target-button covers its whole row */
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 10px;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--border);
-  content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
-}
-
-.version-list .avatar {
-  grid-row: 1 / 4;
-}
-
-.version-list .commit-subject {
-  grid-area: auto; /* not its place in the rows of the history */
-}
-
-.version-list .muted {
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-
 .blame-view,
 .file-history,
 .file-diff-view {
@@ -613,4 +474,219 @@ button.blame-commit:focus-visible {
 
 .diff-submodule :is(.muted, .button) {
   margin-top: 8px;
+}
+
+.blame-view.minimized {
+  flex: none;
+}
+
+/* The path of a file and what closes it, above its blame or its versions. */
+.file-heading {
+  display: flex;
+  height: 40px;
+  flex: none;
+  align-items: center;
+  padding: 0 8px;
+  background: var(--surface-side);
+}
+
+.file-heading > div {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+}
+
+.repository-view .file-heading h2 {
+  overflow: hidden;
+  margin: 0;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-heading .muted {
+  flex: none;
+}
+
+.file-close {
+  display: grid;
+  width: 48px;
+  height: 40px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+.file-close:hover {
+  background: var(--surface-hover);
+}
+
+.file-close:focus-visible {
+  outline-offset: -2px;
+}
+
+.blame-bar {
+  display: flex;
+  height: 52px;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  background: var(--surface-frame);
+}
+
+.blame-bar p {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+}
+
+.blame-bar p > * {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.blame-bar small {
+  font-size: 11px;
+}
+
+/* Every line has its number and its commit, which stay in view when it goes on to the right. */
+.blame-view .diff-hunks-content {
+  width: max-content;
+  min-width: 100%;
+}
+
+.blame-view .diff-line {
+  height: 35px;
+}
+
+.blame-view .blame-cell {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  display: flex;
+  width: auto;
+  height: 100%;
+  align-items: center;
+  background: var(--surface);
+  font-family: Geist, "Segoe UI", sans-serif;
+  user-select: none;
+}
+
+.blame-cell .diff-number {
+  width: calc(var(--digits) * 1ch + 8px);
+  padding: 0 4px;
+  color: inherit;
+  font: 14px var(--mono);
+}
+
+.blame-view .diff-text {
+  flex: none;
+  padding: 0 16px;
+  font-size: 14px;
+  white-space: pre;
+}
+
+.blame-commit {
+  display: grid;
+  width: 200px;
+  height: 100%;
+  grid-template-rows: 17px 14px;
+  align-content: center;
+  padding: 0 0 0 16px;
+  border: 0;
+  color: inherit;
+  background: none;
+  font: inherit;
+  line-height: 1.3;
+  letter-spacing: inherit;
+  text-align: left;
+}
+
+.blame-commit > * {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.blame-commit > :last-child {
+  font-size: 11px;
+}
+
+.blame-commit[data-commit] {
+  cursor: pointer;
+}
+
+.blame-commit[data-commit]:hover {
+  background: var(--surface-hover);
+}
+
+.blame-commit:focus-visible {
+  outline-offset: -2px;
+}
+
+.file-versions {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: min(300px, 40%) minmax(0, 1fr);
+}
+
+.version-list {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  background: var(--surface-frame);
+  list-style: none;
+}
+
+.version-list li {
+  position: relative; /* a .commit-target-button covers its whole row */
+  display: grid;
+  min-height: 72px;
+  align-content: center;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 16px;
+  padding: 0 16px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+.version-list li:hover {
+  background: var(--surface-hover);
+}
+
+.version-list .commit-selected {
+  background: var(--accent-soft);
+  outline: 0;
+}
+
+.version-list .avatar {
+  width: 40px;
+  height: 40px;
+  grid-row: 1 / 3;
+}
+
+.version-list .commit-subject {
+  grid-area: auto; /* not its place in the rows of the history */
+  font-size: 14px;
+}
+
+.version-list .muted {
+  display: flex;
+  justify-content: space-between;
+}
+
+.version-list code {
+  font: inherit;
 }

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { Avatar } from "./Avatar";
 import { type ChangedFile, origin } from "./CommitDetails";
-import { CommitFileDiff } from "./DiffView";
+import { CommitFileDiff, FileHeading } from "./DiffView";
 import { startReading } from "./reading";
 import { RowDay } from "./SettingsProvider";
 
@@ -44,15 +44,11 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
 
   return (
     <section className="file-history" aria-label={`History of ${path}`}>
-      <header className="file-diff-heading">
-        <button id="file-history-close" className="button button-secondary" type="button" onClick={onClose}>Close file history</button>
-        <div>
-          <h2 title={path}>{path}</h2>
-          <span role="status">
-            {loading ? "Reading the history of the file…" : found && `${found.versions.length}${found.has_more ? "+" : ""} ${found.versions.length === 1 ? "version" : "versions"}`}
-          </span>
-        </div>
-      </header>
+      <FileHeading path={path} id="file-history-close" close="Close file history" onClose={onClose}>
+        <span className={loading ? "muted" : "visually-hidden"} role="status">
+          {loading ? "Reading the history of the file…" : found && `${found.versions.length}${found.has_more ? "+" : ""} ${found.versions.length === 1 ? "version" : "versions"}`}
+        </span>
+      </FileHeading>
       {error && <p className="error-message diff-note" role="alert">{error}</p>}
       {found && !shown && !found.has_more && <p className="muted diff-note">No commit changed a file of this name.</p>}
       {found && (shown || found.has_more) && (
@@ -61,12 +57,9 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
             {found.versions.map(({ id, author, email, date, subject, file }) => (
               <li className={id === shown?.id ? "commit-selected" : undefined} key={id}>
                 <Avatar name={author} email={email} />
-                <button className="commit-target-button commit-subject" type="button" aria-pressed={id === shown?.id} title={subject} onClick={() => setSelected(id)}>{subject}</button>
-                <span className="muted">{author} · <RowDay date={date} onPress={() => setSelected(id)} /></span>
-                <span className="muted">
-                  <code>{id.slice(0, 7)}</code>
-                  {file.kind !== "modified" && ` · ${origin(file) ?? file.kind}`}
-                </span>
+                <button className="commit-target-button commit-subject" type="button" aria-pressed={id === shown?.id} title={`${subject}\n${author}`} onClick={() => setSelected(id)}>{subject}</button>
+                <span className="muted"><code>{id.slice(0, 7)}</code><RowDay date={date} onPress={() => setSelected(id)} /></span>
+                <span className="visually-hidden">{author}{file.kind !== "modified" && ` · ${origin(file) ?? file.kind}`}</span>
               </li>
             ))}
             {found.has_more && (
