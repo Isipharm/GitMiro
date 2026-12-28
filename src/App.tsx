@@ -353,8 +353,10 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const resolving = attention && !!selectedDiff && seenConflicts.length > 0;
   // The steps of a rebase take the place of the history and of the side panel, unless the user asked for those (`orig_head`).
   const [historyAsked, setHistoryAsked] = useState<string | null>(null);
-  const rebaseProgress = operation.kind === "rebase" ? operation.progress : null;
-  const stepsShown = attention && !selectedDiff && !!rebaseProgress && operation.kind === "rebase" && historyAsked !== operation.orig_head;
+  const rebase = operation.kind === "rebase" ? operation : null;
+  const stepsShown = attention && !selectedDiff && !!rebase?.progress && historyAsked !== rebase.orig_head;
+  const names = sideNames(operation, repository?.branch ?? "", repository?.history_refs.references);
+  const sideName = (side: Side) => names[side] ?? `the ${side} side`;
   // At an identified edit stop an amend is the only commit: no box to tick.
   const amending = compose.mode === "amend" || (isAmend && compose.mode === "commit");
   const [committing, setCommitting] = useState(false);
@@ -2220,8 +2222,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     return diff;
   }
 
-  const sideName = (side: Side) => (repository && sideNames(operation, repository.branch, repository.history_refs.references)[side]) ?? `the ${side} side`;
-
   // GM-81: keeps the confirmed side. Rust refuses it, changing nothing, when the conflict changed since the diff the
   // dialog was opened on; the error stays on the diff, with Reload diff.
   function resolveConflict({ path, pathBytes, side, token }: KeepSide) {
@@ -2326,7 +2326,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             <OperationBanner
               state={operation}
               offered={repository.status.operation_actions}
-              heading={operationHeading(operation, sideNames(operation, repository.branch, repository.history_refs.references))}
+              heading={operationHeading(operation, names)}
               instruction={stopText(operation, { staged: repository.status.staged.length, unstaged: others.filter(({ kind }) => kind !== "added").length })}
               branch={repository.branch}
               showResolve={!attention || !!fileHistory}
@@ -2549,7 +2549,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               ) : selectedDiff && (fileDiff ? fileDiff.kind === "conflict" : selectedDiff.group === "unstaged" && shownEntry?.kind === "conflicting") ? (
                 <ConflictView
                   path={selectedDiff.path}
-                  names={sideNames(operation, repository.branch, repository.history_refs.references)}
+                  names={names}
                   hint={sidesText(operation)}
                   diff={fileDiff}
                   blocks={conflictBlocks}
@@ -2620,9 +2620,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 </div>
               ) : (
                 <>
-                  {rebaseProgress && operation.kind === "rebase" && (
-                    <RebaseProgress progress={rebaseProgress} shown={stepsShown} onShow={(show) => {
-                      setHistoryAsked(show ? null : operation.orig_head);
+                  {rebase?.progress && (
+                    <RebaseProgress progress={rebase.progress} shown={stepsShown} onShow={(show) => {
+                      setHistoryAsked(show ? null : rebase.orig_head);
                       if (show) selectCommit(null); // its details are where the steps have what is left to do
                     }} />
                   )}
@@ -2860,7 +2860,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 })}
               </div>
               {/* Nothing is committed here while an operation is stopped, but at a stop to edit a commit. */}
-              {(!attention || commitError || (operation.kind === "rebase" && operation.stop === "edit")) && <section className="commit-composer" aria-label="Create commit">
+              {(!attention || commitError || rebase?.stop === "edit") && <section className="commit-composer" aria-label="Create commit">
                 {compose.mode === "amend" && operation.kind === "rebase" && operation.current && (
                   <p id="composer-amend-target" className="composer-amend">
                     <strong>Amend commit</strong> <Commit commit={operation.current} />

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { highlight, tokensBetween } from "../src/syntax.ts";
+import { highlight } from "../src/syntax.ts";
 
 /** Lines written as in a patch, with their colored parts between marks: [keyword], {annotation}, <comment>. */
 function colored(path, ...lines) {
@@ -103,11 +103,4 @@ test("a very long line and a large hunk stay cheap", () => {
   const start = performance.now();
   assert.equal(highlight({ old_start: 40, lines }, "a.js").length, 20_000);
   assert.ok(performance.now() - start < 2000);
-});
-
-test("a part of a line keeps its colors", () => {
-  const tokens = [{ text: "const", kind: "keyword" }, { text: " a = 1", kind: null }];
-  assert.deepEqual(tokensBetween(tokens, 3, 7), [{ text: "st", kind: "keyword" }, { text: " a", kind: null }]);
-  assert.deepEqual(tokensBetween(tokens, 5, Infinity), [tokens[1]]);
-  assert.deepEqual(tokensBetween(tokens, 2, 2), []);
 });

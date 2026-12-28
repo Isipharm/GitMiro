@@ -109,20 +109,6 @@ export function toggleFile(blocks: ConflictBlock[], choices: Choices, side: Side
   return next.some((choice, index) => choice !== choices[index]) ? next : blocks.map((block) => wholeChoice(block, side));
 }
 
-/** The part of a line that the one at the same place on the other side does not have, from one character to another. `null` for a
- * line that has nothing else, or nothing of its own. */
-export function changedPart(line: string, other: string | undefined): [number, number] | null {
-  if (other === undefined || line === other) return null;
-  const most = Math.min(line.length, other.length);
-  let start = 0, end = 0;
-  while (start < most && line[start] === other[start]) start++;
-  while (end < most - start && line[line.length - 1 - end] === other[other.length - 1 - end]) end++;
-  // Never one half of a character that takes two.
-  if (/[\uD800-\uDBFF]$/.test(line.slice(0, start))) start--;
-  if (/^[\uDC00-\uDFFF]/.test(line.slice(line.length - end))) end--;
-  return start < line.length - end && (line.slice(0, start) + line.slice(line.length - end)).trim() ? [start, line.length - end] : null;
-}
-
 export type ResultLine = { text: string; block: number | null } | { undecided: number };
 
 /** The lines of the result, in order: common lines (`block: null`), kept block lines, and a placeholder per

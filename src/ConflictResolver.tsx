@@ -10,11 +10,9 @@ import {
   type ReadyBlocks,
   type Resolution,
   type Side,
-  OTHER_SIDE,
   SIDES,
   WHOLE_CHOICES,
   blocksOf,
-  changedPart,
   choiceLabel,
   editableText,
   fileState,
@@ -29,13 +27,14 @@ import {
   toggleSide,
   wholeChoice,
 } from "./conflict-blocks";
+import { changedParts, markChanged } from "./changed-parts";
 import { DialogHeader } from "./DialogHeader";
 import { type FileDiff, LineText } from "./DiffView";
 import { Icon } from "./icons";
 import type { MenuGroups } from "./menus";
 import type { SideNames } from "./operations";
 import { useWindowSettings } from "./SettingsProvider";
-import { type Token, highlight, tokensBetween } from "./syntax";
+import { type Token, highlight } from "./syntax";
 
 type OnMenu = (button: HTMLElement, label: string, groups: MenuGroups) => void;
 type Work = { token: string; choices: Choices; edited: string | null; /** A box was pressed since the result was edited. */ warned: boolean };
@@ -49,7 +48,7 @@ function openModal(dialog: HTMLDialogElement | null) {
   if (dialog && !dialog.open) dialog.showModal();
 }
 
-/** The lines of each side with their colors: those of a chunk start at `starts`. */
+/** The lines of each side with their colors, and what only that side has: those of a chunk start at `starts`. */
 function readSides(path: string, { chunks }: ReadyBlocks) {
   const starts: Record<Side, number>[] = [];
   const next = { current: 0, incoming: 0 };
@@ -57,21 +56,28 @@ function readSides(path: string, { chunks }: ReadyBlocks) {
     starts.push({ ...next });
     for (const side of SIDES) next[side] += (chunk.kind === "common" ? chunk.lines : chunk[side]).length;
   }
-  const tokens = (side: Side): Token[][] => {
+  const read = (side: Side): Token[][] => {
     const lines = chunks.flatMap((chunk) => (chunk.kind === "common" ? chunk.lines : chunk[side])).map((line) => ({ kind: "context" as const, text: lineBody(line), no_newline: false }));
     return highlight({ old_start: 1, new_start: 1, lines }, lines.length > COLORED_LINES ? "" : path);
   };
-  return { starts, tokens: { current: tokens("current"), incoming: tokens("incoming") } };
+  const tokens = { current: read("current"), incoming: read("incoming") };
+  chunks.forEach((chunk, at) => {
+    if (chunk.kind === "common") return;
+    const lines = SIDES.flatMap((side) => chunk[side].map((line, index) => (
+      { side, place: starts[at][side] + index, kind: side === "current" ? "removed" as const : "added" as const, text: lineBody(line), no_newline: false }
+    )));
+    changedParts(lines).forEach((parts, index) => {
+      const { side, place } = lines[index];
+      tokens[side][place] = markChanged(tokens[side][place], parts);
+    });
+  });
+  return { starts, tokens };
 }
 
-function Line({ line, tokens, part = null }: { line: string; tokens: Token[]; part?: [number, number] | null }) {
+function Line({ line, tokens }: { line: string; tokens: Token[] }) {
   return (
     <span className="conflict-text">
-      {part ? <>
-        <LineText tokens={tokensBetween(tokens, 0, part[0])} />
-        <mark><LineText tokens={tokensBetween(tokens, ...part)} /></mark>
-        <LineText tokens={tokensBetween(tokens, part[1], Infinity)} />
-      </> : <LineText tokens={tokens} />}
+      <LineText tokens={tokens} />
       {!line.endsWith("\n") && <span className="conflict-no-newline"> (no newline at end of file)</span>}
     </span>
   );
@@ -144,7 +150,6 @@ const Block = memo(function Block({ block, choice, index, count, starts, tokens,
               </div>
               {lines.map((line, at) => {
                 const kept = choice?.[side].includes(at) ?? false;
-                const other = block[OTHER_SIDE[side]][at];
                 return (
                   <label className={kept ? "conflict-line conflict-pick conflict-picked" : "conflict-line conflict-pick"} key={at}>
                     <input
@@ -154,7 +159,7 @@ const Block = memo(function Block({ block, choice, index, count, starts, tokens,
                       aria-label={`Keep ${side} line ${at + 1} of conflict ${index + 1}: ${lineBody(line).slice(0, 80)}`}
                       onChange={() => onChoose(index, (choice) => toggleLine(choice, side, at))}
                     />
-                    <Line line={line} tokens={tokens[side][starts[side] + at]} part={changedPart(lineBody(line), other && lineBody(other))} />
+                    <Line line={line} tokens={tokens[side][starts[side] + at]} />
                   </label>
                 );
               })}

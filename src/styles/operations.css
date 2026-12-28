@@ -430,17 +430,15 @@
   white-space: pre-wrap;
 }
 
-.conflict-text mark {
+.conflict-side .syntax-changed {
   border-radius: 3px;
-  color: inherit;
   background: color-mix(in srgb, var(--side) 28%, transparent);
 }
 
 /* On these stronger tints, only the color of the text is readable (4.5:1). */
 .conflict-picked::before,
 .conflict-kept::before,
-.conflict-picked .syntax-comment,
-.conflict-text mark * {
+.conflict-picked .syntax-comment {
   color: inherit;
 }
 
@@ -623,7 +621,6 @@
 
 .conflict-edit:focus-visible,
 .conflict-preview-lines:focus-visible {
-  outline: 2px solid var(--accent-ink);
   outline-offset: -2px;
 }
 

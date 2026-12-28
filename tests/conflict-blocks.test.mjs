@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   blocksOf,
-  changedPart,
   choiceLabel,
   editableText,
   fileState,
@@ -136,14 +135,4 @@ test("a side is kept in all the blocks at once", () => {
   assert.deepEqual(toggleFile(blocks, incoming, "incoming"), undecided);
   // The only block has no line on that side: its lines are left out.
   assert.deepEqual(toggleFile([blocks[1]], [incoming[1]], "current"), [wholeChoice(blocks[1], "neither")]);
-});
-
-test("the part of a line that changed", () => {
-  assert.deepEqual(changedPart("const width = 12;", "const width = 340;"), [14, 16]);
-  assert.deepEqual(changedPart("  return a + b;", "  return a;"), [10, 14]);
-  assert.equal(changedPart("  return a;", "  return a + b;"), null, "it has nothing of its own");
-  assert.equal(changedPart("abc", "xyz"), null, "nothing in common to tell it from");
-  assert.equal(changedPart("same", "same"), null);
-  assert.equal(changedPart("alone", undefined), null);
-  assert.deepEqual(changedPart("is 😀!", "is 😁!"), [3, 5], "a character that takes two is never cut");
 });
