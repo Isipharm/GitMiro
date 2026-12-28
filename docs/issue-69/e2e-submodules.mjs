@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGitServer } from "../gm112/git-server.mjs";
-import { DIALOG, STAGED, UNSTAGED, alerted, banner, box, button, cdp, check, clickOn as click, closed, commit, content, create, env, escape, ev, flat, focusOn, gainFocus, git, has, head, ipc, key, listed, main, openRepository, run, said, shot, sleep, state, subjects, text, type, wait, work, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, alerted, banner, box, button, cdp, check, clickOn as click, closed, commit, content, create, env, escape, ev, flat, focusOn, gainFocus, git, has, head, ipc, key, listed, listing, main, openRepository, run, said, shot, sleep, state, subjects, text, type, wait, work, write } from "../gm112/harness.mjs";
 
 const SIDE = "#submodules", DETAILS = `${SIDE} .branch-details`, PANEL = `${SIDE} .fetch-panel`;
 const short = (id) => id.slice(0, 7);
@@ -15,7 +15,7 @@ const name = (label) => `document.querySelector(${JSON.stringify(`[aria-label="$
 const items = () => ev(`return [...document.querySelectorAll('${SIDE} .reference-item')].map((item)=>item.innerText.replace(/\\s+/g,' ').trim()).join()`);
 const lists = async (expected) => await wait(`[...document.querySelectorAll('${SIDE} .reference-item')].map((item)=>item.innerText.replace(/\\s+/g,' ').trim()).join()===${JSON.stringify(expected)}`, 20000);
 /** The staged changes follow once the page has read the repository again. */
-const staged = (expected) => wait(`[...document.querySelectorAll(${JSON.stringify(`${STAGED} li`)})].map((li)=>li.innerText.replace(/\\s+/g,' ').replace(/ Unstage$/,'')).join()===${JSON.stringify(expected)}`, 20000);
+const staged = (expected) => wait(`${listing(STAGED)}===${JSON.stringify(expected)}`, 20000);
 const item = (path) => `[...document.querySelectorAll('${SIDE} .reference-item')].find((item)=>item.querySelector('.reference-name').textContent===${JSON.stringify(path)})`;
 const select = async (path) => { await wait(item(path)); if (await ev(`return ${item(path)}.getAttribute('aria-expanded')`) === "false") await click(item(path)); };
 const act = (label) => button(DETAILS, label);

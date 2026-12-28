@@ -198,7 +198,6 @@
   opacity: 1;
 }
 
-.commit-composer > label:first-child,
 .dialog label:not(.amend-option) {
   color: var(--ink-muted);
   font-size: 11px;
