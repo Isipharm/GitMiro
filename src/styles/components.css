@@ -307,7 +307,7 @@ input:is([type="checkbox"], [type="radio"]):disabled {
 }
 
 /* The native control covers its label, unseen. */
-.diff-choice input {
+.diff-choice input[type] {
   position: absolute;
   inset: 0;
   width: auto;

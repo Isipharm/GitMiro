@@ -42,13 +42,16 @@ export function ThemeFields({ theme, text, errors, onMode, onText, onPreview, on
   }
 
   return (
-    <div className="setting">
-      <label htmlFor="theme-mode">Theme</label>
-      <select id="theme-mode" value={theme.theme} onChange={(event) => onMode(event.target.value as ThemeMode)}>
-        {THEME_MODES.map(({ mode, label }) => <option key={mode} value={mode}>{label}</option>)}
-      </select>
+    <>
+      <div className="setting">
+        <label htmlFor="theme-mode">Theme</label>
+        <select id="theme-mode" value={theme.theme} onChange={(event) => onMode(event.target.value as ThemeMode)}>
+          {THEME_MODES.map(({ mode, label }) => <option key={mode} value={mode}>{label}</option>)}
+        </select>
+        <p className="muted">The colors of all that the window shows.</p>
+      </div>
       {theme.theme === "custom" && (
-        <>
+        <div className="setting setting-wide">
           <label htmlFor="theme-json">Kotlin GitMiro theme (JSON)</label>
           <p id="theme-json-hint" className="muted">
             28 colors in AARRGGBB, isLight and an optional graphColors list, as in the Kotlin GitMiro README.
@@ -91,8 +94,8 @@ export function ThemeFields({ theme, text, errors, onMode, onText, onPreview, on
               <ul>{adjustments.map((adjustment) => <li key={adjustment}>{adjustment}</li>)}</ul>
             </div>
           )}
-        </>
+        </div>
       )}
-    </div>
+    </>
   );
 }

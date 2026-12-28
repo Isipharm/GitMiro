@@ -67,13 +67,13 @@ async function pruneGroup() {
 
   await prune();
   const asked = flat(await text(DIALOG)), base = short(head(repo));
-  check("after a fetch, the branches whose remote branch is gone are proposed", asked === `Prune branches The remote branch of these local branches is gone. The selected ones are deleted, even if their commits are not merged, as happens with squash merges. Never offered: the current branch, those of other worktrees, main, master, develop and dev. Refused, with nothing changed, if the repository changes before you confirm. merged at ${base} squashed at ${short(squashed)} Cancel Prune 2 branches` && !at(repo, "refs/remotes/origin/merged"), asked);
+  check("after a fetch, the branches whose remote branch is gone are proposed", asked === `Prune branches The remote branch of these local branches is gone. The selected ones are deleted, even if their commits are not merged, as happens with squash merges. Never offered: the current branch, those of other worktrees, main, master, develop and dev. Refused, with nothing changed, if the repository changes before you confirm. merged at ${base} squashed at ${short(squashed)} 2 of 2 selected Cancel Prune 2 branches` && !at(repo, "refs/remotes/origin/merged"), asked);
   check("all of them, on Cancel", await ev(`return ${box("merged")}.checked&&${box("squashed")}.checked`) && await focusOn("branch-cancel"));
   await shot("prune-dialog");
   await click(box("merged")); const one = flat(await text(`${DIALOG} footer`));
   await click(box("squashed")); const none = await ev(`return document.querySelector('${DIALOG} footer [type=submit]').disabled`);
   await click(box("squashed"));
-  check("each can be left out", one === "Cancel Prune 1 branch" && none && await ev(`return !document.querySelector('${DIALOG} footer [type=submit]').disabled`), one);
+  check("each can be left out", one === "1 of 2 selected Cancel Prune 1 branch" && none && await ev(`return !document.querySelector('${DIALOG} footer [type=submit]').disabled`), one);
   await confirm(); await closed();
   check("those selected are deleted, even not merged, the others stay", await said("Deleted squashed") && locals(repo) === "dev,kept,main,merged" && await wait(`!${branch("squashed")}`), locals(repo));
   check("the focus is back in the page", await focusOn("Prune…"));

@@ -110,7 +110,7 @@ async function resetGroup() {
 
   await ask(base, RESET);
   const asked = flat(await text(DIALOG));
-  check("the dialog says where the branch goes, and which commits it leaves", asked === `Reset to ${short(base)}? main moves from ${short(two)} to “${short(base)} Base”. Refused, with nothing changed, if the repository changes before you confirm. Soft: keep the changes in the index (staged) Mixed: keep the changes (unstaged) Hard: discard all the changes These 2 commits are on no other branch nor tag: Git only keeps them for a while (reflog). ${short(two)} Two ${short(one)} One Cancel Reset`, asked);
+  check("the dialog says where the branch goes, and which commits it leaves", asked === `Reset to ${short(base)}? main moves from ${short(two)} to “${short(base)} Base”. Refused, with nothing changed, if the repository changes before you confirm. Soft reset Keep the changes in the index (staged) Mixed reset Keep the changes (unstaged) Hard Discard all the changes These 2 commits are on no other branch nor tag: Git only keeps them for a while (reflog). ${short(two)} Two ${short(one)} One Cancel Reset`, asked);
   check("mixed by default, on Cancel", await ev(`return ${box("Mixed")}.checked`) && await focusOn("branch-cancel"));
   await click(box("Hard"));
   check("hard, it lists the files whose changes are lost, and warns", /The local changes of these 2 files are lost\. This cannot be undone\. f\.txt mine\.txt Cancel Reset$/.test(flat(await text(DIALOG))) && await ev(`return ${button(DIALOG, "Reset")}.matches('.button-danger')`), flat(await text(DIALOG)));
@@ -132,7 +132,7 @@ async function resetGroup() {
 
   await again(); git(repo, "branch", "kept"); git(repo, "stash", "push", "-qu"); await openRepository(repo);
   await ask(base, RESET); await click(box("Hard"));
-  check("nothing to lose: the dialog says so", /Hard: discard all the changes There are no local changes to lose\. Cancel Reset$/.test(flat(await text(DIALOG))), flat(await text(DIALOG)));
+  check("nothing to lose: the dialog says so", /Hard Discard all the changes There are no local changes to lose\. Cancel Reset$/.test(flat(await text(DIALOG))), flat(await text(DIALOG)));
   await confirm(RESET); await closed(); await said(`Reset to ${short(base)}`);
   write(repo, "two.txt", "precious\n"); await openRepository(repo);
   await ask(two, RESET); await click(box("Hard")); await confirm(RESET);
