@@ -161,26 +161,26 @@
 
 .status-conflicting { color: var(--status-conflicting); }
 
-/* The word is read, its letter shows. */
+/* The word is read, its letter shows: after it, for a letter before it would take the capital. */
 .status-pane .status-kind {
   width: 32px;
   font-size: 0;
   text-align: center;
 }
 
-.status-pane .status-kind::before {
+.status-pane .status-kind::after {
   font: 500 11px var(--mono);
 }
 
-.status-kind.status-added::before { content: "A" / ""; }
+.status-kind.status-added::after { content: "A" / ""; }
 
-.status-kind.status-modified::before { content: "M" / ""; }
+.status-kind.status-modified::after { content: "M" / ""; }
 
-.status-kind.status-removed::before { content: "D" / ""; }
+.status-kind.status-removed::after { content: "D" / ""; }
 
-.status-kind.status-conflicting::before { content: "U" / ""; }
+.status-kind.status-conflicting::after { content: "U" / ""; }
 
-.status-kind.status-renamed::before { content: "R" / ""; }
+.status-kind.status-renamed::after { content: "R" / ""; }
 
 .status-pane .commit-target-button {
   display: flex;
@@ -406,7 +406,7 @@
 
 .commit-message {
   display: grid;
-  max-height: 180px;
+  max-height: min(180px, 25vh); /* in a low window the files and the buttons keep their place */
   gap: 10px;
   overflow-y: auto;
   overflow-wrap: anywhere;
