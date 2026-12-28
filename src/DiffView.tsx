@@ -1,6 +1,6 @@
 // The diff of one file: a status file, whose lines can be staged, unstaged or discarded, or a file of a commit, only read.
 import { invoke } from "@tauri-apps/api/core";
-import { type CSSProperties, type ReactNode, Fragment, memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, type ReactNode, Fragment, memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { changedParts, markChanged } from "./changed-parts";
 import { type ChangedFile, origin } from "./CommitDetails";
@@ -69,6 +69,8 @@ type LineControls = {
   /** Absent when the lines have no earlier version to go back to in the working tree. */
   onDiscard?: (selection: HunkSelection[], noun: string) => void;
   discardBlocked?: string;
+  /** Opens the menu of a changed line, whose only entry runs `discard`. */
+  onMenu: (event: MouseEvent, discard: () => void) => void;
 };
 
 /** Under the diff, as long as lines are selected: nothing moves when it comes. */
@@ -194,7 +196,14 @@ function Lines({ hunk, hunkIndex = 0, path, split, controls }: { hunk: Hunk; hun
     const key = lineKey(hunkIndex, index);
     const checked = controls.keys.has(key);
     return (
-      <label className={`diff-line diff-${kind}${checked ? " diff-line-selected" : ""}`}>
+      <label
+        className={`diff-line diff-${kind}${checked ? " diff-line-selected" : ""}`}
+        onContextMenu={(event) => {
+          if (!controls.onDiscard || !getSelection()!.isCollapsed) return; // a text that is selected keeps the menu that copies it
+          event.currentTarget.querySelector("input")!.focus({ preventScroll: true });
+          controls.onMenu(event, () => controls.onDiscard!(toSelection(new Set([key])), "1 line"));
+        }}
+      >
         <input
           type="checkbox"
           checked={checked}

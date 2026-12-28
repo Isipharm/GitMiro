@@ -77,8 +77,8 @@ async function layoutsGroup() {
   check("the focus stays on the choice", await ev(`return document.activeElement===${choice("Split")}`));
   await shot("split");
 
-  // The keyboard alone: from the first hunk to its first line, then the button above.
-  await ev(`${named("Stage hunk 1 of 3")}.focus()`);
+  // The keyboard alone: from the buttons of the first hunk to its first line, then the button below.
+  await ev(`${named("Discard hunk 1 of 3")}.focus()`);
   await key("Tab", "Tab", 9); await key("Tab", "Tab", 9);
   check("Tab goes from a hunk to its lines, the left one first", await focusOn("Removed line 8:     private readonly List<Line> lines = new();"));
   await key("Enter", "Enter", 13); await key("Tab", "Tab", 9); await key(" ", "Space", 32);

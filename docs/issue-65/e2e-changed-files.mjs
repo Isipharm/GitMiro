@@ -89,7 +89,7 @@ async function local() {
 
   // Several files, in the order of the tree.
   await mouse(target(UNSTAGED, "app/src/main/B.kt"));
-  check("a click on a file opens its diff", await wait("document.querySelectorAll('.diff-line').length") && await marked(UNSTAGED) === "app/src/main/B.kt" && /app\/src\/main\/B\.kt/.test(await text(".file-diff-heading")));
+  check("a click on a file opens its diff", await wait("document.querySelectorAll('.diff-line').length") && await marked(UNSTAGED) === "app/src/main/B.kt" && await ev("return document.querySelector('.file-diff-heading h2').textContent") === "app/src/main/B.kt");
   await mouse(target(UNSTAGED, "app-old/z.txt"), SHIFT);
   check("Shift takes the files in between, as they show", await marked(UNSTAGED) === "app/src/main/B.kt,app/src/main/a.kt,app/src/main/gone.kt,app/src/new file.kt,app-old/z.txt" && await heading(UNSTAGED) === "Unstaged 8 Stage 5 files", `${await marked(UNSTAGED)} / ${await heading(UNSTAGED)}`);
   await shot("tree");
@@ -220,7 +220,7 @@ async function commitGroup() {
   await ev(`${target(COMMIT, "src")}.focus()`);
   await press("Down"); await press("Down"); await press("Right"); await press("Down");
   await key("Enter", "Enter", 13, { text: "\r" });
-  check("the arrows and Enter open a diff", await wait("/src\\/ui\\/App\\.tsx/.test(document.querySelector('.file-diff-heading')?.innerText)") && await marked(COMMIT) === "src/ui/App.tsx" && await wait("document.querySelectorAll('.diff-line').length"), await focused());
+  check("the arrows and Enter open a diff", await wait("document.querySelector('.file-diff-heading h2')?.textContent==='src/ui/App.tsx'") && await marked(COMMIT) === "src/ui/App.tsx" && await wait("document.querySelectorAll('.diff-line').length"), await focused());
 
   await search(COMMIT, "ui/");
   await shows("the filter", COMMIT, ["- src 2 of 3", "  - ui 2", "    M App.tsx", "    - lib 1", "      A New.tsx"]);

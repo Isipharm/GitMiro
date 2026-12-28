@@ -2708,6 +2708,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                           askDiscard({ action: "lines", path: selectedDiff.path, pathBytes: selectedDiff.pathBytes, noun, selection, snapshot: fileDiff.snapshot ?? "", added, removed: kinds.length - added });
                         },
                         discardBlocked,
+                        onMenu: (event, discard) => openMenu(event, "Changed line", [[{ label: "Discard line", danger: true, blocked: discardBlocked ?? (changingStatus || committing), run: discard }]]),
                       }}
                     />
                   )}

@@ -271,7 +271,7 @@ async function submoduleGroup() {
   await type("commit-message", "Inside"); await click(button(".commit-composer", "Commit")); await wait("document.querySelector('.commit-list .commit-subject')?.textContent==='Inside'");
   await clickAt(tab("project"));
   check("the project shows what changed there", await shows("[project] lib") && await wait(`document.querySelector(${JSON.stringify(`${UNSTAGED} li`)})`, 15000) && await listed(UNSTAGED) === "Modified libs/lib", await listed(UNSTAGED));
-  await click(`document.querySelector("[aria-label='View diff for libs/lib']")`); await click(button(".file-diff-heading", "Open submodule"));
+  await click(`document.querySelector("[aria-label='View diff for libs/lib']")`); await click(button(".file-diff-view", "Open submodule"));
   check("its diff leads to the same tab", await shows("project [lib]") && await title("lib"), await tabs());
 
   // Its deletion, while it is open.
