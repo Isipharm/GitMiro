@@ -87,7 +87,7 @@ async function filesGroup() {
   await mouse(button(UNSTAGED, "Stage all"), 0, false);
   await wait(`!document.querySelector(${JSON.stringify(`${UNSTAGED} li`)})`);
   check("Stage all leaves nothing", git(repo, "status", "--porcelain").split("\n").every((line) => line[1] === " " && line[0] !== "?") && /just written\.txt/.test(await listed(STAGED)), git(repo, "status", "--porcelain"));
-  check("nothing left to stage: its button is off", await ev(`return ${button(UNSTAGED, "Stage all")}.disabled`) && /No changes\./.test(await text(UNSTAGED)));
+  check("nothing left to stage: its button is off", await ev(`return ${button(UNSTAGED, "Stage all")}.disabled`) && /No changes$/.test((await text(UNSTAGED)).trim()));
 
   writeFileSync(join(repo, ".git/index.lock"), "");
   await mouse(row(STAGED, "a.txt"), CTRL); await mouse(row(STAGED, "b.txt"), CTRL);

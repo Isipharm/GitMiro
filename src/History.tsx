@@ -230,7 +230,7 @@ export function CommitHistory({ repository, selected, stashes, kept, filters, on
               <span className="pending-counts">
                 {(["modified", "added", "removed", "conflicting"] as const).map((kind) => {
                   const count = changes.filter((entry) => entry.kind === kind).length;
-                  return count > 0 && <span key={kind}><FileKind kind={kind} tree /> {count}</span>;
+                  return count > 0 && <span key={kind}><FileKind kind={kind} /> {count}</span>;
                 })}
               </span>
             </button>

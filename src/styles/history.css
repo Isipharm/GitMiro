@@ -331,7 +331,7 @@
 
 .commit-list .commit-subject:focus-visible::after {
   border-radius: 8px;
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-ink);
   outline-offset: -2px;
 }
 
@@ -442,6 +442,10 @@
 
 .pending-counts .status-kind {
   width: auto;
+  font-size: 0;
+}
+
+.pending-counts .status-kind::after {
   font: 500 11px var(--mono);
 }
 

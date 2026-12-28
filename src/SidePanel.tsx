@@ -51,7 +51,7 @@ export function Section({ id, className, label, count, folded = false, action, a
 
 export type Widths = { left: number; right: number; graph: number };
 const WIDTHS_KEY = "gitmiro.paneWidths";
-const FIRST: Widths = { left: 240, right: 320, graph: 80 };
+const FIRST: Widths = { left: 240, right: 330, graph: 80 };
 const LEAST: Widths = { left: 150, right: 150, graph: 60 };
 const LABELS = { left: "Width of the side panel", right: "Width of the changes panel", graph: "Width of the graph" };
 /** A pane leaves room to the history, however small the window is. shell.css has the same limit. */

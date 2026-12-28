@@ -5,23 +5,31 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, button, cdp, check, click, clickOn, closed, commit, content, create, env, escape, ev, flat, focusOn, git, has, key, main, openRepository, run, said, shot, state, text, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, button, cdp, check, choose, click, clickOn, closed, commit, content, create, env, escape, ev, flat, focusOn, git, has, key, main, menu, openMenu, openMore, openRepository, run, said, shot, state, text, wait, write } from "../gm112/harness.mjs";
 
 const [CTRL, SHIFT] = [2, 8], COMMIT = "[aria-label='Files changed']";
 const ARROWS = { Up: 38, Down: 40, Left: 37, Right: 39 };
 /** What opens a file, or folds a folder: its title is the whole path. */
 const target = (list, path) => `document.querySelector(${JSON.stringify(`${list} .commit-target-button[title=${JSON.stringify(path)}]`)})`;
 const labelled = (list, label) => `document.querySelector(${JSON.stringify(`${list} [aria-label=${JSON.stringify(label)}]`)})`;
-/** The button of the row of a file or a folder that stages or unstages it. */
-const action = (list, path) => `${target(list, path)}.closest('li').querySelector('.status-actions > button:last-child')`;
-/** The rows as they show, one a line, two spaces a level: `- src 3` for a folder, `+ src 3` once folded, `M a.txt`. */
+/** The button of the row of a file that stages or unstages it. */
+const action = (list, path) => `${target(list, path)}.closest('li').querySelector('[data-group]')`;
+/** The menu of a folder does it for all that is under it. */
+const WHOLE = "changes in the directory";
+const offered = async (list, path) => { await openMenu(target(list, path)); const found = await menu(); await key("Escape", "Escape", 27); return found; };
+const wholeFolder = async (list, path, verb = "Stage") => { await openMenu(target(list, path)); await choose(`${verb} ${WHOLE}`); };
+/** The rows as they show, one a line, two spaces a level: `- src 3` for a folder, `+ src 3` once folded, `M a.txt`: a letter is
+ * drawn for what happened to a file, its word is what a list gives here. */
 const rows = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>{
-  const words=(e)=>e.innerText.replace(/\\s+/g,' ').trim(),row=li.querySelector('.commit-target-button'),open=row.getAttribute('aria-expanded');
-  return '  '.repeat((li.getAttribute('aria-level')??1)-1)+(open?(open==='true'?'- ':'+ '):words(li.querySelector('.status-kind'))+' ')+words(row)}).join('\\n')`);
+  const row=li.querySelector('.commit-target-button'),open=row.getAttribute('aria-expanded'),level=li.getAttribute('aria-level'),kind=li.querySelector('.status-kind'),count=row.querySelector('code~span');
+  const drawn=kind&&getComputedStyle(kind,'::after').content[1];
+  return '  '.repeat((level??1)-1)+(open?(open==='true'?'-':'+'):level?drawn:kind.innerText)+' '+row.querySelector('code').textContent+(count?' '+count.innerText:'')}).join('\\n')`);
 const shows = async (name, list, expected) => { const found = await rows(list); check(name, found === expected.join("\n"), found === expected.join("\n") ? "" : `\n${found}`); };
 const marked = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify(`${list} [aria-pressed="true"]`)})].map((e)=>e.title).join()`);
 const heading = (list) => text(`${list} .status-heading`).then(flat);
-const oneLine = (list) => ev(`return document.querySelector(${JSON.stringify(`${list} .status-heading`)}).getBoundingClientRect().height<30`);
+/** Its words are whole, and its buttons inside. */
+const oneLine = (list) => ev(`const h=document.querySelector(${JSON.stringify(`${list} .status-heading`)}),{left,right,top,bottom}=h.getBoundingClientRect(),word=h.querySelector('h2 span');
+  return word.scrollWidth<=word.clientWidth&&[...h.querySelectorAll('button')].filter((e)=>e.checkVisibility()).every((e)=>{const r=e.getBoundingClientRect();return r.left>=left&&r.right<=right&&r.top>=top&&r.bottom<=bottom&&e.scrollWidth<=e.clientWidth})`);
 /** What the filter says it found. */
 const found = (list) => text(`${list} .file-filter .status-count`);
 const focused = () => ev("return document.activeElement.title||document.activeElement.id");
@@ -59,7 +67,7 @@ async function local() {
   const whole = ["- app 4", "  - src 4", "    - main 3", "      M B.kt", "      M a.kt", "      D gone.kt", "    A new file.kt", "- app-old 1", "  M z.txt", "M app.txt", "- docs 1", "  - été & co 1", "    M [1].md", "M zeta.txt"];
   await shows("the tree: a row for each level, names sorted together, a letter for what happened", UNSTAGED, whole);
   await shows("one button for both lists", STAGED, ["- app 1", "  - src 1", "    M test.kt"]);
-  check("a letter is read as a word, a file by its whole path", await ev(`return ${target(UNSTAGED, "app/src/main/gone.kt")}.closest('li').querySelector('[role=img]').getAttribute('aria-label')`) === "removed" && await has(`${UNSTAGED} [aria-label="View diff for app/src/main/gone.kt"]`));
+  check("a letter is read as a word, a file by its whole path", await ev(`return ${target(UNSTAGED, "app/src/main/gone.kt")}.closest('li').querySelector('.status-kind').innerText`) === "Removed" && await has(`${UNSTAGED} [aria-label="View diff for app/src/main/gone.kt"]`));
 
   // Folding, with the mouse then the keyboard.
   await mouse(target(UNSTAGED, "app/src/main"));
@@ -92,7 +100,7 @@ async function local() {
   for (const name of ["app-old/z.txt", "app/src/new file.kt"]) { await search(UNSTAGED, name); await mouse(target(UNSTAGED, name), CTRL); }
   check("two searches make one selection", await marked(UNSTAGED) === "app/src/new file.kt" && await heading(UNSTAGED) === "Unstaged 8 Stage 2 files", await heading(UNSTAGED));
   await ev("document.getElementById('unstaged-filter').focus()"); await key("Escape", "Escape", 27);
-  check("which shows once the filter is closed", await marked(UNSTAGED) === "app/src/new file.kt,app-old/z.txt" && await ev(`return ${button(UNSTAGED, "Stage 2 files")}.title`) === "", await marked(UNSTAGED));
+  check("which shows once the filter is closed", await marked(UNSTAGED) === "app/src/new file.kt,app-old/z.txt" && await ev(`return ${button(UNSTAGED, "Stage 2 files")}.title`) === "Stage the selected files", await marked(UNSTAGED));
   await mouse(button(UNSTAGED, "Stage 2 files"));
   check("Stage selected stages these two", await said("Staged 2 files") && index(repo) === "app-old/z.txt,app/src/new file.kt,app/src/test.kt", index(repo));
   await wait("document.activeElement.id==='commit-message'");
@@ -101,18 +109,19 @@ async function local() {
   await mouse(target(UNSTAGED, "app/src/main")); await mouse(target(UNSTAGED, "app/src/main/B.kt"));
   await wait("document.querySelectorAll('.diff-line').length");
   await mouse(target(UNSTAGED, "app/src/main"));
-  check("the button of a folded folder says what it does", await ev(`return ${action(UNSTAGED, "app/src/main")}.title`) === "Stage the 3 changes in app/src/main" && await ev(`return ${action(UNSTAGED, "app/src/main")}.innerText`) === "Stage");
-  await mouse(action(UNSTAGED, "app/src/main"));
+  const whatever = `Stage ${WHOLE}, Show in file explorer | Discard changes…`;
+  check("the menu of a folded folder says what it does", await offered(UNSTAGED, "app/src/main") === whatever, await offered(UNSTAGED, "app/src/main"));
+  await wholeFolder(UNSTAGED, "app/src/main");
   check("it stages all that is under it, removed file included, and nothing else", await said("Staged 3 files of app/src/main") && index(repo) === "app-old/z.txt,app/src/main/B.kt,app/src/main/a.kt,app/src/main/gone.kt,app/src/new file.kt,app/src/test.kt", index(repo));
   check("the open diff follows its file, the message box takes the focus", await wait("/Staged changes/.test(document.querySelector('.file-diff-heading')?.innerText)&&document.activeElement.id==='commit-message'"), await focused());
   await escape();
-  await mouse(action(STAGED, "app"));
+  await wholeFolder(STAGED, "app", "Unstage");
   check("a folder is unstaged the same way; the one that only starts like it is not", await said("Unstaged 5 files of app") && index(repo) === "app-old/z.txt", index(repo));
   await mouse(target(UNSTAGED, "app/src/main"));
   await mouse(action(UNSTAGED, "app/src/main/a.kt"));
   check("the button of a file acts on it alone, then the focus goes to the next row", await said("Staged app/src/main/a.kt") && index(repo) === "app-old/z.txt,app/src/main/a.kt" && await focusOn("Stage app/src/main/gone.kt"), await ev("return document.activeElement.getAttribute('aria-label')"));
   await ev("const real=window.fetch;window.fetch=(url,options)=>/reveal_in_file_manager/.test(url)?(window.revealed=options.body,Promise.resolve(new Response('\"selected\"',{headers:{'Tauri-Response':'ok','content-type':'application/json'}}))):real(url,options)"); // the Explorer would take the focus of the desktop
-  await mouse(`${target(UNSTAGED, "docs/été & co")}.closest('li').querySelector('.status-actions button')`);
+  await openMenu(target(UNSTAGED, "docs/été & co")); await choose("Show in file explorer");
   check("a folder can be shown in the file explorer", await said("Showing docs/été & co in the file explorer") && Buffer.from(JSON.parse(await ev("return window.revealed")).pathBytes).toString() === "docs/été & co", await text(".activity"));
 
   // The filter.
@@ -124,7 +133,7 @@ async function local() {
   check("the list was scrolled down: the first file found shows", await wait(`document.querySelector(${JSON.stringify(`${UNSTAGED} ul`)}).scrollTop===0`, 2000));
   await shows("the filter looks in the whole path, whatever the case", UNSTAGED, ["- app 2 of 4", "  - src 2 of 4", "    - main 2", "      M B.kt", "      D gone.kt"]);
   check("it says how many it found, and the button for all how many it acts on", await found(UNSTAGED) === "2 of 7" && await heading(UNSTAGED) === "Unstaged 7 Stage all 7" && await ev(`return ${button(UNSTAGED, "Stage all 7")}.title`) === "Stage all changes, hidden ones included", `${await found(UNSTAGED)} / ${await heading(UNSTAGED)}`);
-  check("so does a folder with files that the filter hides", await ev(`return ${action(UNSTAGED, "app")}.innerText+'|'+${action(UNSTAGED, "app")}.title`) === "Stage all 4|Stage the 4 changes in app, hidden ones included" && await ev(`return ${action(UNSTAGED, "app/src/main")}.innerText`) === "Stage");
+  check("so does a folder with files that the filter hides", (await offered(UNSTAGED, "app")).startsWith(`Stage ${WHOLE}, hidden ones included, `) && await offered(UNSTAGED, "app/src/main") === whatever, await offered(UNSTAGED, "app"));
   check("the other list is not filtered, the diff stays", await heading(STAGED) === "Staged 2 Unstage all" && await has("#diff-back"), await heading(STAGED));
   await shot("filter");
   await mouse(target(UNSTAGED, "app/src/main"));
@@ -147,20 +156,20 @@ async function local() {
   check("a selected file that the filter hides is acted on too, and the button says so", await marked(UNSTAGED) === "app/src/main/gone.kt" && await heading(UNSTAGED) === "Unstaged 7 Stage 2 files" && await ev(`return ${button(UNSTAGED, "Stage 2 files")}.title`) === "Stage the selected files, hidden ones included", await heading(UNSTAGED));
 
   // Discarding, from the tree.
-  await mouse(labelled(UNSTAGED, "Discard the changes of the selected files (2), hidden ones included…"));
+  await openMenu(target(UNSTAGED, "app/src/main/gone.kt")); await choose("Discard 2 files…");
   await wait(`document.querySelector('${DIALOG}')`);
   check("the discard of two files names them", flat(await text(`${DIALOG} .discard-files`)) === "Reverted app/src/main/B.kt Restored app/src/main/gone.kt", flat(await text(`${DIALOG} .discard-files`)));
   await click(button(DIALOG, "Discard")); await closed();
   check("and puts them back", await said("Discarded the changes of 2 files") && content(repo, "app/src/main/B.kt") === "base\n" && content(repo, "app/src/main/gone.kt") === "base\n", state(repo));
   await search(UNSTAGED, "zeta");
-  await mouse(labelled(UNSTAGED, "Discard all unstaged changes, hidden ones included…"));
+  await openMore(UNSTAGED); await choose("Discard all changes, hidden ones included…");
   await wait(`document.querySelector('${DIALOG}')`);
   check("the discard of all, under a filter, lists every file", await ev(`return document.querySelectorAll('${DIALOG} .discard-files li').length`) === 5 && /5 files/.test(await text(DIALOG)), flat(await text(DIALOG)));
   await escape();
 
   await mouse(button(UNSTAGED, "Stage all 5"));
   check("Stage all, under a filter, stages every file", await said("Staged 5 files") && state(repo).split(",").every((line) => line[1] === " " && line[0] !== "?"), state(repo));
-  check("nothing left: nothing to search either", /No changes\./.test(await text(UNSTAGED)) && await ev(`return ${labelled(UNSTAGED, "Search files")}.disabled`));
+  check("nothing left: nothing to search either", /No changes$/.test((await text(UNSTAGED)).trim()) && await ev(`return ${labelled(UNSTAGED, "Search files")}.disabled`));
 
   await openRepository(repo);
   await shows("the tree is remembered; the filter and the folded folders are not", STAGED, ["- app 3", "  - src 3", "    - main 1", "      M a.kt", "    A new file.kt", "    M test.kt", "- app-old 1", "  M z.txt", "M app.txt", "- docs 1", "  - été & co 1", "    M [1].md", "M zeta.txt"]);
@@ -174,7 +183,7 @@ async function local() {
 
   await mouse(labelled(STAGED, "Show as a tree"));
   await ev("document.getElementById('staged-filter').focus()"); await key("Escape", "Escape", 27);
-  await mouse(action(STAGED, "app/src")); await said("Unstaged 3 files of app/src");
+  await wholeFolder(STAGED, "app/src", "Unstage"); await said("Unstaged 3 files of app/src");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 800, height: 560, deviceScaleFactor: 1, mobile: false });
   const top = () => ev(`return document.querySelector(${JSON.stringify(`${UNSTAGED} ul`)}).getBoundingClientRect().top`);
   const before = await top();
@@ -205,7 +214,7 @@ async function commitGroup() {
   await wait(labelled(COMMIT, "Show as a list"));
   const whole = ["- docs 1", "  D gone.md", "M readme.md", "- src 3", "  R moved.ts", "  - ui 2", "    M App.tsx", "    - lib 1", "      A New.tsx"];
   await shows("its tree", COMMIT, whole);
-  check("nothing to do on a folder of a commit but to fold it", !await has(`${COMMIT} li .status-actions`));
+  check("nothing to do on a folder of a commit but to fold it", !await has(`${COMMIT} li .status-action`) && await ev(`${target(COMMIT, "src")}.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));return !document.querySelector('.context-menu')`));
   await shot("commit");
   await mouse(target(COMMIT, "src/ui"));
   await ev(`${target(COMMIT, "src")}.focus()`);
@@ -215,7 +224,7 @@ async function commitGroup() {
 
   await search(COMMIT, "ui/");
   await shows("the filter", COMMIT, ["- src 2 of 3", "  - ui 2", "    M App.tsx", "    - lib 1", "      A New.tsx"]);
-  check("it says how many it found; the heading stays", await found(COMMIT) === "2 of 5" && /^Files changed 5 \+\d+ −\d+$/.test(await heading(COMMIT)), `${await found(COMMIT)} / ${await heading(COMMIT)}`);
+  check("it says how many it found; the heading stays", await found(COMMIT) === "2 of 5" && /^5 files \+\d+ −\d+$/.test(await heading(COMMIT)), `${await found(COMMIT)} / ${await heading(COMMIT)}`);
   await mouse(target(COMMIT, "src/ui/lib"));
   await search(COMMIT, "gone");
   await clickOn("document.getElementById('diff-back')");
@@ -257,14 +266,15 @@ async function merge() {
   await mouse(labelled(UNSTAGED, "Show as a tree"));
   await wait(labelled(UNSTAGED, "Show as a list"));
   await shows("a conflict, a nested repository and a submodule are rows of their folder", UNSTAGED, ["- src 5", "  U conflict.txt", "  - deep 1", "    M other.txt", "  M local.txt", "  A nested/", "  M sub"]);
-  check("the button of the folder says what it leaves", await ev(`return ${action(UNSTAGED, "src")}.title`) === "Stage the 3 changes in src, not its conflicts nor its nested repositories", await ev(`return ${action(UNSTAGED, "src")}.title`));
+  const but = `${WHOLE}, not its conflicts nor its nested repositories`;
+  check("the menu of the folder says what it leaves", (await offered(UNSTAGED, "src")).startsWith(`Stage ${but}, `), await offered(UNSTAGED, "src"));
   await mouse(target(UNSTAGED, "src/local.txt"), CTRL); await mouse(target(UNSTAGED, "src/conflict.txt"), CTRL); await mouse(target(UNSTAGED, "src/nested/"), CTRL); await mouse(target(UNSTAGED, "src/deep/other.txt"), CTRL);
   check("neither is selected with other files", await marked(UNSTAGED) === "src/deep/other.txt,src/local.txt" && / Stage 2 files$/.test(await heading(UNSTAGED)), await marked(UNSTAGED));
   await shot("conflict");
-  await mouse(action(UNSTAGED, "src"));
+  await openMenu(target(UNSTAGED, "src")); await choose(`Stage ${but}`);
   check("the folder is staged but the conflict and the nested repository", await said("Staged 3 files of src") && index(repo) === "src/conflict.txt,src/deep/other.txt,src/local.txt,src/sub", index(repo));
   await shows("which stay in the list", UNSTAGED, ["- src 2", "  U conflict.txt", "  A nested/"]);
-  check("the conflict and the merge are as they were; nothing left to stage in the folder", unmerged() === before && !!git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD") && await ev(`return ${action(UNSTAGED, "src")}.disabled`) && !await has(".status-column [role=alert]"));
+  check("the conflict and the merge are as they were; nothing left to stage in the folder", unmerged() === before && !!git(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD") && (await offered(UNSTAGED, "src")).startsWith(`Stage ${but} (), `) && !await has(".status-column [role=alert]"));
   await mouse(target(UNSTAGED, "src/conflict.txt"));
   check("the conflict opens from the tree", await wait("document.querySelector('.conflict-blocks')"));
   write(repo, "src/conflict.txt", "settled\n");
@@ -298,7 +308,7 @@ async function many() {
   await key("Escape", "Escape", 27);
 
   const started = Date.now();
-  await click(action(UNSTAGED, "src/m1"));
+  await wholeFolder(UNSTAGED, "src/m1");
   check("a folder of 500 files is staged at once", await said("Staged 500 files of src/m1") && git(repo, "diff", "--cached", "--name-only", "--", "src/m1").split("\n").length === 500 && git(repo, "diff", "--cached", "--name-only").split("\n").length === 500, `${Date.now() - started} ms`);
 
   // A list cut short: Git lists the files of the index first (these are nowhere else), then the conflicts, then the new files.
@@ -307,8 +317,8 @@ async function many() {
     + [1, 2, 3].map((side) => `100644 ${empty} ${side}\tzone/conflict.txt\n`).join("") });
   write(repo, "zone/new.txt", "new\n");
   await openRepository(repo);
-  check("cut short, the list can show nothing of a folder but a conflict", /truncated at 512 KiB/.test(await text(".status-column")) && (await rows(UNSTAGED)).endsWith("- zone 1\n  U conflict.txt") && await ev(`return ${action(UNSTAGED, "zone")}.title`) === "Stage every change in zone, not its conflicts nor its nested repositories", await ev(`return ${action(UNSTAGED, "zone")}.title`));
-  await click(action(UNSTAGED, "zone"));
+  check("cut short, the list can show nothing of a folder but a conflict", /truncated at 512 KiB/.test(await text(".status-column")) && (await rows(UNSTAGED)).endsWith("- zone 1\n  U conflict.txt"));
+  await openMenu(target(UNSTAGED, "zone")); await choose(`Stage ${WHOLE}, not its conflicts nor its nested repositories`);
   const done = await said("Staged all files of zone"), zone = git(repo, "ls-files", "--stage", "zone").replace(/^\d+ \w+ /gm, "").split("\n").join();
   check("what the list leaves out of the folder is staged all the same, and not the conflict", done && zone === "1\tzone/conflict.txt,2\tzone/conflict.txt,3\tzone/conflict.txt,0\tzone/new.txt", zone);
 }

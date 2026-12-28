@@ -1,7 +1,8 @@
 /* What the areas of the page share, with the measures of the original app. */
 
+/* With the accent of the texts, which shows on every surface of every theme. */
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-ink);
   outline-offset: 1px;
 }
 
@@ -211,7 +212,7 @@
 }
 
 .search-field:has(input:focus) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-ink);
   outline-offset: -1px;
 }
 
@@ -235,7 +236,6 @@
   pointer-events: auto;
 }
 
-.commit-composer > label:first-child,
 .dialog label:not(.amend-option) {
   color: var(--ink-muted);
   font-size: 11px;
@@ -306,6 +306,10 @@ input:is([type="checkbox"], [type="radio"]):disabled {
   input:is([type="checkbox"], [type="radio"]) {
     appearance: auto;
   }
+
+  input::before {
+    display: none;
+  }
 }
 
 /* One choice among a few. */
@@ -336,7 +340,7 @@ input:is([type="checkbox"], [type="radio"]):disabled {
 }
 
 .diff-choice label:has(:focus-visible) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-ink);
   outline-offset: -2px;
 }
 

@@ -2,7 +2,7 @@
 
 .app-shell {
   --reference-row: 30px;
-  --file-row-padding: 5px;
+  --file-row: 32px;
   display: flex;
   height: 100vh;
   flex-direction: column;
@@ -11,7 +11,7 @@
 /* The rows of the history have theirs, `--commit-row`, from App.tsx, which draws the graph. */
 .app-shell[data-lines="compact"] {
   --reference-row: 28px;
-  --file-row-padding: 2px;
+  --file-row: 28px;
 }
 
 .app-shell > [role="tabpanel"] {
@@ -75,7 +75,15 @@ dialog {
   display: flex;
   min-width: 0;
   align-items: center;
-  padding-right: 24px; /* always something to move the window with */
+}
+
+/* Always something to move the window with. It comes after the tabs: those that are scrolled out of sight would stop it. */
+.tabs::after {
+  width: 24px;
+  flex: none;
+  align-self: stretch;
+  app-region: drag;
+  content: "";
 }
 
 .tab-bar {
@@ -178,6 +186,7 @@ dialog {
 }
 
 .bottom-bar-page button:last-child {
+  flex: none;
   order: 1;
 }
 
@@ -211,6 +220,7 @@ dialog {
 
 .bottom-bar-page button:first-child {
   height: 22px;
+  flex-shrink: 1000; /* before what the page says, `.activity` */
   color: var(--ink-muted);
   font-size: 11px;
 }
@@ -226,7 +236,7 @@ dialog {
 
 .activity {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 160px;
   margin: 0;
   overflow: hidden;
   color: var(--ink-muted);
@@ -532,7 +542,6 @@ dialog {
 .status-column {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   border-left: 1px solid var(--divider);
 }
 
@@ -561,5 +570,5 @@ dialog {
 .pane-edge:active,
 .pane-edge:focus-visible {
   outline: none;
-  background: var(--accent);
+  background: var(--accent-ink);
 }

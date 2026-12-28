@@ -1,5 +1,5 @@
 // The versions of a file (issue #64), the newest first, and what each one changed in it. As in the Kotlin app, they take the
-// room of the whole repository: the list, then the diff. Also the buttons that open them, and the blame, from a list of files.
+// room of the whole repository: the list, then the diff.
 import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { Avatar } from "./Avatar";
@@ -81,27 +81,5 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
         </div>
       )}
     </section>
-  );
-}
-
-/** For the row of a file; each one is absent when Git has nothing to say. */
-export function FileHistoryButtons({ path, onBlame, onHistory }: { path: string; onBlame?: (opener: HTMLElement) => void; onHistory?: (opener: HTMLElement) => void }) {
-  return (
-    <span className="file-history-buttons">
-      {onBlame && (
-        <button className="status-action" type="button" aria-label={`Blame ${path}`} title="Blame file" onClick={(event) => onBlame(event.currentTarget)}>
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
-            <path d="M7 9H2V7h5zm0 3H2v2h5zm13.59 7-3.83-3.83A5 5 0 1 1 19 11c0 1.02-.31 1.96-.83 2.75L22 17.59zM17 11a3 3 0 1 0-6 0 3 3 0 0 0 6 0M2 19h10v-2H2z" />
-          </svg>
-        </button>
-      )}
-      {onHistory && (
-        <button className="status-action" type="button" aria-label={`History of ${path}`} title="File history" onClick={(event) => onHistory(event.currentTarget)}>
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
-            <path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6a7 7 0 1 1 2.06 4.94l-1.42 1.42A9 9 0 1 0 13 3m-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8z" />
-          </svg>
-        </button>
-      )}
-    </span>
   );
 }

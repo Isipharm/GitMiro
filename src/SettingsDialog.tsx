@@ -5,10 +5,8 @@ import { type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 import { formatDate, formatPattern } from "./dates";
 import { showAndGiveBack } from "./dialog";
-import { Icon } from "./icons";
 import { SCALES, type Settings, findProblem, toSave } from "./settings";
 import { useWindowSettings } from "./SettingsProvider";
-import { shortcutText } from "./shortcuts";
 import { parseKotlinTheme } from "./theme";
 import { ThemeFields } from "./ThemeSettings";
 
@@ -16,16 +14,7 @@ import { ThemeFields } from "./ThemeSettings";
 type Of<T> = { [K in keyof Settings]: Settings[K] extends T ? K : never }[keyof Settings];
 type Section = "User interface" | "Git" | "Network" | "Tools";
 
-/** The button that opens them. */
-export function SettingsButton({ onSaved }: { onSaved: () => void }) {
-  const [opened, setOpened] = useState(false);
-  return <>
-    <button id="open-settings" type="button" title={shortcutText("settings")} onClick={() => setOpened(true)}><Icon name="settings" size={18} />Settings</button>
-    {opened && <SettingsDialog onSaved={onSaved} onClose={() => setOpened(false)} />}
-  </>;
-}
-
-function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: () => void }) {
+export function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: () => void }) {
   const { settings: saved, notice, preview: showTheme, follow } = useWindowSettings();
   const [section, setSection] = useState<Section>("User interface");
   const [draft, setDraft] = useState(saved);
@@ -232,7 +221,7 @@ function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: ()
     Tools: <>
       <fieldset>
         <legend>Terminal</legend>
-        {line("terminal_path", "Terminal", "What the Terminal button of a repository opens: a whole path, or the name of a program of the PATH such as wt. Empty, it is Windows PowerShell, or the usual one of macOS and Linux.", false, () => void browse("terminal_path"))}
+        {line("terminal_path", "Terminal", "What « Open repository in terminal » opens: a whole path, or the name of a program of the PATH such as wt. Empty, it is Windows PowerShell, or the usual one of macOS and Linux.", false, () => void browse("terminal_path"))}
       </fieldset>
       <fieldset>
         <legend>Logs</legend>

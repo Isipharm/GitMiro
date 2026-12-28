@@ -163,9 +163,6 @@ export function actionBlocker(action: BranchAction, branch: Branch | null, head:
   }
 }
 
-/** The actions that a commit of the history offers, shown like those of a branch. */
-export const COMMIT_ACTIONS: BranchAction[] = ["detach", "create", "interactive-rebase", "cherry-pick", "revert", "reset"];
-
 /** Why `action` cannot apply to `commit`, or null, as for a branch. */
 export function commitBlocker(action: BranchAction, commit: Commit, head: Head): string | null {
   if (action === "detach" || action === "create") return null;
@@ -404,6 +401,12 @@ export function commitLabels(references: GitReference[], merged: boolean): Array
   return references
     .filter(({ kind, name }) => kind !== "remote" || !upstreams.has(name))
     .map((reference) => followed.includes(reference) ? { ...reference, followed: true } : reference);
+}
+
+/** The branch that ends at a commit, for its details: a local one first. */
+export function branchAt(id: string, references: GitReference[]) {
+  const tips = references.filter((reference) => reference.id === id && (reference.kind === "local" || (reference.kind === "remote" && !reference.name.endsWith("/HEAD"))));
+  return (tips.find(({ kind }) => kind === "local") ?? tips[0])?.name;
 }
 
 /** Drops answers that no longer apply: any request made for another (or a reopened) repository, and, for
