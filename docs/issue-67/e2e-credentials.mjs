@@ -73,7 +73,7 @@ async function served() {
   const push = (message, files) => { commit(seed, message, files); git(seed, "push", "-q", bare, "main"); };
   return { door, url, bare, push, host: new URL(url).origin };
 }
-const asks = (host, more = "") => `Sign in to the server This server asks for a user name and a password: ${host} ${more}USER NAME PASSWORD Show Cancel Continue`;
+const asks = (host, more = "") => `Sign in to the server This server asks for a user name and a password: ${host} ${more}User name Password Cancel Continue`;
 const REFUSED = "The server refused this user name or password. Try again. ";
 
 async function httpGroup() {
@@ -89,7 +89,7 @@ async function httpGroup() {
   check("Enter leads to the password", await focusOn("credential-secret"));
   await cdp("Input.insertText", { text: WRONG });
   check("which is hidden", await ev(`return ${SECRET}.type`) === "password");
-  await click(button(ASK, "Show"));
+  await click(`document.querySelector(${JSON.stringify(`${ASK} [aria-label='Show the password']`)})`);
   check("until asked otherwise, the focus back in the field", await ev(`return ${SECRET}.type+${SECRET}.value`) === `text${WRONG}` && await focusOn("credential-secret"));
   await shot("http-shown"); await say("");
   const again = await question();
@@ -252,10 +252,10 @@ exit 255
   check("on Cancel", await focusOn("Cancel"));
   await shot("ssh-host"); await click(button(ASK, "Continue"));
   const asked = await question(), KEY = `Unlock the SSH key A passphrase protects this key: ${file} `;
-  check("the passphrase of the key is asked for, and says for which key", asked === `${KEY}PASSPHRASE Show Cancel Continue` && await focusOn("credential-secret"), asked);
+  check("the passphrase of the key is asked for, and says for which key", asked === `${KEY}Passphrase Cancel Continue` && await focusOn("credential-secret"), asked);
   await shot("ssh-key"); await say(WRONG);
   const again = await question();
-  check("again when it is wrong", again === `${KEY}Wrong passphrase. Try again. PASSPHRASE Show Cancel Continue`, again);
+  check("again when it is wrong", again === `${KEY}Wrong passphrase. Try again. Passphrase Cancel Continue`, again);
   await say(RIGHT);
   const report = await fetched();
   check("the fetch is done", git(repo, "rev-parse", "origin/main") === head(seed), report);
@@ -264,7 +264,7 @@ exit 255
 
   writeFileSync(join(home, "code"), ""); await fetchAll();
   const code = await question();
-  check("what a server asks is shown as it is", code === "OpenSSH needs an answer It asks: (git@git.example) Verification code: ANSWER Show Cancel Continue", code);
+  check("what a server asks is shown as it is", code === "OpenSSH needs an answer It asks: (git@git.example) Verification code: Answer Cancel Continue", code);
   await shot("ssh-other"); await key("Escape", "Escape", 27);
   const cancelled = await fetched();
   check("Escape cancels", await none() && /cancelled/i.test(cancelled) && content(home, "given-code") !== "\n", cancelled);
@@ -272,8 +272,8 @@ exit 255
   signWithSsh(repo, file); stage(repo, "signed.txt"); await openRepository(repo);
   const before = head(repo); await sign("Signed");
   const signing = await question(), SIGN = `Unlock the signing key A passphrase protects the key that signs: ${file} `;
-  check("the key that signs has its own question: a hook must not get the passphrase of a connection", signing === `${SIGN}PASSPHRASE Show Cancel Continue`, signing);
-  await say(WRONG); check("asked again as well", await question() === `${SIGN}Wrong passphrase. Try again. PASSPHRASE Show Cancel Continue`);
+  check("the key that signs has its own question: a hook must not get the passphrase of a connection", signing === `${SIGN}Passphrase Cancel Continue`, signing);
+  await say(WRONG); check("asked again as well", await question() === `${SIGN}Wrong passphrase. Try again. Passphrase Cancel Continue`);
   await key("Escape", "Escape", 27); await wait("document.querySelector('.commit-composer [role=alert]')");
   check("Escape: no commit, and nothing lost", head(repo) === before && state(repo) === "A  signed.txt" && await ev("return document.getElementById('commit-message').value") === "Signed", flat(await text(".commit-composer [role=alert]")));
   await click(button(".commit-composer", "Commit staged changes")); await question(); await say(RIGHT); await signed();
@@ -294,7 +294,7 @@ async function gpgProject() {
   git(repo, "switch", "-q", "main"); commit(repo, "Mine", { "f.txt": "mine\n" });
   git(repo, "config", "user.signingKey", keyId); git(repo, "config", "commit.gpgSign", "true"); forget();
   const SIGN = `Unlock the signing key A passphrase protects the key that signs: ${keyId} `;
-  return { repo, forget, SIGN, asks: `${SIGN}PASSPHRASE Show Cancel Continue` };
+  return { repo, forget, SIGN, asks: `${SIGN}Passphrase Cancel Continue` };
 }
 
 async function gpgGroup() {
@@ -304,7 +304,7 @@ async function gpgGroup() {
   check("the passphrase of a GPG key is asked for, and says for which key", asked === asks, asked);
   await shot("gpg"); await say(WRONG);
   const again = await question();
-  check("again when it is wrong", again === `${SIGN}Wrong passphrase. Try again. PASSPHRASE Show Cancel Continue`, again);
+  check("again when it is wrong", again === `${SIGN}Wrong passphrase. Try again. Passphrase Cancel Continue`, again);
   await say(RIGHT); await signed();
   check("the commit is signed", last(repo) === "One G", last(repo));
   stage(repo, "two.txt"); await openRepository(repo); await sign("Two"); await signed();

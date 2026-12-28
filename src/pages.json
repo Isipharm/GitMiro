@@ -1,0 +1,25 @@
+{
+  "Report a bug": "https://github.com/Isipharm/GitMiro/issues",
+  "Source code": "https://github.com/Isipharm/GitMiro",
+
+  "Gitnuro": "https://github.com/JetpackDuba/Gitnuro",
+  "Git": "https://git-scm.com",
+  "Tauri": "https://tauri.app",
+  "Rust": "https://www.rust-lang.org",
+  "React": "https://react.dev",
+  "TypeScript": "https://www.typescriptlang.org",
+  "Vite": "https://vite.dev",
+  "Notify": "https://github.com/notify-rs/notify",
+  "Serde": "https://serde.rs",
+  "uuid": "https://github.com/uuid-rs/uuid",
+  "Rust for Windows": "https://github.com/microsoft/windows-rs",
+  "Geist": "https://github.com/vercel/geist-font",
+  "Material Icons": "https://github.com/google/material-design-icons",
+
+  "Apache 2.0": "https://www.apache.org/licenses/LICENSE-2.0",
+  "CC0 1.0": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "GPL 2.0": "https://www.gnu.org/licenses/old-licenses/gpl-2.0.html",
+  "GPL 3.0": "https://www.gnu.org/licenses/gpl-3.0.html",
+  "MIT": "https://opensource.org/license/mit",
+  "OFL 1.1": "https://openfontlicense.org"
+}

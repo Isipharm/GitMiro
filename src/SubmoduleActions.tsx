@@ -4,6 +4,7 @@ import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "re
 import { holds } from "./changed-files";
 import { cloneFolderName } from "./clone";
 import { showModal, showOnCancel } from "./dialog";
+import { DialogHeader } from "./DialogHeader";
 import type { StatusEntry } from "./diff-selection";
 import type { MenuGroups } from "./menus";
 import { newOperationId, shortId } from "./remotes";
@@ -146,10 +147,11 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
       () => void change([{ text: `${doing} ${place}…`, action }], `Submodule ${place} ${done}`);
     return [
       ...initialized ? [
-        { label: "Open", title: "Show it in another tab", start: () => onOpen(place) },
-        { label: "Update", title: "Go back to the recorded commit, with the submodules inside it", blocker: conflict, start: step("Updating", { update: { path: path_bytes } }, "updated") },
+        { label: "Open", icon: "open" as const, title: "Show it in another tab", start: () => onOpen(place) },
+        { label: "Update", icon: "update" as const, title: "Go back to the recorded commit, with the submodules inside it", blocker: conflict, start: step("Updating", { update: { path: path_bytes } }, "updated") },
         {
           label: "Synchronize",
+          icon: "sync" as const,
           title: "Take the address of .gitmodules again",
           blocker: noAddress,
           start: step("Synchronizing", { sync: { path: path_bytes } }, "synchronized"),
@@ -157,7 +159,7 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
       ] : [
         { label: "Initialize", title: "Download it, with the submodules inside it", blocker: conflict ?? noAddress, start: () => initialize([submodule]) },
       ],
-      { label: "Delete…", title: undefined, blocker: conflict, start: () => openDialog(submodule) },
+      { label: "Delete…", icon: "delete" as const, title: undefined, blocker: conflict, start: () => openDialog(submodule) },
     ];
   }
   /** Remembers the button, which gets the focus back. */
@@ -166,8 +168,8 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
     start();
   };
   function menuOf(submodule: Submodule): MenuGroups {
-    const items = actionsOf(submodule).map(({ label, blocker, start }) =>
-      ({ label, blocked: blocker ?? busy, run: (opener: HTMLElement) => from(start)({ currentTarget: opener }) }));
+    const items = actionsOf(submodule).map(({ label, icon, blocker, start }) =>
+      ({ label, icon, blocked: blocker ?? busy, run: (opener: HTMLElement) => from(start)({ currentTarget: opener }) }));
     return [items.slice(0, -1), items.slice(-1).map((item) => ({ ...item, danger: true }))];
   }
 
@@ -278,15 +280,14 @@ function AddDialog({ run, errors, onCancel, onAdd }: DialogProps & { onAdd: (url
   const [url, setUrl] = useState("");
   const [folder, setFolder] = useState("");
   return (
-    <dialog className="dialog" aria-labelledby="submodule-title" aria-describedby="submodule-body" ref={showModal}>
+    <dialog className="dialog submodule-dialog" aria-labelledby="submodule-title" aria-describedby="submodule-body" ref={showModal}>
       <form onSubmit={(event) => {
         event.preventDefault();
         if (!run) onAdd(url.trim(), folder.trim());
       }}>
-        <h2 id="submodule-title">New submodule</h2>
-        <div id="submodule-body" className="conflict-confirm">
+        <DialogHeader name="submodule" icon="topic" title="New submodule">
           <p>An existing repository is downloaded into a directory of this one, and staged with <code>.gitmodules</code>.</p>
-        </div>
+        </DialogHeader>
         <label htmlFor="submodule-url">Repository URL</label>
         <input id="submodule-url" value={url} placeholder="https://host/owner/repository.git" disabled={!!run} spellCheck={false}
           onChange={({ target }) => {
@@ -332,8 +333,7 @@ function DeleteDialog({ path, submodule, run, errors, onCancel, onDelete }: Dial
         event.preventDefault();
         if (confirmed && !run) onDelete(losses);
       }}>
-        <h2 id="submodule-title">Delete the submodule {submodule.path}?</h2>
-        <div id="submodule-body" className="conflict-confirm">
+        <DialogHeader name="submodule" icon="delete" tone="danger" title={`Delete the submodule ${submodule.path}?`}>
           <p>It is removed from the index and from <code>.gitmodules</code>, which is staged. A branch that still uses it can download it again.</p>
           <p>{submodule.initialized ? "Its folder and its repository are deleted, with the ignored files they hold."
             : <>Its files are not here. If its repository was downloaded before, it stays in <code>.git/modules</code>.</>}</p>
@@ -347,7 +347,7 @@ function DeleteDialog({ path, submodule, run, errors, onCancel, onDelete }: Dial
             </ul>
           )}
           {lost && <p id="submodule-confirm">Type <code>{submodule.path}</code> to delete it anyway.</p>}
-        </div>
+        </DialogHeader>
         {lost && (
           <input aria-labelledby="submodule-confirm" value={typed} disabled={!!run} spellCheck={false} autoComplete="off" onChange={({ target }) => setTyped(target.value)} />
         )}

@@ -175,6 +175,7 @@ dialog {
   height: 29px;
   flex: none;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   padding: 0 14px 0 6px;
   border-top: 1px solid var(--divider);
@@ -220,7 +221,7 @@ dialog {
 
 .bottom-bar-page button:first-child {
   height: 22px;
-  flex-shrink: 1000; /* before what the page says, `.activity` */
+  margin-right: auto;
   color: var(--ink-muted);
   font-size: 11px;
 }
@@ -232,17 +233,6 @@ dialog {
 /* It tells that they can be edited. */
 .bottom-bar-page button:first-child:not(:hover, :focus-visible) .icon {
   opacity: 0;
-}
-
-.activity {
-  min-width: 0;
-  flex: 1 1 160px;
-  margin: 0;
-  overflow: hidden;
-  color: var(--ink-muted);
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Issue #72: the version of GitMiro, and a newer one. */
@@ -299,7 +289,7 @@ dialog {
 }
 
 .welcome-panel p.error-message {
-  color: var(--error);
+  color: var(--ink);
 }
 
 .welcome-panel .button {
@@ -307,6 +297,8 @@ dialog {
 }
 
 .welcome-links {
+  display: flex;
+  gap: 16px;
   margin-top: -8px;
 }
 
@@ -517,6 +509,7 @@ dialog {
   margin: 0;
   padding: 8px 16px;
   border-bottom: 1px solid var(--divider);
+  border-radius: 0;
 }
 
 .repository-layout {

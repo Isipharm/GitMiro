@@ -17,11 +17,12 @@ import { DIALOG, askBranch, box, button, cdp, check, choose, click, clickOn, clo
 const DATA = env.GITMIRO_DATA_DIR, FILE = join(DATA, "settings.json");
 const stored = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : null;
 const SETTINGS = "document.getElementById('open-settings')", SAVE = button(".settings-dialog footer", "Save"), STATUS = ".settings-dialog footer [role=status]";
-const section = (name) => clickOn(button(".settings-body nav", name));
+const page = (name) => clickOn(button(".settings-body nav", name));
 const shown = () => ev("return document.querySelector('.settings-body [aria-current]')?.textContent");
-async function openSettings(name) { await clickOn(SETTINGS); await wait("document.querySelector('.settings-dialog[open]')"); if (name) await section(name); }
+async function openSettings(name) { await clickOn(SETTINGS); await wait("document.querySelector('.settings-dialog[open]')"); if (name) await page(name); }
 async function save() { await clickOn(SAVE); if (!await closed()) throw Error(`not saved: ${flat(await text(DIALOG))}`); }
-const set = (name, value) => ev(`const e=${id(name)};if(e.type==='checkbox'){if(e.checked!==${JSON.stringify(value)})e.click()}else{e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}))}`);
+/** Some settings are a few words side by side: then this presses the one of this value. */
+const set = (name, value) => ev(`const e=${id(name)}??document.querySelector('[name=${name}][value=${value}]');if(e.type==='radio')e.click();else if(e.type==='checkbox'){if(e.checked!==${JSON.stringify(value)})e.click()}else{e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}))}`);
 const value = (name) => ev(`const e=${id(name)};return e.type==='checkbox'?e.checked:e.value`);
 const restart = async () => { await quit(); await sleep(500); await launch(); };
 const tab = (modifiers = 0) => key("Tab", "Tab", 9, { modifiers });
@@ -34,15 +35,14 @@ async function mouse(expression) {
 async function dialogGroup() {
   check("the first launch writes nothing", !existsSync(FILE) && await ev("return document.querySelector('.activity').innerText") === "");
   const width = await ev("return innerWidth"); await openSettings();
-  check("the dialog opens on its first section, without anything to save", await shown() === "User interface" && await focusOn("User interface") && await text(STATUS) === "No changes" && await ev(`return ${SAVE}.disabled`));
-  for (let step = 0; step < 4; step++) await tab();
-  check("the keyboard goes through the sections, then to the settings", await focusOn("theme-mode"));
-  await shot("user-interface");
-  await ev(`${id("date_format_use_relative")}.scrollIntoView()`); await shot("dates");
-  for (const name of ["Git", "Network", "Tools"]) { await section(name); await shot(name.toLowerCase()); }
-  check("only one section is current", await shown() === "Tools" && await ev("return document.querySelectorAll('.settings-body [aria-current]').length") === 1);
+  check("the dialog opens on its first page, without anything to save", await shown() === "Appearance" && await focusOn("Appearance") && await text(STATUS) === "No changes" && await ev(`return ${SAVE}.disabled`));
+  for (let step = 0; step < 12; step++) await tab();
+  check("the keyboard goes through the pages and the Close button, then to the settings", await focusOn("theme-mode"));
+  await shot("appearance");
+  for (const name of ["Layout", "Date/Time", "Environment", "Branches", "Remote actions", "Proxy", "Authentication", "Security", "Terminal", "Logs"]) { await page(name); await shot(name.toLowerCase().replace(/\W/, "-")); }
+  check("only one page is current", await shown() === "Logs" && await ev("return document.querySelectorAll('.settings-body [aria-current]').length") === 1);
 
-  await theme("dark"); await section("User interface"); await set("theme-mode", "light");
+  await theme("dark"); await page("Appearance"); await set("theme-mode", "light");
   check("a theme shows at once", await wait("document.documentElement.dataset.theme==='light'") && await text(STATUS) === "Unsaved changes");
   await set("scale_ui", "150"); await escape();
   check("Escape puts back what was saved, and writes nothing", await wait("document.documentElement.dataset.theme==='dark'") && !existsSync(FILE) && await ev("return innerWidth") === width);
@@ -50,34 +50,34 @@ async function dialogGroup() {
   await openSettings();
   check("the dialog starts again from what is saved", await value("theme-mode") === "system" && await value("scale_ui") === "100" && await text(STATUS) === "No changes");
 
-  await set("date_format_use_default", false); await type("date_format_custom_format", "dd MMM HH"); await section("Git"); await clickOn(SAVE);
+  await page("Date/Time"); await set("date_format_use_default", false); await type("date_format_custom_format", "dd MMM HH"); await page("Environment"); await clickOn(SAVE);
   const pattern = flat(await text(".settings-pane [role=alert]"));
-  check("a setting that cannot be used is shown, wherever it is", await shown() === "User interface" && await focusOn("date_format_custom_format") && /not a date format/.test(pattern) && !existsSync(FILE), pattern);
+  check("a setting that cannot be used is shown, wherever it is", await shown() === "Date/Time" && await focusOn("date_format_custom_format") && /not a date format/.test(pattern) && !existsSync(FILE), pattern);
   await shot("date-problem");
   await type("date_format_custom_format", "EEE d MMMM yyyy");
   check("the message goes once it is changed", !await ev("return !!document.querySelector('.settings-pane [role=alert]')"));
-  await section("Network"); await set("use_proxy", true); await clickOn(SAVE);
+  await page("Proxy"); await set("use_proxy", true); await clickOn(SAVE);
   check("a proxy needs a host name", await focusOn("proxy_host_name") && !existsSync(FILE), flat(await text(".settings-pane [role=alert]")));
   await type("proxy_host_name", "proxy.example:8080"); await key("Enter", "Enter", 13, { text: "\r" });
   check("without its port", await wait("document.querySelector('.settings-pane [role=alert]')") && await value("proxy_host_name") === "proxy.example:8080");
   await shot("proxy-problem");
-  await set("use_proxy", false); await section("Tools"); await type("terminal_path", "wt"); await save();
+  await set("use_proxy", false); await page("Terminal"); await type("terminal_path", "wt"); await save();
   const first = stored();
   check("Save writes all of them, a proxy that is not used aside", first?.version === 3 && first.terminal_path === "wt" && first.date_format_custom_format === "EEE d MMMM yyyy" && first.use_proxy === false && first.proxy_host_name === "", JSON.stringify(first));
   check("then gives the focus back and says so", await focusOn("open-settings") && await said("Settings saved"));
 
-  await restart(); await openSettings("Tools");
+  await restart(); await openSettings("Terminal");
   check("they are there after a restart", await value("terminal_path") === "wt" && await text(STATUS) === "No changes");
   await escape();
   writeFileSync(FILE, JSON.stringify({ ...stored(), scale_ui: 42, theme: "light", surprise: "hunter2" })); await restart();
   await wait("document.querySelector('.activity').innerText");
   const notice = await text(".activity");
   check("a value that cannot be used only loses itself", /scale_ui, \[unknown name\]/.test(notice) && !/hunter2|42/.test(notice) && await ev("return document.documentElement.dataset.theme") === "light", notice);
-  await openSettings("Tools"); await shot("notice"); await type("terminal_path", "pwsh"); await save();
+  await openSettings("Terminal"); await shot("notice"); await type("terminal_path", "pwsh"); await save();
   const kept = readdirSync(DATA).find((name) => name.startsWith("settings.invalid-"));
   check("the next save keeps the file aside", !!kept && readFileSync(join(DATA, kept), "utf8").includes("hunter2") && stored().scale_ui === 100 && stored().terminal_path === "pwsh", kept);
   const newer = JSON.stringify({ version: 99, theme: "dark" }); writeFileSync(FILE, newer); await restart();
-  await openSettings("Tools"); await type("terminal_path", "wt"); await clickOn(SAVE); await wait("document.querySelector('.settings-dialog [role=alert]')");
+  await openSettings("Terminal"); await type("terminal_path", "wt"); await clickOn(SAVE); await wait("document.querySelector('.settings-dialog [role=alert]')");
   const refused = flat(await text(".settings-dialog [role=alert]"));
   check("the file of a newer version stays, and the dialog keeps what was typed", /newer GitMiro/.test(refused) && readFileSync(FILE, "utf8") === newer && await value("terminal_path") === "wt", refused);
   check("the messages leave the buttons where they are", await ev("const d=document.querySelector('.settings-dialog');return d.scrollHeight<=d.clientHeight")); await shot("not-saved");
@@ -119,8 +119,8 @@ async function interfaceGroup() {
   const height = (selector) => ev(`return Math.round(document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().height)`), order = () => ev("return [...document.querySelectorAll('.status-pane')].map((e)=>e.getAttribute('aria-label')).join()");
   const spaced = [await height(".commit-list li"), await height(".commit-graph"), await height(".reference-item"), await height(".status-pane li")];
   check("the staged changes come first", await order() === "Staged changes,Unstaged changes");
-  await openSettings("User interface"); await set("lines_height", "compact"); await set("swap_status_panes", true); await set("merge_tracked_branches_in_log", false);
-  await set("date_format_use_default", false); await type("date_format_custom_format", "yyyy-MM-dd"); await set("date_format_is_24h", false); await set("date_format_use_relative", false);
+  await openSettings("Appearance"); await set("lines_height", "compact"); await page("Layout"); await set("swap_status_panes", true); await set("merge_tracked_branches_in_log", false);
+  await page("Date/Time"); await set("date_format_use_default", false); await type("date_format_custom_format", "yyyy-MM-dd"); await set("date_format_is_24h", false); await set("date_format_use_relative", false);
   check("nothing but a theme changes before Save", await height(".commit-graph") === 50 && await day("Today's") === "Today");
   await save();
   const compact = [await height(".commit-list li"), await height(".commit-graph"), await height(".reference-item"), await height(".status-pane li")];
@@ -131,16 +131,16 @@ async function interfaceGroup() {
   await shot("compact");
 
   const width = await ev("return innerWidth");
-  await openSettings("User interface"); await set("scale_ui", "150"); await save();
+  await openSettings("Appearance"); await set("scale_ui", "150"); await save();
   check("the scale is that of the window", await wait(`Math.abs(innerWidth*1.5-${width})<3`), `${width} -> ${await ev("return innerWidth")}`);
   await restart(); await openRepository(repo);
   check("it stays after a restart", await wait(`Math.abs(innerWidth*1.5-${width})<3`));
   check("the page has its room, and no more", await ev("return document.documentElement.scrollWidth<=innerWidth")); await shot("scale-150");
-  await openSettings("User interface"); await set("scale_ui", "300"); await save(); await wait(`Math.abs(innerWidth*3-${width})<4`);
+  await openSettings("Appearance"); await set("scale_ui", "300"); await save(); await wait(`Math.abs(innerWidth*3-${width})<4`);
   const inside = (expression) => ev(`const r=${expression}.getBoundingClientRect();return r.top>=-1&&r.left>=-1&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1`);
   check("the settings are at hand at 300 %", await inside(SETTINGS)); await clickOn(SETTINGS); await wait("document.querySelector('.settings-dialog[open]')"); await shot("scale-300");
   const reach = async (expression) => { await ev(`${expression}.scrollIntoView()`); return inside(expression); };
-  check("the dialog can still be used at 300 %", await reach(button(".settings-body nav", "Tools")) && await reach(id("scale_ui")) && await reach(SAVE) && await ev("const d=document.querySelector('.settings-dialog');return d.scrollWidth<=d.clientWidth+1"));
+  check("the dialog can still be used at 300 %", await reach(button(".settings-body nav", "Logs")) && await reach(id("scale_ui")) && await reach(SAVE) && await ev("const d=document.querySelector('.settings-dialog');return d.scrollWidth<=d.clientWidth+1"));
   await set("scale_ui", "100"); await save(); check("and the scale put back", await wait(`innerWidth===${width}`));
 }
 
@@ -174,7 +174,7 @@ async function avatarsGroup() {
   check("the versions of a file have them too", await wait("[...document.querySelectorAll('.version-list .avatar')].map((e)=>e.innerText||e.children.length).join()==='Z,1,G'"));
   await shot("file-history"); await clickOn(id("file-history-close"));
 
-  await openSettings("User interface"); await set("avatar_provider", "none"); await save();
+  await openSettings("Appearance"); await set("avatar_provider", "none"); await save();
   const before = outside.length; await clickOn(id("commit-back")); await clickOn(`${row("Ada's")}.querySelector('button')`); await wait("document.querySelector('.commit-details h2')?.innerText===\"Ada's\"");
   await versions(); await sleep(500);
   check("without avatars, no server is asked for anything", outside.length === before && await ev("return document.querySelectorAll('.avatar').length>3&&!document.querySelector('.avatar img')"), outside.slice(before).join());
@@ -191,9 +191,9 @@ async function gitGroup() {
   check("a merge proposes a fast-forward and to put the changes aside", await checked("Fast-forward") === true && await checked("autostash") === true); await escape();
   await clickOn(PUSH); check("a push is a normal one", await wait(`document.querySelector('${DIALOG} h2')?.innerText==='Push branch'`)); await escape();
 
-  await openSettings("Git"); await type("clone_default_directory", work);
-  for (const [name, on] of [["fast_forward_merge", false], ["auto_stash_on_merge", false], ["pull_with_rebase", true]]) await set(name, on);
-  await set("push_mode", "force_with_lease"); await save();
+  await openSettings("Environment"); await type("clone_default_directory", work);
+  await page("Branches"); await set("fast_forward_merge", false); await set("auto_stash_on_merge", false);
+  await page("Remote actions"); await set("pull_with_rebase", true); await set("push_mode", "force_with_lease"); await save();
   await askBranch("topic", MERGE, "Merge");
   check("then what the settings say", await checked("Fast-forward") === false && await checked("autostash") === false); await shot("merge");
   await click(button(DIALOG, "Merge")); await closed();
@@ -265,10 +265,10 @@ async function networkGroup() {
   const SUMMARY = "document.getElementById('fetch-summary')", start = async () => { await clickOn(button(".remotes-group > .branch-actions", "Fetch all…")); await clickOn(button(DIALOG, "Fetch")); await wait(`!${SUMMARY}`); };
   const fetched = async () => { await wait(SUMMARY); return flat(await text(".fetch-panel")); };
   const has = (commit) => git(repo, "rev-parse", "origin/main") === commit;
-  const asks = (proxy) => `Sign in to the proxy The proxy of the settings asks for a user name and a password: ${proxy} USER NAME PASSWORD Show Cancel Continue`;
+  const asks = (proxy) => `Sign in to the proxy The proxy of the settings asks for a user name and a password: ${proxy} User name Password Cancel Continue`;
   await openRepository(repo);
 
-  await openSettings("Network"); await set("use_proxy", true); await type("proxy_host_name", "127.0.0.1"); await type("proxy_port_number", String(http)); await set("proxy_use_auth", true); await type("proxy_host_user", "me");
+  await openSettings("Proxy"); await set("use_proxy", true); await type("proxy_host_name", "127.0.0.1"); await type("proxy_port_number", String(http)); await set("proxy_use_auth", true); await type("proxy_host_user", "me");
   await shot("proxy"); await save();
   let commitId = news(); await start();
   const first = await question();
@@ -287,17 +287,17 @@ async function networkGroup() {
   git(repo, "remote", "set-url", "origin", `https://${NAME}/project.git`); commitId = news(); await openRepository(repo); await start();
   const unknown = await fetched();
   check("a certificate that nobody vouches for is refused", !has(commitId) && /SEC_E_UNTRUSTED_ROOT|certificate/.test(unknown), unknown); // Windows says it in its language
-  await openSettings("Network"); await set("verify_ssl", false); await shot("security"); await save(); await start(); const trusted = await fetched();
+  await openSettings("Security"); await set("verify_ssl", false); await shot("security"); await save(); await start(); const trusted = await fetched();
   check("unless the settings do not verify it", has(commitId) && passed.at(-1) === `connect ${NAME}:443`, trusted);
 
-  await openSettings("Network"); await set("cache_credentials_in_memory", false); await save();
+  await openSettings("Authentication"); await set("cache_credentials_in_memory", false); await save();
   for (const time of ["at once", "and each time"]) {
     commitId = news(); await start(); const asked = await question(); await say(RIGHT); await fetched();
     check(`nothing is remembered when the settings say so: ${time}`, asked === asks(`http://127.0.0.1:${http}`) && has(commitId), asked);
   }
 
   git(repo, "remote", "set-url", "origin", `http://${NAME}/project.git`); commitId = news(); await openRepository(repo);
-  await openSettings("Network"); await set("proxy_type", "socks"); await type("proxy_port_number", String(socks)); await set("cache_credentials_in_memory", true); await save(); await start();
+  await openSettings("Proxy"); await set("proxy_type", "socks"); await type("proxy_port_number", String(socks)); await page("Authentication"); await set("cache_credentials_in_memory", true); await save(); await start();
   const other = await question(); check("a SOCKS proxy asks as well", other === asks(`socks5h://127.0.0.1:${socks}`), other);
   await say(WRONG); const failed = await fetched();
   check("and its refusal is told", /proxy refused the user name or the password/.test(failed) && !has(commitId), failed); await shot("socks-refused");
@@ -313,14 +313,14 @@ async function terminalGroup() {
   const openTerminal = async () => { await clickOn(button(".bottom-bar", "Actions")); await clickOn("document.querySelector('.quick-actions li:nth-child(2)')"); };
   // Node without a console, that runs `probe.cjs` in place of a script.
   const program = join(work, "a terminal.exe"), node = readFileSync(process.execPath); node.writeUInt16LE(2, node.readUInt32LE(0x3c) + 92); writeFileSync(program, node);
-  await openRepository(repo); await openSettings("Tools"); await type("terminal_path", program); await save(); await openTerminal();
+  await openRepository(repo); await openSettings("Terminal"); await type("terminal_path", program); await save(); await openTerminal();
   check("the terminal of the settings opens", await said("Opened a terminal"));
   for (let step = 0; step < 100 && !existsSync(where); step++) await sleep(100);
   check("in the folder of the repository", existsSync(where) && readFileSync(where, "utf8") === repo, existsSync(where) && readFileSync(where, "utf8"));
   check("the focus is back on the button of the actions", await focusOn("Actions")); await shot("terminal");
   writeFileSync(join(repo, "planted.exe"), node);
   for (const name of ["planted", ".\\planted.exe", join(work, "nothing.exe")]) {
-    await openSettings("Tools"); await type("terminal_path", name); await save(); await openTerminal();
+    await openSettings("Terminal"); await type("terminal_path", name); await save(); await openTerminal();
     await wait("document.querySelector('.repository-error')");
     const error = flat(await text(".repository-error"));
     check("a program that is not found is said, and never looked for in the repository", error === `'${name}' was not found: choose another terminal in the settings`, error);

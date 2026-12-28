@@ -134,13 +134,13 @@ export function TagPublish({ path, tag, remotes, remotesToken, busy, onNetwork, 
       {s.progress?.cancellable === false && <p className="muted">This phase cannot be interrupted.</p>}
       <progress aria-label="Tag publication in progress" />
       <button id="tag-publish-network-cancel" type="button" className="status-action" disabled={s.cancelling || s.progress?.cancellable === false} onClick={cancelNetwork}>Cancel network operation</button></div>}
-    <div className="branch-dialog-actions">
+    <footer>
       <button id="tag-publish-cancel" ref={cancel} data-cancel className="button button-secondary" type="button" disabled={running} onClick={onClose}>{s.report || (s.observation && s.observation.preparation.state !== "confirmable") ? "Close" : "Cancel"}</button>
       {stage === "choose" && <button id="tag-publish-prepare" className="button button-primary" type="button" disabled={!idle || busy || !s.remote} onClick={() => void prepare()}>Prepare publication</button>}
       {stage === "prepared" && <button id="tag-publish-observe" className="button button-primary" type="button" disabled={!idle || busy} onClick={() => void observe()}>Observe remote…</button>}
       {stage === "observed" && s.observation?.preparation.state === "confirmable" && <button id="tag-publish-validate" className="button button-primary" type="button" disabled={!idle || busy} onClick={() => void validate()}>Review confirmation</button>}
       {stage === "confirm" && <button id="tag-publish-confirm" className="button button-primary" type="button" disabled={!idle || busy} onClick={() => void publish()}>Publish tag</button>}
       {s.report?.outcome === "remote_unknown" && s.report.verification_token && !s.check && <button id="tag-publish-verify" className="button button-primary" type="button" disabled={!idle || busy} onClick={() => void verify()}>Verify remote</button>}
-    </div>
+    </footer>
   </div>;
 }

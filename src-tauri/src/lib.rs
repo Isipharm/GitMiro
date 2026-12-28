@@ -4414,6 +4414,12 @@ async fn show_release(version: String) -> Result<(), String> {
     in_background(move || updates::show(&version)).await
 }
 
+/// Shows a page of `src/pages.json` in the browser.
+#[tauri::command]
+async fn show_page(name: String) -> Result<(), String> {
+    in_background(move || reveal::show_page(&name, reveal::launch)).await
+}
+
 /// Closes GitMiro once the installer of `version` has started: it cannot replace a program that runs.
 #[cfg(windows)]
 #[tauri::command]
@@ -4541,6 +4547,7 @@ pub fn run() {
             check_version,
             list_changes,
             show_release,
+            show_page,
             #[cfg(windows)]
             install_update
         ])

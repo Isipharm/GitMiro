@@ -19,6 +19,8 @@ import {
   upstreamTargets,
 } from "./branches";
 import { showModal } from "./dialog";
+import { DialogHeader } from "./DialogHeader";
+import type { IconName } from "./icons";
 import { Commit as NamedCommit } from "./OperationActions";
 import { RebaseSteps } from "./RebaseSteps";
 import { stepsBlocker } from "./rebase-steps";
@@ -127,10 +129,30 @@ const CONFIRMS: Record<BranchAction, string> = {
   reset: "Reset",
 };
 
+const ICONS: Record<BranchAction, IconName> = {
+  checkout: "start",
+  create: "branch",
+  track: "branch",
+  pull: "download",
+  merge: "merge",
+  rebase: "branch",
+  rename: "branch",
+  delete: "delete",
+  upstream: "branch",
+  unupstream: "branch",
+  "delete-remote": "delete",
+  prune: "cut",
+  detach: "start",
+  "interactive-rebase": "list",
+  "cherry-pick": "copy_all",
+  revert: "revert",
+  reset: "undo",
+};
+
 const RESETS = [
-  ["soft", "Soft: keep the changes in the index (staged)"],
-  ["mixed", "Mixed: keep the changes (unstaged)"],
-  ["hard", "Hard: discard all the changes"],
+  ["soft", "Soft reset", "Keep the changes in the index (staged)"],
+  ["mixed", "Mixed reset", "Keep the changes (unstaged)"],
+  ["hard", "Hard", "Discard all the changes"],
 ] as const;
 
 const CARRIED = "Local changes (staged and unstaged) that do not collide are carried to it. Git refuses the switch, "
@@ -147,6 +169,17 @@ function upstreamText(branch: Branch) {
       : `${branch.upstream.name} (${aheadBehindText(branch.upstream)})`;
   }
   return hasConfig(branch) ? `not mappable: ${configText(branch)}` : "none";
+}
+
+function Choice({ name, title, checked, disabled, onChoose, children }: {
+  name: string; title: string; checked: boolean; disabled: boolean; onChoose: () => void; children: string;
+}) {
+  return (
+    <label>
+      <input type="radio" name={name} checked={checked} disabled={disabled} onChange={onChoose} />
+      <span>{title}<small>{children}</small></span>
+    </label>
+  );
 }
 
 /** What the reset, or the deletion of a remote branch, loses, as Rust read it for this dialog. */
@@ -203,13 +236,12 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
   const way = startedBy(action, prompt);
 
   return (
-    <dialog className={`dialog branch-dialog${action === "interactive-rebase" ? " rebase-dialog" : ""}`} aria-labelledby="branch-title" aria-describedby="branch-body" ref={showModal}>
+    <dialog className={`dialog branch-dialog${action === "interactive-rebase" ? " rebase-dialog" : action === "prune" ? " prune-dialog" : ""}`} aria-labelledby="branch-title" aria-describedby="branch-body" ref={showModal}>
       <form onSubmit={(event) => {
         event.preventDefault();
         if (!busy && snapshot && !invalid) onConfirm();
       }}>
-        <h2 id="branch-title">{TITLES[action](name)}</h2>
-        <div id="branch-body" className="conflict-confirm">
+        <DialogHeader name="branch" icon={ICONS[action]} tone={ICONS[action] === "delete" ? "danger" : undefined} title={TITLES[action](name)}>
           {!snapshot && !prompt.readError && !prompt.error && <p role="status">Reading the branches…</p>}
           {snapshot && head && (
             <>
@@ -297,7 +329,7 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
               {action !== "delete-remote" && <p className="muted">Refused, with nothing changed, if the repository changes before you confirm.</p>}
             </>
           )}
-        </div>
+        </DialogHeader>
         {named && <>
           <label htmlFor="branch-name">{action === "rename" ? "New name" : "Branch name"}</label>
           <input
@@ -315,17 +347,15 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
             Fast-forward when possible: no merge commit if the current branch has no commit of its own
           </label>
         )}
-        {action === "pull" && snapshot && <div role="radiogroup" aria-label="How to pull">
-          <label className="amend-option">
-            <input type="radio" name="pull" checked={!prompt.rebase} disabled={busy} onChange={() => onChange({ rebase: false })} />
-            Pull with merge: a merge commit if both branches have commits of their own
-          </label>
-          <label className="amend-option">
-            <input type="radio" name="pull" checked={prompt.rebase} disabled={busy} onChange={() => onChange({ rebase: true })} />
-            Pull with rebase: no merge commit, the current branch goes on top of the other
-          </label>
+        {action === "pull" && snapshot && <div className="choices" role="radiogroup" aria-label="How to pull">
+          <Choice name="pull" title="Pull with merge" checked={!prompt.rebase} disabled={busy} onChoose={() => onChange({ rebase: false })}>
+            A merge commit if both branches have commits of their own
+          </Choice>
+          <Choice name="pull" title="Pull with rebase" checked={prompt.rebase} disabled={busy} onChoose={() => onChange({ rebase: true })}>
+            No merge commit, the current branch goes on top of the other
+          </Choice>
         </div>}
-        {gone.length > 0 && <ul className="operation-list discard-files" aria-label="Branches to delete">
+        {gone.length > 0 && <ul className="prune-list" aria-label="Branches to delete">
           {gone.map(({ refname, name, id }) => <li key={refname}>
             <label className="amend-option">
               <input
@@ -338,16 +368,13 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
             </label>
           </li>)}
         </ul>}
-        {action === "reset" && snapshot && <div role="radiogroup" aria-label="What becomes of the changes">
-          {RESETS.map(([reset, label]) => (
-            <label className="amend-option" key={reset}>
-              <input type="radio" name="reset" checked={prompt.reset === reset} disabled={busy} onChange={() => onChange({ reset })} />
-              {label}
-            </label>
+        {action === "reset" && snapshot && <div className="choices" role="radiogroup" aria-label="What becomes of the changes">
+          {RESETS.map(([reset, title, result]) => (
+            <Choice name="reset" title={title} checked={prompt.reset === reset} disabled={busy} onChoose={() => onChange({ reset })} key={reset}>{result}</Choice>
           ))}
         </div>}
         {snapshot?.steps && <RebaseSteps steps={prompt.steps} busy={busy} onChange={(steps) => onChange({ steps })} />}
-        {snapshot?.lost && <div className="conflict-confirm" role="status">
+        {snapshot?.lost && <div role="status">
           <Losses lost={snapshot.lost} reset={action === "reset" ? prompt.reset : undefined} />
         </div>}
         {(way === "merge" || way === "rebase") && snapshot?.branches.local_changes && <>
@@ -386,13 +413,13 @@ export function BranchDialog({ prompt, busy, progress, onChange, onCancel, onCon
           </div>
         )}
         <footer>
-          <p className="clone-progress" role="status">{busy ? progress : ""}</p>
+          <p className="clone-progress" role="status">{busy ? progress : gone.length ? `${pruned} of ${gone.length} selected` : ""}</p>
           <button id="branch-cancel" className="button button-secondary" type="button" data-cancel autoFocus
             disabled={busy && action !== "pull" && action !== "delete-remote"} onClick={onCancel}>
             Cancel
           </button>
           <button
-            className={`button ${action === "delete-remote" || action === "prune" || (action === "reset" && prompt.reset === "hard") ? "button-danger" : "button-primary"}`}
+            className={`button ${action === "delete" || action === "delete-remote" || (action === "reset" && prompt.reset === "hard") ? "button-danger" : "button-primary"}`}
             type="submit"
             disabled={busy || !snapshot || invalid}
           >

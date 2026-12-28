@@ -2,6 +2,7 @@
 // is a modal <dialog>: nothing behind it answers, and the browser gives the focus back when it closes. What it offers: menus.ts.
 import { type KeyboardEvent, type SyntheticEvent, Fragment, useEffect } from "react";
 import { flushSync } from "react-dom";
+import { Icon } from "./icons";
 import type { MenuGroups, MenuItem } from "./menus";
 
 /** `x`, `y`: the corner it opens at, in the window. */
@@ -58,6 +59,7 @@ export function ContextMenu({ label, groups, x, y, onClose }: Menu & { onClose: 
                 title={typeof item.blocked === "string" ? item.blocked : undefined}
                 onClick={() => choose(item)}
               >
+                {item.icon && <Icon name={item.icon} />}
                 {item.label}
               </button>
             ))}

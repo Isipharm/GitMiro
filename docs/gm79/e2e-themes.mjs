@@ -141,8 +141,10 @@ async function openThemeDialog() {
 /** Picks a theme with the keyboard on the focused <select>, as a user would. */
 async function chooseMode(mode) {
   await ev("document.getElementById('theme-mode').focus()");
+  await press("Enter"); // opens the list
   await press("Home");
   for (let i = 0; i < MODES.indexOf(mode); i++) await press("ArrowDown");
+  await press("Enter");
   return ev("return document.getElementById('theme-mode').value");
 }
 async function typeJson(text) {
@@ -258,10 +260,10 @@ try {
 
   // 6. Keyboard: the dialog opens on its first section and Tab stays inside the modal.
   await openThemeDialog();
-  check("dialog opens with the focus on its first section", (await active()) === "User interface");
+  check("dialog opens with the focus on its first section", (await active()) === "Appearance");
   const order = [];
-  for (let i = 0; i < 4; i++) { await press("Tab"); order.push(await active()); }
-  check("Tab moves through the sections then to the theme", order[3] === "theme-mode", order.join(" > "));
+  for (let i = 0; i < 12; i++) { await press("Tab"); order.push(await active()); }
+  check("Tab moves through the sections then to the theme", order.indexOf("theme-mode") === 11, order.join(" > "));
   await shot("system-dialog");
   await press("Escape");
   check("Escape closes the dialog and returns the focus", await waitFor("!document.querySelector('.settings-dialog')") && (await active()) === "Settings");

@@ -104,7 +104,7 @@ async function layoutsGroup() {
   await click(named("Stage hunk 1 of 2"));
   check("a hunk is staged from the whole file, and no other", await said("Staged hunk 1 of src/Order.cs") && diff(repo, "--", "src/Order.cs") === "-        return lines.Count == 0;\n+        var none = lines.Count == 0;\n+        return none; // no line", diff(repo, "--", "src/Order.cs"));
   await loaded("src/Order.cs");
-  check("then the next hunk has the focus, in view, in the whole file", await focusOn("Stage hunk 1 of 1") && (await right()).length === whole.length && await inView("document.querySelector('.diff-hunk')"));
+  check("then the next hunk has the focus, in view, in the whole file", await focusOn("Stage hunk 1 of 1") && await wait(`document.querySelectorAll('.diff-row').length===${whole.length}`) && (await right()).length === whole.length && await inView("document.querySelector('.diff-hunk')"));
 
   // A window that gets the focus reads the repository again: nothing moves when nothing changed.
   await ev("document.querySelector('.diff-hunks').scrollTop=333;document.querySelector('.diff-hunk').marked=true");
@@ -130,7 +130,7 @@ async function layoutsGroup() {
   await open(UNSTAGED, "gone.txt");
   check("so does a deleted one", !await has(".diff-choice") && !await has(".diff-row") && (await lines()).join() === "1  - gone", (await lines()).join());
 
-  await open(UNSTAGED, "crlf.ts");
+  await open(UNSTAGED, "crlf.ts"); await wait("document.querySelectorAll('.diff-row').length===5"); // the whole file comes after its changes
   const crlf = await rows();
   check("carriage returns and a missing last newline show on each side", crlf[0] === "1   let a = 1;␍ | 1   let a = 1;␍" && crlf.at(-2) === "5 - let e = 5; | 5 + let e = 6;" && await ev("return [...document.querySelectorAll('.diff-no-newline')].length") === 2, crlf.join("\n"));
 

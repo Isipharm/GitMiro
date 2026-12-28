@@ -179,6 +179,8 @@ test("texts are readable on every surface of Graphite, and syntax colors on ever
   assert.equal(adjusted.adjustments.filter((line) => /^diff(Keyword|Comment) is hard to read on the lines of a diff/.test(line)).length, 2);
   for (const palette of [...palettes, kotlinTokens(DARK_BLUE).tokens, adjusted.tokens]) {
     const window = rgb(palette["--surface-window"]);
+    const red = rgb(palette["--error"]).toSpliced(3, 1, 0.14); // the box of an error, `.error-message`
+    assert.ok(contrast(rgb(palette["--ink"]), over(red, window)) >= 4.5, "an error on its red");
     const readable = (color, on, ground) => {
       const ratio = contrast(rgb(palette[color]), ground);
       assert.ok(ratio >= 4.5, `${color} ${palette[color]} on ${on} ${palette[on]}: ${ratio.toFixed(2)}`);
