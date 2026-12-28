@@ -45,6 +45,7 @@
 .window-buttons button,
 .recent-repositories button,
 .welcome-links > button,
+.projects button,
 .reference-title,
 .reference-fold {
   border: 0;
