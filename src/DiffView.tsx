@@ -141,7 +141,7 @@ export function DiffHeader({ path, source, origin, diff, onBack, children }: { p
     <header className="file-diff-heading">
       {onBack && <button id="diff-back" className="button" type="button" onClick={onBack}><Icon name="arrow_back" size={15} />Back to log</button>}
       <div>
-        <h2 title={path}><small>{path.slice(0, name)}</small>{path.slice(name)}</h2>
+        <h2 title={path}><small>{path.slice(0, name)}</small><b>{path.slice(name)}</b></h2>
         <span className="visually-hidden">{source}</span>
         {origin && <span className="muted">{origin}</span>}
         {!!diff?.hunks.length && <><code className="diff-count-added">+{count("added")}</code><code className="diff-count-removed">-{count("removed")}</code></>}

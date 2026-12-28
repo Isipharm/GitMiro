@@ -51,21 +51,25 @@
   margin-left: auto;
 }
 
-/* A long path loses the end of its folder, not the name of the file. */
+/* The folder gives its place up before the name does. */
 .repository-view .file-diff-heading h2 {
   display: flex;
-  overflow: hidden;
+  min-width: 0;
   margin: 0;
   font-size: inherit;
   white-space: pre;
 }
 
-.file-diff-heading small {
+.file-diff-heading h2 > * {
   overflow: hidden;
-  color: var(--ink-muted);
-  font-size: inherit;
-  font-weight: 400;
+  font: inherit;
   text-overflow: ellipsis;
+}
+
+.file-diff-heading h2 > small {
+  flex-shrink: 1e6;
+  color: var(--ink-muted);
+  font-weight: 400;
 }
 
 .file-diff-heading .muted {
