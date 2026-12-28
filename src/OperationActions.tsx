@@ -2,6 +2,7 @@
 // of the last one. Everything shown comes from Rust; the words are in operations.ts.
 import { type MouseEvent, useState } from "react";
 import { showOnCancel } from "./dialog";
+import { Icon } from "./icons";
 import {
   ACTION_LABEL,
   type Action,
@@ -14,6 +15,7 @@ import {
   type OperationState,
   PREVIEW_PATHS,
   type ResultView,
+  actionLabel,
   actionText,
   availability,
   branchName,
@@ -27,7 +29,6 @@ import {
   progressText,
   promptTitle,
   riskText,
-  stopText,
   stoppedCommits,
 } from "./operations";
 import { shortId } from "./branches";
@@ -41,13 +42,17 @@ function Toggle({ open, controls, onToggle, children }: { open: boolean; control
   return <button className="operation-toggle" type="button" aria-expanded={open} aria-controls={controls} onClick={onToggle}>{children}</button>;
 }
 
-/** Shown above the panes as long as an operation (or a conflict) is there, whatever the panes show. Two lines: what, where
- * and the actions; then the commit and what to do. Git's own facts are one click away. */
-export function OperationBanner({ state, offered, branch, busy, busyReason, onAction, onResolve }: {
+/** Shown above the panes as long as an operation (or a conflict) is there, whatever the panes show, as in the original app: what
+ * is going on and with what, what to do now, and the actions. Git's own facts are one click away. */
+export function OperationBanner({ state, offered, heading, instruction, branch, showResolve, busy, busyReason, onAction, onResolve }: {
   state: OperationState;
   offered: Action[];
+  heading: string;
+  instruction: string;
   /** The checked-out branch, for the operations that do not record theirs. */
   branch: string;
+  /** When nothing else on the page leads to the conflicts. */
+  showResolve: boolean;
   busy: boolean;
   busyReason: string | undefined;
   onAction: (action: Action, event: MouseEvent<HTMLButtonElement>) => void;
@@ -55,51 +60,55 @@ export function OperationBanner({ state, offered, branch, busy, busyReason, onAc
 }) {
   const [open, setOpen] = useState(false);
   const actions = availability(state, offered);
-  const progress = progressText(state);
   const commits = stoppedCommits(state);
   const rebase = state.kind === "rebase" ? state : null;
-  const instruction = stopText(state);
   const conflicts = state.conflicts.length > 0;
+  const title = operationTitle(state);
+  const facts = [rebase ? (rebase.branch ? branchName(rebase.branch) : "detached HEAD") : branch, progressText(state), conflicts && conflictCount(state)];
   return (
     <section className="operation-banner" aria-labelledby="operation-title">
       <div className="operation-summary">
-        <h2 id="operation-title">{operationTitle(state)}</h2>
-        <span className="branch-label">{rebase ? (rebase.branch ? branchName(rebase.branch) : "detached HEAD") : branch}</span>
-        {progress && <span className="operation-fact">{progress}</span>}
-        {conflicts && <span className="operation-fact operation-conflict-count">{conflictCount(state)}</span>}
+        <Icon name="warning" size={20} />
+        <div className="operation-text">
+          {/* The name of the operation and its facts, for who does not see the rest of the page. */}
+          <h2 id="operation-title" className={heading === title ? undefined : "visually-hidden"}>{title}</h2>
+          <p className="visually-hidden">{facts.filter(Boolean).join(" ")}</p>
+          {heading !== title && <p className="operation-heading" title={heading}>{heading}</p>}
+          <p role="status">{instruction}</p>
+        </div>
         <div className="operation-actions">
-          {conflicts && (
+          <button
+            className="operation-toggle operation-more"
+            type="button"
+            aria-label="Details"
+            title="Details"
+            aria-expanded={open}
+            aria-controls="operation-details"
+            onClick={() => setOpen(!open)}
+          >
+            <Icon name="more_vert" />
+          </button>
+          {conflicts && showResolve && (
             <button id="operation-resolve" className="button button-secondary" type="button" disabled={busy} title={busyReason} onClick={() => onResolve(state.conflicts[0])}>
               Resolve conflicts
             </button>
           )}
-          {actions.filter(({ state }) => state === "available" || state === "waiting").map(({ action, state, reason }) => (
+          {actions.filter((shown) => shown.state === "available" || shown.state === "waiting").map(({ action, reason, state: availability }) => (
             <button
               key={action}
               id={`operation-${action}`}
               className={`button ${action === "continue" ? "button-primary" : action === "abort" ? "button-danger" : "button-secondary"}`}
               type="button"
               title={busyReason ?? reason ?? undefined}
-              disabled={busy || state === "waiting"}
+              disabled={busy || availability === "waiting"}
               aria-describedby={reason ? `operation-${action}-reason` : undefined}
               onClick={(event) => onAction(action, event)}
             >
-              {ACTION_LABEL[action]}…
+              {actionLabel(action, state)}
             </button>
           ))}
         </div>
       </div>
-      <p className="operation-line">
-        {commits.length > 0 && <span className="operation-commit">
-          {state.kind === "merge" ? "Merging " : state.kind === "revert" ? "Reverting " : state.kind === "cherry_pick" ? "Picking " : ""}
-          <Commit commit={commits[0]} />
-          {commits.length > 1 && ` and ${commits.length - 1} more`}
-        </span>}
-        <span role="status">{instruction}</span>
-        <Toggle open={open} controls="operation-details" onToggle={() => setOpen(!open)}>
-          {`${open ? "Hide details" : "Details"}${conflicts ? " and conflicted files" : ""}`}
-        </Toggle>
-      </p>
       {state.index_locked && (
         <p className="error-message">index.lock exists: another Git process is writing, or one crashed. GitMiro never removes it.</p>
       )}

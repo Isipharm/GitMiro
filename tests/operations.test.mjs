@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   NO_BACKUP,
   STALE,
+  actionLabel,
   actionText,
   availability,
   composer,
@@ -13,10 +14,14 @@ import {
   dropStale,
   effectGroups,
   groupSummary,
+  isAboutConflicts,
+  isStopped,
   lostResultView,
   matchesStatus,
   maskUrls,
   newOperationPrompt,
+  nextText,
+  operationHeading,
   operationKey,
   operationTitle,
   outcomeView,
@@ -26,6 +31,7 @@ import {
   promptTitle,
   riskText,
   runOperation,
+  sideNames,
   sidesText,
   stopText,
   stoppedCommits,
@@ -77,6 +83,32 @@ test("the banner names every operation and its commits", () => {
   assert.deepEqual(stoppedCommits({ kind: "am", step: null, ...common }), []);
 });
 
+test("the banner says what is going on with what, in the words of the original app", () => {
+  const references = [{ id: B, name: "v1", kind: "tag" }, { id: B, name: "origin/main", kind: "remote" }, { id: B, name: "main", kind: "local" }];
+  const heading = (state, known = references) => operationHeading(state, sideNames(state, "main", known));
+  assert.equal(heading(merge({ message: "Merge branch 'feat/ui' into main\n\n# Conflicts:\n" })), "Merging feat/ui into main");
+  assert.equal(heading(merge({ message: "Merge remote-tracking branch 'origin/feat/ui'" })), "Merging origin/feat/ui into main");
+  assert.equal(heading(merge()), "Merging aaaaaaa into main", "a message written by hand does not name the branch: the commit does");
+  assert.equal(heading(merge({ heads: [commit, { id: B, subject: null }], message: "Merge branches 'a' and 'b'" })), "Merge in progress");
+  assert.equal(heading(rebase()), "Rebasing topic onto main");
+  assert.equal(heading(rebase(), references.slice(0, 2)), "Rebasing topic onto origin/main");
+  assert.equal(heading(rebase({ branch: null }), []), "Rebasing detached HEAD onto bbbbbbb");
+  assert.equal(heading(pick()), "Cherry-pick in progress");
+  assert.equal(heading(revert()), "Revert in progress");
+  assert.deepEqual(sideNames(pick(), "main"), { current: "main", incoming: "aaaaaaa" });
+  assert.deepEqual(sideNames(revert(), "main"), { current: "main", incoming: "before aaaaaaa" });
+  assert.deepEqual(sideNames({ kind: "conflicts_only", ...common }, "main"), { current: null, incoming: null }, "Git does not say where they come from");
+  assert.deepEqual([merge(), rebase(), pick(), revert()].map(isStopped), [true, true, true, true]);
+  assert.deepEqual(["none", "conflicts_only", "am", "bisect", "ambiguous", "unknown"].map((kind) => isStopped({ kind })), Array(6).fill(false));
+});
+
+test("the buttons are in the order and the words of the original app", () => {
+  const labels = (state, offered) => availability(state, offered).map(({ action }) => actionLabel(action, state));
+  assert.deepEqual(labels(rebase(), ["continue", "skip", "abort"]), ["Abort rebase", "Skip this commit", "Continue"]);
+  assert.deepEqual(labels(merge(), ["continue", "abort"]), ["Abort merge", "Continue merge"]);
+  assert.deepEqual(labels(revert(), ["continue", "skip", "abort"]), ["Abort revert", "Skip this commit", "Continue revert"]);
+});
+
 test("progress is only what Git recorded", () => {
   assert.equal(progressText(rebase()), "Step 2 of 5");
   assert.equal(progressText(rebase({ step: null })), null);
@@ -89,22 +121,47 @@ test("progress is only what Git recorded", () => {
 });
 
 test("the instruction follows the detected facts, in one sentence", () => {
-  assert.equal(stopText(merge({ conflicts: [conflict("a")] })), "Resolve and stage the remaining conflict to continue.");
-  assert.equal(stopText(rebase({ conflicts: [conflict("a"), conflict("b")] })), "Resolve and stage the remaining conflicts to continue.");
-  assert.match(stopText(merge()), /No conflict left\. Continue to create the merge commit/);
-  assert.match(stopText(rebase({ stop: "edit", head_moved: false })), /Amend it if needed/);
-  assert.match(stopText(rebase({ stop: "edit", head_moved: true })), /HEAD has moved/);
-  assert.match(stopText(rebase({ stop: "other", current: null })), /between two steps/);
-  assert.match(stopText(rebase({ stop: "other", markers: ["REBASE_HEAD"] })), /No conflict left at this step/);
-  assert.match(stopText(revert()), /Continue when ready/);
+  const text = (state, staged = 1, unstaged = 0) => stopText(state, { staged, unstaged });
+  assert.equal(text(merge({ conflicts: [conflict("a")] })), "1 file still has conflicts. Resolve it, then continue the merge.");
+  assert.equal(text(rebase({ conflicts: [conflict("a"), conflict("b")] })),
+    "Commit 2 of 5 stopped on a conflict. 2 files still have conflicts. Resolve them, then continue the rebase.");
+  assert.equal(text(pick({ sequence: true, remaining: 3, conflicts: [conflict("a")] })),
+    "3 commits left, this one included. 1 file still has conflicts. Resolve it, then continue the cherry-pick.");
+  assert.equal(text(merge()), "All conflicts are resolved. Continue the merge.");
+  assert.equal(text(merge(), 0, 2), "All conflicts are resolved. Continue the merge.", "what is not staged stays out of the merge");
+  assert.match(text(rebase({ stop: "edit", head_moved: false })), /Amend it if needed/);
+  assert.match(text(rebase({ stop: "edit", head_moved: true })), /HEAD has moved/);
+  assert.match(text(rebase({ stop: "other", current: null })), /between two steps/);
+  const settled = rebase({ stop: "other", markers: ["REBASE_HEAD"] });
+  assert.equal(text(settled), "All conflicts are resolved. Continue the rebase.");
+  assert.equal(text(settled, 1, 1), "Some changes aren't staged. Stage them, then continue the rebase.");
+  assert.equal(text(settled, 0), "Nothing left to commit for this commit. Skip it to go on with the rebase.");
+  assert.equal(text(revert()), "All conflicts are resolved. Continue the revert.");
+  assert.match(text(revert({ stopped_after_commit: true })), /committed by hand/);
+});
+
+test("the card of the conflicts says what comes next, and promises nothing that GitMiro cannot do", () => {
+  const all = ["continue", "skip", "abort"], conflicts = [conflict("a")];
+  assert.equal(nextText(merge({ conflicts }), all, 0), "Fixing the conflict stages the file. Then Continue finishes the operation.");
+  assert.equal(nextText(rebase({ conflicts }), all, 3), "Fixing the conflict stages the file. Then Continue replays the next commit.");
+  assert.equal(nextText(rebase({ step: { number: 5, total: 5 } }), all, 0), "Everything is staged. Continue finishes the operation.");
+  assert.equal(nextText(pick({ sequence: true, remaining: 2 }), all, 0), "Everything is staged. Continue replays the next commit.");
+  assert.equal(nextText(pick({ sequence: true, remaining: 1 }), all, 0), "Everything is staged. Continue finishes the operation.");
+  assert.equal(nextText(merge(), all, 1), "Some changes aren't staged yet. Stage them to include them in the commit.");
+  assert.equal(nextText(pick({ no_commit: true, notice_only: "no_commit", conflicts }), [], 0), null);
+  const about = (state) => isAboutConflicts(state);
+  assert.deepEqual([merge(), pick(), rebase(), rebase({ stop: "other", markers: ["REBASE_HEAD"] })].map(about), [true, true, true, true]);
+  assert.deepEqual([rebase({ stop: "edit" }), rebase({ stop: "uncommitted" }), rebase({ stop: "other", current: null }), { kind: "conflicts_only", ...common, conflicts }].map(about),
+    [false, false, false, false]);
 });
 
 test("contradictory or unreadable markers are explained simply, their names left to the details", () => {
   const reason = "Markers of several operations exist (MERGE_HEAD, CHERRY_PICK_HEAD)";
-  const ambiguous = stopText({ kind: "ambiguous", reason, ...common, notice_only: "ambiguous" });
+  const none = { staged: 0, unstaged: 0 };
+  const ambiguous = stopText({ kind: "ambiguous", reason, ...common, notice_only: "ambiguous" }, none);
   assert.match(ambiguous, /more than one operation.*Finish it in a terminal/);
   assert.doesNotMatch(ambiguous, /MERGE_HEAD|CHERRY_PICK_HEAD/);
-  assert.doesNotMatch(stopText({ kind: "unknown", reason: "HEAD is unreadable", ...common, notice_only: "unknown" }), /HEAD is unreadable/);
+  assert.doesNotMatch(stopText({ kind: "unknown", reason: "HEAD is unreadable", ...common, notice_only: "unknown" }, none), /HEAD is unreadable/);
 });
 
 test("actions follow what Rust offers, whatever the state looks like", () => {
@@ -124,7 +181,7 @@ test("notice-only states never get an action, even if one were offered", () => {
   for (const [kind, notice] of [["conflicts_only", "conflicts_only"], ["am", "am"], ["bisect", "bisect"], ["ambiguous", "ambiguous"], ["unknown", "unknown"]]) {
     const state = { kind, reason: "r", step: null, ...common, notice_only: notice };
     assert.deepEqual(availability(state, ["continue", "skip", "abort"]), [], kind);
-    assert.ok(stopText(state).length > 20, kind);
+    assert.ok(stopText(state, { staged: 0, unstaged: 0 }).length > 20, kind);
   }
   assert.deepEqual(availability(rebase({ merge_step: true, notice_only: "rebase_merge_step" }), ["abort"]), []);
   assert.deepEqual(availability(pick({ no_commit: true, notice_only: "no_commit" }), ["continue"]), []);

@@ -20,6 +20,7 @@ import { type Identities, type Identity, type SignOff, AuthorDialog, BottomBar, 
 import { cloneDestination, cloneFolderName } from "./clone";
 import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict-blocks";
 import { ConflictResolver } from "./ConflictResolver";
+import { Attention, ConflictedFiles, useSeenConflicts } from "./Conflicts";
 import { type Menu, ContextMenu } from "./ContextMenu";
 import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
 import { Credentials } from "./CredentialDialog";
@@ -61,9 +62,13 @@ import {
   composer,
   confirmable,
   dropStale,
+  isAboutConflicts,
+  isStopped,
   lostResultView,
   matchesStatus,
   newOperationPrompt,
+  nextText,
+  operationHeading,
   operationKey,
   operationName,
   outcomeView,
@@ -71,7 +76,9 @@ import {
   prepared,
   refusalText,
   runOperation,
+  sideNames,
   sidesText,
+  stopText,
 } from "./operations";
 import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, NO_REMOTE, RemoteDetails, RemoteDialog, remoteActions } from "./RemoteActions";
 import { Chevron, PaneEdge, Section, usePaneWidths } from "./SidePanel";
@@ -315,6 +322,12 @@ const STASH_WORDS = {
 type FileOfCommit = { path: string; pathBytes: number[]; commitId: string | null };
 
 const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
+/** An operation that stopped shows its conflicts apart from the other changes. */
+function splitUnstaged(status?: RepositoryStatus): { conflicts: StatusEntry[]; others: StatusEntry[] } {
+  const unstaged = status?.unstaged ?? [];
+  if (!status || !isStopped(status.operation)) return { conflicts: [], others: unstaged };
+  return { conflicts: unstaged.filter(({ kind }) => kind === "conflicting"), others: unstaged.filter(({ kind }) => kind !== "conflicting") };
+}
 /** Where the focus goes once the remotes have changed: the title of the section when it is folded. */
 function remotesButton() {
   return document.querySelector<HTMLElement>("#remote-add") ?? document.querySelector<HTMLElement>(".remotes-group .reference-title");
@@ -394,9 +407,10 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [fileSelection, setFileSelection] = useState<FileSelection | null>(null);
   // Issue #65: a list or a tree, the filter of each list, the folders folded.
   const fileLists = useFileLists(shown);
+  const { conflicts, others } = useMemo(() => splitUnstaged(repository?.status), [repository?.status]);
   const localFiles = {
     staged: useFileList(fileLists, "staged", repository?.status.staged),
-    unstaged: useFileList(fileLists, "unstaged", repository?.status.unstaged),
+    unstaged: useFileList(fileLists, "unstaged", others),
   };
   const [fileDiff, setFileDiff] = useState<FileDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
@@ -406,6 +420,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [conflictError, setConflictError] = useState<string | null>(null);
   // Block choices and edits per file (path bytes), kept while the user looks elsewhere or the view reloads.
   const conflictDraftsRef = useRef(new Map<string, ConflictDraft>());
+  const conflictCountsRef = useRef(new Map<string, number | null>());
   // Tied to the diff it was made on: a new snapshot (any change to the file's index or worktree side) drops it.
   const [lineSelection, setLineSelection] = useState<LineSelection>({ snapshot: null, keys: new Set() });
   const [commitMessage, setCommitMessage] = useState("");
@@ -413,6 +428,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // GM-111: what the commit panel offers during an operation; a box ticked before it began does not count.
   const operation = repository?.status.operation ?? NO_OPERATION;
   const compose = composer(operation, repository?.status.operation_actions ?? []);
+  // Issue #111: beside an operation that stopped, the right column says what is left to do. An open file takes its place, and that
+  // of the side panel goes to the list of the files in conflict.
+  const stopped = isStopped(operation);
+  const seenConflicts = useSeenConflicts(JSON.stringify([repository?.path, operationKey(operation)]), stopped ? operation.conflicts : []);
+  const attention = stopped && !historyTargetCommit;
+  const resolving = attention && !!selectedDiff && seenConflicts.length > 0;
   // At an identified edit stop an amend is the only commit: no box to tick.
   const amending = compose.mode === "amend" || (isAmend && compose.mode === "commit");
   const [committing, setCommitting] = useState(false);
@@ -611,12 +632,14 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     // A diff reloading after an action has not rendered the controls the target may name yet.
     if (!target || !shown || opening || committing || changingStatus || cloning || diffLoading) return;
     focusTargetRef.current = null;
-    // A control disabled in this very render still holds the focus until Chromium's next frame: it counts as lost.
+    // A control disabled or hidden in this very render still holds the focus until Chromium's next frame: it counts as lost.
     const active = document.activeElement;
-    if (active && active !== document.body && !active.matches(":disabled")) return;
-    // During an operation there may be no message box: its banner is the next place to act. Beside a commit there is none.
-    [target(), document.getElementById("commit-message"), document.querySelector<HTMLElement>(".operation-banner button:not(:disabled)"), document.querySelector<HTMLElement>(".commit-list .commit-selected button")]
-      .find((element) => element?.isConnected && !element.matches(":disabled"))
+    if (active && active !== document.body && !active.matches(":disabled") && active.checkVisibility()) return;
+    // During an operation there may be no message box: its banner is the next place to act, once no conflict is left. Beside a
+    // commit there is none.
+    [target(), ...["#commit-message", "#operation-continue", "#operation-resolve", ".conflicted-files li:not(.conflict-resolved) button",
+      ".operation-banner button:not(:disabled)", ".commit-list .commit-selected button"].map((place) => document.querySelector<HTMLElement>(place))]
+      .find((element) => element?.isConnected && !element.matches(":disabled") && element.checkVisibility())
       ?.focus();
   });
 
@@ -642,7 +665,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       } else if (event.key === "F6" && !dialog) {
         // F6 / Shift+F6 move between the operation banner and the reference, history (or diff) and status panes, as in
         // Windows applications.
-        const panes = [...document.querySelectorAll<HTMLElement>(".operation-banner, .reference-sidebar, .history-panel, .status-column")];
+        const panes = [...document.querySelectorAll<HTMLElement>(".operation-banner, .conflicted-files, .reference-sidebar, .history-panel, .status-column")];
         if (!panes.length) return;
         event.preventDefault();
         const step = event.shiftKey ? -1 : 1;
@@ -1013,7 +1036,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     focusTargetRef.current = () => document.getElementById("operation-result-title");
   }
 
-  function openConflict(conflict: Conflict) {
+  function openConflict(conflict: Pick<Conflict, "path" | "path_bytes">) {
     // Given up so that the resolver takes the focus once it is loaded: the banner is far from it in the tab order.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     selectCommit(null);
@@ -1894,7 +1917,17 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   function openFile(entry: StatusEntry, group: StatusGroup) {
     setFileSelection(null);
     leaveFileViews();
+    // The column of its row may go: the conflicts take the place of the panes on both sides.
+    if (stopped) focusTargetRef.current = () => document.getElementById("diff-back");
     return viewFileDiff(entry, group);
+  }
+
+  /** A file of the list of conflicts as the lists of changes have it now: none once it is resolved as the last commit has it. */
+  function changeOf({ path_bytes }: Conflict) {
+    for (const group of ["unstaged", "staged"] as const) {
+      const entry = repository?.status[group].find((entry) => samePathBytes(entry.path_bytes, path_bytes));
+      if (entry) return { entry, group };
+    }
   }
 
   /** Resolves to the diff, once it is the one shown. */
@@ -2165,7 +2198,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const what = entries.length === 1 && !truncated ? entries[0].path
       : `${truncated ? "all" : entries.length} files${folder ? ` of ${folder.folder}` : ""}`;
     const files = entries.map((entry) => entry.path_bytes);
-    const index = all ? 0 : localFiles[group].visible.findIndex((entry) => samePathBytes(entry.path_bytes, files[0]));
+    const rows = [...(group === "unstaged" ? conflicts : []), ...localFiles[group].visible];
+    const index = all ? 0 : rows.findIndex((entry) => samePathBytes(entry.path_bytes, files[0]));
     const targetPath = repository?.path;
     let failure = null as string | null;
     await changeStatus(command, { action, files: folder ? { folder: folderBytes(folder) } : all ? "all" : { listed: files } }, files, next, [`${running} ${what}…`, `${done} ${what}`], () => {
@@ -2314,15 +2348,18 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             <Toolbar commands={commands} ahead={currentBranch?.upstream?.ahead ?? 0} rebase={settings.pull_with_rebase} onMenu={openMenuUnder} />
             {settingsButton}
           </header>
-          {/* A selected commit hides the column where the last three show. */}
-          {[error, ...(historyTargetCommit ? [commitError, statusError, revealError] : [])].map((message, index) => message && (
+          {/* A selected commit hides the column where the last three show; so does a conflict. */}
+          {[error, ...(historyTargetCommit || resolving ? [commitError, statusError, revealError] : [])].map((message, index) => message && (
             <p className="error-message repository-error" role="alert" key={index}>{message}</p>
           ))}
           {operation.kind !== "none" && (
             <OperationBanner
               state={operation}
               offered={repository.status.operation_actions}
+              heading={operationHeading(operation, sideNames(operation, repository.branch, repository.history_refs.references))}
+              instruction={stopText(operation, { staged: repository.status.staged.length, unstaged: others.filter(({ kind }) => kind !== "added").length })}
               branch={repository.branch}
+              showResolve={!attention || !!fileHistory}
               busy={branchBusy || fetching}
               busyReason={fetching ? FETCH_RUNNING : undefined}
               onAction={(action, event) => openOperationDialog(action, event.currentTarget)}
@@ -2339,14 +2376,33 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               }}
               onDismiss={() => {
                 setOperationResult(null);
-                focusTargetRef.current = () => document.querySelector<HTMLElement>(".operation-banner button:not(:disabled)");
+                focusTargetRef.current = () => null; // what is left to do, which the effect finds
               }}
             />
           )}
           <div
-            className={fileHistory ? "repository-layout file-history-open" : "repository-layout"}
+            className={["repository-layout", fileHistory && "file-history-open", resolving ? "operation-resolving" : attention && "operation-stopped"].filter(Boolean).join(" ")}
             style={{ "--left": `${paneWidths.left}px`, "--right": `${paneWidths.right}px` } as CSSProperties}
           >
+            {resolving && (
+              <ConflictedFiles
+                repository={repository.path}
+                files={seenConflicts}
+                left={operation.conflicts}
+                shown={selectedDiff.pathBytes}
+                blocks={conflictBlocks}
+                counts={conflictCountsRef.current}
+                onOpen={(file) => {
+                  const change = changeOf(file);
+                  if (change) void openFile(change.entry, change.group);
+                  else setActivity(`${file.path} is as the current side has it: there is no change to show`);
+                }}
+                onMenu={(event, file) => {
+                  const change = changeOf(file);
+                  if (change) openMenu(event, file.path, localMenu(change.group, { file: change.entry, name: file.path, depth: 0 }, null));
+                }}
+              />
+            )}
             <aside className="reference-sidebar" aria-label="Repository references">
               <div className="reference-filter">
                 <input
@@ -2825,7 +2881,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 }}
               />
             ) : <aside className="status-column" aria-label="Repository status">
-              <section className="commit-composer" aria-label="Create commit">
+              {/* Nothing is committed here while an operation is stopped, but at a stop to edit a commit. */}
+              {(!attention || commitError || (operation.kind === "rebase" && operation.stop === "edit")) && <section className="commit-composer" aria-label="Create commit">
                 {compose.mode === "amend" && operation.kind === "rebase" && operation.current && (
                   <p id="composer-amend-target" className="composer-amend">
                     <strong>Amend commit</strong> <Commit commit={operation.current} />
@@ -2866,29 +2923,17 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   >
                     {committing ? "Committing…" : amending ? "Amend commit" : "Commit staged changes"}
                   </button>
-                ) : (operation.kind === "merge" || operation.kind === "cherry_pick" || operation.kind === "revert")
-                  && repository.status.operation_actions.includes("continue") && (
-                  <button
-                    id="composer-continue"
-                    className="button button-primary"
-                    type="button"
-                    aria-describedby={operation.conflicts.length ? "operation-continue-reason" : undefined}
-                    onClick={(event) => openOperationDialog("continue", event.currentTarget)}
-                    disabled={branchBusy || fetching || operation.conflicts.length > 0}
-                  >
-                    Continue {operationName(operation)}…
-                  </button>
-                )}
+                ) : null}
                 {commitError && <p className="error-message" role="alert">{commitError}</p>}
-              </section>
+              </section>}
               {repository.status.truncated && (
                 <p className="status-truncated" role="status">Change list is truncated at 512 KiB.</p>
               )}
               {statusError && <p className="error-message" role="alert">{statusError}</p>}
               {revealError && <p className="error-message" role="alert">{revealError}</p>}
               <div className="status-panels">
-                {(settings.swap_status_panes ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const).map((group) => {
-                  const entries = repository.status[group];
+                {(settings.swap_status_panes || attention ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const).map((group) => {
+                  const entries = group === "unstaged" ? others : repository.status[group];
                   const title = group === "staged" ? "Staged" : "Unstaged";
                   const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
                   const selectable = entries.filter(isPlainChange);
@@ -2905,9 +2950,20 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   const discardLabel = (several ? `Discard the changes of the selected files (${discardable.length})` : `Discard all ${group} changes`) + included;
                   const { truncated } = repository.status;
                   return (
-                    <section className="status-pane" aria-label={`${title} changes`} key={group}>
+                    <section className={attention && !entries.length ? "status-pane status-pane-empty" : "status-pane"} aria-label={`${title} changes`} key={group}>
+                      {group === "unstaged" && attention && isAboutConflicts(operation) && (
+                        <Attention
+                          files={conflicts}
+                          hint={nextText(operation, repository.status.operation_actions, others.length)}
+                          resolved={seenConflicts.length - conflicts.length}
+                          busy={changingStatus || committing}
+                          onOpen={openConflict}
+                          onStage={(file) => void changeFiles("stage", [file])}
+                          onMenu={(event, file) => openMenu(event, file.path, localMenu("unstaged", { file, name: file.path, depth: 0 }, null))}
+                        />
+                      )}
                       <div className="status-heading">
-                        <h2>{title} <span className="status-count">{entries.length}</span></h2>
+                        <h2>{attention && group === "unstaged" ? "Changes not staged" : title} <span className="status-count">{entries.length}</span></h2>
                         <span className="status-actions">
                           <FileListButtons list={list} />
                           {group === "unstaged" && stashable && (

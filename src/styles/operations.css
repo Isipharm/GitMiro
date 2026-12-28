@@ -1,5 +1,203 @@
 /* What Git has stopped at: the banner, the conflicts, the result, and the steps of a rebase. */
 
+/* Issue #111: the panes beside an operation that stopped, as in the original app. Classes, not :has(), as diff.css says. */
+.operation-stopped {
+  grid-template-columns: min(var(--left), 40%) minmax(0, 1fr) min(372px, 40%);
+}
+
+/* The files in conflict, then the open one. */
+.operation-resolving {
+  grid-template-columns: min(300px, 32%) minmax(0, 1fr);
+}
+
+.operation-stopped > .pane-edge-right,
+.operation-resolving > :is(.reference-sidebar, .status-column, .pane-edge) {
+  display: none;
+}
+
+.repository-view .panel-label,
+.repository-view .operation-stopped .status-heading h2 {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.conflicted-files {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 10px;
+  border-right: 1px solid var(--divider);
+  background: var(--surface-side);
+}
+
+.repository-view .conflicted-files > .panel-label {
+  margin: 0 0 12px 8px;
+}
+
+.conflicted-files ul,
+.attention-card ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conflicted-files li {
+  position: relative; /* its button covers the row */
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border-radius: 12px;
+  color: var(--status-conflicting);
+}
+
+.conflicted-files .conflict-resolved {
+  color: var(--success);
+}
+
+.conflicted-files li:hover {
+  background: var(--surface-hover);
+}
+
+.conflicted-files li:has([aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.conflicted-files button {
+  display: grid;
+  min-width: 0;
+  color: inherit;
+}
+
+.conflicted-files button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conflicted-files button > :first-child {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.conflict-count {
+  font-size: 11px;
+}
+
+/* The column scrolls whole: the card, the other changes, then those that are staged. */
+.operation-stopped > .status-column {
+  gap: 14px;
+  padding: 18px;
+}
+
+.operation-stopped .status-panels {
+  flex: none;
+  gap: 20px;
+}
+
+.operation-stopped .status-pane {
+  min-height: 0;
+  gap: 14px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.operation-stopped .status-pane-empty > :is(.status-heading, .status-heading ~ .muted) {
+  display: none;
+}
+
+.operation-stopped .status-pane ul {
+  flex: none;
+  overflow: visible;
+}
+
+.attention-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.attention-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.attention-card h3 .icon {
+  color: var(--status-conflicting);
+}
+
+.attention-done h3 .icon {
+  color: var(--success);
+}
+
+.attention-card li {
+  flex-wrap: nowrap;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-window);
+}
+
+.attention-card li:hover {
+  background: linear-gradient(var(--surface-hover) 0 0) var(--surface-window);
+}
+
+.attention-card .status-file {
+  display: flex;
+  white-space: nowrap;
+}
+
+.attention-card .status-file > :last-child {
+  overflow: hidden;
+  flex: 0 1 auto;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+/* The name stays, the folder is cut. */
+.attention-folder {
+  overflow: hidden;
+  flex: 0 100 auto;
+  color: var(--ink-muted);
+  text-overflow: ellipsis;
+}
+
+.attention-card .button {
+  min-height: 36px;
+}
+
+.operation-stopped .status-pane > :is(.attention-hint, .attention-resolved) {
+  font-size: 13px;
+}
+
+.operation-stopped .status-pane > .attention-resolved {
+  font-size: 11px;
+}
+
+/* On a row that is pointed at or has the focus: its place is for the name. */
+@media (hover: hover) {
+  .attention-card li:not(:hover, :focus-within) .status-actions {
+    position: absolute;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
 .conflict-preview {
   display: grid;
   min-height: 0;
@@ -348,29 +546,88 @@
   cursor: grabbing;
 }
 
+/* As in the original app: a line of the color of what they say. */
 .operation-banner,
 .operation-result {
+  --tone: var(--status-conflicting);
+
   flex: none;
-  padding: 6px 14px;
-  border-bottom: 1px solid var(--border);
   overflow-y: auto;
-  font-size: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tone) 35%, transparent);
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
 }
 
 /* Opened details scroll inside the banner, never the panes away. */
 .operation-banner {
   max-height: 40vh;
-  border-left: 3px solid var(--accent);
+}
+
+.operation-summary {
+  display: flex;
+  min-height: 60px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 6px 18px;
+}
+
+.operation-summary > .icon {
+  color: var(--tone);
+}
+
+.operation-text {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 280px;
+  gap: 2px;
+}
+
+.repository-view .operation-text h2,
+.operation-heading {
+  overflow: hidden;
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.operation-text > [role="status"] {
+  margin: 0;
+  color: var(--tone);
+}
+
+.operation-more {
+  display: grid;
+  width: 30px;
+  height: 34px;
+  flex: none;
+  place-content: center;
+  border-radius: 8px;
+  color: var(--ink-muted);
+}
+
+.operation-more:is(:hover, [aria-expanded="true"]) {
+  background: var(--surface-hover);
+}
+
+/* Under the line: why an action is not offered, then Git's own facts. */
+.operation-banner > :is(p, div):not(.operation-summary) {
+  margin: 0;
+  padding: 0 18px 8px 52px;
+  overflow-wrap: anywhere;
 }
 
 .operation-result {
+  --tone: var(--success);
+
   display: flex;
   max-height: 30vh;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  column-gap: 12px;
-  border-left: 3px solid var(--success);
+  gap: 4px 14px;
+  padding: 6px 18px;
 }
 
 .operation-result-text {
@@ -384,20 +641,14 @@
   display: inline;
 }
 
-.operation-result .operation-result-text p {
+.operation-result-text p {
   margin: 0 0 0 8px;
+  overflow-wrap: anywhere;
 }
 
 .operation-result > .operation-message {
   flex: 1 0 100%;
   margin-bottom: 2px;
-}
-
-.operation-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 10px;
 }
 
 .operation-toggle {
@@ -417,51 +668,34 @@
 }
 
 .operation-result-stopped {
-  border-left-color: var(--accent);
+  --tone: var(--status-conflicting);
 }
 
 .operation-result-failed {
-  border-left-color: var(--error);
+  --tone: var(--error);
 }
 
-.operation-banner h2,
-.operation-result h2 {
+.repository-view .operation-result h2 {
   margin: 0;
   font-size: 13px;
+  font-weight: 600;
 }
 
-.operation-banner p,
-.operation-result p {
-  margin: 4px 0 0;
-  overflow-wrap: anywhere;
-}
-
-.operation-summary,
 .operation-actions {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-}
-
-.operation-summary .branch-label {
-  flex: 0 1 auto;
-  overflow-wrap: anywhere;
-}
-
-.operation-actions {
-  flex: none;
+  gap: 8px 14px;
   margin-left: auto;
 }
 
 .operation-actions .button {
-  min-height: 30px;
-  padding: 0 10px;
+  min-height: 34px;
 }
 
-.operation-conflict-count {
-  color: var(--status-conflicting);
-  font-weight: 600;
+.operation-result .button {
+  min-height: 30px;
 }
 
 .operation-list {
@@ -612,13 +846,13 @@
 }
 
 .operation-effects-certain .operation-certainty,
-.operation-effects-possible .operation-certainty,
-.operation-result-failed .operation-certainty {
+.operation-effects-possible .operation-certainty {
   color: var(--error);
 }
 
 .operation-result .operation-certainty {
   margin: 0 4px 0 0;
+  color: var(--tone);
 }
 
 .operation-acknowledge {
@@ -627,16 +861,35 @@
   font-weight: 600;
 }
 
-/* Narrow window: the status column goes under the history. During an operation it holds no message box, and its own
-   lists scroll: kept low, it leaves the history at least 180 px at 800x560 with a banner and a result. */
+/* Narrow window: what is left to do goes under the side panel, and the history keeps its whole height. */
 @media (max-width: 900px) {
-  .repository-view:has(.operation-banner) .status-column {
+  .operation-stopped {
+    grid-template: minmax(0, 1fr) fit-content(60%) / min(max(var(--left), 280px), 40%) minmax(0, 1fr);
+  }
+
+  .operation-stopped > .history-panel {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+
+  .operation-stopped > .status-column {
+    grid-area: 2 / 1;
+    max-height: none;
+    flex-direction: column;
+    padding: 12px;
+    border-right: 1px solid var(--divider);
+  }
+
+  .operation-stopped .status-panels {
+    flex-direction: column;
+  }
+
+  /* Beside another operation, the column stays under the history. It holds no message box, and its lists scroll. */
+  .repository-view:has(.operation-banner) > :not(.operation-stopped) > .status-column {
     max-height: 132px;
     padding-block: 8px;
   }
 
-  /* The lists scroll inside their pane, not the column around them. */
-  .repository-view:has(.operation-banner) .status-pane {
+  .repository-view:has(.operation-banner) > :not(.operation-stopped) .status-pane {
     min-height: 0;
   }
 }
