@@ -222,7 +222,9 @@ async function quit() {
 const STAGED = "[aria-label='Staged changes']", UNSTAGED = "[aria-label='Unstaged changes']", DIALOG = "dialog[open]";
 const flat = (string) => string.replace(/\s+/g, " ").trim();
 /** The files of a list as the page shows them, like `Modified f.txt`. */
-const listed = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>li.innerText.replace(/\\s+/g,' ').replace(/ (Stage|Unstage)( resolution)?$/,'')).join()`);
+/** The files of a list and their states, for `wait`. The parts of a path have room of their own: `innerText` breaks the line between them. */
+const listing = (list) => `[...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>li.querySelector('.status-kind').innerText+' '+li.querySelector('code').textContent).join()`;
+const listed = (list) => ev(`return ${listing(list)}`);
 const said = (activity) => wait(`document.querySelector('.activity').innerText===${JSON.stringify(activity)}`);
 const focusOn = (label) => wait(`(document.activeElement?.getAttribute('aria-label')||document.activeElement?.id||document.activeElement?.textContent)===${JSON.stringify(label)}`, 3000);
 const alerted = () => ev("return [...document.querySelectorAll('[role=alert]')].map((e)=>e.innerText).join()");
@@ -242,8 +244,24 @@ async function askBranch(name, action, confirm) {
   await clickOn(action);
   await wait(`${button(DIALOG, confirm)}&&!${button(DIALOG, confirm)}.disabled`);
 }
+/** The menu of a row, by a real right click on its left, or the one of the "…" of a heading or of a commit. */
+const MENU = "document.querySelector('.context-menu [role=menu]')";
+async function openMenu(expression) {
+  await wait(expression);
+  const at = await ev(`const e=${expression};e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:r.left+20,y:r.top+r.height/2}`);
+  for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, ...at, button: "right", clickCount: 1 });
+  if (!await wait(MENU, 10000)) throw Error(`no menu on ${expression}`);
+}
+async function openMore(scope) { await clickOn(`document.querySelector(${JSON.stringify(`${scope} [aria-label="More actions"]`)})`); await wait(MENU, 10000); }
+/** What the open menu offers: "|" between its groups, and why after what cannot be chosen. */
+const menu = () => ev(`return [...${MENU}.children].map((e)=>e.matches('hr')?'|':e.textContent+(e.getAttribute('aria-disabled')==='true'?' ('+e.title+')':'')).join(', ').replaceAll(', |, ',' | ')`);
+async function choose(label) {
+  const entry = `[...${MENU}?.children??[]].find((e)=>e.textContent===${JSON.stringify(label)})`;
+  if (!await wait(`${entry}?.getAttribute('aria-disabled')==='false'`, 10000)) throw Error(`cannot choose ${label}: ${await menu()}`);
+  await ev(`${entry}.click()`);
+}
 /** Why the dialog could not do it. */
 const refusal = async () => { await wait(`document.querySelector('${DIALOG} [role=alert]')`); return flat(await text(`${DIALOG} [role=alert]`)); };
 
-export { DIALOG, STAGED, UNFOLD, UNSTAGED, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
-  has, head, id, ipc, key, last, launch, listed, on, openDialog, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, withRemote, work, write };
+export { DIALOG, STAGED, UNFOLD, UNSTAGED, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, choose, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
+  has, head, id, ipc, key, last, launch, listed, listing, menu, on, openDialog, openMenu, openMore, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, withRemote, work, write };

@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { STAGED, UNSTAGED, alerted, banner, button, cdp, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, key, listed, main, openRepository, run, said, shot, state, text, wait, work, write } from "../gm112/harness.mjs";
+import { STAGED, UNSTAGED, alerted, banner, button, cdp, check, choose, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, key, listed, main, openMore, openRepository, run, said, shot, state, text, wait, work, write } from "../gm112/harness.mjs";
 
 const SIDE = "[aria-label='Stashes']", DETAILS = "[aria-label='Stash details']";
 const named = (label) => `document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)})`;
@@ -13,6 +13,7 @@ const items = () => ev(`return [...document.querySelectorAll(${JSON.stringify(`$
 const item = (number) => `document.querySelectorAll(${JSON.stringify(`${SIDE} .reference-item`)})[${number}]`;
 /** The details of a stash, once read. */
 const details = async () => { await wait(`document.querySelector("${DETAILS} .status-pane")`); return flat(await text(DETAILS)); };
+const askDelete = async () => { await openMore(DETAILS); await choose("Delete…"); };
 const asked = () => wait("document.querySelector('dialog[open] #stash-title')");
 const dialog = async () => { await asked(); return flat(await text("dialog[open]")); };
 const focused = () => ev("const e=document.activeElement;return e?.getAttribute('aria-label')||e?.id||e?.textContent");
@@ -40,7 +41,9 @@ async function changesGroup() {
 
   await click(item(0));
   const seen = await details();
-  check("a click shows what it holds: message, changes and new files", seen.includes(`${base} G GM-112 <gm112@example.invalid>`) && /Apply Pop Delete… Files changed 6 \+7 −4 Modified a\.txt Modified b\.txt Modified both\.txt Removed gone\.txt Added staged new\.txt Added folder\/new é\.txt$/i.test(seen) && !/Merge commit/.test(seen), seen);
+  const held = await listed(DETAILS);
+  check("a click shows what it holds: message, changes and new files", seen.includes(`${base} G GM-112 <gm112@example.invalid>`) && / 6 files \+7 −4 .* Apply stash Pop stash$/.test(seen) && !/Merge commit/.test(seen)
+    && held === "Modified a.txt,Modified b.txt,Modified both.txt,Removed gone.txt,Added staged new.txt,Added folder/new é.txt", `${seen} / ${held}`);
   await shot("stash-details");
   await click(named("View diff for folder/new é.txt"));
   check("a new file has its diff", await wait("document.querySelectorAll('.diff-line').length===2") && /^Stash [0-9a-f]{7}$/.test(await text(".file-diff-heading span")) && /one/.test(await text(".diff-hunk")), await text(".file-diff-heading"));
@@ -74,12 +77,12 @@ async function changesGroup() {
   check("the local changes take its place", await has(STAGED) && await focusOn("commit-message"), await focused());
 
   await click(item(0)); await details();
-  await click(button(DETAILS, "Delete…"));
+  await askDelete();
   check("delete asks first, on Cancel", await dialog() === `Delete this stash? ${base} Its changes are lost. This cannot be undone. Cancel Delete` && await focused() === "Cancel", await dialog());
   await shot("stash-delete");
   await escape();
-  check("Escape keeps it, and gives the focus back", stashes(repo).length === 1 && await focusOn("Delete…"), await focused());
-  await click(button(DETAILS, "Delete…")); await asked();
+  check("Escape keeps it, and gives the focus back", stashes(repo).length === 1 && await focusOn("More actions"), await focused());
+  await askDelete(); await asked();
   await key("Tab", "Tab", 9); await key("Enter", "Enter", 13, { text: "\r" }); await closed();
   check("confirmed with the keyboard, it is gone and the local changes stay", await said("Deleted the stash") && !stashes(repo).length && state(repo) === before && /No stash\.$/.test(await text(SIDE)) && await has(STAGED) && (await rows()).join() === "Base", flat(await text(SIDE)));
 }
@@ -104,7 +107,7 @@ async function conflictsGroup() {
   await click(item(0)); await details();
   await click(button(DETAILS, "Apply"));
   check("a stash that would overwrite changes is refused, with their name", await wait("/^The stash would overwrite conflict\\.txt \\(and 1 more\\)\\. Commit, move or discard what is there first\\. Nothing was changed$/.test(document.querySelector('.repository-error')?.innerText)") && state(repo) === before && stashes(repo).length === 1, await alerted());
-  check("the focus is back on the button", await focusOn("Apply"), await focused());
+  check("the focus is back on the button", await focusOn("Apply stash"), await focused());
   await shot("stash-refused");
 
   // The stash goes in a terminal while it is shown.
@@ -136,7 +139,7 @@ async function conflictsGroup() {
   await click(item(0)); await details();
   const reasons = await Promise.all([button(DETAILS, "Apply"), button(DETAILS, "Pop"), button(SIDE, "Stash all…")].map((expression) => ev(`const b=${expression};return b.disabled&&b.title`)));
   check("during a merge nothing is stashed nor applied, and the page says why", reasons.every((reason) => reason === why), reasons.join(" | "));
-  await click(button(DETAILS, "Delete…")); await asked(); await click(button("dialog[open] footer", "Delete")); await closed();
+  await askDelete(); await asked(); await click(button("dialog[open] footer", "Delete")); await closed();
   check("a stash can still be deleted", await said("Deleted the stash") && !stashes(repo).length && existsSync(join(repo, ".git", "MERGE_HEAD")), `${await text(".activity")} / ${await alerted()} / ${stashes(repo)}`);
 
   const empty = join(work, "empty");
@@ -190,7 +193,8 @@ async function historyGroup() {
   await cdp("Emulation.setDeviceMetricsOverride", { width: 800, height: 560, deviceScaleFactor: 1, mobile: false });
   write(repo, "a.txt", "changed\n");
   await openRepository(repo);
-  check("narrow window: the title of the list stays on one line with its buttons", await ev(`const h=document.querySelector(${JSON.stringify(`${UNSTAGED} .status-heading`)});return h.getBoundingClientRect().height<36`), String(await ev(`return document.querySelector(${JSON.stringify(`${UNSTAGED} .status-heading`)}).getBoundingClientRect().height`)));
+  const title = `const h=document.querySelector(${JSON.stringify(`${UNSTAGED} .status-heading`)}),word=h.querySelector('h2 span'),last=[...h.querySelectorAll('button')].at(-1).getBoundingClientRect();return `;
+  check("narrow window: the title of the list stays on one line with its buttons", await ev(`${title}word.scrollWidth<=word.clientWidth&&last.right<=h.getBoundingClientRect().right&&last.top>=h.getBoundingClientRect().top&&last.bottom<=h.getBoundingClientRect().bottom`), await ev(`${title}word.scrollWidth+'/'+word.clientWidth+', '+last.right+'/'+h.getBoundingClientRect().right`));
   await click(item(0)); await details();
   await shot("stash-narrow");
   check("and nothing goes out of it", await ev("const p=document.querySelector('.status-column');return document.documentElement.scrollWidth<=innerWidth&&p.scrollWidth<=p.clientWidth"));

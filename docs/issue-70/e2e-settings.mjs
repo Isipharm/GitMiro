@@ -12,7 +12,7 @@ import { connect, createServer as createTcpServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGitServer } from "../gm112/git-server.mjs";
-import { DIALOG, askBranch, box, button, cdp, check, click, clickOn, closed, commit, content, create, env, escape, ev, flat, focusOn, git, gitConfig, head, id, key, last, launch, main, on, openRepository, quit, run, said, shot, sleep, text, theme, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
+import { DIALOG, askBranch, box, button, cdp, check, choose, click, clickOn, closed, commit, content, create, env, escape, ev, flat, focusOn, git, gitConfig, head, id, key, last, launch, main, on, openMenu, openRepository, quit, run, said, shot, sleep, text, theme, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
 const DATA = env.GITMIRO_DATA_DIR, FILE = join(DATA, "settings.json");
 const stored = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : null;
@@ -169,13 +169,14 @@ async function avatarsGroup() {
   await shot("avatar");
   await clickOn(`${row("Zoé's")}.querySelector('button')`);
   check("who has none keeps the first letter", await wait("document.querySelector('.commit-details h2')?.innerText===\"Zoé's\"") && await wait(`!${PICTURE}`) && await ev(`return ${AVATAR}.innerText`) === "Z" && asked.length === 2);
-  await clickOn(`document.querySelector('[aria-label="History of f.txt"]')`); await wait("document.querySelectorAll('.version-list li').length===3");
+  const versions = async () => { await openMenu(`document.querySelector('[aria-label="View diff for f.txt"]')`); await choose("File history"); await wait("document.querySelectorAll('.version-list li').length===3"); };
+  await versions();
   check("the versions of a file have them too", await wait("[...document.querySelectorAll('.version-list .avatar')].map((e)=>e.innerText||e.children.length).join()==='Z,1,G'"));
   await shot("file-history"); await clickOn(id("file-history-close"));
 
   await openSettings("Appearance"); await set("avatar_provider", "none"); await save();
   const before = outside.length; await clickOn(id("commit-back")); await clickOn(`${row("Ada's")}.querySelector('button')`); await wait("document.querySelector('.commit-details h2')?.innerText===\"Ada's\"");
-  await clickOn(`document.querySelector('[aria-label="History of f.txt"]')`); await wait("document.querySelectorAll('.version-list li').length===3"); await sleep(500);
+  await versions(); await sleep(500);
   check("without avatars, no server is asked for anything", outside.length === before && await ev("return document.querySelectorAll('.avatar').length>3&&!document.querySelector('.avatar img')"), outside.slice(before).join());
   check("nor is any other server ever", outside.every((url) => url.startsWith("https://www.gravatar.com/avatar/")));
   const blocked = await ev("return new Promise((resolve)=>{document.addEventListener('securitypolicyviolation',(event)=>resolve(event.violatedDirective),{once:true});const image=new Image();image.onload=()=>resolve('loaded');image.src='https://example.invalid/x.png'})");

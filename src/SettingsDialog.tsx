@@ -8,7 +8,6 @@ import { showAndGiveBack } from "./dialog";
 import { type IconName, Icon } from "./icons";
 import { SCALES, type Settings, findProblem, toSave } from "./settings";
 import { useWindowSettings } from "./SettingsProvider";
-import { shortcutText } from "./shortcuts";
 import { parseKotlinTheme } from "./theme";
 import { ThemeFields } from "./ThemeSettings";
 
@@ -23,16 +22,7 @@ const SECTIONS = {
 } as const;
 type Page = { [S in keyof typeof SECTIONS]: keyof (typeof SECTIONS)[S] }[keyof typeof SECTIONS];
 
-/** The button that opens them. */
-export function SettingsButton({ onSaved }: { onSaved: () => void }) {
-  const [opened, setOpened] = useState(false);
-  return <>
-    <button id="open-settings" type="button" title={shortcutText("settings")} onClick={() => setOpened(true)}><Icon name="settings" size={18} />Settings</button>
-    {opened && <SettingsDialog onSaved={onSaved} onClose={() => setOpened(false)} />}
-  </>;
-}
-
-function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: () => void }) {
+export function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: () => void }) {
   const { settings: saved, notice, preview: showTheme, follow } = useWindowSettings();
   const [page, setPage] = useState<Page>("Appearance");
   const [draft, setDraft] = useState(saved);
@@ -229,7 +219,7 @@ function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onClose: ()
     </>,
     Authentication: flag("cache_credentials_in_memory", "Remember the passwords and passphrases until GitMiro closes", "In memory only. Otherwise, GitMiro asks for them each time."),
     Security: flag("verify_ssl", "Verify the certificates of the servers (SSL)", "Without it, anyone on the way can read your passwords and change what you receive. With it, the configuration of Git decides."),
-    Terminal: line("terminal_path", "Terminal", "What the Terminal button of a repository opens: a whole path, or the name of a program of the PATH such as wt. Empty, it is Windows PowerShell, or the usual one of macOS and Linux.", false, () => void browse("terminal_path")),
+    Terminal: line("terminal_path", "Terminal", "What « Open repository in terminal » opens: a whole path, or the name of a program of the PATH such as wt. Empty, it is Windows PowerShell, or the usual one of macOS and Linux.", false, () => void browse("terminal_path")),
     Logs: <div className="setting">
       <span>Logs</span>
       <button className="button button-primary" type="button" aria-describedby="logs-hint" onClick={() => void showLogs()}>Open the logs folder</button>
