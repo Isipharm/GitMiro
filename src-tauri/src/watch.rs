@@ -5,8 +5,8 @@
 //! unless Git ignores it, which is asked for several files at once, and remembered.
 
 use crate::{
-    Collect, MAX_HISTORY_REFS_BYTES, branches::os_path, execute, execute_ok, git_in, operation,
-    stderr_text,
+    Collect, MAX_HISTORY_REFS_BYTES, branches::os_path, execute, execute_ok, git_in, log,
+    operation, stderr_text,
 };
 use notify::{
     Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher,
@@ -222,6 +222,11 @@ impl Watched {
         let mut waiting: Option<Batch> = None;
         // Each batch adds `PACE` to it, and it goes down with time: `QUICK` of them fit in before one has to wait.
         let mut spent = Instant::now();
+        let root = self.repository.root.clone();
+        let end = |why: &str| {
+            log::failed("Could not go on watching the repository", &root, why);
+            tell(None);
+        };
         loop {
             let message = match &waiting {
                 // Nothing runs while nothing happens.
@@ -233,13 +238,17 @@ impl Watched {
                 },
             };
             match message {
-                Ok(Message::Event(number, Ok(event))) if !self.repository.ended_by(&event) => {
+                Ok(Message::Event(_, event)) if self.repository.ended_by(&event) => {
+                    let removed = |event: Event| format!("{:?} was removed", event.paths);
+                    return end(&event.map_or_else(|error| error.to_string(), removed));
+                }
+                Ok(Message::Event(number, Ok(event))) => {
                     let not_before = spent.checked_sub(PACE * QUICK).unwrap_or(spent);
-                    if self.note(number, event, &mut waiting, not_before).is_err() {
-                        return tell(None);
+                    if let Err(error) = self.note(number, event, &mut waiting, not_before) {
+                        return end(&error.to_string());
                     }
                 }
-                Ok(Message::Event(..)) => return tell(None),
+                Ok(Message::Event(_, Err(_))) => {}
                 Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {
                     let Some(mut batch) = waiting.take() else {
@@ -251,8 +260,11 @@ impl Watched {
                         waiting = Some(batch);
                         continue;
                     }
-                    if !self.repository.root.is_dir() || self.update(&batch).is_err() {
-                        return tell(None);
+                    if !self.repository.root.is_dir() {
+                        return end("its folder is gone");
+                    }
+                    if let Err(error) = self.update(&batch) {
+                        return end(&error.to_string());
                     }
                     if let Some(number) = self.repository.last_that_counts(batch) {
                         self.repository.was_locked = self.repository.locked();
@@ -417,13 +429,22 @@ impl Repository {
         self.git_dir.join("index.lock").exists()
     }
 
-    /// A watched folder was removed: nothing more comes from it, even if it is made again.
-    fn ended_by(&self, event: &Event) -> bool {
-        matches!(event.kind, EventKind::Remove(_))
-            && event
-                .paths
-                .iter()
-                .any(|path| self.folders().contains(&path))
+    /// One of the three folders was removed: nothing more comes from it, even if it is made again. Or the system gave up. Where
+    /// each folder has its watch, an error can also be the removal of another one, which the one above it tells too.
+    fn ended_by(&self, event: &notify::Result<Event>) -> bool {
+        let is_one = |path: &PathBuf| self.folders().contains(&path);
+        match event {
+            Ok(event) => {
+                matches!(event.kind, EventKind::Remove(_)) && event.paths.iter().any(is_one)
+            }
+            Err(error) => {
+                error.paths.is_empty()
+                    || error
+                        .paths
+                        .iter()
+                        .any(|path| is_one(path) || is_folder(path))
+            }
+        }
     }
 
     /// The innermost of the three folders that holds `path`: the Git folder is in the working tree, but a worktree can also
