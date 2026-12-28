@@ -19,7 +19,9 @@ async function linksGroup() {
   check("a link says where it leads", await ev(`return ${button(LINKS, "Source code")}.title`) === "https://github.com/Isipharm/GitMiro");
   await ev("window.why='Could not open https://github.com/Isipharm/GitMiro'"); await click(button(LINKS, "Source code"));
   check("a browser that does not open is told", await wait("document.querySelector('.welcome-panel [role=alert]')?.textContent.startsWith('Could not open')"), await alerted());
-  await ev("window.why=null;window.asked=[]");
+  await ev("window.why=null"); await click(button(LINKS, "Report a bug"));
+  check("and no longer once another link opens", await wait("!document.querySelector('.welcome-panel [role=alert]')"));
+  await ev("window.asked=[]");
 
   await click(ABOUT);
   check("the window presents GitMiro, ready to be closed", await wait(`document.querySelector('${DIALOG} h2')?.textContent==='GitMiro'`) && await focusOn("Close"));

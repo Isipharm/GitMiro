@@ -25,12 +25,18 @@ const PROJECTS: [Page, ...Page[]][] = [
   ["Material Icons", "Apache 2.0"],
 ];
 
-function PageLink({ name, onError }: { name: Page; onError: (error: string) => void }) {
-  return <button type="button" title={pages[name]} onClick={() => void invoke("show_page", { name }).catch((error) => onError(String(error)))}>{name}</button>;
+type OnError = (error: string | null) => void;
+
+function PageLink({ name, onError }: { name: Page; onError: OnError }) {
+  function show() {
+    onError(null);
+    invoke("show_page", { name }).catch((error) => onError(String(error)));
+  }
+  return <button type="button" title={pages[name]} onClick={show}>{name}</button>;
 }
 
 /** `children` comes first: the settings. */
-export function WelcomeLinks({ children, onError }: { children: ReactNode; onError: (error: string) => void }) {
+export function WelcomeLinks({ children, onError }: { children: ReactNode; onError: OnError }) {
   const [about, setAbout] = useState(false);
   return (
     <div className="welcome-links">
