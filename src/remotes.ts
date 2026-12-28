@@ -53,7 +53,22 @@ const SCOPES: Record<string, string> = {
 };
 export const scopeText = (scopes: string[]) => scopes.map((scope) => SCOPES[scope] ?? scope).join(", ");
 
-/** Short marks for the sidebar; the details spell them out. */
+/** What a remote of the sidebar is, in its tooltip: its settings, and why an action is refused. */
+export const remoteText = (remote: Remote) => [
+  remote.name,
+  ...remote.urls.length ? remote.urls.map((url) => `URL ${url}`) : ["No URL."],
+  ...remote.push_urls.map((url) => `Push URL ${url}`),
+  remote.effective_urls && `Git contacts ${remote.effective_urls.join(", ")} (rewritten by insteadOf)`,
+  `Refspecs ${remote.refspecs.join(" ") || "none"}`,
+  `Defined in ${scopeText(remote.scopes)}. ${remote.refs.length} remote-tracking ref${remote.refs.length === 1 ? "" : "s"}.`,
+  remote.prune_configured && "Its Git config asks to prune on every fetch; GitMiro prunes only when you tick Prune.",
+  remote.collides_with.length > 0 && `Its refs overlap those of ${remote.collides_with.join(", ")}.`,
+  remote.fetch_blocked && `Fetch refused: ${remote.fetch_blocked}.`,
+  remote.edit_blocked && `Edit refused: ${remote.edit_blocked}.`,
+  remote.remove_blocked && remote.remove_blocked !== remote.edit_blocked && `Remove refused: ${remote.remove_blocked}.`,
+].filter(Boolean).join("\n");
+
+/** Short marks for the sidebar, that `remoteText` spells out. */
 export function remoteBadges(remote: Remote): string[] {
   const badges: string[] = [];
   if (remote.urls.length > 1) badges.push(`${remote.urls.length} URLs`);

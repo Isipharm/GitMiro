@@ -85,6 +85,7 @@ const evaluate = async code => {
 const button = (scope, label) => `[...document.querySelectorAll(${JSON.stringify(scope + " button")})].find(b=>b.textContent.trim().startsWith(${JSON.stringify(label)}))`;
 // GM-112: waits for the button to be usable; on a slower machine Confirm was clicked while the preview was still being read.
 const click = async selector => await wait(`${selector}&&!${selector}.disabled`) && evaluate(`const e=${selector}; if(!e) throw Error('missing target'); e.click(); return true`);
+const READY = `${button(".toolbar", "Push")}?.disabled===false`;
 const text = selector => evaluate(`return document.querySelector(${JSON.stringify(selector)})?.textContent??null`);
 const repoId = repo => run(repo, "rev-parse", "HEAD").trim();
 const bareId = () => run(bare, "rev-parse", "refs/heads/main").trim();
@@ -126,7 +127,7 @@ try {
   check("Release app opens isolated signed-pull fixture", await wait("document.querySelector('.titlebar')!==null"));
   await evaluate(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories',JSON.stringify([${JSON.stringify(ours)}]))`);
   await send("Page.reload"); await wait("document.querySelector('.recent-repository')"); await click("document.querySelector('.recent-repository')");
-  check("sync actions load for signed-pull fixture", await wait("document.querySelector('.sync-group button')"), await text(".sync-group"));
+  check("sync actions load for signed-pull fixture", await wait(READY), await text(".toolbar"));
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "u", code: "KeyU", windowsVirtualKeyCode: 85, modifiers: 2 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "u", code: "KeyU", windowsVirtualKeyCode: 85, modifiers: 2 });
   check("pull dialog opens from Ctrl+U", await wait("document.querySelector('dialog[open] #branch-title')"), await text("dialog[open]"));
@@ -150,7 +151,7 @@ try {
   writeFileSync(join(ours, "publication.txt"), "explicit publication\n"); run(ours, "add", "."); run(ours, "commit", "-q", "-m", "Publish without upstream");
   const publicationId = repoId(ours), publicationRef = "refs/heads/gm100-publication";
   await send("Page.reload"); await wait("document.querySelector('.recent-repository')"); await click("document.querySelector('.recent-repository')");
-  await wait("document.querySelector('.sync-group button')");
+  await wait(READY);
   check("publication fixture has no upstream", spawnSync("git", ["-C", ours, "config", "--get", "branch.gm100-publication.remote"], { encoding: "utf8", env }).status !== 0);
   const ctrlP = async () => {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "p", code: "KeyP", windowsVirtualKeyCode: 80, modifiers: 2 });
@@ -179,7 +180,7 @@ try {
   run(ours, "switch", "-c", "gm100-publication-upstream");
   writeFileSync(join(ours, "publication-upstream.txt"), "explicit publication with opt-in upstream\n"); run(ours, "add", "."); run(ours, "commit", "-q", "-m", "Publish with upstream opt-in");
   const upstreamPublicationId = repoId(ours), upstreamPublicationRef = "refs/heads/gm100-publication-upstream";
-  await send("Page.reload"); await wait("document.querySelector('.recent-repository')"); await click("document.querySelector('.recent-repository')"); await wait("document.querySelector('.sync-group button')");
+  await send("Page.reload"); await wait("document.querySelector('.recent-repository')"); await click("document.querySelector('.recent-repository')"); await wait(READY);
   await ctrlP(); await selectPublication("gm100-publication-upstream");
   await click("document.querySelector('.amend-option input')");
   check("upstream setting is opt-in", await evaluate("return document.querySelector('.amend-option input')?.checked===true"));

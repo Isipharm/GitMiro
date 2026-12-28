@@ -10,7 +10,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type CSSProperties, type MouseEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createAutoRefresh, keepInPlace, nextFocus, trackHold } from "./auto-refresh";
 import { type FolderRow, type Row, folderBytes, holds } from "./changed-files";
@@ -26,8 +26,9 @@ import { type Menu, ContextMenu } from "./ContextMenu";
 import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
 import { Credentials } from "./CredentialDialog";
 import { showModal } from "./dialog";
-import { type ConflictVersion, type FileDiff, CommitFileDiff, FileDiffContent } from "./DiffView";
-import { type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
+import { DialogHeader } from "./DialogHeader";
+import { type ConflictVersion, type FileDiff, CommitFileDiff, DiffHeader, FileDiffContent } from "./DiffView";
+import { type BranchPrompt, BranchDialog } from "./BranchActions";
 import {
   type Branch,
   type BranchAction,
@@ -40,8 +41,8 @@ import {
   branchAt,
   branchBadges,
   branchMutation,
+  branchText,
   commitBlocker,
-  commitLabels,
   createRequestGuard,
   defaultUpstream,
   headMoved,
@@ -51,6 +52,7 @@ import {
   runBranchMutation,
   startedBy,
   trackingName,
+  trackingState,
 } from "./branches";
 import { Icon } from "./icons";
 import { Commit, OperationBanner, OperationDialog, OperationResult } from "./OperationActions";
@@ -81,8 +83,8 @@ import {
   sidesText,
   stopText,
 } from "./operations";
-import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, NO_REMOTE, RemoteDetails, RemoteDialog, remoteActions } from "./RemoteActions";
-import { Chevron, PaneEdge, Section, usePaneWidths } from "./SidePanel";
+import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, NO_REMOTE, RemoteDialog, remoteActions } from "./RemoteActions";
+import { PaneEdge, Section, usePaneWidths } from "./SidePanel";
 import { type Stash, type StashAction, StashDialog, StashList } from "./StashActions";
 import { SubmoduleActions, useSubmodules } from "./SubmoduleActions";
 import { type SyncHandle, SyncActions } from "./SyncActions";
@@ -93,6 +95,7 @@ import { type Commands, Toolbar } from "./Toolbar";
 import { Updates } from "./UpdateCheck";
 import { WindowButtons } from "./WindowButtons";
 import type { CheckoutPreparation } from "./tag-actions";
+import { Notice, SILENCE, type Words, nextActivity } from "./Notice";
 import { type MenuGroups, type MenuItem, branchMenu, commitFileMenu, commitMenu, copyPaths, fileMenu, systemPath } from "./menus";
 import {
   type FetchPrompt,
@@ -112,6 +115,7 @@ import {
   readRemoteSnapshot,
   remoteBadges,
   remoteMutation,
+  remoteText,
   runFetch,
 } from "./remotes";
 import { planned } from "./rebase-steps";
@@ -123,7 +127,6 @@ import {
   type StatusEntry,
   type StatusGroup,
   diffGroupAfterChange,
-  fileDiscards,
   fileKey,
   isDiscardable,
   isPlainChange,
@@ -139,14 +142,15 @@ import {
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
 import { moved } from "./drag";
 import { FileHistory } from "./FileHistory";
-import { reachableCommitIds } from "./history-filter";
-import { HistorySearch, useHistorySearch } from "./HistorySearch";
+import { type HistoryFilter, keptCommits } from "./history-filter";
+import { type HistoryCommit, CommitHistory, byName, referenceKey } from "./History";
+import { useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
 import { startReading } from "./reading";
-import { isNearEnd } from "./scroll";
 import { SettingsDialog } from "./SettingsDialog";
-import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
-import { shortcutOf, shortcutText } from "./shortcuts";
+import { useWindowSettings } from "./SettingsProvider";
+import { shortcutOf, shortcutText, withShortcut } from "./shortcuts";
+import { WelcomeLinks } from "./WelcomeLinks";
 
 type GraphState = Record<string, string>;
 
@@ -157,7 +161,7 @@ type RepositorySummary = {
   history_head: string | null;
   history_refs: { tips: string[]; references: GitReference[]; stashes: Stash[] };
   commit: CommitMetadata;
-  commits: Commit[];
+  commits: HistoryCommit[];
   has_more_commits: boolean;
   /** Where the next page starts: some commits of a stash are not shown. */
   next_skip: number;
@@ -205,104 +209,14 @@ type RepositoryStatus = {
 /** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
 /** `deletion`: the file was deleted on `side`, and either one may be kept. */
 type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string; deletion?: boolean };
-type Commit = {
-  id: string;
-  subject: string;
-  author: string;
-  date: string;
-  parents: string[];
-  lane: number;
-  passing_lanes: number[];
-  merging_lanes: number[];
-  forking_off_lanes: number[];
-  child_count: number;
-  references: GitReference[];
-};
+
+/** They have a row of the history, and a lane of its graph. */
+const hasChanges = ({ staged, unstaged }: RepositoryStatus) => staged.length + unstaged.length > 0;
 
 type CommitPage = Pick<RepositorySummary, "commits" | "has_more_commits" | "next_skip" | "graph_state">;
 
-const GRAPH_LANE_WIDTH = 18;
-const COMMIT_ROW_HEIGHT = { spaced: 50, compact: 40 };
 /** To show a commit, all those before it are loaded: up to this many, as in lib.rs. */
 const MAX_LISTED_COMMITS = 20_000;
-const byName = new Intl.Collator(undefined, { sensitivity: "base" });
-
-function referenceKey(reference: GitReference) {
-  return `${reference.kind}:${reference.name}`;
-}
-
-function CommitGraph({ commit, stash, colors, height }: { commit: Commit; stash: boolean; colors: string[]; height: number }) {
-  const laneX = (lane: number) => GRAPH_LANE_WIDTH * (lane + 1);
-  const centerY = height / 2;
-  const color = (lane: number) => colors[lane % colors.length];
-
-  return (
-    <svg className="commit-graph" aria-hidden="true">
-      {commit.child_count > 0 && (
-        <line x1={laneX(commit.lane)} y1="0" x2={laneX(commit.lane)} y2={centerY} stroke={color(commit.lane)} />
-      )}
-      {commit.passing_lanes.map((lane) => (
-        <line key={`pass-${lane}`} x1={laneX(lane)} y1="0" x2={laneX(lane)} y2={height} stroke={color(lane)} />
-      ))}
-      {commit.parents.length > 0 && (
-        <line x1={laneX(commit.lane)} y1={centerY} x2={laneX(commit.lane)} y2={height} stroke={color(commit.lane)} />
-      )}
-      {commit.forking_off_lanes.map((lane) => (
-        <path
-          key={`fork-${lane}`}
-          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY - 14}, ${laneX(lane)} 14, ${laneX(lane)} 0`}
-          stroke={color(lane)}
-        />
-      ))}
-      {commit.merging_lanes.map((lane) => (
-        <path
-          key={`merge-${lane}`}
-          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY + 14}, ${laneX(lane)} ${height - 14}, ${laneX(lane)} ${height}`}
-          stroke={color(lane)}
-        />
-      ))}
-      {commit.parents.length > 1 ? (
-        <rect x={laneX(commit.lane) - 5} y={centerY - 5} width="10" height="10" rx="3" fill={color(commit.lane)} />
-      ) : stash ? (
-        <circle className="graph-stash" cx={laneX(commit.lane)} cy={centerY} r="4" stroke={color(commit.lane)} />
-      ) : (
-        <circle cx={laneX(commit.lane)} cy={centerY} r="5" fill={color(commit.lane)} />
-      )}
-    </svg>
-  );
-}
-
-/** Drawn again only when something in it changes: otherwise each letter typed anywhere draws all the commits loaded. */
-const CommitRow = memo(function CommitRow({ commit, className, selected, stash, colors, onSelect }: { commit: Commit; className: string; selected: boolean; stash: boolean; colors: string[]; onSelect: (id: string) => void }) {
-  const settings = useSettings();
-  return (
-    <li id={`history-commit-${commit.id}`} aria-current={selected ? "true" : undefined} className={className || undefined}>
-      <CommitGraph commit={commit} stash={stash} colors={colors} height={COMMIT_ROW_HEIGHT[settings.lines_height]} />
-      <code>{commit.id.slice(0, 7)}</code>
-      <span className="commit-refs">
-        {stash && <span className="ref-chip ref-stash">stash</span>}
-        {commitLabels(commit.references, settings.merge_tracked_branches_in_log).map((reference) => (
-          <span
-            className={`ref-chip ref-${reference.kind}${reference.followed ? " row-tip" : ""}`}
-            data-reference={referenceKey(reference)}
-            title={reference.followed ? `${reference.name} is up to date with ${reference.upstream}` : undefined}
-            onClick={reference.followed ? () => onSelect(commit.id) : undefined}
-            key={`${reference.kind}-${reference.name}`}
-          >
-            {reference.name}
-            {reference.followed && (
-              <svg role="img" aria-label={`and ${reference.upstream}`} viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
-                <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4a7.5 7.5 0 0 0-6.65 4.04A6 6 0 0 0 6 20h13a5 5 0 0 0 .35-9.96" />
-              </svg>
-            )}
-          </span>
-        ))}
-      </span>
-      <button type="button" className="commit-subject commit-target-button" aria-pressed={selected} onClick={() => onSelect(commit.id)}>{commit.subject}</button>
-      <span className="commit-meta">{commit.author} · <RowDay date={commit.date} onPress={() => onSelect(commit.id)} /></span>
-    </li>
-  );
-});
 
 /** What each action on whole files runs, the list the files come from, the one an open diff follows them to, its words. */
 const FILE_ACTIONS = {
@@ -330,10 +244,8 @@ function splitUnstaged(status?: RepositoryStatus): { conflicts: StatusEntry[]; o
   if (!status || !isStopped(status.operation)) return { conflicts: [], others: unstaged };
   return { conflicts: unstaged.filter(({ kind }) => kind === "conflicting"), others: unstaged.filter(({ kind }) => kind !== "conflicting") };
 }
-/** Where the focus goes once the remotes have changed: the title of the section when it is folded. */
-function remotesButton() {
-  return document.querySelector<HTMLElement>("#remote-add") ?? document.querySelector<HTMLElement>(".remotes-group .reference-title");
-}
+/** Where the focus goes once the remotes have changed. */
+const remotesButton = () => document.getElementById("remote-add");
 
 const RECENT_REPOSITORIES_KEY = "gitmiro.recentRepositories";
 const held = trackHold(window);
@@ -373,8 +285,8 @@ type TabHost = {
 
 /**
  * The page of a tab: its repository, the same for as long as the tab lasts, or the welcome page until there is one. It opens
- * `start` first. Only the page `shown` is in the document, and has a place in the two bars of the window: `statusLine`, where it
- * says what it does, and `bottomBar`; the others wait.
+ * `start` first. Only the page `shown` is in the document, and has two places in the window: `statusLine`, where it says what it
+ * does, and one in the `bottomBar`; the others wait.
  */
 const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine, bottomBar, recentRepositories, setRecentRepositories, tabs }: {
   id: number;
@@ -386,7 +298,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   setRecentRepositories: (change: (paths: string[]) => string[]) => void;
   tabs: TabHost;
 }) {
-  const { settings, theme } = useWindowSettings();
+  const { settings, follow } = useWindowSettings();
   const [repository, setRepository] = useState<RepositorySummary | null>(null);
   const [starting, setStarting] = useState(start !== null);
   const [recentFilter, setRecentFilter] = useState("");
@@ -395,6 +307,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [revealError, setRevealError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [historyFilter, setHistoryFilter] = useState("");
+  const [otherFilters, setOtherFilters] = useState<Omit<HistoryFilter, "tip">>({});
   // The commit whose details replace the local changes, also the default target of a new tag; then its file being read.
   const [historyTargetCommit, setHistoryTargetCommit] = useState<string | null>(null);
   const [commitFile, setCommitFile] = useState<ChangedFile | null>(null);
@@ -448,14 +361,14 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [commitError, setCommitError] = useState<string | null>(null);
   const [identityPrompt, setIdentityPrompt] = useState<{ name: string; email: string; save: boolean } | null>(null);
   const [identityError, setIdentityError] = useState<string | null>(null);
-  const [clonePrompt, setClonePrompt] = useState<{ source: string; parent: string; folder: string; submodules: boolean } | null>(null);
+  const [clonePrompt, setClonePrompt] = useState<{ source: string; parent: string; asDefault: boolean; folder: string; submodules: boolean } | null>(null);
   // Issue #69: those of the repository, and whether it was just cloned with them.
   const submodules = useSubmodules(repository?.path, repository?.status);
   const [bringSubmodules, setBringSubmodules] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [cloneError, setCloneError] = useState<string | null>(null);
   // What the last operation is doing or did, announced politely; errors use their own role="alert" messages.
-  const [activity, setActivity] = useState("");
+  const [activity, setActivity] = useReducer(nextActivity, SILENCE);
   const selectedDiffRef = useRef<typeof selectedDiff>(null);
   const openingRef = useRef(false);
   const loadingMoreRef = useRef(false);
@@ -512,7 +425,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // remote or fetch dialog, and the running or last fetch (one at a time, kept across views until dismissed).
   const [remotes, setRemotes] = useState<Remotes | null>(null);
   const [remotesError, setRemotesError] = useState<string | null>(null);
-  const [selectedRemote, setSelectedRemote] = useState<string | null>(null);
   const [remotePrompt, setRemotePrompt] = useState<RemotePrompt | null>(null);
   const [fetchPrompt, setFetchPrompt] = useState<FetchPrompt | null>(null);
   const [fetchRun, setFetchRun] = useState<FetchRun | null>(null);
@@ -656,6 +568,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   useEffect(() => {
     if (!shown) return;
     function handleKey(event: globalThis.KeyboardEvent) {
+      // In the list of a <select> that the page draws: Escape closes the list alone.
+      if (event.key === "Escape" && event.target instanceof HTMLOptionElement) return;
       const dialog = document.querySelector("dialog[open]");
       if (event.key === "Escape" && dialog) {
         // Prevented here, Escape never closes the dialog natively: React state alone decides. It presses the dialog's
@@ -726,7 +640,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   function openClonePrompt() {
     cloneOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setCloneError(null);
-    setClonePrompt({ source: "", parent: settings.clone_default_directory, folder: "", submodules: true });
+    setClonePrompt({ source: "", parent: settings.clone_default_directory, asDefault: false, folder: "", submodules: true });
   }
 
   async function openTerminal(path: string) {
@@ -760,12 +674,18 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     cloningRef.current = true;
     setCloning(true);
     setCloneError(null);
-    // The inputs are disabled while cloning: the focus waits on the progress message (a held Enter must not reach
+    // The fields go while cloning: the focus waits on the progress message (a held Enter must not reach
     // Cancel), Tab leads to Cancel, and an error takes the focus (see the clone error effect).
     document.getElementById("clone-progress")?.focus();
     focusTargetRef.current = () => document.getElementById("clone-source");
+    let notKept: string | null = null;
     try {
       await invoke("clone_repository", { source, destination });
+      // Not before: a folder where nothing can be cloned is no default. The clone is there, whatever becomes of this.
+      if (clonePrompt.asDefault) {
+        const changed = { ...settings, clone_default_directory: clonePrompt.parent.trim() };
+        await invoke("save_settings", { settings: changed }).then(() => follow(changed), (error) => { notKept = String(error); });
+      }
     } catch (error) {
       setCloneError(String(error));
       return;
@@ -777,6 +697,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     // The clone is kept even if opening it fails; that error shows like any other open error. It is also kept if one of its
     // submodules fails: they come once it is open.
     if (await openRepository({ path: destination, opener: cloneOpenerRef.current })) setBringSubmodules(clonePrompt.submodules);
+    if (notKept) setError(`The folder of the clones is not kept as the default: ${notKept}`);
   }
 
   /** Opens the repository at `path`, or the one of the folder that the user chooses, made first for `create`. Tells whether it
@@ -798,8 +719,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       if (!starting) setActivity(`Opening ${chosen}…`);
       if (create) await invoke("init_repository", { path: chosen });
       const opened = await invoke<RepositorySummary>("open_repository", { path: chosen });
-      if (!tabs.hold(id, opened.path)) return;
-      if (!starting) setActivity(`Opened ${opened.name} on ${opened.branch}`);
+      if (!tabs.hold(id, opened.path)) return void setActivity("");
+      if (!starting) setActivity({ quiet: `Opened ${opened.name} on ${opened.branch}` });
       // During an operation the draft on disk is a message Git wrote for one of its commits, not the user's.
       const mode = composer(opened.status.operation, []).mode;
       setCommitMessage(mode === "commit" ? opened.commit.draft : mode === "amend" ? amendMessage(opened.commit) : "");
@@ -904,7 +825,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       // Opening another repository is blocked while committing; still never let a late result replace the visible one.
       if (repositoryPathRef.current !== targetPath) return;
       showSummary(updated);
-      setActivity(`${amending ? "Amended" : "Committed"} ${updated.history_head?.slice(0, 7) ?? ""} on ${updated.branch}`);
+      setActivity({ quiet: `${amending ? "Amended" : "Committed"} ${updated.history_head?.slice(0, 7) ?? ""} on ${updated.branch}` });
       setCommitMessage(updated.commit.draft);
       setIdentityPrompt(null);
       void loadBranches(targetPath); // the branch moved: its ahead/behind did too
@@ -1254,7 +1175,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // a stash or a remote, or started, moved or ended an operation.
   function outdated(shown: RepositorySummary, status: RepositoryStatus) {
     const read = readStatusRef.current;
-    return headMoved(shown, status.head) || !read || operationKey(read.operation) !== operationKey(status.operation) || read.refs !== status.refs;
+    return headMoved(shown, status.head) || !read || operationKey(read.operation) !== operationKey(status.operation) || read.refs !== status.refs
+      // The graph keeps a lane for the local changes, down to the last commit of the branch when it is not the first one.
+      || (shown.commits[0]?.id !== shown.history_head && hasChanges(read) !== hasChanges(status));
   }
 
   // Shows what was read again without an action of the user: the rows in sight and the focus stay where they are.
@@ -1354,8 +1277,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     }
     setActivity(typeof done === "string" ? done : mutation.done);
     setRemotePrompt(null);
-    if (prompt.action === "add") setSelectedRemote(String(mutation.args.name));
-    if (prompt.action === "remove") setSelectedRemote(null);
     const opener = remoteOpenerRef.current;
     focusTargetRef.current = () => [opener, remotesButton()]
       .find((element) => element?.isConnected && !element.matches(":disabled"));
@@ -1416,7 +1337,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     fetchingRef.current = true;
     setFetchRun(run);
     setFetchPrompt(null);
-    setActivity(prompt.remote === null ? "Fetching every remote…" : `Fetching ${prompt.remote}…`);
+    setActivity({ quiet: prompt.remote === null ? "Fetching every remote…" : `Fetching ${prompt.remote}…` });
     focusTargetRef.current = () => document.getElementById("fetch-cancel");
     const update = (change: (shown: FetchRun) => FetchRun | null) =>
       setFetchRun((shown) => shown?.operationId === run.operationId ? change(shown) : shown);
@@ -1479,7 +1400,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const run = fetchRun;
     if (!run || !isRunning(run) || run.cancelling) return;
     setFetchRun({ ...run, cancelling: true });
-    setActivity("Cancelling the fetch…");
+    setActivity({ quiet: "Cancelling the fetch…" });
     void invoke("cancel_fetch", { operationId: run.operationId }).catch(() => {
       // A cancel that cannot be sent leaves the fetch running: Cancel is offered again.
       setFetchRun((shown) => shown?.operationId === run.operationId ? { ...shown, cancelling: false } : shown);
@@ -1500,7 +1421,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const openSubmodule = (path: string) => tabs.open(`${repository?.path}/${path}`);
   /** For the diff of a submodule that is here: in an empty folder, Git would find this repository again. */
   const openSubmoduleButton = (path: string) => submodules.read?.list.some((submodule) => submodule.initialized && submodule.path === path) && (
-    <button className="button button-secondary" type="button" title="Show it in another tab" onClick={() => openSubmodule(path)}>
+    <button className="button button-primary" type="button" title="Show it in another tab" onClick={() => openSubmodule(path)}>
       Open submodule
     </button>
   );
@@ -1518,8 +1439,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const branchesOf = (remote: Remote) => remoteReferences
     .filter(({ name }) => ownsRef(remote, `refs/remotes/${name}`) && holds(name.slice(remote.name.length + 1), refFilter));
 
-  // A sidebar reference: a click filters the history, the selected branch shows its details and actions.
-  function referenceItem(reference: GitReference) {
+  /** A sidebar reference: a click filters the history, its menu has its actions. `prefix`: what the row above it already says. */
+  function referenceItem(reference: GitReference, prefix = "") {
     const key = referenceKey(reference);
     const branch = branchByKey.get(key);
     // A double click opens the switch (or create-from-remote) confirmation; a click only filters.
@@ -1529,6 +1450,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         <button
           className={["reference-item", key === historyFilter && "reference-item-selected", branch?.current && "reference-item-current"].filter(Boolean).join(" ")}
           aria-pressed={key === historyFilter}
+          title={branch ? branchText(branch) : reference.name}
           onClick={() => setHistoryFilter(historyFilter === key ? "" : key)}
           onDoubleClick={(event) => {
             setHistoryFilter(key);
@@ -1537,19 +1459,16 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             }
           }}
         >
-          <span className="reference-dot" aria-hidden="true" />
-          <span className="reference-name">{reference.name}</span>
-          {branch && branchBadges(branch).map((badge) => <span className="branch-badge" key={badge}>{badge}</span>)}
+          <Icon name="branch" size={14} />
+          <span className="reference-name">
+            {prefix && <span className="visually-hidden">{prefix}</span>}
+            {reference.name.slice(prefix.length)}
+          </span>
+          {branch && branchBadges(branch).map((badge) => (
+            <span className={badge === "current" ? "branch-badge branch-badge-current" : "branch-badge"} key={badge}>{badge}</span>
+          ))}
+          {branch?.current && trackingState(branch) === "none" && !!remotes?.remotes.length && <span className="branch-badge">no upstream</span>}
         </button>
-        {key === historyFilter && branch && branches && (
-          <BranchDetails
-            branch={branch}
-            head={branches.head}
-            busy={branchBusy}
-            fetching={fetching}
-            onAction={(action, event) => openBranchDialog(action, branch, event.currentTarget)}
-          />
-        )}
       </li>
     );
   }
@@ -1579,10 +1498,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     (reference) => referenceKey(reference) === historyFilter,
   );
   const selectedHistoryCommit = repository?.commits.find((commit) => commit.id === historyTargetCommit) ?? null;
-  const reachableCommits = useMemo(() => {
-    if (!repository || !historyFilter || !branchReference) return null;
-    return reachableCommitIds(repository.commits, branchReference.id);
-  }, [repository?.commits, branchReference, historyFilter]);
+  const shownCommits = useMemo(() => repository && keptCommits(repository.commits, { tip: branchReference?.id, ...otherFilters }),
+    [repository?.commits, branchReference, otherFilters]);
 
   // When the commit is selected, when older commits bring its row, and when the history comes back after one of its diffs;
   // not when more commits load below it, which would pull the list back while the user scrolls.
@@ -1639,7 +1556,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   const diffNotices = (
     <>
-      {diffLoading && <p className="muted" role="status">Loading diff…</p>}
+      {diffLoading && <p className="diff-loading" role="status">Loading diff…</p>}
       {diffError && (
         <div className="file-diff-error">
           <p className="error-message" role="alert">{diffError}</p>
@@ -1656,8 +1573,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     </>
   );
   const diffKeys = selectedKeys(lineSelection, fileDiff?.snapshot);
-  const otherDiffGroup = (["staged", "unstaged"] as const).find((group) => selectedDiff && group !== selectedDiff.group
-    && repository?.status[group].some((entry) => samePathBytes(entry.path_bytes, selectedDiff.pathBytes)));
   const shownEntry = selectedDiff && repository?.status[selectedDiff.group].find((entry) => samePathBytes(entry.path_bytes, selectedDiff.pathBytes));
   // Rust refuses it as well: the changes may be the operation's own. Conflicts alone, as a stash leaves them, do not block.
   const discardBlocked = operation.kind === "none" || operation.kind === "conflicts_only" ? undefined
@@ -1685,7 +1600,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   function openMenu(event: MouseEvent, label: string, groups: MenuGroups) {
     event.preventDefault();
     event.stopPropagation(); // the branches of a remote are in its row
-    (event.target as Element).closest("li")?.querySelector("button")?.focus({ preventScroll: true });
+    const pressed = event.target as Element;
+    (pressed.closest("li")?.querySelector("button") ?? pressed.closest("button"))?.focus({ preventScroll: true });
     if (groups.flat().some(Boolean)) setMenu({ label, groups, x: event.clientX, y: event.clientY });
   }
 
@@ -1718,11 +1634,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   /** On a folder or a file of the local changes, or on one of several files `selected`: it is then for all of them. */
   function localMenu(group: StatusGroup, row: Row<StatusEntry>, selected: StatusEntry[] | null): MenuGroups {
-    const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
+    const [action, verb, icon] = group === "staged" ? ["unstage", "Unstage", "remove_done"] as const : ["stage", "Stage", "done"] as const;
     const busy = changingStatus || committing;
     const discard = (label: string, files: StatusEntry[]) => {
       const entries = files.filter((entry) => isDiscardable(group, entry));
-      return { label, danger: true, blocked: discardBlocked ?? (busy || !entries.length), run: () => askDiscard({ action: group, entries, all: false }) };
+      return { label, icon: "undo" as const, danger: true, blocked: discardBlocked ?? (busy || !entries.length), run: () => askDiscard({ action: group, entries, all: false }) };
     };
     if (!("file" in row)) {
       const files = row.files.filter(isPlainChange);
@@ -1730,15 +1646,15 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         files.length < row.files.length && "not its conflicts nor its nested repositories"].filter(Boolean).join(", ");
       return [
         [
-          { label, blocked: busy || !(files.length || repository?.status.truncated), run: () => void changeFiles(action, files, row) },
-          { label: "Show in file explorer", run: () => void revealInFileManager(row.folder, folderBytes(row)) },
+          { label, icon, blocked: busy || !(files.length || repository?.status.truncated), run: () => void changeFiles(action, files, row) },
+          { label: "Show in file explorer", icon: "folder_open", run: () => void revealInFileManager(row.folder, folderBytes(row)) },
         ],
         [group === "unstaged" && discard("Discard changes…", row.files)],
       ];
     }
     if (selected) return [
       [
-        { label: `${verb} ${selected.length} files`, blocked: busy, run: () => void changeFiles(action, selected) },
+        { label: `${verb} ${selected.length} files`, icon, blocked: busy, run: () => void changeFiles(action, selected) },
         discard(`Discard ${selected.length} files…`, selected),
       ],
       copyPaths(true, (absolute) => copyFilePaths(selected, absolute)),
@@ -1755,18 +1671,21 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     });
   }
 
-  const actionsOfRemote = (remote: Remote) =>
-    remoteActions(remote, fetching, (action, opener) => openRemoteDialog(action, remote.name, opener), (opener) => openFetchDialog(remote.name, opener));
-
   function remoteMenu(remote: Remote): MenuGroups {
-    const [fetch, edit, remove] = actionsOfRemote(remote).map((action) => ({ ...action, blocked: action.blocked ?? branchBusy }));
-    return [[edit, { ...remove, danger: true }], [fetch]];
+    const [fetch, edit, remove] = remoteActions(remote, fetching, (action, opener) => openRemoteDialog(action, remote.name, opener), (opener) => openFetchDialog(remote.name, opener))
+      .map((action) => ({ ...action, blocked: action.blocked ?? branchBusy }));
+    return [[{ ...edit, icon: "edit" }, { ...remove, icon: "delete", danger: true }], [fetch]];
   }
 
   const stashMenu = (stash: Stash): MenuGroups => [[
-    { label: "Apply", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("apply", opener, stash) },
-    { label: "Pop", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, stash) },
-    { label: "Delete…", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, stash) },
+    { label: "Apply", icon: "apply_stash", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("apply", opener, stash) },
+    { label: "Pop", icon: "apply_stash", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, stash) },
+    { label: "Delete…", icon: "delete", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, stash) },
+  ]];
+
+  const changesMenu = (): MenuGroups => [[
+    { label: "Stash all changes", icon: "stash", ...commands.stash },
+    { label: "Stash with message…", icon: "message", blocked: nothingToStash ?? branchBusy, run: (opener) => openStashDialog(opener) },
   ]];
 
   /** Nothing until the branches or the tags are read. */
@@ -1814,8 +1733,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const row = (event.target as Element).closest("li");
     const commit = repository?.commits.find(({ id }) => row?.id === `history-commit-${id}`);
     if (!repository || !commit) return;
-    // The button of a commit covers its whole row, the names of the branches too.
-    const chip = document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.matches("[data-reference]"));
+    // The button of a commit covers its whole row, the names of the branches too. The keyboard, which has no button, is on the commit.
+    const chip = event.button < 0 ? undefined : document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.matches("[data-reference]"));
     const reference = commit.references.find((reference) => referenceKey(reference) === chip?.getAttribute("data-reference"));
     const stash = stashes.find(({ id }) => id === commit.id);
     if (reference) openMenu(event, reference.name, referenceMenu(reference));
@@ -1863,11 +1782,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   };
   commandsRef.current = commands;
   const quickActions: MenuItem[] = [
-    { label: "Open repository in file manager", run: () => void openFolder() },
-    { label: "Open repository in terminal", ...commands.terminal },
-    { label: "Clone new repository", run: tabs.clone },
-    { label: "Refresh repository data", ...commands.refresh },
-    { label: "Signoff config", run: () => void openBarWindow("sign-off") },
+    { label: "Open repository in file manager", icon: "code", run: () => void openFolder() },
+    { label: "Open repository in terminal", icon: "terminal", ...commands.terminal },
+    { label: "Clone new repository", icon: "download", run: tabs.clone },
+    { label: "Refresh repository data", icon: "refresh", ...commands.refresh },
+    { label: "Signoff config", icon: "sign", run: () => void openBarWindow("sign-off") },
   ];
 
   async function openFolder() {
@@ -1927,11 +1846,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     loadingMoreRef.current = true;
     setLoadingMore(true);
     setError(null);
-    setActivity("Loading older commits…");
+    setActivity({ quiet: "Loading older commits…" });
     try {
       const page = await readNextPage(repository, until);
       if (requestId === historyRequestRef.current) {
-        setActivity(`Loaded ${page.commits.length} older commits`);
+        setActivity({ quiet: `Loaded ${page.commits.length} older commits` });
         setRepository((current) => current?.path === repository.path && current.history_head === repository.history_head
           ? withPage(current, page) : current);
       }
@@ -2029,8 +1948,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // The same function for every render, for `CommitRow`: `selectCommit` only uses refs and setters.
   const showCommit = useCallback((id: string) => {
     selectCommit(id);
-    setActivity(`Showing commit ${id.slice(0, 7)}`);
+    setActivity({ quiet: `Showing commit ${id.slice(0, 7)}` });
   }, []);
+
+  function showChanges() {
+    selectCommit(null);
+    setActivity({ quiet: "Showing the local changes" });
+  }
 
   function backToHistory() {
     const selection = selectedDiffRef.current;
@@ -2089,11 +2013,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       });
   }
 
-  // Focus after a line action or a reload: the same hunk's action (the next one if it went), else Back to history.
+  // Focus after a line action or a reload: the same hunk's action (the next one if it went), else that of the file, else Back to log.
   function focusHunkAction(hunk: number) {
     focusTargetRef.current = () => {
       const actions = document.querySelectorAll<HTMLElement>(".diff-hunk-action");
-      return actions[Math.min(hunk, actions.length - 1)] ?? document.getElementById("diff-back");
+      return actions[Math.min(hunk, actions.length - 1)] ?? document.getElementById("diff-stage-file") ?? document.getElementById("diff-back");
     };
   }
 
@@ -2188,7 +2112,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     args: Record<string, unknown>,
     files: number[][],
     nextGroup: StatusGroup,
-    [running, done]: [string, string],
+    [running, done]: [string, Words],
     focusTarget: () => HTMLElement | null | undefined,
     { onDone, onError }: { onDone?: () => void; onError?: (message: string) => void } = {},
   ) {
@@ -2237,7 +2161,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const index = all ? 0 : rows.findIndex((entry) => samePathBytes(entry.path_bytes, files[0]));
     const targetPath = repository?.path;
     let failure = null as string | null;
-    await changeStatus(command, { action, files: folder ? { folder: folderBytes(folder) } : all ? "all" : { listed: files } }, files, next, [`${running} ${what}…`, `${done} ${what}`], () => {
+    await changeStatus(command, { action, files: folder ? { folder: folderBytes(folder) } : all ? "all" : { listed: files } }, files, next, [`${running} ${what}…`, command === "discard_status_entries" ? `${done} ${what}` : { quiet: `${done} ${what}` }], () => {
       // The entry leaves its list: keep the focus on the same row of that list, which now holds the next entry. After
       // several, the message box takes it: a second Enter must not act on the files that are left.
       if (all || entries.length > 1) return null;
@@ -2377,7 +2301,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   return (
     <>
-      {shown && statusLine && createPortal(<span title={activity}>{activity}</span>, statusLine)}
+      <Notice activity={activity} place={shown ? statusLine : null} />
       {shown && bottomBar && repository && createPortal(
         <BottomBar {...identityInUse(repository.commit)} onAuthor={() => void openBarWindow("author")} onActions={() => setBarWindow("actions")} />,
         bottomBar,
@@ -2451,40 +2375,24 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             )}
             <aside className="reference-sidebar" aria-label="Repository references">
               <div className="reference-filter">
-                <input
-                  id="reference-filter"
-                  type="search"
-                  aria-label="Filter refs"
-                  placeholder="Filter refs"
-                  value={refFilter}
-                  onChange={(event) => setRefFilter(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Escape") return;
-                    event.stopPropagation(); // the page would close the diff or the commit as well
-                    setRefFilter("");
-                    event.currentTarget.blur();
-                  }}
-                />
+                <label className="search-field">
+                  <Icon name="search" size={14} />
+                  <input
+                    id="reference-filter"
+                    type="search"
+                    aria-label="Filter refs"
+                    placeholder="Filter refs"
+                    value={refFilter}
+                    onChange={(event) => setRefFilter(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape") return;
+                      event.stopPropagation(); // the page would close the diff or the commit as well
+                      setRefFilter("");
+                      event.currentTarget.blur();
+                    }}
+                  />
+                </label>
               </div>
-              <section className="reference-group branch-head" aria-label="HEAD">
-                <h2>HEAD</h2>
-                {branches ? <p>{headText(branches.head)}</p> : !branchesError && <p className="muted">Reading the branches…</p>}
-                {branchesError && <>
-                  <p className="error-message" role="alert">Could not read the branches: {branchesError}</p>
-                  <button className="status-action" type="button" onClick={() => void loadBranches(repository.path)}>Reload branches</button>
-                </>}
-                {branches && (
-                  <button
-                    className="status-action"
-                    type="button"
-                    title={actionBlocker("create", null, branches.head) ?? undefined}
-                    disabled={branchBusy || actionBlocker("create", null, branches.head) !== null}
-                    onClick={(event) => openBranchDialog("create", null, event.currentTarget)}
-                  >
-                    New branch…
-                  </button>
-                )}
-              </section>
               <SyncActions
                 ref={syncRef}
                 path={repository.path}
@@ -2494,10 +2402,25 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 locked={opening || changingStatus || committing || !shown}
                 onNetwork={syncNetwork}
                 onFinished={syncFinished}
-                onPull={(branch, opener) => openBranchDialog("pull", branch, opener)}
               />
-              <Section label="Local branches" count={localReferences.length}>
-                <ul>{localReferences.map(referenceItem)}</ul>
+              <Section
+                className="branches-group"
+                label="Local branches"
+                count={localReferences.length}
+                action={{ label: "New branch…", title: withShortcut("Create a new branch", "branch"), ...commands.branch }}
+                always={
+                  <div className="branch-head">
+                    {/* The row of the current branch says it; there is none when HEAD is detached, or without any commit. */}
+                    {branches ? <p className={branches.head.state === "attached" ? "visually-hidden" : "muted"}>{headText(branches.head)}</p>
+                      : !branchesError && <p className="visually-hidden">Reading the branches…</p>}
+                    {branchesError && <>
+                      <p className="error-message" role="alert">Could not read the branches: {branchesError}</p>
+                      <button className="status-action" type="button" onClick={() => void loadBranches(repository.path)}>Reload branches</button>
+                    </>}
+                  </div>
+                }
+              >
+                <ul>{localReferences.map((reference) => referenceItem(reference))}</ul>
               </Section>
               <Section
                 className="remotes-group"
@@ -2505,6 +2428,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 // The filter keeps branches, which do not show as long as this is folded.
                 count={refFilter.trim() ? orphanReferences.length + (remotes?.remotes ?? []).flatMap(branchesOf).length : remotes?.remotes.length}
                 folded
+                action={{ id: "remote-add", label: "Add remote…", blocked: fetching ? FETCH_RUNNING : branchBusy || !remotes, run: (opener) => openRemoteDialog("add", null, opener) }}
                 always={<>
                   {fetchRun?.path === repository.path && (
                     <FetchPanel
@@ -2523,76 +2447,24 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   </>}
                 </>}
               >
-                <div className="branch-actions">
-                  <button
-                    id="remote-add"
-                    className="status-action"
-                    type="button"
-                    title={fetching ? FETCH_RUNNING : undefined}
-                    disabled={branchBusy || fetching || !remotes}
-                    onClick={(event) => openRemoteDialog("add", null, event.currentTarget)}
-                  >
-                    Add remote…
-                  </button>
-                  <button
-                    className="status-action"
-                    type="button"
-                    title={fetching ? FETCH_RUNNING : undefined}
-                    disabled={branchBusy || fetching || !remotes?.remotes.length}
-                    onClick={(event) => openFetchDialog(null, event.currentTarget)}
-                  >
-                    Fetch all…
-                  </button>
-                  <button
-                    className="status-action"
-                    type="button"
-                    title={fetching ? FETCH_RUNNING : "Fetch, then delete the local branches whose remote branch is gone"}
-                    disabled={branchBusy || fetching || !remotes?.remotes.length}
-                    onClick={(event) => void pruneBranches(event.currentTarget)}
-                  >
-                    Prune…
-                  </button>
-                  <button
-                    className="status-action"
-                    type="button"
-                    onClick={() => {
-                      void loadRemotes(repository.path);
-                      void loadBranches(repository.path);
-                    }}
-                  >
-                    Reload
-                  </button>
-                </div>
                 {!remotes && !remotesError && <p className="muted">Reading the remotes…</p>}
-                {remotes && !remotes.remotes.length && <p className="muted">No remote. Add one to fetch from it.</p>}
+                {remotes && !remotes.remotes.length && <p className="visually-hidden">No remote. Add one to fetch from it.</p>}
                 <ul>
                   {remotes?.remotes.map((remote) => (
                     <li key={remote.name} onContextMenu={(event) => openMenu(event, remote.name, remoteMenu(remote))}>
-                      <div className="reference-row">
-                        <button
-                          className={remote.name === selectedRemote ? "reference-item reference-item-selected" : "reference-item"}
-                          aria-expanded={remote.name === selectedRemote}
-                          onClick={() => setSelectedRemote(selectedRemote === remote.name ? null : remote.name)}
-                        >
-                          <span className="reference-name remote-name">{remote.name}</span>
-                          {remoteBadges(remote).map((badge) => <span className="branch-badge" key={badge}>{badge}</span>)}
-                        </button>
-                        <button
-                          className="reference-fold"
-                          type="button"
-                          aria-label={`Branches of ${remote.name}`}
-                          aria-expanded={!foldedRemotes.includes(remote.name)}
-                          onClick={() => setFoldedRemotes((folded) => folded.includes(remote.name) ? folded.filter((name) => name !== remote.name) : [...folded, remote.name])}
-                        >
-                          <Chevron open={!foldedRemotes.includes(remote.name)} />
-                        </button>
-                      </div>
-                      {remote.name === selectedRemote && (
-                        <RemoteDetails remote={remote} busy={branchBusy} actions={actionsOfRemote(remote)} />
-                      )}
+                      <button
+                        className="reference-item"
+                        aria-expanded={!foldedRemotes.includes(remote.name)}
+                        title={remoteText(remote)}
+                        onClick={() => setFoldedRemotes((folded) => folded.includes(remote.name) ? folded.filter((name) => name !== remote.name) : [...folded, remote.name])}
+                      >
+                        <Icon name="cloud" size={14} />
+                        <span className="reference-name remote-name">{remote.name}</span>
+                        {remoteBadges(remote).map((badge) => <span className="branch-badge" key={badge}>{badge}</span>)}
+                      </button>
                       {!foldedRemotes.includes(remote.name) && (
                         <ul className="remote-branches">
-                          {branchesOf(remote).map(referenceItem)}
+                          {branchesOf(remote).map((reference) => referenceItem(reference, `${remote.name}/`))}
                         </ul>
                       )}
                     </li>
@@ -2600,7 +2472,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 </ul>
                 {orphanReferences.length > 0 && <>
                   {remotes && <p className="muted">Remote-tracking branches of no listed remote:</p>}
-                  <ul>{orphanReferences.map(referenceItem)}</ul>
+                  <ul>{orphanReferences.map((reference) => referenceItem(reference))}</ul>
                 </>}
               </Section>
               <TagActions
@@ -2609,15 +2481,15 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 onCopy={(name) => void copy(name)}
                 path={repository.path}
                 filter={refFilter}
-                target={(!selectedStash && historyTargetCommit) || repository.history_head || ""}
                 refreshKey={repository.history_refs.references.filter((reference) => reference.kind === "tag").map((reference) => `${reference.name}:${reference.id}`).join("\n")}
                 selectedCommit={selectedHistoryCommit}
                 busy={branchBusy || fetching}
                 onNavigate={(_refname, commitId) => {
                   setHistoryFilter("");
+                  setOtherFilters({});
                   selectCommit(commitId);
                   if (repository.commits.some((commit) => commit.id === commitId)) {
-                    setActivity(`Showing tag target commit ${commitId}`);
+                    setActivity({ quiet: `Showing tag target commit ${commitId}` });
                   } else {
                     setActivity(`Tag target ${commitId} is outside the loaded history; load older commits to find it`);
                   }
@@ -2633,13 +2505,10 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 stashes={stashes}
                 filter={refFilter}
                 selected={selectedStash}
-                busy={branchBusy}
-                blocked={nothingToStash}
                 onSelect={(stash) => {
                   selectCommit(stash?.id ?? null);
-                  setActivity(stash ? `Showing stash ${stash.message}` : "");
+                  setActivity(stash ? { quiet: `Showing stash ${stash.message}` } : "");
                 }}
-                onStash={openStashDialog}
                 onMenu={(event, stash) => openMenu(event, stash.message, stashMenu(stash))}
               />
               <SubmoduleActions
@@ -2658,6 +2527,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 onFocus={(target) => { focusTargetRef.current = target; }}
                 onOpen={openSubmodule}
                 onMenu={openMenu}
+                onMenuUnder={openMenuUnder}
               />
             </aside>
             <PaneEdge side="left" widths={paneWidths} setWidths={setPaneWidths} />
@@ -2670,7 +2540,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   commitId={historyTargetCommit}
                   source={selectedStash ? "Stash" : "Commit"}
                   file={commitFile}
-                  actions={openSubmoduleButton(commitFile.path)}
+                  openSubmodule={openSubmoduleButton(commitFile.path)}
                   onBack={() => {
                     focusTargetRef.current = () => document.getElementById(changedFileId(commitFile)) ?? document.getElementById("commit-back");
                     setCommitFile(null);
@@ -2681,7 +2551,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   path={selectedDiff.path}
                   names={sideNames(operation, repository.branch, repository.history_refs.references)}
                   hint={sidesText(operation)}
-                  color={theme.graphColors[1 % theme.graphColors.length]}
                   diff={fileDiff}
                   blocks={conflictBlocks}
                   draft={conflictDraftsRef.current.get(selectedDiff.pathBytes.join(","))}
@@ -2702,51 +2571,31 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 </ConflictView>
               ) : selectedDiff ? (
                 <div className="file-diff-view" aria-label="File diff">
-                  <header className="file-diff-heading">
-                    <button id="diff-back" className="button button-secondary" onClick={backToHistory}>Back to history</button>
-                    <div>
-                      <h2 title={selectedDiff.path}>{selectedDiff.path}</h2>
-                      <span>{selectedDiff.group === "staged" ? "Staged changes" : "Unstaged changes"}</span>
-                    </div>
-                    {otherDiffGroup && (
-                      // The file is listed in both groups: its other side is one click away.
+                  {/* What else can be done with the file is in the menu of its row, as in the original app. */}
+                  <DiffHeader path={selectedDiff.path} source={selectedDiff.group === "staged" ? "Staged changes" : "Unstaged changes"} diff={fileDiff} onBack={backToHistory}>
+                    {shownEntry && isPlainChange(shownEntry) && (
                       <button
-                        className="button button-secondary"
+                        id="diff-stage-file"
+                        className={selectedDiff.group === "staged" ? "button button-danger" : "button"}
                         type="button"
-                        disabled={changingStatus || committing}
-                        onClick={() => void viewFileDiff({ path: selectedDiff.path, path_bytes: selectedDiff.pathBytes }, otherDiffGroup)}
+                        disabled={changingStatus || committing || (selectedDiff.group === "unstaged" && !!stageBlocker(shownEntry))}
+                        title={selectedDiff.group === "unstaged" ? stageBlocker(shownEntry) : undefined}
+                        onClick={() => {
+                          void changeFiles(selectedDiff.group === "staged" ? "unstage" : "stage", [shownEntry]);
+                          focusTargetRef.current = () => document.getElementById("diff-stage-file"); // the diff goes on in the other list
+                        }}
                       >
-                        {otherDiffGroup === "staged" ? "View staged changes" : "View unstaged changes"}
+                        {selectedDiff.group === "staged" ? "Unstage file" : "Stage file"}
                       </button>
                     )}
-                    <button
-                      className="button button-secondary"
-                      type="button"
-                      aria-label={`Show ${selectedDiff.path} in file explorer`}
-                      onClick={() => void revealInFileManager(selectedDiff.path, selectedDiff.pathBytes)}
-                    >
-                      Show in file explorer
-                    </button>
-                    {openSubmoduleButton(selectedDiff.path)}
-                    {shownEntry && fileDiscards(selectedDiff.group, shownEntry).map((action) => (
-                      <button
-                        key={action}
-                        className="button button-danger"
-                        type="button"
-                        disabled={changingStatus || committing || !!discardBlocked}
-                        title={discardBlocked}
-                        onClick={() => askDiscard({ action, entries: [shownEntry], all: false })}
-                      >
-                        {action === "delete" ? "Delete file…" : "Discard changes…"}
-                      </button>
-                    ))}
-                  </header>
+                  </DiffHeader>
                   {diffNotices}
                   {fileDiff && (
                     <FileDiffContent
                       file={{ repository: repository.path, path: selectedDiff.path, pathBytes: selectedDiff.pathBytes, onDisk: selectedDiff.group === "unstaged" }}
                       diff={fileDiff}
                       blocker={selectionBlocker(fileDiff)}
+                      openSubmodule={openSubmoduleButton(selectedDiff.path)}
                       controls={{
                         group: selectedDiff.group,
                         keys: diffKeys,
@@ -2764,6 +2613,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                           askDiscard({ action: "lines", path: selectedDiff.path, pathBytes: selectedDiff.pathBytes, noun, selection, snapshot: fileDiff.snapshot ?? "", added, removed: kinds.length - added });
                         },
                         discardBlocked,
+                        onMenu: (event, discard) => openMenu(event, "Changed line", [[{ label: "Discard line", danger: true, blocked: discardBlocked ?? (changingStatus || committing), run: discard }]]),
                       }}
                     />
                   )}
@@ -2776,42 +2626,32 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                       if (show) selectCommit(null); // its details are where the steps have what is left to do
                     }} />
                   )}
-                  <div className="commit-history-heading">
-                    <h2>Commit history</h2>
-                    <HistorySearch search={search} subject={repository.commits.find(({ id }) => id === search.search?.results[search.search.current]?.id)?.subject} />
-                  </div>
-                  {repository.commits.length ? (
-                    <div className="commit-history" onScroll={(event) => {
-                      // The list scrolls here, not the window. After a failed page the button retries.
-                      if (!loadMoreFailedRef.current && isNearEnd(event.currentTarget)) void loadMoreCommits();
-                    }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px`, "--commit-row": `${COMMIT_ROW_HEIGHT[settings.lines_height]}px` } as CSSProperties}>
-                      <ol className="commit-list" onContextMenu={openHistoryMenu}>
-                        {repository.commits.map((commit) => (
-                          <CommitRow
-                            commit={commit}
-                            className={[reachableCommits && !reachableCommits.has(commit.id) ? "commit-dimmed" : "", search.mark(commit.id), historyTargetCommit === commit.id ? "commit-selected" : ""].filter(Boolean).join(" ")}
-                            selected={historyTargetCommit === commit.id}
-                            stash={stashIds.has(commit.id)}
-                            colors={theme.graphColors}
-                            onSelect={showCommit}
-                            key={commit.id}
-                          />
-                        ))}
-                      </ol>
-                    </div>
-                  ) : <p className="muted">No commits yet.</p>}
-                  {repository.has_more_commits && (
-                    <button
-                      className="button button-secondary load-more"
-                      onClick={() => {
-                        loadMoreFailedRef.current = false;
-                        void loadMoreCommits();
-                      }}
-                      disabled={loadingMore}
-                    >
-                      {loadingMore ? "Loading…" : "Load older commits"}
-                    </button>
-                  )}
+                  <CommitHistory
+                    repository={repository}
+                    selected={historyTargetCommit}
+                    stashes={stashIds}
+                    kept={shownCommits}
+                    filters={{ branch: branchReference, ...otherFilters }}
+                    onFilter={(change) => {
+                      if ("branch" in change) setHistoryFilter(change.branch ? referenceKey(change.branch) : "");
+                      else setOtherFilters((filters) => ({ ...filters, ...change }));
+                    }}
+                    search={search}
+                    widths={paneWidths}
+                    setWidths={setPaneWidths}
+                    loadingMore={loadingMore}
+                    onSelect={showCommit}
+                    onChanges={showChanges}
+                    onMenu={openHistoryMenu}
+                    onChangesMenu={(event) => openMenu(event, "Uncommitted changes", changesMenu())}
+                    onMenuUnder={openMenuUnder}
+                    // After a failed page the button retries: scrolling must not hammer Git.
+                    onEnd={() => { if (!loadMoreFailedRef.current) void loadMoreCommits(); }}
+                    onMore={() => {
+                      loadMoreFailedRef.current = false;
+                      void loadMoreCommits();
+                    }}
+                  />
                 </>
               )}
               {blamed && (
@@ -2853,8 +2693,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                     { label: "Pop stash", title: "Applies the stash, then deletes it", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, selectedStash) },
                   ],
                   more: [[
-                    { label: "Copy hash", run: () => void copy(selectedStash.id) },
-                    { label: "Delete…", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, selectedStash) },
+                    { label: "Copy hash", icon: "copy", run: () => void copy(selectedStash.id) },
+                    { label: "Delete…", icon: "delete", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, selectedStash) },
                   ]],
                 } : commit && {
                   buttons: ([["detach", "Checkout"], ["cherry-pick", "Cherry-pick"]] as const).map(([action, label]) => ({
@@ -2906,11 +2746,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   const stashAll = (opener: HTMLElement) => void changeStash("push", opener);
                   const more: MenuGroups = [
                     [
-                      canStash && { label: "Stash all changes", blocked: stashBlocked ?? branchBusy, run: stashAll },
-                      canStash && { label: "Stash with message…", blocked: stashBlocked ?? branchBusy, run: (opener) => openStashDialog(opener) },
+                      canStash && { label: "Stash all changes", icon: "stash", blocked: stashBlocked ?? branchBusy, run: stashAll },
+                      canStash && { label: "Stash with message…", icon: "message", blocked: stashBlocked ?? branchBusy, run: (opener) => openStashDialog(opener) },
                     ],
                     [(discardable.length > 0 || truncated) && {
                       label: `Discard all changes${hides(discardable) ? included : ""}…`,
+                      icon: "delete",
                       danger: true,
                       blocked: discardBlocked ?? (busy || nothingFound),
                       run: () => askDiscard({ action: group, entries: discardable, all: truncated }),
@@ -3087,7 +2928,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               Start a local repository
             </button>
           </div>
-          <div className="welcome-links">{settingsButton}</div>
+          <WelcomeLinks onError={setError}>{settingsButton}</WelcomeLinks>
           {error && <p className="error-message" role="alert">{error}</p>}
           {recentRepositories.length === 0 ? <p>No recent repositories</p> : <section className="recent-repositories" aria-label="Recent repositories">
             <input
@@ -3168,10 +3009,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       )}
       {keepSide && (
         // Modal, opened on Cancel; Escape presses Cancel (key handler above). Nothing is written before the confirmation.
-        <dialog className={keepSide.deletion ? "dialog deletion-dialog" : "dialog"} aria-labelledby="keep-side-title" aria-describedby="keep-side-body" ref={showModal}>
-          {keepSide.deletion && <Icon name="warning" size={20} />}
-          <h2 id="keep-side-title">{keepSide.deletion ? "File deleted on one side" : `Keep the ${keepSide.side} side?`}</h2>
-          <div id="keep-side-body" className="conflict-confirm">
+        <dialog className="dialog" aria-labelledby="keep-side-title" aria-describedby="keep-side-body" ref={showModal}>
+          <DialogHeader
+            name="keep-side"
+            icon={keepSide.version.kind === "deleted" ? "warning" : "merge"}
+            tone={keepSide.version.kind === "deleted" ? "warning" : undefined}
+            title={keepSide.deletion ? "File deleted on one side" : `Keep the ${keepSide.side} side?`}
+          >
             <p>
               {keepSide.deletion ? <>“{keepSide.path}” was deleted in {sideName(keepSide.side)}, but modified in {sideName(OTHER_SIDE[keepSide.side])}.</>
                 : keepSide.submodule && keepSide.version.kind === "deleted" ? <>The {keepSide.side} side deleted the submodule <code>{keepSide.path}</code>: GitMiro removes it from the index. The submodule's folder is not changed.</>
@@ -3182,7 +3026,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             <p>The result is then staged: the conflict is resolved in the index, ready to commit.</p>
             <p className="muted">Nothing is changed if the file or its index entries changed since the conflict was loaded.
               {!keepSide.submodule && <> Whatever the working tree holds at this path now, including edits made by hand, is first moved to the Git folder (<code>gitmiro/conflict-backups</code>), where it can be restored.</>}</p>
-          </div>
+          </DialogHeader>
           <footer>
             <button className="button button-secondary" type="button" data-cancel autoFocus onClick={() => closeDialog(setKeepSide, keepSideOpenerRef)}>Cancel</button>
             {keepSide.deletion ? <>
@@ -3202,7 +3046,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         <BranchDialog
           prompt={branchPrompt}
           busy={changingStatus || committing}
-          progress={activity}
+          progress={activity.text}
           onChange={(change) => setBranchPrompt({ ...branchPrompt, ...change })}
           onCancel={cancelBranchAction}
           onConfirm={() => void confirmBranchAction()}
@@ -3230,7 +3074,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         <RemoteDialog
           prompt={remotePrompt}
           busy={changingStatus || committing}
-          progress={activity}
+          progress={activity.text}
           onChange={(change) => setRemotePrompt({ ...remotePrompt, ...change })}
           onCancel={() => closeDialog(setRemotePrompt, remoteOpenerRef)}
           onConfirm={() => void confirmRemoteAction()}
@@ -3269,7 +3113,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               );
             }}
           >
-            <h2 id="identity-title">Commit author</h2>
+            <DialogHeader name="identity" icon="person" title="Commit author">
+              <p>Your Git configuration does not have a user identity set. What identity would you like to use for this commit?</p>
+            </DialogHeader>
             <label htmlFor="author-name">Name</label>
             <input id="author-name" value={identityPrompt.name} onChange={(event) => setIdentityPrompt({ ...identityPrompt, name: event.target.value })} />
             <label htmlFor="author-email">Email</label>
@@ -3294,65 +3140,71 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               void cloneRepository();
             }}
           >
-            <h2 id="clone-title">Clone a repository</h2>
-            <label htmlFor="clone-source">Repository URL or path</label>
-            <input
-              id="clone-source"
-              value={clonePrompt.source}
-              placeholder="https://host/owner/repository.git"
-              disabled={cloning}
-              spellCheck={false}
-              onChange={(event) => {
-                const source = event.target.value;
-                setCloneError(null);
-                // The folder follows the source until the user types a name of their own.
-                const following = !clonePrompt.folder || clonePrompt.folder === cloneFolderName(clonePrompt.source);
-                const folder = following ? cloneFolderName(source) : clonePrompt.folder;
-                setClonePrompt({ ...clonePrompt, source, folder });
-              }}
-            />
-            <label htmlFor="clone-parent">Clone into</label>
-            <div className="clone-parent">
+            <DialogHeader name="clone" icon="download" title={cloning ? "Cloning" : "Clone a repository"}>
+              {/* Inside the dialog, since the page behind it is inert; always rendered so the change is announced. */}
+              <p id="clone-progress" role="status" tabIndex={-1}>
+                {cloning ? "Cloning, this can take a while…" : "Download a repository and open it in a new tab."}
+              </p>
+            </DialogHeader>
+            {cloning ? <progress aria-label="Cloning" /> : <>
+              <label htmlFor="clone-source">Repository URL or path</label>
               <input
-                id="clone-parent"
-                value={clonePrompt.parent}
-                disabled={cloning}
+                id="clone-source"
+                data-first
+                value={clonePrompt.source}
+                placeholder="https://host/owner/repository.git"
+                spellCheck={false}
+                onChange={(event) => {
+                  const source = event.target.value;
+                  setCloneError(null);
+                  // The folder follows the source until the user types a name of their own.
+                  const following = !clonePrompt.folder || clonePrompt.folder === cloneFolderName(clonePrompt.source);
+                  const folder = following ? cloneFolderName(source) : clonePrompt.folder;
+                  setClonePrompt({ ...clonePrompt, source, folder });
+                }}
+              />
+              <label htmlFor="clone-parent">Clone into</label>
+              <div className="field-button">
+                <input
+                  id="clone-parent"
+                  value={clonePrompt.parent}
+                  spellCheck={false}
+                  onChange={(event) => {
+                    setCloneError(null);
+                    setClonePrompt({ ...clonePrompt, parent: event.target.value });
+                  }}
+                />
+                <button type="button" aria-label="Browse…" title="Browse…" onClick={() => void chooseCloneParent()}><Icon name="search" /></button>
+              </div>
+              <label className="amend-option">
+                <input
+                  type="checkbox"
+                  checked={clonePrompt.asDefault}
+                  onChange={(event) => setClonePrompt({ ...clonePrompt, asDefault: event.target.checked })}
+                />
+                Save as default
+              </label>
+              <label htmlFor="clone-folder">Folder name</label>
+              <input
+                id="clone-folder"
+                value={clonePrompt.folder}
                 spellCheck={false}
                 onChange={(event) => {
                   setCloneError(null);
-                  setClonePrompt({ ...clonePrompt, parent: event.target.value });
+                  setClonePrompt({ ...clonePrompt, folder: event.target.value });
                 }}
               />
-              <button className="button button-secondary" type="button" disabled={cloning} onClick={() => void chooseCloneParent()}>
-                Browse…
-              </button>
-            </div>
-            <label htmlFor="clone-folder">Folder name</label>
-            <input
-              id="clone-folder"
-              value={clonePrompt.folder}
-              disabled={cloning}
-              spellCheck={false}
-              onChange={(event) => {
-                setCloneError(null);
-                setClonePrompt({ ...clonePrompt, folder: event.target.value });
-              }}
-            />
-            <label className="amend-option">
-              <input
-                type="checkbox"
-                checked={clonePrompt.submodules}
-                disabled={cloning}
-                onChange={(event) => setClonePrompt({ ...clonePrompt, submodules: event.target.checked })}
-              />
-              Clone submodules recursively
-            </label>
+              <label className="amend-option">
+                <input
+                  type="checkbox"
+                  checked={clonePrompt.submodules}
+                  onChange={(event) => setClonePrompt({ ...clonePrompt, submodules: event.target.checked })}
+                />
+                Clone submodules recursively
+              </label>
+            </>}
             {cloneError && <p id="clone-error" className="error-message" tabIndex={-1}>{cloneError}</p>}
             <footer>
-              {/* Inside the dialog, since the titlebar status is inert behind it; always rendered so the change is announced. */}
-              <p id="clone-progress" className="clone-progress" role="status" tabIndex={-1}>
-                {cloning ? "Cloning, this can take a while…" : ""}
-              </p>
               {/* While cloning it stops Git, which removes the partial clone; only a click does that, never Escape. */}
               <button
                 className="button button-secondary"
@@ -3362,7 +3214,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               >
                 Cancel
               </button>
-              <button className="button button-primary" type="submit" disabled={cloning}>{cloning ? "Cloning…" : "Clone"}</button>
+              {!cloning && <button className="button button-primary" type="submit">Clone</button>}
             </footer>
           </form>
         </dialog>
@@ -3509,9 +3361,9 @@ function App() {
       ))}
       <footer className="bottom-bar">
         <div className="bottom-bar-page" ref={setBottomBar} />
-        <p className="activity" role="status" ref={setStatusLine} />
         <Updates />
       </footer>
+      <p className="activity" role="status" ref={setStatusLine} />
     </main>
   );
 }

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGitServer } from "./git-server.mjs";
 import * as h from "./harness.mjs";
-import { act, actions, banner, button, cdp, changed, check, click, closed, commit, create, enabled, escape, ev, git, gitPath, has, head, id, ipc, openDialog,
+import { act, actions, banner, button, cdp, changed, check, chooseOn, click, closed, commit, create, enabled, escape, ev, git, gitPath, has, head, id, ipc, openDialog,
   openRepository, press, refocus, run, shot, sleep, snapshot, text, type, wait, work, write } from "./harness.mjs";
 
 const flat = (value) => value.replace(/\s+/g, " ").trim();
@@ -679,7 +679,7 @@ async function syncGroup() {
     await openRepository(repo);
     const push = ".sync-dialog";
     const preparePush = async () => {
-      await click(button(".sync-group", "Push…")); await click(button(push, "Prepare preview")); await click(button(push, "Observe remote…"));
+      await click(button(".toolbar", "Push")); await click(button(push, "Prepare preview")); await click(button(push, "Observe remote…"));
       await click(button(push, "Validate confirmation")); await wait(`${button(push, "Confirm push")}`);
     };
     await preparePush();
@@ -691,11 +691,11 @@ async function syncGroup() {
     check("push prepared before a rebase: the rebase is untouched", changed(during, snapshot(repo)) === "", changed(during, snapshot(repo)));
     await shot("push-refused-during-rebase");
     await escape(); refocus(); await wait("document.querySelector('.operation-banner')");
-    check("during a rebase: HEAD is detached, no push of the rebased branch is offered", await ev(`const b=${button(".sync-group", "Push…")};return !b||b.disabled`), flat(await text(".sync-group")).slice(0, 200));
+    check("during a rebase: HEAD is detached, no push of the rebased branch is offered", await ev(`return ${button(".toolbar", "Push")}.disabled`), await ev(`return ${button(".toolbar", "Push")}.title`));
 
     // A checkout during the rebase.
-    await click(`[...document.querySelectorAll('.reference-item')].find((b)=>b.innerText.startsWith('main'))`);
-    await click(button(".branch-details", "Switch"));
+    const main = "[...document.querySelectorAll('.reference-item')].find((b)=>b.innerText.startsWith('main'))";
+    await chooseOn(main, "Switch to…");
     const confirmIt = `[...document.querySelectorAll('dialog[open] footer button')].find((b)=>b.textContent.trim()==='Switch branch')`;
     await click(confirmIt);
     await wait("document.querySelector('dialog[open] [role=alert], dialog[open] .error-message')");
@@ -707,8 +707,8 @@ async function syncGroup() {
     check("after Abort: the branch is back", /Rebase aborted/.test(aborted) && git(repo, "rev-parse", "topic") === during.refs.match(/refs\/heads\/topic (\S+)/)[1]);
     await preparePush(); await click(button(push, "Confirm push"));
     check("after Abort: a normal push works again", await wait(`/fast_forwarded/.test(document.querySelector('${push}')?.innerText)`, 30000) && remote().includes(`refs/heads/topic ${head(repo)}`));
-    await click(button(push, "Done")); await closed(); // main is still the branch selected in the sidebar
-    await click(button(".branch-details", "Switch")); await click(confirmIt);
+    await click(button(push, "Done")); await closed();
+    await chooseOn(main, "Switch to…"); await click(confirmIt);
     check("after recovery: a checkout works again", await onBranch("main") && git(repo, "branch", "--show-current") === "main");
   } finally { server.close(); }
 }

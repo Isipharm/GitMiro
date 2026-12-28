@@ -4,11 +4,13 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { STAGED, UNSTAGED, alerted, banner, button, cdp, check, choose, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, key, listed, main, openMore, openRepository, run, said, shot, state, text, wait, work, write } from "../gm112/harness.mjs";
+import { STAGED, UNSTAGED, alerted, banner, button, cdp, check, choose, chooseOn, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, key, listed, main, openMore, openRepository, run, said, shot, state, text, wait, whyNot, work, write } from "../gm112/harness.mjs";
 
 const SIDE = "[aria-label='Stashes']", DETAILS = "[aria-label='Stash details']";
 const named = (label) => `document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)})`;
 const STASH = named("Stash all changes");
+/** The first row of the history, whose menu stashes too, with a message. */
+const ROW = "document.querySelector('.pending-row')", WITH_MESSAGE = "Stash with message…";
 const items = () => ev(`return [...document.querySelectorAll(${JSON.stringify(`${SIDE} .reference-item`)})].map((item)=>item.innerText.trim()).join()`);
 const item = (number) => `document.querySelectorAll(${JSON.stringify(`${SIDE} .reference-item`)})[${number}]`;
 /** The details of a stash, once read. */
@@ -30,13 +32,13 @@ async function changesGroup() {
   const before = state(repo), base = `WIP on main: ${git(repo, "log", "-1", "--format=%h %s")}`;
   await openRepository(repo);
   await ev("const box=document.getElementById('commit-message');box.focus()"); await cdp("Input.insertText", { text: "A draft" });
-  check("no stash yet", flat(await text(SIDE)) === "STASHES 0 Stash all… No stash.", flat(await text(SIDE)));
+  check("no stash yet", flat(await text(SIDE)) === "STASHES 0 No stash.", flat(await text(SIDE)));
 
   await click(STASH);
   check("one click puts every change aside, new files too", await said("Stashed all changes") && state(repo) === "" && content(repo, "gone.txt") === "gone.txt\n" && !existsSync(join(repo, "folder")) && await listed(STAGED) === "" && await listed(UNSTAGED) === "", state(repo));
   check("ignored files and the message being written stay", content(repo, "kept.log") === "log\n" && await ev("return document.getElementById('commit-message').value") === "A draft");
   check("the stash is in the side panel, named as Git does", await items() === base && stashes(repo).join() === base, await items());
-  check("the focus is not lost, and there is nothing left to stash", await focusOn("commit-message") && !await has('[aria-label="Stash all changes"]') && await ev(`const b=${button(SIDE, "Stash all…")};return b.disabled&&b.title`) === "There is nothing to stash", await focused());
+  check("the focus is not lost, and there is nothing left to stash", await focusOn("commit-message") && !await has('[aria-label="Stash all changes"]') && !await has(".pending-row"), await focused());
   check("the history shows one row for it, apart from the commits", (await rows()).join() === `o [stash] ${base},Base`, (await rows()).join());
 
   await click(item(0));
@@ -59,13 +61,13 @@ async function changesGroup() {
   check("applied, every change is back as it was, staged or not", await said("Applied the stash, which stays in the list") && state(repo) === before && content(repo, "both.txt") === "staged, then changed\n" && git(repo, "show", ":both.txt") === "staged" && content(repo, "folder/new é.txt") === "one\ntwo\n", state(repo));
   check("the page shows them, and the stash is still there", await listed(STAGED) === "Modified b.txt,Modified both.txt,Added staged new.txt" && await listed(UNSTAGED) === "Modified a.txt,Modified both.txt,Added folder/new é.txt,Removed gone.txt" && await items() === base, `${await listed(STAGED)} / ${await listed(UNSTAGED)}`);
 
-  await click(button(SIDE, "Stash all…"));
-  check("with a message: the dialog says what happens, ready to type", await dialog() === "Stash all changes The files go back to the last commit. Staged and unstaged changes and new files are put aside; ignored files stay. MESSAGE (OPTIONAL) Cancel Stash" && await focused() === "stash-message", await dialog());
+  await chooseOn(ROW, WITH_MESSAGE);
+  check("with a message: the dialog says what happens, ready to type", await dialog() === "Stash all changes The files go back to the last commit. Staged and unstaged changes and new files are put aside; ignored files stay. Message (optional) Cancel Stash" && await focused() === "stash-message", await dialog());
   await cdp("Input.insertText", { text: "my é \"message\"" });
   await shot("stash-message");
   await escape();
-  check("Escape changes nothing and gives the focus back", state(repo) === before && stashes(repo).length === 1 && await focusOn("Stash all…"), await focused());
-  await click(button(SIDE, "Stash all…")); await asked();
+  check("Escape changes nothing and gives the focus back", state(repo) === before && stashes(repo).length === 1 && await wait(`document.activeElement===${ROW}`, 3000), await focused());
+  await chooseOn(ROW, WITH_MESSAGE); await asked();
   await cdp("Input.insertText", { text: "my é \"message\"" });
   await key("Enter", "Enter", 13, { text: "\r" }); await closed();
   check("Enter stashes, with this message", await said("Stashed all changes") && state(repo) === "" && await items() === `On main: my é "message",${base}`, await items());
@@ -95,7 +97,7 @@ async function conflictsGroup() {
   await click(button(DETAILS, "Pop"));
   check("a conflict is reported, and the stash stays", await wait("/The stash conflicts with the current files: resolve and stage them\\. The stash stays in the list\\./.test(document.querySelector('.status-column [role=alert]')?.innerText)") && stashes(repo).join() === "On main: work" && await items() === "On main: work", await alerted());
   check("the conflict is shown as such, the new file is back", /^Conflicts without an operation main 1 conflict/.test(flat(await banner())) && await listed(UNSTAGED) === "Conflicting conflict.txt,Added new.txt" && content(repo, "new.txt") === "new\n", `${flat(await banner())} / ${await listed(UNSTAGED)}`);
-  check("nothing can be stashed before it is resolved, and the page says why", await ev(`return ${STASH}.disabled&&${STASH}.title`) === "Resolve and stage the conflicts first" && await ev(`return ${button(SIDE, "Stash all…")}.title`) === "Resolve and stage the conflicts first");
+  check("nothing can be stashed before it is resolved, and the page says why", await ev(`return ${STASH}.disabled&&${STASH}.title`) === "Resolve and stage the conflicts first" && await whyNot(ROW, WITH_MESSAGE) === "Resolve and stage the conflicts first");
   await shot("stash-conflict");
   await click(named("View diff for conflict.txt"));
   check("both sides are there to choose from", await wait("document.querySelector('.conflict-blocks')") && /ours/.test(await text(".conflict-block .conflict-side-current")) && /stashed/.test(await text(".conflict-block .conflict-side-incoming")), await text(".conflict-block"));
@@ -137,7 +139,8 @@ async function conflictsGroup() {
   await openRepository(repo);
   const why = "Finish or abort the merge first";
   await click(item(0)); await details();
-  const reasons = await Promise.all([button(DETAILS, "Apply"), button(DETAILS, "Pop"), button(SIDE, "Stash all…")].map((expression) => ev(`const b=${expression};return b.disabled&&b.title`)));
+  const reasons = await Promise.all([button(DETAILS, "Apply"), button(DETAILS, "Pop")].map((expression) => ev(`const b=${expression};return b.disabled&&b.title`)));
+  reasons.push(await whyNot(ROW, WITH_MESSAGE));
   check("during a merge nothing is stashed nor applied, and the page says why", reasons.every((reason) => reason === why), reasons.join(" | "));
   await askDelete(); await asked(); await click(button("dialog[open] footer", "Delete")); await closed();
   check("a stash can still be deleted", await said("Deleted the stash") && !stashes(repo).length && existsSync(join(repo, ".git", "MERGE_HEAD")), `${await text(".activity")} / ${await alerted()} / ${stashes(repo)}`);
@@ -170,7 +173,8 @@ async function historyGroup() {
   const total = 1 + COMMITS + 2;
   const first = await rows(), hollow = first.filter((row) => row.startsWith("o "));
   check("the first page has one row for a stash", first.length === 498 && hollow.join() === "o [stash] On (no branch): recent", `${first.length} rows, ${hollow}`);
-  while (await ev(`return !!${button(".history-panel", "Load older commits")}`)) { const count = (await rows()).length; await click(button(".history-panel", "Load older commits")); await wait(`document.querySelectorAll('.commit-list li').length>${count}`); }
+  const more = "document.querySelector('.load-more')"; // « Loading… » meanwhile
+  while (await ev(`return !!${more}`)) { const count = (await rows()).length; await click(more); await wait(`document.querySelectorAll('.commit-list li').length>${count}`); }
   const all = await rows();
   check("every commit is there once, page after page, with both stashes", all.length === total && new Set(all).size === total && all.at(-1) === "Base", `${all.length} rows`);
   check("each stash is just above the commit it was made on", all[all.indexOf("o [stash] On (no branch): old") + 1] === "Commit 20" && all[all.indexOf("o [stash] On (no branch): recent") + 1] === "Commit 900", all.slice(-24, -20).join());
@@ -179,9 +183,7 @@ async function historyGroup() {
 
   await click(item(0)); await details();
   check("a stash chosen in the side panel is the row chosen in the history", await ev("return document.querySelector('.commit-selected .commit-subject').textContent") === "On (no branch): recent");
-  await click(button("[aria-label='Tags']", "New tag…")); await wait("document.querySelector('dialog[open] #tag-create-title')");
-  check("a new tag never goes on a stash: it starts from HEAD", await ev("return [...document.querySelectorAll('dialog[open] input')][1].value") === head(repo));
-  await click(button("dialog[open]", "Cancel")); await closed();
+  check("a new tag never goes on a stash: its menu does not offer it", await whyNot("document.querySelector('.commit-selected .commit-subject')", "New tag…") === null);
   await click(`${named("Local branches")}.querySelector('.reference-item')`);
   check("the filter of a branch dims it: it is not in that branch", await wait("document.querySelector('.commit-list li:has(.graph-stash)').className.includes('commit-dimmed')"));
 

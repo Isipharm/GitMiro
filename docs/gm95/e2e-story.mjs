@@ -10,6 +10,7 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createWorkDir } from "../gm89/e2e-workdir.mjs";
+import { rowMenu } from "../gm112/row-menu.mjs";
 
 const args = process.argv.slice(2);
 if (args.length !== 2 || !existsSync(args[0]) || !statSync(args[0]).isFile()) {
@@ -193,7 +194,7 @@ async function waitFor(condition, timeout = 60000) {
   }
   return false;
 }
-const KEYS = { Enter: [13, "\r"], Escape: [27], Tab: [9], " ": [32, " "], a: [65, "a"] };
+const KEYS = { Enter: [13, "\r"], Escape: [27], Tab: [9], F5: [116], " ": [32, " "], a: [65, "a"] };
 const press = async (name, modifiers = 0) => {
   const [vk, text] = KEYS[name];
   const code = name === " " ? "Space" : name === "a" ? "KeyA" : name;
@@ -223,11 +224,9 @@ const submit = "document.querySelector('dialog[open] button[type=submit]')";
 const dialogError = () => text("dialog[open] [role=alert]");
 const closed = () => waitFor("!document.querySelector('dialog[open]')");
 const fetchDone = (timeout = 60000) => waitFor("document.getElementById('fetch-summary') || document.querySelector('.fetch-panel [role=alert]')", timeout);
-const details = () => text(".remote-details");
-async function selectRemote(name) {
-  await ev(`const b=${remoteItem(name)}; if (b.getAttribute('aria-expanded') !== 'true') b.click()`);
-  return waitFor(`${remoteItem(name)}?.getAttribute('aria-expanded') === 'true' && document.querySelector('.remote-details')`);
-}
+/** What its row says of a remote, in its tooltip. */
+const details = (name) => ev(`return ${remoteItem(name)}.title`);
+const { whyNot, chooseOn } = rowMenu((...of) => send(...of), ev, waitFor);
 async function type(id, value) {
   await ev(`const i=document.getElementById(${JSON.stringify(id)}); i.focus(); i.select()`);
   await send("Input.insertText", { text: value });
@@ -242,8 +241,7 @@ async function openRecent(path, ready = "document.querySelector('.remotes-group 
   return waitFor(ready);
 }
 async function fetchRemote(name, prune = false) {
-  await selectRemote(name);
-  await ev(`${button(".remote-details", "Fetch…")}.click()`);
+  await chooseOn(remoteItem(name), "Fetch…");
   await waitFor(fetchDialogReady);
   if (prune) await ev("document.getElementById('fetch-prune').click()");
   await ev(`${submit}.click()`);
@@ -277,8 +275,8 @@ try {
 
   // 1. A repository without remotes; dangerous entries refused before any change.
   check("repository without remote opens", await openRecent(empty, "document.getElementById('remote-add') && !document.getElementById('remote-add').disabled"));
-  check("no remote: says so, Fetch all disabled", (await text(".remotes-group")).includes("No remote. Add one to fetch from it.")
-    && await ev(`return ${button(".remotes-group > .branch-actions", "Fetch all…")}.disabled`));
+  check("no remote: says so, Fetch disabled", (await text(".remotes-group")).includes("No remote. Add one to fetch from it.")
+    && await ev(`return ${button(".toolbar", "Fetch")}.disabled`));
   const emptyConfig = readFileSync(join(empty, ".git", "config"), "utf8");
   for (const [name, url, why] of [
     ["x", "ext::sh -c touch% pwned", "remote helper"],
@@ -304,17 +302,16 @@ try {
   const names = await ev("return [...document.querySelectorAll('.remotes-group .remote-name')].map(n => n.textContent).join(',')");
   check("remotes in config order (the included file where include.path is)", names === "origin,rewritten,hostile,neg,inc,a,a/b,auth", names);
   const badges = async (name) => ev(`return ${remoteItem(name)}.textContent`);
-  check("rewritten marked, effective URL shown", (await badges("rewritten")).includes("rewritten") && await selectRemote("rewritten")
-    && (await details()).includes(`Git contacts ${slash(work)}/origin.git`), await details());
-  check("hostile: no fetch, reason names the refspec", (await badges("hostile")).includes("no fetch") && await selectRemote("hostile")
-    && (await details()).includes("refs/heads/victim") && await ev(`return ${button(".remote-details", "Fetch…")}.disabled`), await details());
+  check("rewritten marked, effective URL shown", (await badges("rewritten")).includes("rewritten")
+    && (await details("rewritten")).includes(`Git contacts ${slash(work)}/origin.git`), await details("rewritten"));
+  check("hostile: no fetch, reason names the refspec", (await badges("hostile")).includes("no fetch")
+    && (await details("hostile")).includes("refs/heads/victim") && !!await whyNot(remoteItem("hostile"), "Fetch…"), await details("hostile"));
   check("a and a/b overlap, fetch refused", (await badges("a")).includes("overlaps") && (await badges("a/b")).includes("overlaps")
-    && await selectRemote("a/b") && await ev(`return ${button(".remote-details", "Fetch…")}.disabled`));
-  check("inc: defined in an included file, edit and remove refused", await selectRemote("inc")
-    && (await details()).includes("a file the repository's config includes")
-    && await ev(`return ${button(".remote-details", "Edit…")}.disabled && ${button(".remote-details", "Remove…")}.disabled && !${button(".remote-details", "Fetch…")}.disabled`), await details());
-  check("neg: negative refspec shown", await selectRemote("neg") && (await details()).includes("^refs/heads/feature"));
-  check("origin: configured prune shown, not applied", await selectRemote("origin") && (await details()).includes("GitMiro prunes only when you tick Prune"));
+    && !!await whyNot(remoteItem("a/b"), "Fetch…"));
+  check("inc: defined in an included file, edit and remove refused", (await details("inc")).includes("a file the repository's config includes")
+    && !!await whyNot(remoteItem("inc"), "Edit…") && !!await whyNot(remoteItem("inc"), "Remove…") && await whyNot(remoteItem("inc"), "Fetch…") === "", await details("inc"));
+  check("neg: negative refspec shown", (await details("neg")).includes("^refs/heads/feature"));
+  check("origin: configured prune shown, not applied", (await details("origin")).includes("GitMiro prunes only when you tick Prune"));
   check("no secret anywhere in the page", !(await page()).includes(SECRET));
 
   // 3. Fetch origin with fetch.prune=true and tagOpt=--tags in the config, while a draft, amend, filter and diff are open.
@@ -338,7 +335,7 @@ try {
   await ev("document.getElementById('diff-back').click()");
 
   // 4. Keyboard and cancel before anything runs.
-  const fetchAll = button(".remotes-group > .branch-actions", "Fetch all…");
+  const fetchAll = button(".toolbar", "Fetch");
   await ev(`${fetchAll}.focus()`);
   await press("Enter");
   check("Fetch all by keyboard opens on Cancel", await waitFor(fetchDialogReady) && (await active()) === "fetch-dialog-cancel");
@@ -349,7 +346,7 @@ try {
   check("Shift+Tab reaches Prune", (await active()) === "fetch-prune");
   const refsBefore = git("for-each-ref");
   await press("Escape");
-  check("cancel before launch: closed, focus back, nothing fetched", await closed() && (await active()) === "Fetch all…" && git("for-each-ref") === refsBefore);
+  check("cancel before launch: closed, focus back, nothing fetched", await closed() && (await active()) === "Fetch" && git("for-each-ref") === refsBefore);
 
   // 5. Fetch all with prune: rewritten, custom and negative refspecs, refused remotes, an authentication failure.
   before = local();
@@ -374,7 +371,7 @@ try {
   await shot("1-fetch-all-partial");
 
   // 6. Remove refused when the config changed after the dialog opened; then removed for real.
-  check("remove neg opens", await selectRemote("neg") && await ev(`${button(".remote-details", "Remove…")}.click(); return true`) && await waitFor(remoteDialogReady));
+  check("remove neg opens", (await chooseOn(remoteItem("neg"), "Remove…"), true) && await waitFor(remoteDialogReady));
   git("config", "remote.neg.url", seed);
   let configBefore = config();
   await ev(`${submit}.click()`);
@@ -388,20 +385,19 @@ try {
 
   // 7. fetch.bundleURI blocks every fetch, without showing the address.
   git("config", "fetch.bundleURI", `https://127.0.0.1:1/bundle-${SECRET}`);
-  await ev(`${button(".remotes-group > .branch-actions", "Reload")}.click()`);
+  await press("F5");
   check("bundleURI: fetch refused with the setting named", await waitFor(`${remoteItem("origin")}?.textContent.includes('no fetch')`)
-    && await selectRemote("origin") && (await details()).includes("fetch.bundleURI") && !(await page()).includes(SECRET), await details());
+    && (await details("origin")).includes("fetch.bundleURI") && !(await page()).includes(SECRET), await details("origin"));
   git("config", "--unset", "fetch.bundleURI");
-  await ev(`${button(".remotes-group > .branch-actions", "Reload")}.click()`);
+  await press("F5");
   check("bundleURI unset: fetch allowed again", await waitFor(`!${remoteItem("origin")}?.textContent.includes('no fetch')`));
 
   // 8. A local commit while a fetch runs: staging and commit stay available, the result names the moved branch, and
   // everything is read again once both are done.
   git("remote", "add", "slow", `http://127.0.0.1:${silent.address().port}/x.git`);
-  await ev(`${button(".remotes-group > .branch-actions", "Reload")}.click()`);
+  await press("F5");
   await waitFor(remoteItem("slow"));
-  await selectRemote("slow");
-  await ev(`${button(".remote-details", "Fetch…")}.click()`);
+  await chooseOn(remoteItem("slow"), "Fetch…");
   await waitFor(fetchDialogReady);
   await ev(`${submit}.click()`);
   check("slow fetch running", await waitFor("document.querySelector('.fetch-panel [role=status]')?.textContent === 'Fetching slow (1 of 1)…'"));
@@ -427,9 +423,8 @@ try {
   const hook = join(repo, ".git", "hooks", "pre-commit");
   writeFileSync(hook, "#!/bin/sh\nsleep 4\n");
   await waitFor("document.querySelector('[aria-label=\"Stage b.txt\"]')");
-  await ev(`${button(".remotes-group > .branch-actions", "Reload")}.click()`);
-  await selectRemote("slow");
-  await ev(`${button(".remote-details", "Fetch…")}.click()`);
+  await press("F5");
+  await chooseOn(remoteItem("slow"), "Fetch…");
   await waitFor(fetchDialogReady);
   await ev(`${submit}.click()`);
   await waitFor("document.getElementById('fetch-cancel')");
@@ -450,7 +445,6 @@ try {
   check("Dismiss by mouse: focus on Add remote", await waitFor("!document.querySelector('.fetch-panel') && document.activeElement?.id === 'remote-add'"));
 
   // 9. Themes: light, dark and a custom theme (preview only, nothing saved).
-  await selectRemote("auth");
   check("light theme preview", await themedShot("light", "2-light"));
   check("dark theme preview", await themedShot("dark", "3-dark"));
   const customTheme = readFileSync(new URL("../../tests/fixtures/kotlin-readme-v1.0.8-theme.json", import.meta.url), "utf8").replace('"FFFFFFFFF"', '"FFFFFFFF"');

@@ -29,11 +29,12 @@ import {
   toggleSide,
   wholeChoice,
 } from "./conflict-blocks";
-import { FilePath } from "./ChangedFiles";
+import { DialogHeader } from "./DialogHeader";
 import { type FileDiff, LineText } from "./DiffView";
 import { Icon } from "./icons";
 import type { MenuGroups } from "./menus";
 import type { SideNames } from "./operations";
+import { useWindowSettings } from "./SettingsProvider";
 import { type Token, highlight, tokensBetween } from "./syntax";
 
 type OnMenu = (button: HTMLElement, label: string, groups: MenuGroups) => void;
@@ -165,13 +166,11 @@ const Block = memo(function Block({ block, choice, index, count, starts, tokens,
   );
 });
 
-export function ConflictView({ path, names, hint, color, diff, blocks, draft, busy, error, more, children, onBack, onKeep, onMenu, onDraft, onApply, onReload }: {
+export function ConflictView({ path, names, hint, diff, blocks, draft, busy, error, more, children, onBack, onKeep, onMenu, onDraft, onApply, onReload }: {
   path: string;
   /** Whose version each side is, and what that is for this operation. */
   names: SideNames;
   hint: string;
-  /** Of the current side: one of the colors of the graph, which the theme may change. */
-  color: string;
   diff: FileDiff | null;
   blocks: ConflictBlocks | { status: "error"; reason: string } | null;
   draft: ConflictDraft | undefined;
@@ -188,6 +187,7 @@ export function ConflictView({ path, names, hint, color, diff, blocks, draft, bu
   onApply: (resolution: Resolution, stage: boolean) => void;
   onReload: () => void;
 }) {
+  const { theme: { graphColors } } = useWindowSettings();
   const ready = blocks?.status === "ready" ? blocks : null;
   // Of the blocks it was made on: others start from what was kept of the file (`draft`).
   const [saved, setWork] = useState<Work | null>(null);
@@ -227,6 +227,7 @@ export function ConflictView({ path, names, hint, color, diff, blocks, draft, bu
   const marker = text === null ? null : markerLine(text);
   const lineCount = !text ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
   const left = edited === null ? choices.filter((choice) => !choice).length : 0;
+  const name = path.lastIndexOf("/") + 1;
   const results = useMemo(() => (ready && work ? resultLines(ready.chunks, choices) : []), [ready, work?.choices]);
 
   const whole = (label: string, which: "current" | "incoming" | "current-incoming") => (
@@ -293,13 +294,13 @@ export function ConflictView({ path, names, hint, color, diff, blocks, draft, bu
   }, [ready, sides, work?.choices, busy]);
 
   return (
-    <div className="file-diff-view conflict-view" aria-label="File diff" style={{ "--conflict-current": color } as CSSProperties}>
+    <div className="file-diff-view conflict-view" aria-label="File diff" style={{ "--conflict-current": graphColors[1 % graphColors.length] } as CSSProperties}>
       <header className="file-diff-heading conflict-heading">
         <button id="diff-back" className="status-action" type="button" aria-label="Back to history" title="Back to history (Escape)" onClick={onBack}>
           <Icon name="arrow_back" size={16} />
         </button>
         <h2 id="conflict-blocks-title" tabIndex={-1} title={path}>
-          <FilePath path={path} />
+          <small>{path.slice(0, name)}</small><b>{path.slice(name)}</b>
         </h2>
         <span className={work && !left ? "conflict-state conflict-state-done" : "conflict-state"} role="status">
           {!work ? diff && "1 conflict" : !left ? "Resolved" : list.length === 1 ? "1 conflict" : `${left} of ${list.length} conflicts left`}
@@ -407,8 +408,7 @@ export function ConflictView({ path, names, hint, color, diff, blocks, draft, bu
       {ready && work && confirming === work.token && (
         // Modal: the page behind is inert. Escape presses Cancel (App's key handler), which writes nothing.
         <dialog className="dialog" aria-labelledby="conflict-confirm-title" aria-describedby="conflict-confirm-body" ref={openModal}>
-          <h2 id="conflict-confirm-title">Write the resolution?</h2>
-          <div id="conflict-confirm-body" className="conflict-confirm">
+          <DialogHeader name="conflict-confirm" icon="merge" title="Write the resolution?">
             <p>
               GitMiro replaces the content of <code>{path}</code> in the working tree with the result shown
               ({lineCount} {lineCount === 1 ? "line" : "lines"}{ready.newline === "\r\n" ? ", CRLF line endings" : ""}).
@@ -417,7 +417,7 @@ export function ConflictView({ path, names, hint, color, diff, blocks, draft, bu
             <p><strong>Write file only</strong> leaves the conflict in the index; stage the file later.</p>
             <p className="muted">Nothing is written if the file, its index entries or its attributes changed since the conflict was loaded.
               The file's current content, including any edits made by hand, is first backed up in the Git folder (<code>gitmiro/conflict-backups</code>).</p>
-          </div>
+          </DialogHeader>
           <footer>
             <button
               className="button button-secondary"

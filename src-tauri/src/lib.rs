@@ -126,6 +126,7 @@ struct Commit {
     id: String,
     subject: String,
     author: String,
+    email: String,
     date: String,
     parents: Vec<String>,
     lane: usize,
@@ -746,7 +747,7 @@ fn optional_text(output: Output) -> Result<Option<String>, String> {
 fn parse_commits(output: &str) -> Vec<Commit> {
     let fields: Vec<_> = output.split('\0').collect();
     fields
-        .as_chunks::<5>()
+        .as_chunks::<6>()
         .0
         .iter()
         .filter(|fields| !fields[0].trim_matches(['\r', '\n']).is_empty())
@@ -755,7 +756,8 @@ fn parse_commits(output: &str) -> Vec<Commit> {
             parents: fields[1].split_whitespace().map(str::to_owned).collect(),
             subject: fields[2].trim_end().to_owned(),
             author: fields[3].trim_end().to_owned(),
-            date: fields[4].trim_end_matches(['\r', '\n']).to_owned(),
+            email: fields[4].trim_end().to_owned(),
+            date: fields[5].trim_end_matches(['\r', '\n']).to_owned(),
             lane: 0,
             passing_lanes: Vec::new(),
             merging_lanes: Vec::new(),
@@ -2457,7 +2459,7 @@ fn commit_page(
         "--no-show-signature",
         skip_arg.as_str(),
         limit_arg.as_str(),
-        "--format=%H%x00%P%x00%<(256,trunc)%s%x00%<(256,trunc)%an%x00%aI%x00",
+        "--format=%H%x00%P%x00%<(256,trunc)%s%x00%<(256,trunc)%an%x00%<(64,trunc)%ae%x00%aI%x00",
     ];
     let output = execute_ok(
         git_in(path, &args),
@@ -2490,8 +2492,15 @@ fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
         branches::Head::Unborn { name, .. } => (name, None),
     };
     let history_refs = history_refs(root, history_head.as_deref())?;
+    // As in the Kotlin app: the local changes have a row above the commits, whose line goes down to the one they are made on.
+    let has_changes = !status.staged.is_empty() || !status.unstaged.is_empty();
+    let graph_state = history_head
+        .iter()
+        .filter(|_| has_changes)
+        .map(|head| (0, head.clone()))
+        .collect();
     Ok(RepositorySummary {
-        page: commit_page(root, &history_refs, 0, None, GraphState::default())?,
+        page: commit_page(root, &history_refs, 0, None, graph_state)?,
         path: root.display().to_string(),
         name: root
             .file_name()
@@ -4414,6 +4423,12 @@ async fn show_release(version: String) -> Result<(), String> {
     in_background(move || updates::show(&version)).await
 }
 
+/// Shows a page of `src/pages.json` in the browser.
+#[tauri::command]
+async fn show_page(name: String) -> Result<(), String> {
+    in_background(move || reveal::show_page(&name, reveal::launch)).await
+}
+
 /// Closes GitMiro once the installer of `version` has started: it cannot replace a program that runs.
 #[cfg(windows)]
 #[tauri::command]
@@ -4541,6 +4556,7 @@ pub fn run() {
             check_version,
             list_changes,
             show_release,
+            show_page,
             #[cfg(windows)]
             install_update
         ])
@@ -5219,7 +5235,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
     #[test]
     fn parses_nul_delimited_git_log_records() {
         let output = format!(
-            "abc123\0parent123 parent456\0subject\u{1f}value\0Pierre\0{date}\0\ndef456\0\0Second\0Ada\0{date}\0\n",
+            "abc123\0parent123 parent456\0subject\u{1f}value\0Pierre\0pierre@example.invalid  \0{date}\0\ndef456\0\0Second\0Ada\0\0{date}\0\n",
             date = "2026-11-04T10:00:00+01:00"
         );
         let commits = parse_commits(&output);
@@ -5229,6 +5245,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
         assert_eq!(commits[0].parents, ["parent123", "parent456"]);
         assert_eq!(commits[0].subject, "subject\u{1f}value");
         assert_eq!(commits[0].author, "Pierre");
+        assert_eq!(commits[0].email, "pierre@example.invalid");
         assert_eq!(commits[0].date, "2026-11-04T10:00:00+01:00");
         assert_eq!(commits[1].id, "def456");
         assert_eq!(commits[1].author, "Ada");
@@ -5240,6 +5257,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
             id: id.to_owned(),
             subject: String::new(),
             author: String::new(),
+            email: String::new(),
             date: String::new(),
             parents: parents.iter().map(|parent| (*parent).to_owned()).collect(),
             lane: 0,
@@ -5284,6 +5302,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
                     id: id.to_string(),
                     subject: String::new(),
                     author: String::new(),
+                    email: String::new(),
                     date: String::new(),
                     parents: Vec::new(),
                     lane: 0,
@@ -5762,6 +5781,44 @@ mod regression_tests {
             fs::write(repo.path.join(".git/refs/heads/main"), damaged).unwrap();
             assert!(head().is_err(), "{damaged:?}: {:?}", head());
             assert!(super::repository_summary(&repo.path).is_err());
+        }
+    }
+
+    /// The line of their row goes down the first lane, which the commits before the last one of the branch leave to it.
+    #[test]
+    fn the_local_changes_have_the_first_lane_of_the_graph() {
+        let repo = TempRepo::new();
+        repo.commit_file("a.txt", "one\n", "base");
+        repo.git(&["switch", "--quiet", "--create", "ahead"]);
+        repo.commit_file("b.txt", "one\n", "ahead");
+        repo.git(&["switch", "--quiet", "-"]);
+        let graph = || {
+            let page = super::repository_summary(&repo.path).unwrap().page;
+            page.commits
+                .into_iter()
+                .map(|commit| {
+                    let lanes = (commit.lane, commit.passing_lanes, commit.forking_off_lanes);
+                    (commit.subject, lanes, commit.child_count)
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = |subject: &str, lane, passing: &[usize], forks: &[usize], children| {
+            let lanes = (lane, passing.to_vec(), forks.to_vec());
+            (subject.to_owned(), lanes, children)
+        };
+        assert_eq!(
+            graph(),
+            [row("ahead", 0, &[], &[], 0), row("base", 0, &[], &[], 1)]
+        );
+        for path in ["a.txt", "new.txt"] {
+            repo.write(path, "two\n");
+            assert_eq!(
+                graph(),
+                [row("ahead", 1, &[0], &[], 0), row("base", 0, &[], &[1], 2)]
+            );
+            repo.git(&["add", "-A"]);
+            assert_eq!(graph()[0].1.0, 1);
+            repo.git(&["reset", "--quiet", "--hard"]);
         }
     }
 

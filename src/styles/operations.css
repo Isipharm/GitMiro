@@ -18,7 +18,7 @@
 .operation-stopped > .pane-edge-right,
 .operation-resolving > :is(.reference-sidebar, .status-column, .pane-edge),
 .operation-steps > :is(.reference-sidebar, .pane-edge),
-.operation-steps > .history-panel > :is(.commit-history-heading, .commit-history, .load-more) {
+.operation-steps > .history-panel > .history-view {
   display: none;
 }
 
@@ -83,7 +83,7 @@
 }
 
 /* The folder gives its place up before the name does, as in the lists of the right column. */
-:is(.conflicted-files, .conflict-heading) code {
+.conflicted-files code {
   display: flex;
   min-width: 0;
   color: var(--ink);
@@ -92,7 +92,7 @@
   white-space: nowrap;
 }
 
-:is(.conflicted-files, .conflict-heading) code > span {
+.conflicted-files code > span {
   overflow: hidden;
   flex: 0 1e6 auto;
   color: inherit;
@@ -100,7 +100,7 @@
   text-overflow: ellipsis;
 }
 
-:is(.conflicted-files, .conflict-heading) code > :last-child {
+.conflicted-files code > :last-child {
   flex-shrink: 1;
 }
 
@@ -213,26 +213,9 @@
   --conflict-incoming: var(--success);
 }
 
-.conflict-heading {
-  justify-content: flex-start;
-}
-
 /* A long path is cut, to keep the state and the buttons on its line; in a narrow window the buttons go under it. */
 .repository-view .conflict-heading h2 {
   max-width: max(100% - 500px, 300px);
-  margin: 0;
-  font-family: inherit;
-  font-size: 13px;
-}
-
-.conflict-heading code {
-  color: var(--ink-muted);
-  font-weight: 400;
-}
-
-.conflict-heading code > :last-child {
-  color: var(--ink);
-  font-weight: 600;
 }
 
 .conflict-heading > .conflict-state {
@@ -641,36 +624,6 @@
 .conflict-preview-lines:focus-visible {
   outline: 2px solid var(--accent-ink);
   outline-offset: -2px;
-}
-
-/* "File deleted on one side", with the sign of the original app. */
-.deletion-dialog {
-  width: min(480px, calc(100% - 48px));
-}
-
-.deletion-dialog > .icon {
-  float: left;
-  box-sizing: content-box;
-  padding: 10px;
-  margin-right: 12px;
-  border-radius: 50%;
-  color: var(--status-conflicting);
-  background: color-mix(in srgb, var(--status-conflicting) 14%, transparent);
-}
-
-.deletion-dialog > h2 {
-  min-height: 40px;
-  margin: 0 0 12px;
-  align-content: center;
-}
-
-.deletion-dialog > div {
-  clear: both;
-}
-
-.conflict-confirm p {
-  margin: 0 0 8px;
-  font-size: 12px;
 }
 
 /* The commits that a rebase makes again, one under the other. */
@@ -1214,7 +1167,6 @@
   flex: 1 1 auto;
   padding: 2px 2px 8px;
   overflow-y: auto;
-  font-size: 12px;
 }
 
 .operation-dialog footer {

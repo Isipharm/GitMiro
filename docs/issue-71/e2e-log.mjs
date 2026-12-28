@@ -88,12 +88,12 @@ async function failuresGroup() {
   check("nor does an action that is cancelled, nor a reading meanwhile", running && reading === "done" && /^Cancelled/.test(added) && await lines(0) === "", `${reading} / ${added}`);
 
   write(bare, "hooks/pre-receive", `#!/bin/sh\necho "${SECRET}" >&2; exit 1\n`);
-  await click(button(".sync-group", "Push…"));
+  await click(button(".toolbar", "Push"));
   for (const label of ["Prepare preview", "Observe remote", "Validate confirmation", "Confirm push", "Done"]) await click(button(`${DIALOG} footer`, label));
   const pushed = await lines(1);
   check("a push that the server refuses, without the words of its hook", pushed.startsWith(`ERROR Could not push | ${here} | "'origin' refs/heads/main: ServerRejected\\n`) && pushed.includes("[remote rejected] (pre-receive hook declined)") && !pushed.includes(SECRET), pushed);
 
-  await askBranch("topic", button(".branch-details", "Merge into current…"), "Merge"); await click(button(DIALOG, "Merge"));
+  await askBranch("topic", "Merge into current…", "Merge"); await click(button(DIALOG, "Merge"));
   await wait("document.querySelector('.operation-banner')");
   check("a merge that stops on conflicts is no failure", /conflict/i.test(await banner()) && await lines(0) === "", flat(await banner()));
   write(repo, "a.txt", "both\n"); git(repo, "add", "a.txt"); hook(repo, "pre-commit", LOOK_FOR_SECRETS); await openRepository(repo);
@@ -101,7 +101,7 @@ async function failuresGroup() {
   check("its end is one when a hook refuses it", kept === `ERROR Could not continue the operation | ${here} | "The pre-commit hook failed\\ngit merge --continue: Stopped\\nGitRefused" (lines of output left out: 2)`, `${stopped} / ${kept}`);
 
   for (const name of ["direct", "missing"]) git(repo, "remote", "add", name, name === "direct" ? `http://me:${SECRET}@127.0.0.1:1/r.git?token=${SECRET}` : join(work, "missing.git"));
-  await openRepository(repo); await click(button(".remotes-group > .branch-actions", "Fetch all…")); await click(button(DIALOG, "Fetch")); await wait("document.getElementById('fetch-summary')");
+  await openRepository(repo); await click(button(".toolbar", "Fetch")); await click(button(DIALOG, "Fetch")); await wait("document.getElementById('fetch-summary')");
   const fetched = await lines(2);
   check("a fetch: one line for each remote that failed", fetched.split("\n").length === 2 && fetched.startsWith(`ERROR Could not fetch | ${here} | "'direct': fatal: unable to access 'http://127.0.0.1:1/r.git?***`) && fetched.includes(`\nERROR Could not fetch | ${here} | "'missing': fatal: `), fetched);
 
@@ -112,7 +112,7 @@ async function failuresGroup() {
 
 async function folderGroup() {
   const LOGS = button(".settings-dialog", "Open the logs folder"), repo = create("project", { "a.txt": "base\n" });
-  const tools = async () => { await click("document.getElementById('open-settings')"); await click(button(".settings-dialog nav", "Tools")); };
+  const settings = async () => { await click("document.getElementById('open-settings')"); await click(button(".settings-dialog nav", "Logs")); };
   /** What Explorer was asked to show. */
   const shown = async () => {
     for (const end = Date.now() + 15000; !existsSync(noted) && Date.now() < end;) await sleep(100);
@@ -121,7 +121,7 @@ async function folderGroup() {
     return line.replace(/^"?explorer\.exe"? /, "");
   };
   write(repo, "b.txt", "b\n"); git(repo, "add", "b.txt"); hook(repo, "pre-commit", LOOK_FOR_SECRETS);
-  await openRepository(repo); await tools(); await click(LOGS);
+  await openRepository(repo); await settings(); await click(LOGS);
   const selected = await shown();
   check("the settings show the file in its folder", selected === `/select,"${log}"`, selected);
   await shot("logs");
@@ -137,7 +137,7 @@ async function folderGroup() {
   const again = await refusedCommit(), first = head(repo);
   hook(repo, "pre-commit", "exit 0"); await committed();
   check("a log that cannot be written prevents nothing", again.includes(SECRET) && head(repo) !== first && readFileSync(logs, "utf8") === "");
-  await tools(); await click(LOGS); await wait("document.querySelector('.settings-dialog [role=alert]')");
+  await settings(); await click(LOGS); await wait("document.querySelector('.settings-dialog [role=alert]')");
   const why = await text(".settings-dialog [role=alert]");
   check("the settings then say why", why.startsWith(`Could not show the logs: Could not create ${logs}: `) && !existsSync(noted), why);
   await shot("logs-refused");

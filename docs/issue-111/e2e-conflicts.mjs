@@ -67,7 +67,7 @@ async function deleted() {
   const before = state(repo);
   await openRepository(repo);
   const row = (path) => `[...document.querySelectorAll('.attention-card li, .conflicted-files li')].find((li)=>li.textContent.includes('${path}')).querySelector('.commit-target-button')`;
-  const asked = () => wait(`document.querySelector('${DIALOG}.deletion-dialog')`);
+  const asked = () => wait(`document.querySelector('${DIALOG} h2')?.innerText==='File deleted on one side'`);
 
   await click(row("kept.txt"));
   check("a file that one side deleted asks at once what becomes of it, with the names of both sides", await asked()

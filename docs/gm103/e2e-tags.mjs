@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { userInfo } from "node:os";
 import { join, parse } from "node:path";
 import { createWorkDir } from "../gm89/e2e-workdir.mjs";
+import { rowMenu } from "../gm112/row-menu.mjs";
 
 const args = process.argv.slice(2);
 if (args.length !== 2 || !existsSync(args[0]) || !statSync(args[0]).isFile()) {
@@ -99,6 +100,9 @@ const escape = async () => {
   await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
 };
+const { chooseOn } = rowMenu(cdp, ev, wait);
+const COMMIT = "document.querySelector('.commit-target-button')";
+const idle = () => wait(`${byText(".toolbar button", "Fetch")}?.disabled===false`);
 const shot = async name => { await sleep(250); const result = await cdp("Page.captureScreenshot", { format: "png" }); writeFileSync(join(shots, name + ".png"), Buffer.from(result.result.data, "base64")); };
 const results = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok }); console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` -> ${detail}` : ""}`); };
@@ -117,12 +121,12 @@ try {
   await shot("gm103-tags-dark"); await click(byText("dialog[open] button", "Cancel")); await wait("!document.querySelector('dialog[open]')");
 
   await click("document.querySelector('.commit-target-button')");
-  await click(byText(".tag-group button", "New tag")); await wait("document.querySelector('dialog[open] #tag-create-title')");
+  await chooseOn(COMMIT, "New tag…"); await wait("document.querySelector('dialog[open] #tag-create-title')");
   const target = await ev("return document.querySelector('dialog[open] input[spellcheck=false]').value");
   check("creation starts from selected history commit", target === baseId, `target=${target}`);
   await escape();
-  check("creation: Escape closes the dialog and gives the focus back", await wait("!document.querySelector('dialog[open]')&&document.activeElement?.textContent.startsWith('New tag')", 3000));
-  await click(byText(".tag-group button", "New tag")); await wait("document.querySelector('dialog[open] #tag-create-title')");
+  check("creation: Escape closes the dialog and gives the focus back", await wait("!document.querySelector('dialog[open]')&&document.activeElement===" + COMMIT, 3000));
+  await chooseOn(COMMIT, "New tag…"); await wait("document.querySelector('dialog[open] #tag-create-title')");
   await ev("const e=document.querySelector('dialog[open] input[required]');e.focus();e.select()"); await cdp("Input.insertText", { text: "gm103-local" });
   await click(byText("dialog[open] button", "Review creation"));
   check("creation policy is shown before mutation", await wait("document.querySelector('dialog[open] [role=status]')"));
@@ -154,8 +158,8 @@ try {
   await click(byText("dialog[open] button", "Confirm delete"));
   check("confirmed delete removes only selected local ref", await wait("![...document.querySelectorAll('.tag-group .reference-name')].some(e=>e.textContent==='gm103-local')") && git(ours, "rev-parse", "refs/tags/gm103-release^{commit}") === releaseId && gitMaybe(ours, "show-ref", "--verify", "refs/tags/gm103-local").status !== 0);
 
-  await wait("[...document.querySelectorAll('.tag-group button')].some(b=>b.textContent.includes('New tag')&&!b.disabled)");
-  await ev("document.querySelector('.commit-target-button')?.click()"); await click(byText(".tag-group button", "New tag")); await wait("document.querySelector('dialog[open] #tag-create-title')");
+  await idle();
+  await ev("document.querySelector('.commit-target-button')?.click()"); await chooseOn(COMMIT, "New tag…"); await wait("document.querySelector('dialog[open] #tag-create-title')");
   await ev("const n=[...document.querySelectorAll('dialog[open] input')].find(x=>x.required);n.focus();n.select()"); await cdp("Input.insertText", { text: "gm103-signature-policy" });
   await ev("const m=document.querySelector('dialog[open] select');m.value='annotated';m.dispatchEvent(new Event('change',{bubbles:true}));");
   git(ours, "config", "tag.gpgSign", "true");
@@ -171,7 +175,7 @@ try {
   const onMain = () => gitMaybe(ours, "symbolic-ref", "-q", "HEAD").stdout.trim() === "refs/heads/main" && git(ours, "rev-parse", "HEAD") === baseId;
   const refsBefore = refsOf();
   const openRelease = async () => {
-    await wait("[...document.querySelectorAll('.tag-group button')].some(b=>b.textContent.includes('New tag')&&!b.disabled)");
+    await idle();
     await wait(`!!${byText(".tag-group .reference-item", "gm103-release")}`);
     await clickWhen(byText(".tag-group .reference-item", "gm103-release")); return wait("document.querySelector('dialog[open] #tag-detail-title')");
   };
@@ -232,7 +236,8 @@ try {
   writeFileSync(join(ours, "keep-untracked.txt"), "untracked\n");
   writeFileSync(join(ours, ".git", "info", "exclude"), "keep-ignored.txt\n");
   writeFileSync(join(ours, "keep-ignored.txt"), "ignored\n");
-  await click(byText(".tag-group button", "Reload")); await openRelease(); await review();
+  for (const type of ["keyDown", "keyUp"]) await cdp("Input.dispatchKeyEvent", { type, key: "F5", code: "F5", windowsVirtualKeyCode: 116 });
+  await wait("document.querySelector('.activity')?.textContent.includes('Repository read again')"); await openRelease(); await review();
   check("checkout: confirmation is enabled on a clean prepared snapshot", (await confirmDisabled()) === false);
   await click("document.getElementById('tag-checkout-confirm')");
   // The tag was rewritten outside the app above, so the refresh after the checkout may reset the tag panel's notice:
@@ -263,7 +268,7 @@ try {
   writeFileSync(join(other, "remote.txt"), "remote\n"); git(other, "add", "."); git(other, "commit", "-q", "-m", "GM-103 remote commit");
   git(other, "push", "-q", "origin", "main");
   const pulledId = git(other, "rev-parse", "HEAD");
-  await click(byText(".remotes-group .branch-actions button", "Fetch all")); await wait("document.querySelector('dialog[open][aria-labelledby=fetch-title]') && !document.querySelector('#fetch-body [role=status]') && document.querySelector('dialog[open] button[type=submit]')?.disabled===false");
+  await click(byText(".toolbar button", "Fetch")); await wait("document.querySelector('dialog[open][aria-labelledby=fetch-title]') && !document.querySelector('#fetch-body [role=status]') && document.querySelector('dialog[open] button[type=submit]')?.disabled===false");
   await click("document.querySelector('dialog[open] button[type=submit]')");
   const fetched = await wait("document.getElementById('fetch-summary')", 60000);
   check("refresh: after a fetch the tag list and history show a tag created meanwhile; remote tags are not fetched",
@@ -272,9 +277,9 @@ try {
       && gitMaybe(ours, "show-ref", "--verify", "refs/tags/gm103-remote-only").status !== 0,
     await ev("return (document.querySelector('.fetch-panel')?.textContent??'no fetch panel')+' | tags: '+[...document.querySelectorAll('.tag-group .reference-name')].map(e=>e.textContent).join(',')"));
   git(ours, "tag", "-d", "gm103-external");
-  if (!await wait("[...document.querySelectorAll('.sync-group button')].some(b=>b.textContent.startsWith('Pull')&&!b.disabled)"))
-    throw Error(`Pull unavailable: ${await ev("return document.querySelector('.sync-group')?.textContent + ' | dialog: ' + (document.querySelector('dialog[open]')?.textContent ?? 'none')")}`);
-  await click(byText(".sync-group button", "Pull")); await wait("document.querySelector('dialog[open] #branch-title')");
+  if (!await wait("[...document.querySelectorAll('.toolbar button')].some(b=>b.textContent.startsWith('Pull')&&!b.disabled)"))
+    throw Error(`Pull unavailable: ${await ev("return document.querySelector('.toolbar')?.textContent + ' | dialog: ' + (document.querySelector('dialog[open]')?.textContent ?? 'none')")}`);
+  await click(byText(".toolbar button", "Pull")); await wait("document.querySelector('dialog[open] #branch-title')");
   if (!await wait("[...document.querySelectorAll('dialog[open] button')].some(b=>b.textContent==='Pull branch'&&!b.disabled)"))
     throw Error(`Pull not confirmable: ${await ev("return document.querySelector('dialog[open]')?.textContent ?? 'no dialog'")}`);
   await click(byText("dialog[open] button", "Pull branch"));
@@ -290,7 +295,7 @@ try {
   const bareRefs = () => git(bare, "for-each-ref", "--format=%(refname) %(objectname)");
   const bareTag = name => gitMaybe(bare, "rev-parse", "--verify", "-q", `refs/tags/${name}`).stdout.trim();
   const openTag = async name => {
-    await wait("[...document.querySelectorAll('.tag-group button')].some(b=>b.textContent.includes('New tag')&&!b.disabled)");
+    await idle();
     await wait(`!!${byText(".tag-group .reference-item", name)}`);
     await clickWhen(byText(".tag-group .reference-item", name)); return wait("document.querySelector('dialog[open] #tag-detail-title')");
   };

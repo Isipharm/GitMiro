@@ -10,11 +10,13 @@ import { STAGED, UNSTAGED, button, cdp, check, click, clickOn, closed, commit, c
 
 const named = (label) => `document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)})`;
 const file = (list, path) => `document.querySelector(${JSON.stringify(`${list} [aria-label="View diff for ${path}"]`)})`;
-const loaded = (path) => wait(`document.querySelector('.file-diff-heading h2')?.textContent===${JSON.stringify(path)}&&!/Loading/.test(document.querySelector('.file-diff-view').innerText)`);
+/** Nothing is being read, and the lines around the hunks are there: those up to 1000 px from the view come with the next frame. */
+const READY = `!/Loading/.test(document.querySelector('.file-diff-view').innerText)&&![...document.querySelectorAll('.diff-hunks-content > div:empty')].some((e)=>{const r=e.getBoundingClientRect(),v=e.closest('.diff-hunks').getBoundingClientRect();return r.bottom>v.top-1000&&r.top<v.bottom+1000})`;
+const loaded = (path) => wait(`document.querySelector('.file-diff-heading h2')?.textContent===${JSON.stringify(path)}&&${READY}`);
 async function open(list, path) { await clickOn(file(list, path)); if (!await loaded(path)) throw Error(`no diff of ${path}: ${await text(".history-panel")}`); }
 const choice = (label) => `[...document.querySelectorAll('.diff-choice label')].find((e)=>e.innerText.trim()===${JSON.stringify(label)})?.querySelector('input')`;
 const chosen = () => ev("return [...document.querySelectorAll('.diff-choice label')].filter((e)=>e.querySelector('input').checked).map((e)=>e.innerText.trim()).join()");
-async function choose(label) { await clickOn(choice(label)); await wait("!/Loading/.test(document.querySelector('.file-diff-view').innerText)"); }
+async function choose(label) { await clickOn(choice(label)); await wait(READY); }
 /** The lines shown, as `old new sign text`, a line of each side being joined by a bar. */
 const LINE = "((e)=>[...e.children].slice(1).map((c)=>c.textContent).join(' '))";
 const lines = (selector = ".diff-line") => ev(`return [...document.querySelectorAll(${JSON.stringify(selector)})].map(${LINE})`);
@@ -65,7 +67,8 @@ async function layoutsGroup() {
   check("a diff opens in one column, with its changes only", await chosen() === "Unified,Changes only" && !await has(".diff-row") && await ev("return document.querySelectorAll('.diff-hunk').length") === 3, await chosen());
   const words = (kind) => ev(`return [...new Set([...document.querySelectorAll('.syntax-${kind}')].map((e)=>e.textContent.trim()))]`);
   const keywords = await words("keyword");
-  check("the words of the language are colored, not those of a text or a name", ["public", "private", "readonly", "return", "string", "var"].every((word) => keywords.includes(word)) && !keywords.includes("for"), keywords.join());
+  check("the words of the language are colored, not those of a text or a name", ["public", "private", "readonly", "return", "string", "class"].every((word) => keywords.includes(word)) && !keywords.includes("for"), keywords.join());
+  check("nor those of what changed in a line, which are marked instead", !keywords.includes("var") && (await words("changed")).includes("var none ="), (await words("changed")).join());
   const comments = await words("comment");
   check("so are the comments, on several lines too", ["/* Prices are in cents:", "they are never rounded. */", "// no line"].every((comment) => comments.includes(comment)), comments.join(" "));
   await shot("unified");
@@ -77,8 +80,8 @@ async function layoutsGroup() {
   check("the focus stays on the choice", await ev(`return document.activeElement===${choice("Split")}`));
   await shot("split");
 
-  // The keyboard alone: from the first hunk to its first line, then the button above.
-  await ev(`${named("Stage hunk 1 of 3")}.focus()`);
+  // The keyboard alone: from the buttons of the first hunk to its first line, then the button below.
+  await ev(`${named("Discard hunk 1 of 3")}.focus()`);
   await key("Tab", "Tab", 9); await key("Tab", "Tab", 9);
   check("Tab goes from a hunk to its lines, the left one first", await focusOn("Removed line 8:     private readonly List<Line> lines = new();"));
   await key("Enter", "Enter", 13); await key("Tab", "Tab", 9); await key(" ", "Space", 32);
@@ -101,7 +104,7 @@ async function layoutsGroup() {
   await click(named("Stage hunk 1 of 2"));
   check("a hunk is staged from the whole file, and no other", await said("Staged hunk 1 of src/Order.cs") && diff(repo, "--", "src/Order.cs") === "-        return lines.Count == 0;\n+        var none = lines.Count == 0;\n+        return none; // no line", diff(repo, "--", "src/Order.cs"));
   await loaded("src/Order.cs");
-  check("then the next hunk has the focus, in view, in the whole file", await focusOn("Stage hunk 1 of 1") && (await right()).length === whole.length && await inView("document.querySelector('.diff-hunk')"));
+  check("then the next hunk has the focus, in view, in the whole file", await focusOn("Stage hunk 1 of 1") && await wait(`document.querySelectorAll('.diff-row').length===${whole.length}`) && (await right()).length === whole.length && await inView("document.querySelector('.diff-hunk')"));
 
   // A window that gets the focus reads the repository again: nothing moves when nothing changed.
   await ev("document.querySelector('.diff-hunks').scrollTop=333;document.querySelector('.diff-hunk').marked=true");
@@ -127,7 +130,7 @@ async function layoutsGroup() {
   await open(UNSTAGED, "gone.txt");
   check("so does a deleted one", !await has(".diff-choice") && !await has(".diff-row") && (await lines()).join() === "1  - gone", (await lines()).join());
 
-  await open(UNSTAGED, "crlf.ts");
+  await open(UNSTAGED, "crlf.ts"); await wait("document.querySelectorAll('.diff-row').length===5"); // the whole file comes after its changes
   const crlf = await rows();
   check("carriage returns and a missing last newline show on each side", crlf[0] === "1   let a = 1;␍ | 1   let a = 1;␍" && crlf.at(-2) === "5 - let e = 5; | 5 + let e = 6;" && await ev("return [...document.querySelectorAll('.diff-no-newline')].length") === 2, crlf.join("\n"));
 
