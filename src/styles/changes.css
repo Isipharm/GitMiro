@@ -15,6 +15,7 @@
   margin: 0;
   padding: 8px 14px;
   border-bottom: 1px solid var(--divider);
+  border-radius: 0;
   overflow-wrap: anywhere;
 }
 

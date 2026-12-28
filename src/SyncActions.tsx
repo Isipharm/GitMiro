@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type SyntheticEvent } from "react";
 import { pullSource, type Branch, type Branches, type Invoke } from "./branches";
+import { DialogHeader } from "./DialogHeader";
 import { NO_REMOTE } from "./RemoteActions";
 import type { Listen, Remotes } from "./remotes";
 import { useSettings } from "./SettingsProvider";
@@ -108,11 +109,11 @@ export function SyncActions({ ref, path, branches, remotes, networkBusy, locked,
     </>}
     {push&&<dialog className="dialog branch-dialog sync-dialog" aria-labelledby="sync-push-title" ref={node=>{pushRef.current=node;if(node&&!node.open){node.showModal();node.querySelector<HTMLElement>("[data-cancel]")?.focus();}}} onCancel={onEscape}>
       <form onSubmit={e=>{e.preventDefault();if(push.report?.outcome==="remote_unknown")void verifyRemote();else if(push.confirmation)void executePush();else if(push.observation)void confirmPush();else if(push.local)void observeRemote();else void prepareLocal();}}>
-        <h2 id="sync-push-title">{push.mode==="force_with_lease"?"Force push with lease":"Push branch"}</h2>
+        <DialogHeader name="sync-push" icon="upload" tone={push.mode==="force_with_lease"?"danger":undefined} title={push.mode==="force_with_lease"?"Force push with lease":"Push branch"}>{branch&&<p>Send the commits of <code>{branch.name}</code> to a remote.</p>}</DialogHeader>
         {!push.observation&&!push.report&&<>
           <label htmlFor="sync-remote">Remote</label><select id="sync-remote" value={push.remote} disabled={!!push.operationId} onChange={e=>updatePush({remote:e.target.value})}><option value="">Choose a remote…</option>{remoteNames.map(n=><option key={n}>{n}</option>)}</select>
           <label htmlFor="sync-destination">Remote branch under refs/heads/</label><input id="sync-destination" value={push.destination} disabled={!!push.operationId} onChange={e=>updatePush({destination:e.target.value})}/>
-          <div className="branch-actions"><button type="button" className={push.mode==="normal"?"button button-primary":"button button-secondary"} onClick={()=>updatePush({mode:"normal"})}>Normal push</button><button type="button" className={push.mode==="force_with_lease"?"button button-danger":"button button-secondary"} onClick={()=>updatePush({mode:"force_with_lease"})}>Force-with-lease…</button></div>
+          <div className="diff-choice"><button type="button" aria-pressed={push.mode==="normal"} onClick={()=>updatePush({mode:"normal"})}>Normal push</button><button type="button" aria-pressed={push.mode==="force_with_lease"} onClick={()=>updatePush({mode:"force_with_lease"})}>Force-with-lease…</button></div>
           {push.mode==="force_with_lease"&&<p className="error-message">This rewrites the remote branch history. Commits listed as lost may no longer be reachable from this branch.</p>}
           <label className="amend-option"><input type="checkbox" checked={push.setUpstream} disabled={!!push.operationId||!push.remote||!push.destination||push.upstreamBlocked==="fetch_destination_not_shared"} onChange={e=>updatePush({setUpstream:e.target.checked})}/> Configure upstream after a successful push (optional)</label>
           <label className="amend-option"><input type="checkbox" checked={push.tags} disabled={!!push.operationId} onChange={e=>updatePush({tags:e.target.checked})}/> Push the tags too: those that the remote does not have</label>

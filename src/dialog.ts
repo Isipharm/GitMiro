@@ -1,6 +1,7 @@
-/** Opens a dialog when React mounts it. Stable, so React calls it only then. */
+/** Opens a dialog when React mounts it, on what is marked `data-first`, if anything is. Stable, so React calls it only then. */
 export function showModal(dialog: HTMLDialogElement | null) {
   dialog?.showModal();
+  dialog?.querySelector<HTMLElement>("[data-first]")?.focus();
 }
 
 /** The same for a confirmation, with the focus on Cancel: React does not render autoFocus as an attribute, and showModal()
@@ -10,10 +11,8 @@ export function showOnCancel(dialog: HTMLDialogElement | null) {
   dialog?.querySelector<HTMLElement>("[data-cancel]")?.focus();
 }
 
-/** Opens a dialog on what is marked `data-first`, if anything is. Closed by hand when React removes it: the browser then gives
- * the focus back to where it was. */
+/** The same, closed by hand when React removes it: the browser then gives the focus back to where it was. */
 export function showAndGiveBack(dialog: HTMLDialogElement) {
-  dialog.showModal();
-  dialog.querySelector<HTMLElement>("[data-first]")?.focus();
+  showModal(dialog);
   return () => dialog.close();
 }

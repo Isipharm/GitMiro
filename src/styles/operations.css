@@ -282,11 +282,6 @@
   outline-offset: -2px;
 }
 
-.conflict-confirm p {
-  margin: 0 0 8px;
-  font-size: 12px;
-}
-
 .rebase-steps {
   overflow: auto;
   max-height: 45vh;
@@ -545,7 +540,6 @@
   flex: 1 1 auto;
   padding: 2px 2px 8px;
   overflow-y: auto;
-  font-size: 12px;
 }
 
 .operation-dialog footer {

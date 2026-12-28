@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { showAndGiveBack } from "./dialog";
+import { DialogHeader } from "./DialogHeader";
 import { Icon } from "./icons";
 import { type Release, changesText } from "./updates";
 
@@ -76,7 +77,7 @@ function UpdateDialog({ version, running, onClose }: { version: string; running:
 
   return (
     <dialog
-      className="dialog branch-dialog"
+      className="dialog update-dialog"
       aria-labelledby="update-title"
       aria-describedby="update-body"
       ref={showAndGiveBack}
@@ -87,8 +88,9 @@ function UpdateDialog({ version, running, onClose }: { version: string; running:
           void install();
         }}
       >
-        <h2 id="update-title">Version {version} is available</h2>
-        <p id="update-body">You are on {running}. Here is what changed since then.</p>
+        <DialogHeader name="update" icon="download" title={`Version ${version} is available`}>
+          <p>You are on {running}. Here is what changed since then.</p>
+        </DialogHeader>
         <div className="updates-changes">
           {releases?.map(({ tag_name, body }) => (
             <section key={tag_name}>
@@ -99,6 +101,7 @@ function UpdateDialog({ version, running, onClose }: { version: string; running:
           {!releases && <p className="muted">Loading the changes…</p>}
           {releases?.length === 0 && <p className="muted">No release notes found.</p>}
         </div>
+        {downloading && <progress aria-label="Downloading the update" />}
         {error && <p className="error-message" role="alert">{error}</p>}
         <footer>
           <button className="button button-secondary" type="button" onClick={() => void invoke("show_release", { version }).catch(say)}>Open on GitHub</button>
