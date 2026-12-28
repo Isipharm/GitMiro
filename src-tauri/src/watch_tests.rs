@@ -1,5 +1,5 @@
 //! Issue #66: what the page is told when an editor or a terminal changes a repository, on throwaway ones.
-use super::{Watch, last_event, refs_marks};
+use super::{Message, Repository, Watch, Watched, last_event, refs_marks};
 use crate::regression_tests::{TempRepo, git_in, listed};
 use crate::test_dirs::TempDir;
 use crate::{Collect, execute, repository_status, stage_status_paths};
@@ -590,6 +590,33 @@ fn the_watch_ends_with_the_folder_or_the_page(by_folder: bool) {
     let Page { told, _watch } = Page::open(&repo.path, by_folder);
     drop(_watch);
     assert!(told.recv().is_err(), "it goes on without its page");
+}
+
+/// Where each folder has its watch, that of a removed one can end with an error. That of a folder which is still there tells nothing
+/// more of it.
+#[test]
+fn an_error_ends_the_watch_unless_its_folder_is_gone() {
+    let repo = repository();
+    let told_after = |folder: Option<&str>| {
+        let repository = Repository::find(&repo.path).unwrap();
+        let paths = folder.map(|folder| repository.root.join(folder));
+        let error = notify::Error::generic("Access is denied").set_paths(Vec::from_iter(paths));
+        let watched = Watched {
+            watcher: notify::recommended_watcher(|_| {}).unwrap(),
+            by_folder: true,
+            repository,
+        };
+        let (sender, messages) = channel();
+        sender.send(Message::Event(1, Err(error))).unwrap();
+        sender.send(Message::Stop).unwrap();
+        let (tell, told) = channel();
+        watched.follow(&messages, move |number| tell.send(number).unwrap());
+        told.iter().collect::<Vec<_>>()
+    };
+    for folder in [None, Some(""), Some(".git"), Some("src")] {
+        assert_eq!(told_after(folder), [None], "{folder:?}");
+    }
+    assert_eq!(told_after(Some("removed")), []);
 }
 
 /// Not a check: prints how long the watch of a large repository takes to start, for issue #66. Run alone with

@@ -1,5 +1,5 @@
 // Issue #68: the tabs of the window, and what holds the page of each.
-import { type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Component, type KeyboardEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { placeOf } from "./drag";
 import { Icon } from "./icons";
@@ -108,6 +108,23 @@ export function TabBar({ tabs: { list, selected }, onSelect, onClose, onMove, on
   );
 }
 
+/** A page that React fails to draw takes nothing else with it: the tabs, and the buttons of the window, stay. */
+class PageBoundary extends Component<{ children: ReactNode }, { error?: unknown }> {
+  state: { error?: unknown } = {};
+  static getDerivedStateFromError = (error: unknown) => ({ error });
+
+  render() {
+    if (!("error" in this.state)) return this.props.children;
+    return (
+      <section className="welcome-panel">
+        <h1>GitMiro cannot show this tab</h1>
+        <p>Close it, then open the repository again.</p>
+        <p className="error-message" role="alert">{String(this.state.error)}</p>
+      </section>
+    );
+  }
+}
+
 /**
  * The page of a tab. Only the one that shows is in the document: each finds its own elements there, by their id. The others are
  * kept aside as they are, with what is typed, selected and unfolded.
@@ -144,7 +161,7 @@ export function TabPage({ id, shown, children }: { id: number; shown: boolean; c
     <>
       {/* Before what the page holds: an element that takes the focus, or a dialog that opens, must already be in the document. */}
       {shown && <div id={`tab-page-${id}`} role="tabpanel" aria-labelledby={`tab-${id}`} ref={show} />}
-      {createPortal(children, page)}
+      {createPortal(<PageBoundary>{children}</PageBoundary>, page)}
     </>
   );
 }

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { button, cdp, check, click, closed, commit, create, env, escape, ev, git, has, main, openRepository, press, run, shot, sleep, text, type, wait, work, write } from "../gm112/harness.mjs";
+import { button, cdp, check, click, closed, commit, create, env, escape, ev, git, has, listed, main, openRepository, press, run, shot, sleep, text, type, wait, work, write } from "../gm112/harness.mjs";
 
 const flat = (value) => value.replace(/\s+/g, " ").trim();
 const row = (id) => `document.querySelector('#history-commit-${id} button')`;
@@ -43,11 +43,10 @@ async function detailsGroup() {
     shown.includes(changes.slice(0, 7)) && shown.includes("Rework the files") && !await has("#commit-message"), shown.slice(0, 160));
   check("author, mail, date and the body as plain text", /GM-112 <gm112@example\.invalid>/.test(shown) && shown.includes("<b>Not HTML</b>")
     && /Today \d+\D\d\d/.test(shown));
-  const listed = await ev("return [...document.querySelectorAll('[aria-label=\"Files changed\"] li')].map((li)=>li.innerText.replace(/\\s+/g,' ').trim())");
-  check("the changed files, by path, with their state", JSON.stringify(listed.map((line) => line.toLowerCase()))
-    === JSON.stringify(["added [1].txt", "removed gone.txt", "modified image.bin", "modified kept.txt", "added large.txt", "renamed src/renamed/new name.txt"]), listed.join(" | "));
-  const heading = flat(await text("[aria-label='Files changed'] h2"));
-  check("their number and the lines added and removed", heading === "Files changed 6 +40003 −2", heading);
+  const files = await listed("[aria-label='Files changed']");
+  check("the changed files, by path, with their state", files === "Added [1].txt,Removed gone.txt,Modified image.bin,Modified kept.txt,Added large.txt,Renamed src/renamed/new name.txt", files);
+  const heading = flat(await text("[aria-label='Files changed'] h2")); // thousands are grouped as the system does
+  check("their number and the lines added and removed", /^6 files \+40\D?003 −2$/.test(heading), heading);
   await shot("commit-details");
 
   await openFile("src/renamed/new name.txt");
@@ -78,9 +77,9 @@ async function detailsGroup() {
   check("Escape again: the local changes, focus on the commit's row", await focused(row(changes)) && await has("#commit-message") && !await has("#commit-back"));
 
   await select(merge);
-  check("a merge: its changes against its first parent", (await panel()).includes(`first parent, ${changes.slice(0, 7)}`) && /Files changed 1 \+1 −0 Added side\.txt/i.test(await panel()), (await panel()).slice(-120));
+  check("a merge: its changes against its first parent", (await panel()).includes(`first parent, ${changes.slice(0, 7)}`) && / 1 file \+1 −0 Added side\.txt/i.test(await panel()), (await panel()).slice(-120));
   await select(first);
-  check("the first commit: every file added", /Files changed 4 \+10 −0/.test(await panel()) && !/modified|removed/i.test(await panel()));
+  check("the first commit: every file added", / 4 files \+10 −0/.test(await panel()) && !/modified|removed/i.test(await panel()));
   await click(button(".tag-group", "New tag"));
   await wait("document.querySelector('dialog[open]')");
   check("a new tag still starts from the selected commit", (await text("dialog[open]")).includes(first));

@@ -14,7 +14,7 @@ import { type CSSProperties, type MouseEvent, memo, useCallback, useEffect, useM
 import { createPortal, flushSync } from "react-dom";
 import { createAutoRefresh, keepInPlace, nextFocus, trackHold } from "./auto-refresh";
 import { type FolderRow, type Row, folderBytes, holds } from "./changed-files";
-import { ChangedFiles, FileKind, FileListButtons, FolderButtons, RevealButton, useFileList, useFileLists } from "./ChangedFiles";
+import { ChangedFiles, FileKind, FileListButtons, FilePath, useFileList, useFileLists } from "./ChangedFiles";
 import { BlameView } from "./Blame";
 import { type Identities, type Identity, type SignOff, AuthorDialog, BottomBar, QuickActions, SignOffDialog } from "./BottomBar";
 import { cloneDestination, cloneFolderName } from "./clone";
@@ -27,9 +27,8 @@ import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails"
 import { Credentials } from "./CredentialDialog";
 import { showModal } from "./dialog";
 import { type ConflictVersion, type FileDiff, CommitFileDiff, FileDiffContent } from "./DiffView";
-import { ActionButtons, type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
+import { type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
 import {
-  COMMIT_ACTIONS,
   type Branch,
   type BranchAction,
   type Branches,
@@ -38,6 +37,7 @@ import {
   type Invoke,
   type Mutation,
   actionBlocker,
+  branchAt,
   branchBadges,
   branchMutation,
   commitBlocker,
@@ -83,7 +83,7 @@ import {
 } from "./operations";
 import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, NO_REMOTE, RemoteDetails, RemoteDialog, remoteActions } from "./RemoteActions";
 import { Chevron, PaneEdge, Section, usePaneWidths } from "./SidePanel";
-import { type Stash, type StashAction, StashButtons, StashDialog, StashList } from "./StashActions";
+import { type Stash, type StashAction, StashDialog, StashList } from "./StashActions";
 import { SubmoduleActions, useSubmodules } from "./SubmoduleActions";
 import { type SyncHandle, SyncActions } from "./SyncActions";
 import { TabBar, TabPage, inTabBar } from "./TabBar";
@@ -138,13 +138,13 @@ import {
 } from "./diff-selection";
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
 import { moved } from "./drag";
-import { FileHistory, FileHistoryButtons } from "./FileHistory";
+import { FileHistory } from "./FileHistory";
 import { reachableCommitIds } from "./history-filter";
 import { HistorySearch, useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
 import { startReading } from "./reading";
 import { isNearEnd } from "./scroll";
-import { SettingsButton } from "./SettingsDialog";
+import { SettingsDialog } from "./SettingsDialog";
 import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
 import { shortcutOf, shortcutText } from "./shortcuts";
 
@@ -366,6 +366,8 @@ type TabHost = {
   open: (path: string) => void;
   /** Asks what to clone, in a new tab. */
   clone: () => void;
+  /** Opens the settings, which are those of the window. */
+  settings: () => void;
 };
 
 /**
@@ -678,7 +680,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         const start = current < 0 ? (event.shiftKey ? 0 : panes.length - 1) : current;
         for (let offset = 1; offset <= panes.length; offset++) {
           const pane = panes[(start + step * offset + panes.length * offset) % panes.length];
-          const target = [...pane.querySelectorAll<HTMLElement>(".reference-item-selected"), ...pane.querySelectorAll<HTMLElement>("button:not(:disabled), textarea:not(:disabled)")]
+          const target = [...pane.querySelectorAll<HTMLElement>(".reference-item-selected, #commit-message:enabled"), ...pane.querySelectorAll<HTMLElement>("button:not(:disabled), textarea:not(:disabled)")]
             .find((element) => element.checkVisibility());
           if (target) return target.focus(); // skip a pane with nothing to focus (no references yet)
         }
@@ -1705,9 +1707,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     };
     if (!("file" in row)) {
       const files = row.files.filter(isPlainChange);
+      const label = [`${verb} changes in the directory`, row.shown < row.files.length && "hidden ones included",
+        files.length < row.files.length && "not its conflicts nor its nested repositories"].filter(Boolean).join(", ");
       return [
         [
-          { label: `${verb} changes in the directory`, blocked: busy || !(files.length || repository?.status.truncated), run: () => void changeFiles(action, files, row) },
+          { label, blocked: busy || !(files.length || repository?.status.truncated), run: () => void changeFiles(action, files, row) },
           { label: "Show in file explorer", run: () => void revealInFileManager(row.folder, folderBytes(row)) },
         ],
         [group === "unstaged" && discard("Discard changes…", row.files)],
@@ -1763,21 +1767,14 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     });
   }
 
-  /** The one of the branch or of the tag under the pointer, else that of the stash or of the commit of the row. */
-  function openHistoryMenu(event: MouseEvent) {
-    const row = (event.target as Element).closest("li");
-    const commit = repository?.commits.find(({ id }) => row?.id === `history-commit-${id}`);
-    if (!repository || !commit) return;
-    // The button of a commit covers its whole row, the names of the branches too.
-    const chip = document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.matches("[data-reference]"));
-    const reference = commit.references.find((reference) => referenceKey(reference) === chip?.getAttribute("data-reference"));
-    const stash = stashes.find(({ id }) => id === commit.id);
+  /** Of its row, and of its details, which have a button for some of it (`shown`). */
+  function menuOfCommit(commit: Parameters<typeof commitMenu>[0], shown?: BranchAction[]): MenuGroups {
+    if (!repository) return [];
     const { head, staged, unstaged } = repository.status;
-    if (reference) openMenu(event, reference.name, referenceMenu(reference));
-    else if (stash) openMenu(event, stash.message, stashMenu(stash));
-    else openMenu(event, commit.subject, commitMenu(commit, head, {
+    return commitMenu(commit, head, {
       busy: branchBusy,
       fetching: fetching ? FETCH_RUNNING : undefined,
+      shown,
       onAmend: commit.id === repository.history_head && compose.mode === "commit" && !staged.length && !unstaged.length ? () => {
         // The repository is read again by itself, also while the menu is open.
         if (repositoryRef.current?.history_head !== commit.id) return setActivity("The branch has moved since: this is no longer its last commit");
@@ -1790,7 +1787,21 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       onAction: (action, opener) => openBranchDialog(action, null, opener, commit),
       onTag: (opener) => tagsRef.current?.create(commit.id, opener),
       onCopy: () => void copy(commit.id),
-    }));
+    });
+  }
+
+  /** The one of the branch or of the tag under the pointer, else that of the stash or of the commit of the row. */
+  function openHistoryMenu(event: MouseEvent) {
+    const row = (event.target as Element).closest("li");
+    const commit = repository?.commits.find(({ id }) => row?.id === `history-commit-${id}`);
+    if (!repository || !commit) return;
+    // The button of a commit covers its whole row, the names of the branches too.
+    const chip = document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.matches("[data-reference]"));
+    const reference = commit.references.find((reference) => referenceKey(reference) === chip?.getAttribute("data-reference"));
+    const stash = stashes.find(({ id }) => id === commit.id);
+    if (reference) openMenu(event, reference.name, referenceMenu(reference));
+    else if (stash) openMenu(event, stash.message, stashMenu(stash));
+    else openMenu(event, commit.subject, menuOfCommit(commit));
   }
 
   async function refresh() {
@@ -2330,7 +2341,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     return () => void tabs.pages.delete(id);
   });
 
-  const settingsButton = <SettingsButton onSaved={() => setActivity("Settings saved")} />;
+  const settingsButton = <button id="open-settings" type="button" title={shortcutText("settings")} onClick={tabs.settings}><Icon name="settings" size={18} />Settings</button>;
   // On the welcome page. Not when the user goes from tab to tab, and the repository of this one cannot be opened.
   const takesFocus = start === null || !inTabBar();
 
@@ -2862,23 +2873,26 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 key={historyTargetCommit}
                 path={repository.path}
                 commitId={historyTargetCommit}
+                branch={branchAt(historyTargetCommit, repository.history_refs.references)}
                 stash={selectedStash}
-                actions={(commit) => selectedStash ? (
-                  <StashButtons
-                    busy={branchBusy}
-                    blocked={stashBlocked}
-                    onApply={(action, opener) => void changeStash(action, opener, selectedStash)}
-                    onDelete={(opener) => openStashDialog(opener, selectedStash)}
-                  />
-                ) : commit && (
-                  <ActionButtons
-                    actions={COMMIT_ACTIONS}
-                    blocker={(action) => commitBlocker(action, commit, repository.status.head)}
-                    busy={branchBusy}
-                    onAction={(action, event) => openBranchDialog(action, null, event.currentTarget, commit)}
-                  />
-                )}
-                fileActions={(file) => <FileHistoryButtons path={file.path} {...commitFileHistory(file)} />}
+                actions={(commit) => selectedStash ? {
+                  buttons: [
+                    { label: "Apply stash", title: "The stash stays in the list", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("apply", opener, selectedStash) },
+                    { label: "Pop stash", title: "Applies the stash, then deletes it", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, selectedStash) },
+                  ],
+                  more: [[
+                    { label: "Copy hash", run: () => void copy(selectedStash.id) },
+                    { label: "Delete…", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, selectedStash) },
+                  ]],
+                } : commit && {
+                  buttons: ([["detach", "Checkout"], ["cherry-pick", "Cherry-pick"]] as const).map(([action, label]) => ({
+                    label,
+                    blocked: commitBlocker(action, commit, repository.status.head) ?? branchBusy,
+                    run: (opener) => openBranchDialog(action, null, opener, commit),
+                  })),
+                  more: menuOfCommit(commit, ["detach", "cherry-pick"]),
+                }}
+                onMore={openMenuUnder}
                 lists={fileLists}
                 openFile={commitFile}
                 onOpen={(file) => {
@@ -2892,6 +2906,146 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 }}
               />
             ) : <aside className="status-column" aria-label="Repository status">
+              {repository.status.truncated && (
+                <p className="status-truncated" role="status">Change list is truncated at 512 KiB.</p>
+              )}
+              {statusError && <p className="error-message" role="alert">{statusError}</p>}
+              {revealError && <p className="error-message" role="alert">{revealError}</p>}
+              <div className="status-panels">
+                {(settings.swap_status_panes || attention ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const).map((group) => {
+                  const entries = group === "unstaged" ? others : repository.status[group];
+                  const title = group === "staged" ? "Staged" : "Unstaged";
+                  const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
+                  const selectable = entries.filter(isPlainChange);
+                  const isSelected = (entry: StatusEntry) => fileSelection?.group === group && fileSelection.keys.has(fileKey(entry.path_bytes));
+                  const selected = selectable.filter(isSelected);
+                  const several = selected.length > 1;
+                  // Files that the filter or a folded folder hides are acted on with the others: the labels say so.
+                  const list = localFiles[group];
+                  const rows = new Set(list.visible);
+                  const hides = (files: StatusEntry[]) => files.some((entry) => !rows.has(entry));
+                  const hidden = hides(several ? selected : selectable);
+                  const included = ", hidden ones included";
+                  const nothingFound = list.total > 0 && !list.matches;
+                  const { truncated } = repository.status;
+                  const busy = changingStatus || committing;
+                  const discardable = selectable.filter((entry) => isDiscardable(group, entry));
+                  const canStash = group === "unstaged" && stashable;
+                  const stashAll = (opener: HTMLElement) => void changeStash("push", opener);
+                  const more: MenuGroups = [
+                    [
+                      canStash && { label: "Stash all changes", blocked: stashBlocked ?? branchBusy, run: stashAll },
+                      canStash && { label: "Stash with message…", blocked: stashBlocked ?? branchBusy, run: (opener) => openStashDialog(opener) },
+                    ],
+                    [(discardable.length > 0 || truncated) && {
+                      label: `Discard all changes${hides(discardable) ? included : ""}…`,
+                      danger: true,
+                      blocked: discardBlocked ?? (busy || nothingFound),
+                      run: () => askDiscard({ action: group, entries: discardable, all: truncated }),
+                    }],
+                  ];
+                  return (
+                    <section className={attention && !entries.length ? "status-pane status-pane-empty" : "status-pane"} aria-label={`${title} changes`} key={group}>
+                      {group === "unstaged" && attention && isAboutConflicts(operation) && (
+                        <Attention
+                          files={conflicts}
+                          hint={nextText(operation, repository.status.operation_actions, others.length)}
+                          resolved={seenConflicts.length - conflicts.length}
+                          busy={changingStatus || committing}
+                          onOpen={openConflict}
+                          onStage={(file) => void changeFiles("stage", [file])}
+                          onMenu={(event, file) => openMenu(event, file.path, localMenu("unstaged", { file, name: file.path, depth: 0 }, null))}
+                        />
+                      )}
+                      <div className="status-heading">
+                        <h2><span>{attention && group === "unstaged" ? "Changes not staged" : title}</span> <span className="status-count">{entries.length}</span></h2>
+                        <span className="status-actions">
+                          {canStash && (
+                            <button
+                              className="status-action"
+                              type="button"
+                              aria-label="Stash all changes"
+                              title={stashBlocked ?? "Stash all changes"}
+                              onClick={(event) => stashAll(event.currentTarget)}
+                              disabled={branchBusy || !!stashBlocked}
+                            >
+                              <Icon name="stash" size={18} />
+                            </button>
+                          )}
+                          <FileListButtons list={list} />
+                          <button
+                            className="status-action status-all"
+                            type="button"
+                            title={several || hidden ? `${verb} ${several ? "the selected files" : "all changes"}${hidden ? included : ""}` : undefined}
+                            onClick={() => void changeFiles(action, several ? selected : selectable, !several)}
+                            disabled={busy || !(selectable.length || truncated) || nothingFound}
+                          >
+                            {several ? <>{verb} {selected.length}<span className="unseen"> files</span></>
+                              : hidden && !truncated ? <>{verb}<span className="unseen"> all</span> {selectable.length}</> : `${verb} all`}
+                          </button>
+                          {more.flat().some(Boolean) && (
+                            <button
+                              className="status-action"
+                              type="button"
+                              aria-haspopup="menu"
+                              aria-label="More actions"
+                              title="More actions"
+                              onClick={(event) => openMenuUnder(event.currentTarget, `${title} changes`, more)}
+                            >
+                              <Icon name="more_vert" size={18} />
+                            </button>
+                          )}
+                        </span>
+                      </div>
+                      {entries.length ? (
+                        <ChangedFiles
+                          list={list}
+                          isSelected={isSelected}
+                          onMenu={(event, row) => openMenu(event, "file" in row ? row.file.path : row.folder, localMenu(group, row, several && "file" in row && isSelected(row.file) ? selected : null))}
+                        >
+                          {(entry, name) => {
+                            const conflict = entry.kind === "conflicting";
+                            const blocker = group === "unstaged" ? stageBlocker(entry) : undefined;
+                            return (
+                              <>
+                                <FileKind kind={entry.kind} />
+                                <button
+                                  id={`diff-${group}-${fileKey(entry.path_bytes)}`}
+                                  className="commit-target-button status-file"
+                                  type="button"
+                                  aria-label={`View diff for ${entry.path}`}
+                                  aria-pressed={isSelected(entry)}
+                                  title={entry.path}
+                                  onClick={({ ctrlKey, metaKey, shiftKey }) => {
+                                    if (ctrlKey || metaKey || shiftKey) {
+                                      const keys = (files: StatusEntry[]) => files.map(({ path_bytes }) => fileKey(path_bytes));
+                                      const shown = keys(list.visible.filter(isPlainChange));
+                                      setFileSelection((current) => selectFile(current, group, keys(selectable), fileKey(entry.path_bytes), shiftKey, shown));
+                                    } else void openFile(entry, group);
+                                  }}
+                                >
+                                  <FilePath path={name} />
+                                </button>
+                                <button
+                                  data-group={group}
+                                  className="status-action"
+                                  type="button"
+                                  aria-label={`${conflict ? "Stage resolution for" : verb} ${entry.path}`}
+                                  title={blocker}
+                                  onClick={() => void changeFiles(action, [entry])}
+                                  disabled={busy || !!blocker}
+                                >
+                                  {conflict ? "Stage resolution" : verb}
+                                </button>
+                              </>
+                            );
+                          }}
+                        </ChangedFiles>
+                      ) : <p className="muted">{group === "staged" ? "Nothing staged" : "No changes"}</p>}
+                    </section>
+                  );
+                })}
+              </div>
               {/* Nothing is committed here while an operation is stopped, but at a stop to edit a commit. */}
               {(!attention || commitError || (operation.kind === "rebase" && operation.stop === "edit")) && <section className="commit-composer" aria-label="Create commit">
                 {compose.mode === "amend" && operation.kind === "rebase" && operation.current && (
@@ -2899,9 +3053,10 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                     <strong>Amend commit</strong> <Commit commit={operation.current} />
                   </p>
                 )}
-                {compose.mode !== "operation" && <><label htmlFor="commit-message">Commit message</label>
+                {compose.mode !== "operation" && <><label className="visually-hidden" htmlFor="commit-message">Commit message</label>
                 <textarea
                   id="commit-message"
+                  placeholder="Write your commit message here"
                   value={commitMessage}
                   onChange={(event) => changeCommitMessage(event.target.value)}
                   onKeyDown={(event) => {
@@ -2932,161 +3087,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                     onClick={() => void commitChanges()}
                     disabled={committing || changingStatus || !canCommit}
                   >
-                    {committing ? "Committing…" : amending ? "Amend commit" : "Commit staged changes"}
+                    {committing ? "Committing…" : amending ? <>Amend<span className="unseen"> commit</span></> : <>Commit<span className="unseen"> staged changes</span></>}
                   </button>
                 ) : null}
                 {commitError && <p className="error-message" role="alert">{commitError}</p>}
               </section>}
-              {repository.status.truncated && (
-                <p className="status-truncated" role="status">Change list is truncated at 512 KiB.</p>
-              )}
-              {statusError && <p className="error-message" role="alert">{statusError}</p>}
-              {revealError && <p className="error-message" role="alert">{revealError}</p>}
-              <div className="status-panels">
-                {(settings.swap_status_panes || attention ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const).map((group) => {
-                  const entries = group === "unstaged" ? others : repository.status[group];
-                  const title = group === "staged" ? "Staged" : "Unstaged";
-                  const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
-                  const selectable = entries.filter(isPlainChange);
-                  const isSelected = (entry: StatusEntry) => fileSelection?.group === group && fileSelection.keys.has(fileKey(entry.path_bytes));
-                  const selected = selectable.filter(isSelected);
-                  const several = selected.length > 1;
-                  const discardable = (several ? selected : selectable).filter((entry) => isDiscardable(group, entry));
-                  // Files that the filter or a folded folder hides are acted on with the others: the labels say so.
-                  const list = localFiles[group];
-                  const rows = new Set(list.visible);
-                  const hidden = (several ? selected : selectable).some((entry) => !rows.has(entry));
-                  const included = hidden ? ", hidden ones included" : "";
-                  const nothingFound = list.total > 0 && !list.matches;
-                  const discardLabel = (several ? `Discard the changes of the selected files (${discardable.length})` : `Discard all ${group} changes`) + included;
-                  const { truncated } = repository.status;
-                  return (
-                    <section className={attention && !entries.length ? "status-pane status-pane-empty" : "status-pane"} aria-label={`${title} changes`} key={group}>
-                      {group === "unstaged" && attention && isAboutConflicts(operation) && (
-                        <Attention
-                          files={conflicts}
-                          hint={nextText(operation, repository.status.operation_actions, others.length)}
-                          resolved={seenConflicts.length - conflicts.length}
-                          busy={changingStatus || committing}
-                          onOpen={openConflict}
-                          onStage={(file) => void changeFiles("stage", [file])}
-                          onMenu={(event, file) => openMenu(event, file.path, localMenu("unstaged", { file, name: file.path, depth: 0 }, null))}
-                        />
-                      )}
-                      <div className="status-heading">
-                        <h2>{attention && group === "unstaged" ? "Changes not staged" : title} <span className="status-count">{entries.length}</span></h2>
-                        <span className="status-actions">
-                          <FileListButtons list={list} />
-                          {group === "unstaged" && stashable && (
-                            <button
-                              className="status-action"
-                              type="button"
-                              aria-label="Stash all changes"
-                              title={stashBlocked ?? "Stash all changes"}
-                              onClick={(event) => void changeStash("push", event.currentTarget)}
-                              disabled={branchBusy || !!stashBlocked}
-                            >
-                              <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true">
-                                <path d="M19 12v7H5v-7H3v7c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-7h-2zm-6 .67l2.59-2.58L17 11.5l-5 5-5-5 1.41-1.41L11 12.67V3h2z" />
-                              </svg>
-                            </button>
-                          )}
-                          <button
-                            className="status-action"
-                            type="button"
-                            aria-label={`${discardLabel}…`}
-                            title={discardBlocked ?? `${discardLabel}…`}
-                            onClick={() => askDiscard({ action: group, entries: discardable, all: !several && truncated })}
-                            disabled={changingStatus || committing || !!discardBlocked || !(discardable.length || (truncated && !several)) || nothingFound}
-                          >
-                            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-                              <path d="M6 2.5 2.5 6 6 9.5M2.5 6H10a3.75 3.75 0 0 1 0 7.5H6.5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-                            </svg>
-                          </button>
-                          <button
-                            className="status-action"
-                            type="button"
-                            title={hidden ? `${verb} ${several ? "the selected files" : "all changes"}${included}` : undefined}
-                            onClick={() => void changeFiles(action, several ? selected : selectable, !several)}
-                            disabled={changingStatus || committing || !(selectable.length || truncated) || nothingFound}
-                          >
-                            {several ? `${verb} ${selected.length} files` : `${verb} all${hidden && !truncated ? ` ${selectable.length}` : ""}`}
-                          </button>
-                        </span>
-                      </div>
-                      {entries.length ? (
-                        <ChangedFiles
-                          list={list}
-                          isSelected={isSelected}
-                          folderActions={(folder) => (
-                            <FolderButtons
-                              folder={folder}
-                              files={folder.files.filter(isPlainChange)}
-                              verb={verb}
-                              truncated={truncated}
-                              busy={changingStatus || committing}
-                              onChange={(files) => void changeFiles(action, files, folder)}
-                              onReveal={() => void revealInFileManager(folder.folder, folderBytes(folder))}
-                            />
-                          )}
-                          onMenu={(event, row) => openMenu(event, "file" in row ? row.file.path : row.folder, localMenu(group, row, several && "file" in row && isSelected(row.file) ? selected : null))}
-                        >
-                          {(entry, name) => (
-                            <>
-                              <FileKind kind={entry.kind} tree={list.tree} />
-                              <button
-                                id={`diff-${group}-${fileKey(entry.path_bytes)}`}
-                                className="commit-target-button status-file"
-                                type="button"
-                                aria-label={`View diff for ${entry.path}`}
-                                aria-pressed={isSelected(entry)}
-                                title={entry.path}
-                                onClick={({ ctrlKey, metaKey, shiftKey }) => {
-                                  if (ctrlKey || metaKey || shiftKey) {
-                                    const keys = (files: StatusEntry[]) => files.map(({ path_bytes }) => fileKey(path_bytes));
-                                    const shown = keys(list.visible.filter(isPlainChange));
-                                    setFileSelection((current) => selectFile(current, group, keys(selectable), fileKey(entry.path_bytes), shiftKey, shown));
-                                  } else void openFile(entry, group);
-                                }}
-                              >
-                                <code>{name}</code>
-                              </button>
-                              <span className="status-actions">
-                                <FileHistoryButtons path={entry.path} {...localFileHistory(entry)} />
-                                <RevealButton path={entry.path} onReveal={() => void revealInFileManager(entry.path, entry.path_bytes)} />
-                                {group === "staged" ? (
-                                  <button
-                                    data-group={group}
-                                    className="status-action"
-                                    type="button"
-                                    aria-label={`Unstage ${entry.path}`}
-                                    onClick={() => void changeFiles("unstage", [entry])}
-                                    disabled={changingStatus || committing}
-                                  >
-                                    Unstage
-                                  </button>
-                                ) : (
-                                  <button
-                                    data-group={group}
-                                    className="status-action"
-                                    type="button"
-                                    aria-label={`${entry.kind === "conflicting" ? "Stage resolution for" : "Stage"} ${entry.path}`}
-                                    title={stageBlocker(entry)}
-                                    onClick={() => void changeFiles("stage", [entry])}
-                                    disabled={changingStatus || committing || !!stageBlocker(entry)}
-                                  >
-                                    {entry.kind === "conflicting" ? "Stage resolution" : "Stage"}
-                                  </button>
-                                )}
-                              </span>
-                            </>
-                          )}
-                        </ChangedFiles>
-                      ) : <p className="muted">No changes.</p>}
-                    </section>
-                  );
-                })}
-              </div>
             </aside>}
           </div>
         </section>
@@ -3396,6 +3401,7 @@ function App() {
   const [statusLine, setStatusLine] = useState<HTMLElement | null>(null);
   const [bottomBar, setBottomBar] = useState<HTMLElement | null>(null);
   const [tabs, setTabs] = useState<Tabs | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // As the last change left them: another one can come before they are drawn.
   const tabsRef = useRef<Tabs | null>(null);
   const [host] = useState<TabHost>(() => ({
@@ -3412,6 +3418,7 @@ function App() {
       flushSync(() => change((tabs) => openTab(tabs)));
       host.pages.get(tabsRef.current!.selected)?.clone();
     },
+    settings: () => setSettingsOpen(true),
   }));
   const title = nameOf(tabs?.list.find(({ id }) => id === tabs.selected)?.path ?? null);
 
@@ -3439,6 +3446,12 @@ function App() {
 
   const say = (text: string) => host.pages.get(tabsRef.current?.selected ?? 0)?.say(text);
 
+  function closeSettings() {
+    flushSync(() => setSettingsOpen(false));
+    // The button that opened them can be gone: its page showed the repository that it was opening.
+    if (document.activeElement === document.body) document.getElementById("open-settings")?.focus();
+  }
+
   useEffect(() => {
     void invoke<string | null>("folder_argument").catch(() => null).then((folder) => {
       if (tabsRef.current) return; // React runs effects twice in development
@@ -3447,7 +3460,7 @@ function App() {
     });
     function handleKey(event: globalThis.KeyboardEvent) {
       const { key, ctrlKey, metaKey, shiftKey, altKey, repeat } = event;
-      if (shortcutOf(event) === "settings" && !document.querySelector("dialog[open]")) return document.getElementById("open-settings")?.click();
+      if (shortcutOf(event) === "settings" && !document.querySelector("dialog[open]")) return setSettingsOpen(true);
       const command = (ctrlKey || metaKey) && !shiftKey && !altKey ? key.toLowerCase() : "";
       // Option and an arrow move by a word on macOS.
       const arrows = altKey && !ctrlKey && !metaKey && !shiftKey && !navigator.platform.startsWith("Mac");
@@ -3497,6 +3510,7 @@ function App() {
       </header>
       {/* The first dialog of the document: Escape answers the first one that is open, and this one opens above the others. */}
       <Credentials />
+      {settingsOpen && <SettingsDialog onSaved={() => say("Settings saved")} onClose={closeSettings} />}
       {/* In the order the tabs were made: a page that moves in the document loses the focus and how far it is scrolled. */}
       {tabs?.list.filter(({ seen }) => seen).sort((one, other) => one.id - other.id).map(({ id, path }) => (
         <TabPage id={id} shown={id === tabs.selected} key={id}>

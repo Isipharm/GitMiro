@@ -42,14 +42,15 @@ export function branchMenu(branch: Branch, head: Head, { busy, fetching, onActio
   ];
 }
 
-/** `onAmend`: only for the last commit, when nothing else is to commit. */
-export function commitMenu(commit: Commit, head: Head, { busy, fetching, onAmend, onAction, onTag, onCopy }: Busy & {
+/** `shown`: what has a button next to the menu. `onAmend`: only for the last commit, when nothing else is to commit. */
+export function commitMenu(commit: Commit, head: Head, { busy, fetching, shown = [], onAmend, onAction, onTag, onCopy }: Busy & {
+  shown?: BranchAction[];
   onAmend?: Run;
   onAction: (action: BranchAction, opener: HTMLElement) => void;
   onTag: Run;
   onCopy: Run;
 }): MenuGroups {
-  const entry = (action: BranchAction, danger = false) => ({
+  const entry = (action: BranchAction, danger = false) => !shown.includes(action) && ({
     label: `${ACTION_LABELS[action]}…`,
     danger,
     blocked: commitBlocker(action, commit, head) ?? busy,
