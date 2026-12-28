@@ -4,9 +4,9 @@
 //!
 //! Read only: one `rev-parse --git-path` resolves every state path (per worktree, whatever `.git` is; kept while
 //! that `.git` stays the same), the files are read directly with a size limit, and at most one `cat-file --batch`
-//! checks the object ids they name. Nothing is written, repaired or removed; no editor, hook, network or lazy fetch
-//! can run. A state that cannot be read or does not hold together is reported as `Unknown` or `Ambiguous`, never as
-//! `None`.
+//! checks the object ids they name (another one gives the subjects of the commits of a rebase). Nothing is written,
+//! repaired or removed; no editor, hook, network or lazy fetch can run. A state that cannot be read or does not hold
+//! together is reported as `Unknown` or `Ambiguous`, never as `None`.
 
 use crate::{
     Collect, MAX_HISTORY_REFS_BYTES, execute, execute_ok, git_in, is_object_id, stderr_text,
@@ -57,6 +57,9 @@ const SMALL: u64 = 4 * 1024;
 /// `MERGE_HEAD` of an octopus merge, `done`, `git-rebase-todo`, `sequencer/todo`.
 const LIST: u64 = 4 * 1024 * 1024;
 const MESSAGE: u64 = 1024 * 1024;
+/// How many commits of a rebase are told, around the one where it is.
+// ponytail: the page says how many others there are; it asks for them the day someone replays that many and looks for one.
+const TOLD: usize = 200;
 
 /// In the state of a rebase, by GitMiro: some of its messages have lines that start with `#`. Git takes them for comments, and
 /// removes them from a message that it puts together or commits after a stop, unless its comments start with something else:
@@ -377,6 +380,28 @@ pub(crate) enum RebaseStop {
     Other,
 }
 
+/// A commit that a rebase makes again.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Replayed {
+    /// Its command in the list of the rebase, long form.
+    pub(crate) command: &'static str,
+    /// `None` for a merge made without a model.
+    pub(crate) id: Option<String>,
+    pub(crate) subject: Option<String>,
+}
+
+/// How far a rebase is (issue #111), in commits: the other commands of its list do not count.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Progress {
+    pub(crate) total: usize,
+    pub(crate) done: usize,
+    /// At the commit after those that are done, not between two commits.
+    pub(crate) stopped: bool,
+    /// How many commits come before those told.
+    pub(crate) first: usize,
+    pub(crate) commits: Vec<Replayed>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct Rebase {
     pub(crate) backend: Backend,
@@ -385,6 +410,8 @@ pub(crate) struct Rebase {
     pub(crate) onto: CommitRef,
     pub(crate) orig_head: String,
     pub(crate) step: Option<Step>,
+    /// Merge backend only: the other one names no commit but the current one.
+    pub(crate) progress: Option<Progress>,
     /// The todo command of the current step (merge backend), as Git wrote it in `done`, long form.
     pub(crate) command: Option<String>,
     /// The commit of the current step.
@@ -746,20 +773,66 @@ pub(crate) fn command_name(word: &str) -> Option<&'static str> {
         .map(|(_, long)| long)
 }
 
-/// `(command, commit id)` of the last step in `rebase-merge/done`.
-fn current_step(raw: &Raw) -> Result<(Option<&'static str>, Option<String>), String> {
-    let Some(done) = file(raw, "rebase-merge/done")? else {
-        return Ok((None, None));
-    };
-    let Some(line) = commands(done).last() else {
-        return Ok((None, None));
-    };
+/// `(command, commit id)` of a line of the list of a rebase.
+fn todo_line(line: &str) -> (Option<&'static str>, Option<String>) {
     let line = line.split('#').next().unwrap_or_default();
     let mut words = line.split_whitespace();
     let command = words.next().and_then(command_name);
     // `pick <id>`, `fixup -C <id>`, `merge -C <id> <label>`: the first full object id after the command.
     let id = words.find(|word| is_object_id(word)).map(str::to_owned);
-    Ok((command, id))
+    (command, id)
+}
+
+/// `(command, commit id)` of the last step in `rebase-merge/done`.
+fn current_step(raw: &Raw) -> Result<(Option<&'static str>, Option<String>), String> {
+    let Some(done) = file(raw, "rebase-merge/done")? else {
+        return Ok((None, None));
+    };
+    Ok(commands(done).last().map(todo_line).unwrap_or_default())
+}
+
+/// What `done` and `git-rebase-todo` say of the commits. `None` rather than an error: the operation is known without it.
+fn progress(root: &Path, raw: &Raw) -> Option<Progress> {
+    let read = |name| -> Vec<_> {
+        let bytes = file(raw, name).ok().flatten().unwrap_or_default();
+        commands(bytes).collect()
+    };
+    let replayed = |line: &&str| {
+        let (command, id) = todo_line(line);
+        let command = command?;
+        ["pick", "reword", "edit", "squash", "fixup", "merge"]
+            .contains(&command)
+            .then_some(Replayed {
+                command,
+                id,
+                subject: None,
+            })
+    };
+    let made = read("rebase-merge/done");
+    let left = read("rebase-merge/git-rebase-todo");
+    // Git puts a command that it could not start back in its list, and leaves it in `done`.
+    let again = !made.is_empty() && made.last() == left.first();
+    let left = &left[usize::from(again)..];
+    let stopped = made.last().and_then(replayed).is_some();
+    let done = made.iter().filter_map(replayed).count() - usize::from(stopped);
+    let first = done.saturating_sub(TOLD / 2);
+    let all = || made.iter().chain(left).filter_map(replayed);
+    let mut commits: Vec<_> = all().skip(first).take(TOLD).collect();
+    let ids: Vec<_> = commits.iter().filter_map(|told| told.id.clone()).collect();
+    if let Ok((_, subjects)) = self::commits(root, &ids) {
+        for told in &mut commits {
+            let subject = told.id.as_ref().and_then(|id| subjects.get(id));
+            told.subject = subject.cloned().flatten();
+        }
+    }
+    let total = all().count();
+    (total > 0).then_some(Progress {
+        total,
+        done,
+        stopped,
+        first,
+        commits,
+    })
 }
 
 fn no_commit(raw: &Raw) -> Result<bool, String> {
@@ -941,6 +1014,9 @@ fn classify(root: &Path, raw: &Raw, conflicts: bool) -> Result<Operation, String
             onto,
             orig_head,
             step,
+            progress: (backend == Backend::Merge)
+                .then(|| progress(root, raw))
+                .flatten(),
             command: command.map(str::to_owned),
             current,
             stop,

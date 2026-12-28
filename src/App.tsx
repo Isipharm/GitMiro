@@ -21,6 +21,7 @@ import { cloneDestination, cloneFolderName } from "./clone";
 import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict-blocks";
 import { ConflictResolver } from "./ConflictResolver";
 import { Attention, ConflictedFiles, useSeenConflicts } from "./Conflicts";
+import { RebaseProgress } from "./RebaseSteps";
 import { type Menu, ContextMenu } from "./ContextMenu";
 import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
 import { Credentials } from "./CredentialDialog";
@@ -434,6 +435,10 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const seenConflicts = useSeenConflicts(JSON.stringify([repository?.path, operationKey(operation)]), stopped ? operation.conflicts : []);
   const attention = stopped && !historyTargetCommit;
   const resolving = attention && !!selectedDiff && seenConflicts.length > 0;
+  // The steps of a rebase take the place of the history and of the side panel, unless the user asked for those (`orig_head`).
+  const [historyAsked, setHistoryAsked] = useState<string | null>(null);
+  const rebaseProgress = operation.kind === "rebase" ? operation.progress : null;
+  const stepsShown = attention && !selectedDiff && !!rebaseProgress && operation.kind === "rebase" && historyAsked !== operation.orig_head;
   // At an identified edit stop an amend is the only commit: no box to tick.
   const amending = compose.mode === "amend" || (isAmend && compose.mode === "commit");
   const [committing, setCommitting] = useState(false);
@@ -2381,7 +2386,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             />
           )}
           <div
-            className={["repository-layout", fileHistory && "file-history-open", resolving ? "operation-resolving" : attention && "operation-stopped"].filter(Boolean).join(" ")}
+            className={["repository-layout", fileHistory && "file-history-open", resolving ? "operation-resolving" : attention && "operation-stopped", stepsShown && "operation-steps"].filter(Boolean).join(" ")}
             style={{ "--left": `${paneWidths.left}px`, "--right": `${paneWidths.right}px` } as CSSProperties}
           >
             {resolving && (
@@ -2782,6 +2787,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 </div>
               ) : (
                 <>
+                  {rebaseProgress && operation.kind === "rebase" && (
+                    <RebaseProgress progress={rebaseProgress} shown={stepsShown} onShow={(show) => {
+                      setHistoryAsked(show ? null : operation.orig_head);
+                      if (show) selectCommit(null); // its details are where the steps have what is left to do
+                    }} />
+                  )}
                   <div className="commit-history-heading">
                     <h2>Commit history</h2>
                     <HistorySearch search={search} subject={repository.commits.find(({ id }) => id === search.search?.results[search.search.current]?.id)?.subject} />

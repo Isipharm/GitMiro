@@ -34,7 +34,7 @@ import {
   sideNames,
   sidesText,
   stopText,
-  stoppedCommits,
+  stoppedCommits, replayed,
 } from "../src/operations.ts";
 
 const A = "a".repeat(40);
@@ -427,4 +427,22 @@ test("credentials in a URL printed by a hook are masked", () => {
   assert.equal(maskUrls("push to https://user:s3cret@host/x.git failed"), "push to https://***@host/x.git failed");
   assert.equal(maskUrls("see https://host/a@b"), "see https://host/a@b");
   assert.doesNotMatch(outcomeView(outcome({ stderr: "ssh://bob:pw@host/r" })).output, /pw/);
+});
+
+test("a rebase that says which commits it makes again counts them, and not the other steps of its list", () => {
+  const commit = (command) => ({ command, id: A, subject: "s" });
+  const progress = { total: 4, done: 1, stopped: true, first: 0, commits: ["pick", "edit", "pick", "squash"].map(commit) };
+  const conflicted = rebase({ step: { number: 3, total: 9 }, progress, conflicts: [conflict("a.txt")] });
+  assert.match(stopText(conflicted, { staged: 0, unstaged: 0 }), /^Commit 2 of 4 stopped on a conflict\. /);
+  assert.deepEqual([0, 1, 2, 3].map((index) => replayed(progress, index)), [
+    { state: "done", text: "Applied" },
+    { state: "current", text: "Stopped here, waiting for you (edit)" },
+    { state: "waiting", text: "Waiting" },
+    { state: "waiting", text: "Waiting (squash)" },
+  ]);
+  // Stopped between two commits, and a list told from its second commit on.
+  assert.deepEqual([0, 1].map((index) => replayed({ ...progress, first: 1, stopped: false }, index).state), ["waiting", "waiting"]);
+  assert.match(nextText({ ...conflicted, conflicts: [] }, ["continue"], 0), /replays the next commit/);
+  const last = { ...progress, done: 3, stopped: true };
+  assert.match(nextText(rebase({ step: { number: 4, total: 9 }, progress: last }), ["continue"], 0), /finishes the operation/);
 });

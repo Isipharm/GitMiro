@@ -6,12 +6,22 @@ import { type Branches, type GitReference, type Head, type Invoke, shortId } fro
 export type CommitRef = { id: string; subject: string | null };
 export type Step = { number: number; total: number };
 export type RebaseStop = "conflict" | "edit" | "uncommitted" | "other";
+/** How far a rebase is, in commits. `commits`: those around where it is, after the `first` ones; `stopped`: at the one that follows
+ * those that are `done`, not between two of them. */
+export type Progress = {
+  total: number;
+  done: number;
+  stopped: boolean;
+  first: number;
+  commits: { command: string; id: string | null; subject: string | null }[];
+};
 export type Rebase = {
   backend: "merge" | "apply";
   branch: string | null;
   onto: CommitRef;
   orig_head: string;
   step: Step | null;
+  progress: Progress | null;
   command: string | null;
   current: CommitRef | null;
   stop: RebaseStop;
@@ -178,6 +188,18 @@ export function progressText(state: OperationState): string | null {
 
 export const conflictCount = (state: OperationState) => plural(state.conflicts.length, "conflict");
 
+/** The commit that a rebase is at. Git's own steps are also the other commands of its list. */
+const rebaseStep = ({ progress, step }: Rebase): Step | null => progress ? { number: progress.done + Number(progress.stopped), total: progress.total } : step;
+
+/** What becomes of the commit at this place of a rebase, and how the page says it. */
+export function replayed({ done, stopped, first, commits }: Progress, index: number): { state: "done" | "current" | "waiting"; text: string } {
+  const place = first + index;
+  const state = place < done ? "done" : stopped && place === done ? "current" : "waiting";
+  const { command } = commits[index];
+  const text = { done: "Applied", current: "Stopped here, waiting for you", waiting: "Waiting" }[state];
+  return { state, text: command === "pick" ? text : `${text} (${command})` };
+}
+
 /** The commits the operation is about at this stop (several for an octopus merge). */
 export function stoppedCommits(state: OperationState): CommitRef[] {
   if (state.kind === "merge") return state.heads;
@@ -209,7 +231,8 @@ export function stopText(state: OperationState, { staged, unstaged }: { staged: 
   const count = state.conflicts.length;
   if (count) {
     const progress = progressText(state);
-    const step = state.kind === "rebase" && state.step ? `Commit ${state.step.number} of ${state.step.total} stopped on a conflict. ` : progress ? `${progress}. ` : "";
+    const at = state.kind === "rebase" ? rebaseStep(state) : null;
+    const step = at ? `Commit ${at.number} of ${at.total} stopped on a conflict. ` : progress ? `${progress}. ` : "";
     const files = count === 1 ? "1 file still has conflicts. Resolve it" : `${count} files still have conflicts. Resolve them`;
     return `${step}${files}, then continue the ${operationName(state)}.`;
   }
@@ -233,7 +256,8 @@ export function stopText(state: OperationState, { staged, unstaged }: { staged: 
 /** Under the files in conflict: what comes once they are resolved. Nothing when GitMiro cannot continue. */
 export function nextText(state: OperationState, offered: Action[], unstaged: number): string | null {
   if (!offered.includes("continue")) return null;
-  const goesOn = state.kind === "rebase" ? state.step?.number !== state.step?.total || !state.step
+  const at = state.kind === "rebase" ? rebaseStep(state) : null;
+  const goesOn = state.kind === "rebase" ? at?.number !== at?.total || !at
     : (state.kind === "cherry_pick" || state.kind === "revert") && state.sequence && state.remaining !== 1;
   const next = `Continue ${goesOn ? "replays the next commit" : "finishes the operation"}.`;
   if (state.conflicts.length) return `Fixing the conflict stages the file. Then ${next}`;

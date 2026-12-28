@@ -274,6 +274,12 @@ fn rebase_merge_backend_in_conflict() {
     assert_eq!(rebase.current, Some(commit(&repo, "topic~1", "topic: a3")));
     assert_eq!(rebase.stop, RebaseStop::Conflict);
     assert_eq!(rebase.head_moved, None);
+    let commits = [
+        ("pick", "topic~2", "topic: add x"),
+        ("pick", "topic~1", "topic: a3"),
+        ("pick", "topic", "topic: add y"),
+    ];
+    assert_eq!(progress(&state), (3, 1, true, told(&repo, &commits)));
     assert!(rebase.message.as_deref().unwrap().starts_with("topic: a3"));
     assert!(!rebase.autostash && !rebase.update_refs && !rebase.merge_step);
     assert!(state.notice_only.is_none() && !crate::regression_tests::merging(&status(&repo)));
@@ -330,6 +336,7 @@ fn rebase_apply_backend_in_conflict() {
         (rebase.stop, rebase.command.as_deref()),
         (RebaseStop::Conflict, None)
     );
+    assert_eq!(rebase.progress, None);
     assert_eq!(codes(&state), [("a.txt", ConflictCode::UU)]);
 }
 
@@ -359,6 +366,85 @@ fn rebase_edit_stop() {
     let state = self::state(&repo);
     assert_eq!(self::rebase(&state).stop, RebaseStop::Edit);
     assert_eq!(self::rebase(&state).head_moved, Some(true));
+}
+
+/// `(total, done, stopped, commits)`, all of them told.
+fn progress(state: &OperationState) -> (usize, usize, bool, Vec<Replayed>) {
+    let progress = rebase(state).progress.clone().unwrap();
+    assert_eq!(progress.first, 0);
+    let Progress {
+        total,
+        done,
+        stopped,
+        commits,
+        ..
+    } = progress;
+    (total, done, stopped, commits)
+}
+
+fn told(repo: &TempRepo, commits: &[(&'static str, &str, &str)]) -> Vec<Replayed> {
+    let told = |(command, revision, subject): &(&'static str, &str, &str)| Replayed {
+        command,
+        id: Some(id(repo, revision)),
+        subject: Some((*subject).to_owned()),
+    };
+    commits.iter().map(told).collect()
+}
+
+/// Issue #111: only the commits count, wherever the rebase is stopped.
+#[test]
+fn rebase_progress_counts_the_commits() {
+    let repo = fx();
+    repo.git(&["switch", "--quiet", "topic"]);
+    let list = "sed -i -e 's/^pick/fixup -C/;1s/^fixup -C/pick/;2s/^fixup -C/drop/;1a break'";
+    stop(
+        &repo,
+        &[("GIT_SEQUENCE_EDITOR", list)],
+        &["rebase", "-i", "side"],
+    );
+    let commits = [
+        ("pick", "topic~2", "topic: add x"),
+        ("fixup", "topic", "topic: add y"),
+    ];
+    assert_eq!(
+        progress(&state(&repo)),
+        (2, 1, false, told(&repo, &commits))
+    );
+
+    let read = |made: &str, left: &str| {
+        let file = |name: &str, text: &str| {
+            let bytes = text.replace("<id>", &id(&repo, "topic")).into_bytes();
+            (format!("rebase-merge/{name}"), Ok(Entry::File(bytes)))
+        };
+        super::progress(
+            &repo.path,
+            &Raw::from([file("done", made), file("git-rebase-todo", left)]),
+        )
+    };
+    let counts = |made: &str, left: &str| {
+        let progress = read(made, left).unwrap();
+        (progress.total, progress.done, progress.stopped)
+    };
+    // The step that could not start is in both files.
+    assert_eq!(
+        counts("pick <id>\nexec x\nfixup <id>\n", "fixup <id>\npick <id>\n"),
+        (3, 1, true)
+    );
+    assert_eq!(
+        counts("", "label onto\nmerge side # Merge\n"),
+        (1, 0, false)
+    );
+    assert_eq!(read("", "noop\n"), None);
+    // A long one is told around its stop, and what is not a commit here has no subject.
+    let long = read(
+        &"pick <id>\n".repeat(500),
+        &format!("edit {}\n", "1".repeat(40)).repeat(500),
+    )
+    .unwrap();
+    assert_eq!((long.total, long.done, long.first), (1000, 499, 399));
+    assert_eq!(long.commits.len(), TOLD);
+    let subject = |at: usize| long.commits[at].subject.as_deref();
+    assert_eq!((subject(100), subject(101)), (Some("topic: add y"), None));
 }
 
 #[test]

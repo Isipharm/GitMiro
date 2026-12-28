@@ -10,8 +10,15 @@
   grid-template-columns: min(300px, 32%) minmax(0, 1fr);
 }
 
+/* The steps of a rebase take the place of the side panel and of the history. */
+.operation-steps {
+  grid-template-columns: minmax(0, 1fr) min(372px, 40%);
+}
+
 .operation-stopped > .pane-edge-right,
-.operation-resolving > :is(.reference-sidebar, .status-column, .pane-edge) {
+.operation-resolving > :is(.reference-sidebar, .status-column, .pane-edge),
+.operation-steps > :is(.reference-sidebar, .pane-edge),
+.operation-steps > .history-panel > :is(.commit-history-heading, .commit-history, .load-more) {
   display: none;
 }
 
@@ -476,13 +483,152 @@
 
 .conflict-edit:focus-visible,
 .conflict-preview-lines:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-ink);
   outline-offset: -2px;
 }
 
 .conflict-confirm p {
   margin: 0 0 8px;
   font-size: 12px;
+}
+
+/* The commits that a rebase makes again, one under the other. */
+.rebase-progress {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 18px;
+  padding: 28px 40px 0;
+}
+
+.rebase-progress > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.rebase-progress progress {
+  overflow: hidden;
+  height: 4px;
+  min-width: 80px;
+  flex: 1;
+  border-radius: 2px;
+  appearance: none;
+}
+
+.rebase-progress ::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.rebase-progress ::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.rebase-progress > header > span {
+  color: var(--ink-muted);
+  font: 11px var(--mono);
+}
+
+.rebase-progress .button {
+  min-height: 28px;
+}
+
+/* Above the history, once it is asked for. */
+.rebase-progress-line {
+  flex: none;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.rebase-progress ol {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rebase-progress li {
+  position: relative; /* for the line that goes to the next one */
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 3px 16px;
+  padding: 2px 0 22px;
+}
+
+.rebase-progress .replayed-others {
+  display: block;
+  padding: 0 0 14px 44px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.rebase-progress li:not(.replayed-others, :last-child)::before {
+  position: absolute;
+  inset: 28px auto 0 13px;
+  width: 2px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  content: "";
+}
+
+.replayed-mark {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  box-sizing: border-box;
+  grid-row: 1 / 3;
+  place-content: center;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+  font-weight: 700;
+}
+
+.replayed-mark:empty::before {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  content: "";
+}
+
+.replayed-done > .replayed-mark {
+  border-color: var(--success);
+  color: var(--surface-window);
+  background: var(--success);
+}
+
+.replayed-current > .replayed-mark {
+  border-color: var(--status-conflicting);
+  color: var(--status-conflicting);
+  background: color-mix(in srgb, var(--status-conflicting) 16%, transparent);
+}
+
+.replayed-subject {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.replayed-done > .replayed-subject,
+.replayed-text {
+  color: var(--ink-muted);
+}
+
+.replayed-current > .replayed-subject {
+  font-weight: 600;
+}
+
+.replayed-text {
+  font-size: 11px;
+}
+
+.replayed-current > .replayed-text {
+  color: var(--status-conflicting);
 }
 
 .rebase-steps {
@@ -883,10 +1029,22 @@
     flex-direction: column;
   }
 
+  /* With the steps of a rebase there is no side panel to put it under. */
+  .operation-steps {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) min(340px, 45%);
+  }
+
+  .operation-steps > :is(.history-panel, .status-column) {
+    grid-area: auto;
+  }
+
+  .rebase-progress:not(.rebase-progress-line) {
+    padding: 14px 18px 0;
+  }
+
   /* Beside another operation, the column stays under the history. It holds no message box, and its lists scroll. */
   .repository-view:has(.operation-banner) > :not(.operation-stopped) > .status-column {
     max-height: 132px;
-    padding-block: 8px;
   }
 
   .repository-view:has(.operation-banner) > :not(.operation-stopped) .status-pane {
