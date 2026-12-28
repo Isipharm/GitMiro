@@ -229,7 +229,7 @@
 }
 
 .settings-body > .error-message {
-  padding: 12px 40px;
+  margin: 0 40px 12px;
 }
 
 .settings-dialog footer {
@@ -754,6 +754,96 @@
 .quick-actions li[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
+}
+
+/* What the page says: a notification over the middle pane, 48 px above the bottom of the window. It takes no click. */
+.history-panel {
+  anchor-name: --middle;
+}
+
+.activity {
+  position: fixed;
+  z-index: 3; /* over the edges of the panes */
+  right: 8px;
+  right: calc(anchor(--middle right, 0px) + 8px);
+  bottom: 48px;
+  bottom: calc(anchor(--middle bottom, 29px) + 19px);
+  left: 8px;
+  left: calc(anchor(--middle left, 0px) + 8px);
+  display: grid;
+  justify-items: center;
+  margin: 0;
+  pointer-events: none;
+}
+
+.activity > span:not(.visually-hidden) {
+  display: grid;
+  max-width: 100%;
+  grid-template-columns: auto minmax(0, auto);
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px 2px 2px;
+  border: 2px solid color-mix(in srgb, var(--ink) 20%, var(--surface-window));
+  border-radius: 12px;
+  background: var(--surface-window);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  animation: notice 2s both; /* longer for a long one */
+}
+
+.activity .icon {
+  box-sizing: content-box;
+  height: auto;
+  align-self: stretch;
+  padding: 4px;
+  border-radius: 10px 0 0 10px;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+/* What is running shows for as long as it does, unless it is soon over. */
+.activity > .running:not(.visually-hidden) {
+  width: 360px;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px 12px;
+  padding: 14px 16px;
+  font-weight: 600;
+  animation: running 0.15s 0.3s both;
+}
+
+.activity .running .icon {
+  padding: 0;
+  color: var(--accent-ink);
+  background: none;
+}
+
+.activity .running::after {
+  grid-column: 1 / -1;
+  content: "";
+}
+
+/* The dialog says it. */
+.app-shell:has(dialog[open]) .activity > .running:not(.visually-hidden) {
+  opacity: 0;
+  animation: none;
+}
+
+@keyframes notice {
+  from,
+  to {
+    opacity: 0;
+  }
+
+  5%,
+  92% {
+    opacity: 1;
+  }
+}
+
+@keyframes running {
+  from {
+    opacity: 0;
+  }
 }
 
 .updates-changes {

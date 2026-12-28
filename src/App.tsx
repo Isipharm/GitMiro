@@ -10,7 +10,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type CSSProperties, type MouseEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createAutoRefresh, keepInPlace, nextFocus, trackHold } from "./auto-refresh";
 import { type FolderRow, type Row, folderBytes, holds } from "./changed-files";
@@ -86,6 +86,7 @@ import { type Commands, Toolbar } from "./Toolbar";
 import { Updates } from "./UpdateCheck";
 import { WindowButtons } from "./WindowButtons";
 import type { CheckoutPreparation } from "./tag-actions";
+import { Notice, SILENCE, type Words, nextActivity } from "./Notice";
 import { type MenuGroups, type MenuItem, branchMenu, commitFileMenu, commitMenu, copyPaths, fileMenu, systemPath } from "./menus";
 import {
   type FetchPrompt,
@@ -359,8 +360,8 @@ type TabHost = {
 
 /**
  * The page of a tab: its repository, the same for as long as the tab lasts, or the welcome page until there is one. It opens
- * `start` first. Only the page `shown` is in the document, and has a place in the two bars of the window: `statusLine`, where it
- * says what it does, and `bottomBar`; the others wait.
+ * `start` first. Only the page `shown` is in the document, and has two places in the window: `statusLine`, where it says what it
+ * does, and one in the `bottomBar`; the others wait.
  */
 const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine, bottomBar, recentRepositories, setRecentRepositories, tabs }: {
   id: number;
@@ -429,7 +430,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [cloning, setCloning] = useState(false);
   const [cloneError, setCloneError] = useState<string | null>(null);
   // What the last operation is doing or did, announced politely; errors use their own role="alert" messages.
-  const [activity, setActivity] = useState("");
+  const [activity, setActivity] = useReducer(nextActivity, SILENCE);
   const selectedDiffRef = useRef<typeof selectedDiff>(null);
   const openingRef = useRef(false);
   const loadingMoreRef = useRef(false);
@@ -777,8 +778,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       if (!starting) setActivity(`Opening ${chosen}…`);
       if (create) await invoke("init_repository", { path: chosen });
       const opened = await invoke<RepositorySummary>("open_repository", { path: chosen });
-      if (!tabs.hold(id, opened.path)) return;
-      if (!starting) setActivity(`Opened ${opened.name} on ${opened.branch}`);
+      if (!tabs.hold(id, opened.path)) return void setActivity("");
+      if (!starting) setActivity({ quiet: `Opened ${opened.name} on ${opened.branch}` });
       // During an operation the draft on disk is a message Git wrote for one of its commits, not the user's.
       const mode = composer(opened.status.operation, []).mode;
       setCommitMessage(mode === "commit" ? opened.commit.draft : mode === "amend" ? amendMessage(opened.commit) : "");
@@ -883,7 +884,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       // Opening another repository is blocked while committing; still never let a late result replace the visible one.
       if (repositoryPathRef.current !== targetPath) return;
       showSummary(updated);
-      setActivity(`${amending ? "Amended" : "Committed"} ${updated.history_head?.slice(0, 7) ?? ""} on ${updated.branch}`);
+      setActivity({ quiet: `${amending ? "Amended" : "Committed"} ${updated.history_head?.slice(0, 7) ?? ""} on ${updated.branch}` });
       setCommitMessage(updated.commit.draft);
       setIdentityPrompt(null);
       void loadBranches(targetPath); // the branch moved: its ahead/behind did too
@@ -1395,7 +1396,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     fetchingRef.current = true;
     setFetchRun(run);
     setFetchPrompt(null);
-    setActivity(prompt.remote === null ? "Fetching every remote…" : `Fetching ${prompt.remote}…`);
+    setActivity({ quiet: prompt.remote === null ? "Fetching every remote…" : `Fetching ${prompt.remote}…` });
     focusTargetRef.current = () => document.getElementById("fetch-cancel");
     const update = (change: (shown: FetchRun) => FetchRun | null) =>
       setFetchRun((shown) => shown?.operationId === run.operationId ? change(shown) : shown);
@@ -1458,7 +1459,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const run = fetchRun;
     if (!run || !isRunning(run) || run.cancelling) return;
     setFetchRun({ ...run, cancelling: true });
-    setActivity("Cancelling the fetch…");
+    setActivity({ quiet: "Cancelling the fetch…" });
     void invoke("cancel_fetch", { operationId: run.operationId }).catch(() => {
       // A cancel that cannot be sent leaves the fetch running: Cancel is offered again.
       setFetchRun((shown) => shown?.operationId === run.operationId ? { ...shown, cancelling: false } : shown);
@@ -1888,11 +1889,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     loadingMoreRef.current = true;
     setLoadingMore(true);
     setError(null);
-    setActivity("Loading older commits…");
+    setActivity({ quiet: "Loading older commits…" });
     try {
       const page = await readNextPage(repository, until);
       if (requestId === historyRequestRef.current) {
-        setActivity(`Loaded ${page.commits.length} older commits`);
+        setActivity({ quiet: `Loaded ${page.commits.length} older commits` });
         setRepository((current) => current?.path === repository.path && current.history_head === repository.history_head
           ? withPage(current, page) : current);
       }
@@ -1980,7 +1981,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // The same function for every render, for `CommitRow`: `selectCommit` only uses refs and setters.
   const showCommit = useCallback((id: string) => {
     selectCommit(id);
-    setActivity(`Showing commit ${id.slice(0, 7)}`);
+    setActivity({ quiet: `Showing commit ${id.slice(0, 7)}` });
   }, []);
 
   function backToHistory() {
@@ -2139,7 +2140,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     args: Record<string, unknown>,
     files: number[][],
     nextGroup: StatusGroup,
-    [running, done]: [string, string],
+    [running, done]: [string, Words],
     focusTarget: () => HTMLElement | null | undefined,
     { onDone, onError }: { onDone?: () => void; onError?: (message: string) => void } = {},
   ) {
@@ -2187,7 +2188,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const index = all ? 0 : localFiles[group].visible.findIndex((entry) => samePathBytes(entry.path_bytes, files[0]));
     const targetPath = repository?.path;
     let failure = null as string | null;
-    await changeStatus(command, { action, files: folder ? { folder: folderBytes(folder) } : all ? "all" : { listed: files } }, files, next, [`${running} ${what}…`, `${done} ${what}`], () => {
+    await changeStatus(command, { action, files: folder ? { folder: folderBytes(folder) } : all ? "all" : { listed: files } }, files, next, [`${running} ${what}…`, command === "discard_status_entries" ? `${done} ${what}` : { quiet: `${done} ${what}` }], () => {
       // The entry leaves its list: keep the focus on the same row of that list, which now holds the next entry. After
       // several, the message box takes it: a second Enter must not act on the files that are left.
       if (all || entries.length > 1) return null;
@@ -2316,7 +2317,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   return (
     <>
-      {shown && statusLine && createPortal(<span title={activity}>{activity}</span>, statusLine)}
+      <Notice activity={activity} place={shown ? statusLine : null} />
       {shown && bottomBar && repository && createPortal(
         <BottomBar {...identityInUse(repository.commit)} onAuthor={() => void openBarWindow("author")} onActions={() => setBarWindow("actions")} />,
         bottomBar,
@@ -2534,7 +2535,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   setHistoryFilter("");
                   selectCommit(commitId);
                   if (repository.commits.some((commit) => commit.id === commitId)) {
-                    setActivity(`Showing tag target commit ${commitId}`);
+                    setActivity({ quiet: `Showing tag target commit ${commitId}` });
                   } else {
                     setActivity(`Tag target ${commitId} is outside the loaded history; load older commits to find it`);
                   }
@@ -2554,7 +2555,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 blocked={nothingToStash}
                 onSelect={(stash) => {
                   selectCommit(stash?.id ?? null);
-                  setActivity(stash ? `Showing stash ${stash.message}` : "");
+                  setActivity(stash ? { quiet: `Showing stash ${stash.message}` } : "");
                 }}
                 onStash={openStashDialog}
                 onMenu={(event, stash) => openMenu(event, stash.message, stashMenu(stash))}
@@ -3167,7 +3168,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         <BranchDialog
           prompt={branchPrompt}
           busy={changingStatus || committing}
-          progress={activity}
+          progress={activity.text}
           onChange={(change) => setBranchPrompt({ ...branchPrompt, ...change })}
           onCancel={cancelBranchAction}
           onConfirm={() => void confirmBranchAction()}
@@ -3195,7 +3196,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         <RemoteDialog
           prompt={remotePrompt}
           busy={changingStatus || committing}
-          progress={activity}
+          progress={activity.text}
           onChange={(change) => setRemotePrompt({ ...remotePrompt, ...change })}
           onCancel={() => closeDialog(setRemotePrompt, remoteOpenerRef)}
           onConfirm={() => void confirmRemoteAction()}
@@ -3482,9 +3483,9 @@ function App() {
       ))}
       <footer className="bottom-bar">
         <div className="bottom-bar-page" ref={setBottomBar} />
-        <p className="activity" role="status" ref={setStatusLine} />
         <Updates />
       </footer>
+      <p className="activity" role="status" ref={setStatusLine} />
     </main>
   );
 }

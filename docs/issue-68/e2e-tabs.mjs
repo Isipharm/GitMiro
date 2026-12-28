@@ -314,7 +314,7 @@ async function manyGroup() {
   check("the wheel scrolls the tabs", await ev("return document.querySelector('.tab-bar').scrollLeft") > 0 && await tabs().then((shown) => shown.startsWith("[other]")));
 }
 
-/** What is the window's, whatever its page does (issue #108): the settings, the messages of the bottom bar and the buttons. */
+/** What is the window's, whatever its page does (issue #108): the settings, the messages and the buttons. */
 async function frameGroup() {
   const one = make("one"), two = make("two"), SETTINGS = "document.getElementById('open-settings')", DIALOG_OPEN = "document.querySelector('.settings-dialog')?.open===true";
   await welcome(one, two);
@@ -327,7 +327,9 @@ async function frameGroup() {
   check("then the focus is on the button of the page that came, and the colors are back", await focusOn("open-settings") && await ev("return document.documentElement.dataset.theme") !== "light");
 
   await cdp("Emulation.setDeviceMetricsOverride", { width: 400, height: 280, deviceScaleFactor: 2, mobile: false }); await sleep(200);
-  check("in a small window the messages keep their room: the author gives way", await ev("const bar=document.querySelector('.bottom-bar');return document.querySelector('.activity').getBoundingClientRect().width>=150&&bar.scrollWidth<=bar.clientWidth"));
+  await key("F5", "F5", 116);
+  check("in a small window a message is read whole, over neither the bar nor the edges", await said("Repository read again") && await ev("const box=document.querySelector('.activity span'),{left,top,right,bottom}=box.getBoundingClientRect();return getComputedStyle(box).clipPath==='none'&&left>=0&&top>=0&&right<=innerWidth&&bottom<=document.querySelector('.bottom-bar').getBoundingClientRect().top&&box.scrollWidth<=box.clientWidth&&box.scrollHeight<=box.clientHeight"));
+  check("the bar keeps its other buttons whole: the author gives way", await ev("const bar=document.querySelector('.bottom-bar');return bar.scrollWidth<=bar.clientWidth&&[...bar.querySelectorAll('button')].slice(1).every((button)=>button.scrollWidth<=button.clientWidth)"));
   await shot("bottom-bar-narrow"); await cdp("Emulation.clearDeviceMetricsOverride");
 
   await control("t"); await ev("window.changed=(opened)=>{opened.status.staged=null}"); await click(recent(two));
