@@ -342,7 +342,7 @@
   }
 }
 
-/* Without the colors of the application: the signs of a patch, and the box of the system. */
+/* Without the colors of the application: the signs of a patch, the box of the system, and its highlight on a choice. */
 @media (forced-colors: active) {
   .diff-sign {
     display: inline;
@@ -356,6 +356,12 @@
 
   .syntax-changed {
     text-decoration: underline;
+  }
+
+  .diff-choice label:has(:checked) {
+    color: HighlightText;
+    background: Highlight;
+    forced-color-adjust: none;
   }
 
   .diff-line input[type="checkbox"] {
