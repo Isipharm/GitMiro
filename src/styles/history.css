@@ -170,6 +170,7 @@
   padding-right: 4px;
   content-visibility: auto;
   contain-intrinsic-size: auto var(--commit-row);
+  overflow-clip-margin: 8px; /* or its round corners cut a lane at the edge of the graph */
 }
 
 .commit-list li > *,
