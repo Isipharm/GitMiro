@@ -6,9 +6,9 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGitServer } from "../gm112/git-server.mjs";
-import { DIALOG, STAGED, UNSTAGED, alerted, banner, box, button, cdp, check, clickOn as click, closed, commit, content, create, env, escape, ev, flat, focusOn, gainFocus, git, has, head, ipc, key, listed, listing, main, openRepository, run, said, shot, sleep, state, subjects, text, type, wait, work, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, alerted, banner, box, button, cdp, check, chooseOn, clickOn as click, closed, commit, content, create, env, escape, ev, flat, focusOn, gainFocus, git, has, head, ipc, key, listed, listing, main, menu, openMenu, openRepository, run, said, shot, sleep, state, subjects, text, type, wait, whyNot, work, write } from "../gm112/harness.mjs";
 
-const SIDE = "#submodules", DETAILS = `${SIDE} .branch-details`, PANEL = `${SIDE} .fetch-panel`;
+const SIDE = "#submodules", PANEL = `${SIDE} .fetch-panel`;
 const short = (id) => id.slice(0, 7);
 const name = (label) => `document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)})`;
 /** The submodules as the side panel shows them: the path, then its state. */
@@ -17,8 +17,10 @@ const lists = async (expected) => await wait(`[...document.querySelectorAll('${S
 /** The staged changes follow once the page has read the repository again. */
 const staged = (expected) => wait(`${listing(STAGED)}===${JSON.stringify(expected)}`, 20000);
 const item = (path) => `[...document.querySelectorAll('${SIDE} .reference-item')].find((item)=>item.querySelector('.reference-name').textContent===${JSON.stringify(path)})`;
-const select = async (path) => { await wait(item(path)); if (await ev(`return ${item(path)}.getAttribute('aria-expanded')`) === "false") await click(item(path)); };
-const act = (label) => button(DETAILS, label);
+/** From the menu of its row. */
+const act = (path, label) => chooseOn(item(path), label);
+/** What its row says of it, in its tooltip. */
+const details = (path) => ev(`return ${item(path)}.title`).then(flat);
 /** Why the last action failed, in the side panel or in the dialog. */
 const refusal = async (where = PANEL) => { await wait(`document.querySelector('${where} [role=alert]')`); return flat(await text(`${where} [role=alert]`)); };
 const opened = (title) => wait(`document.querySelector('.repository-heading h1')?.textContent===${JSON.stringify(title)}`);
@@ -72,34 +74,34 @@ async function statesGroup() {
   for (const end = Date.now() + 20000; reads() < 2 && Date.now() < end; await sleep(50)) { /* not yet */ }
   check("two processes read them, each time", started() === 2 * reads(), `${started()} for ${reads()} readings`);
 
-  await select(LIB);
-  const shown = flat(await text(DETAILS));
-  check("the details say what it is, and what can be done", shown === `Its files are not here: initialize it to download them. URL ../lib.git Recorded commit ${short(head(all.lib.repo))} Initialize Delete…`, shown);
-  await shot("states-not-here");
-  await click(act("Initialize"));
+  await click(item(LIB)); await wait("document.querySelector('.context-menu')");
+  const shown = await details(LIB), offered = await menu();
+  check("its row says what it is, and a click what can be done", shown === `${LIB} Its files are not here: initialize it to download them. URL ../lib.git Recorded commit ${short(head(all.lib.repo))}` && offered === "Initialize, Initialize all 2 | Delete…", `${shown} / ${offered}`);
+  await shot("states-not-here"); await escape();
+  await act(LIB, "Initialize");
   check("it is downloaded from an address relative to the one of the project, with the submodule inside it", await said(`Submodule ${LIB} initialized`) && content(repo, `${LIB}/lib.txt`) === "one\n" && content(repo, `${LIB}/deep/deep.txt`) === "deep\n" && await lists(`${LIB},tool not initialized`), `${await items()} / ${await alerted()}`);
   check("nothing changed in the project, and the repository is where Git puts it", state(repo) === "" && modules(repo) === "odd/name,odd/name/modules/deep", `${state(repo)} / ${modules(repo)}`);
   check("the focus is not lost", await ev(`return document.querySelector('${SIDE}').contains(document.activeElement)`), await ev("return document.activeElement.outerHTML.slice(0,200)"));
-  const settled = flat(await text(DETAILS));
-  check("the details follow", settled === `Git shows no change in it. URL ../lib.git Recorded commit ${short(head(all.lib.repo))} Open Update Synchronize Delete…`, settled);
+  await openMenu(item(LIB)); const settled = `${await details(LIB)} / ${await menu()}`; await escape();
+  check("the row follows", settled === `${LIB} Git shows no change in it. URL ../lib.git Recorded commit ${short(head(all.lib.repo))} / Open, Update, Synchronize | Delete…`, settled);
 
   // Another commit, that only the HEAD of the submodule holds.
   const inside = join(repo, "tool");
-  await select("tool"); await click(act("Initialize")); await said("Submodule tool initialized");
+  await act("tool", "Initialize"); await said("Submodule tool initialized");
   const recorded = head(inside), mine = commit(inside, "Mine", { "mine.txt": "mine\n" }); write(inside, "new.txt", "new\n");
   await gainFocus();
-  check("another commit and changes inside are told", await lists(`${LIB},tool other commit`) && /It is not at the recorded commit.*It has changes of its own/.test(flat(await text(DETAILS))) && await listed(UNSTAGED) === "Modified tool", `${await items()} / ${flat(await text(DETAILS))}`);
+  check("another commit and changes inside are told", await lists(`${LIB},tool other commit`) && /It is not at the recorded commit.*It has changes of its own/.test(await details("tool")) && await listed(UNSTAGED) === "Modified tool", `${await items()} / ${await details("tool")}`);
   await click(name("View diff for tool"));
   check("the diff says it in words, and opens the submodule", await wait(`/The submodule goes from commit ${short(recorded)} to ${short(mine)}\\. It also has changes of its own, which are not recorded here\\./.test(document.querySelector('.file-diff-view').innerText)`) && await ev(`return !!${button(".file-diff-heading", "Open submodule")}`), flat(await text(".file-diff-view")));
   await shot("states-diff");
   await escape();
-  await click(act("Update"));
+  await act("tool", "Update");
   const refused = await refusal();
   check("an update that would lose this commit is refused, by name", refused.startsWith("tool: ") && refused.includes("Nothing was changed") && head(inside) === mine, refused);
   await shot("states-refused");
   git(inside, "branch", "keep");
   await click(button(PANEL, "Dismiss")); check("the message goes away", await wait(`!document.querySelector('${PANEL}')`) && await focusOn("submodule-add"));
-  await click(act("Update"));
+  await act("tool", "Update");
   check("once a branch holds it, the submodule goes back to the recorded commit; the new file stays", await said("Submodule tool updated") && head(inside) === recorded && content(inside, "new.txt") === "new\n" && await lists(`${LIB},tool changed`), `${await alerted()} / ${await items()}`);
   check("changes inside cannot be staged from here, and the button says why", await ev(`const b=${name("Stage tool")};return b.disabled&&b.title`) === "Commit its changes in the submodule first");
   git(inside, "switch", "-q", "keep"); await gainFocus(); await lists(`${LIB},tool other commit`);
@@ -108,7 +110,7 @@ async function statesGroup() {
   git(repo, "reset", "-q", "--", "tool");
 
   git(repo, "config", "--file", ".gitmodules", "submodule.odd/name.url", "../moved.git"); await gainFocus();
-  await select(LIB); await click(act("Synchronize"));
+  await act(LIB, "Synchronize");
   check("the address of .gitmodules is taken again", await said(`Submodule ${LIB} synchronized`) && git(join(repo, LIB), "remote", "get-url", "origin") === server.url("moved.git"), git(join(repo, LIB), "remote", "get-url", "origin"));
   git(repo, "checkout", "-q", "--", ".gitmodules");
 
@@ -118,16 +120,16 @@ async function statesGroup() {
   git(repo, "switch", "-qc", "theirs"); link(mine); git(repo, "switch", "-q", "main"); link(git(inside, "rev-parse", "HEAD~1"));
   run(repo, ["merge", "theirs"]); await openRepository(repo);
   check("a conflict is told, and nothing but opening it is offered", await lists(`${LIB},tool conflict`), await items());
-  await select("tool");
-  check("each refused action says why", await ev(`return ['Update','Delete…'].map((label)=>[...document.querySelectorAll('${DETAILS} button')].find((b)=>b.textContent.trim()===label)).every((b)=>b.disabled&&b.title==='Resolve its conflict first')`));
+  const refusals = [await whyNot(item("tool"), "Update"), await whyNot(item("tool"), "Delete…")];
+  check("each refused action says why", refusals.every((why) => why === "Resolve its conflict first"), refusals.join());
   server.close();
 }
 
 async function insideGroup() {
   const server = await startGitServer(work, env), all = libraries(), repo = project(server, all), folder = join(repo, "tool");
-  await openRepository(repo); await select("tool"); await click(act("Initialize")); await said("Submodule tool initialized");
-  await ev(`${item("tool")}.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);
-  check("a double click opens the submodule as a repository, in its own tab", await opened("tool") && await ev("return [...document.querySelectorAll('.tab-bar [role=tab]')].map((tab)=>tab.textContent).join()") === "project,tool");
+  await openRepository(repo); await act("tool", "Initialize"); await said("Submodule tool initialized");
+  await click(item("tool"));
+  check("a click opens the submodule as a repository, in its own tab", await opened("tool") && await ev("return [...document.querySelectorAll('.tab-bar [role=tab]')].map((tab)=>tab.textContent).join()") === "project,tool");
   check("its history is there, and its HEAD is detached", await subjects() === "Second,Base" && await wait("/detached/i.test(document.querySelector('.branch-head').innerText)"), `${await subjects()} / ${flat(await text(".branch-head"))}`);
   await shot("inside");
   write(folder, "new.txt", "new\n"); await gainFocus();
@@ -186,7 +188,7 @@ async function changeGroup() {
 
   // Nothing would be lost: no question but the confirmation.
   git(repo, "commit", "-q", "-m", "Add deep"); await gainFocus();
-  await select("third party/deep"); await click(act("Delete…"));
+  await act("third party/deep", "Delete…");
   await wait(`/Its files are unchanged/.test(document.querySelector('${DIALOG}')?.innerText)`);
   const asked = flat(await text(DIALOG));
   check("a deletion says what goes away, on Cancel", asked === "Delete the submodule third party/deep? It is removed from the index and from .gitmodules, which is staged. A branch that still uses it can download it again. Its folder and its repository are deleted, with the ignored files they hold. Its files are unchanged, and its remote has all its commits. Cancel Delete submodule" && await focusOn("Cancel"), asked);
@@ -194,11 +196,11 @@ async function changeGroup() {
   check("deleted, it leaves no trace and the change is staged", await said("Submodule third party/deep deleted") && await staged("Modified .gitmodules,Removed third party/deep") && !existsSync(join(repo, "third party/deep")) && modules(repo) === "" && settings(repo) === "", `${state(repo)} / ${modules(repo)} / ${settings(repo)}`);
 
   // Something would be lost.
-  await select("tool"); await click(act("Initialize")); await said("Submodule tool initialized");
+  await act("tool", "Initialize"); await said("Submodule tool initialized");
   const folder = join(repo, "tool");
   write(folder, "tool.txt", "stashed\n"); git(folder, "stash", "push", "-q"); commit(folder, "Mine", { "mine.txt": "mine\n" }); write(folder, "new é.txt", "new\n"); await gainFocus();
   const before = state(repo);
-  await click(act("Delete…")); await wait(`document.querySelector('${DIALOG} .discard-files')`);
+  await act("tool", "Delete…"); await wait(`document.querySelector('${DIALOG} .discard-files')`);
   const lost = flat(await text(DIALOG));
   check("what is nowhere else is named, and has to be confirmed", lost.includes("Lost for good: 1 changed or new file, 1 commit that no remote branch has, 1 stash. tool/new é.txt Type tool to delete it anyway.") && await ev(`return document.querySelector('${DIALOG} footer [type=submit]').disabled`), lost);
   await ev(`document.querySelector('${DIALOG} input').focus()`); await cdp("Input.insertText", { text: "tool" });
@@ -209,7 +211,7 @@ async function changeGroup() {
   await wait(`!document.querySelector('${DIALOG} footer [type=submit]').disabled`); await confirm(); await closed();
   check("confirmed again, it is gone", await said("Submodule tool deleted") && !existsSync(folder) && modules(repo) === "" && await lists(`${LIB} not initialized`), `${await items()} / ${modules(repo)}`);
 
-  await select(LIB); await click(act("Delete…")); await wait(`document.querySelector('${DIALOG} footer [type=submit]:not(:disabled)')`);
+  await act(LIB, "Delete…"); await wait(`document.querySelector('${DIALOG} footer [type=submit]:not(:disabled)')`);
   check("one that is not here says so", /Its files are not here\. If its repository was downloaded before, it stays in \.git\/modules\./.test(flat(await text(DIALOG))), flat(await text(DIALOG)));
   await confirm(); await closed();
   check("the last one is gone", await said(`Submodule ${LIB} deleted`) && await wait(`/No submodule/.test(document.querySelector('${SIDE}').innerText)`) && await focusOn("submodule-add"), flat(await text(SIDE)));
@@ -237,7 +239,7 @@ async function cloneGroup() {
   check("the focus stays on the title of the repository", await ev("return document.activeElement.tagName") === "H1");
   await shot("clone-one-failed");
   git(whole, "config", "--file", ".gitmodules", "submodule.broken.url", "../tool.git"); await gainFocus();
-  await select("broken"); await click(act("Initialize"));
+  await act("broken", "Initialize");
   check("once its address is right, it comes from the list", await said("Submodule broken initialized") && content(whole, "broken/tool.txt") === "two\n" && await lists(`broken,${LIB},tool`), `${await items()} / ${await alerted()}`);
 
   check("the choice is not remembered", await start("bare", false));
@@ -255,7 +257,7 @@ async function cloneGroup() {
   await shot("clone-progress");
   await click(button(PANEL, "Cancel"));
   const cancelled = await refusal();
-  check("Cancel stops there: the clone stays, and all can be asked again", await said("0 of 3 submodules initialized") && cancelled === "broken: Cancelled. Nothing was changed" && modules(join(work, "slow")) === "" && await ev(`return !!${button(SIDE, "Initialize all 3")}`) && state(join(work, "slow")) === "", `${cancelled} / ${state(join(work, "slow"))}`);
+  check("Cancel stops there: the clone stays, and all can be asked again", await said("0 of 3 submodules initialized") && cancelled === "broken: Cancelled. Nothing was changed" && modules(join(work, "slow")) === "" && await whyNot(item("broken"), "Initialize all 3") === "" && state(join(work, "slow")) === "", `${cancelled} / ${state(join(work, "slow"))}`);
   silent.closeAllConnections(); silent.close(); server.close();
 }
 
@@ -268,7 +270,7 @@ async function privateGroup() {
   const asked = async () => { await wait(`document.querySelector('${TARGET}')`); return text(TARGET); };
   await openRepository(repo);
 
-  await click(button(SIDE, "Initialize all 2"));
+  await act(LIB, "Initialize all 2");
   const first = await asked(); await key("Escape", "Escape", 27);
   const cancelled = await refusal();
   check("the password is asked for; without it, the next ones do not ask again", first === host && await said("0 of 2 submodules initialized") && cancelled === `${LIB}: Cancelled. Nothing was changed` && await ev(`return document.querySelectorAll('${PANEL} [role=alert]').length`) === 1 && !await has(TARGET) && modules(repo) === "" && settings(repo) === "" && state(repo) === "", `${first} / ${await alerted()} / ${modules(repo)}`);
@@ -289,7 +291,7 @@ async function privateGroup() {
 
   const next = commit(all.tool.repo, "Third", { "tool.txt": "three\n" }); all.tool.push();
   git(whole, "update-index", "--cacheinfo", `160000,${next},tool`); git(whole, "commit", "-q", "-m", "Record the third"); await gainFocus();
-  await select("tool"); await lists(`${LIB},tool other commit`); await click(act("Update"));
+  await lists(`${LIB},tool other commit`); await act("tool", "Update");
   check("nor does an update that has to fetch", await said("Submodule tool updated") && content(whole, "tool/tool.txt") === "three\n" && state(whole) === "", `${await alerted()} / ${state(whole)}`);
   server.close();
 }

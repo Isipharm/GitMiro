@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createWorkDir } from "./e2e-workdir.mjs";
+import { rowMenu } from "../gm112/row-menu.mjs";
 
 const args = process.argv.slice(2);
 if (args.length !== 2 || !existsSync(args[0]) || !statSync(args[0]).isFile()) {
@@ -179,18 +180,19 @@ const active = () => ev("const a=document.activeElement; return a ? (a.id || a.g
 const text = (selector) => ev(`return document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
 const activity = () => text(".activity");
 const item = (name) => `[...document.querySelectorAll('.reference-item')].find(b => b.querySelector('.reference-name')?.textContent === ${JSON.stringify(name)})`;
-const actionButton = (label) => `[...document.querySelectorAll('.branch-details button')].find(b => b.textContent.trim() === ${JSON.stringify(label + "…")})`;
+/** What its row says of a branch, in its tooltip. */
+const details = (name) => ev(`return ${item(name)}.title`);
 const dialogReady = "document.querySelector('.branch-dialog[open]') && !document.querySelector('#branch-body [role=status]')";
 const confirmButton = "document.querySelector('.branch-dialog button[type=submit]')";
 const dialogError = () => text(".branch-dialog [role=alert]");
 const badges = (name) => ev(`return [...${item(name)}.querySelectorAll('.branch-badge')].map(b => b.textContent).join(',')`);
 async function select(name) {
   await ev(`const b=${item(name)}; if (b.getAttribute('aria-pressed') !== 'true') b.click()`);
-  return waitFor(`${item(name)}?.getAttribute('aria-pressed') === 'true' && document.querySelector('.branch-details')`);
+  return waitFor(`${item(name)}?.getAttribute('aria-pressed') === 'true'`);
 }
+const { entry, openRowMenu, closeRowMenu, chooseOn } = rowMenu((...of) => send(...of), ev, waitFor);
 async function openAction(name, label) {
-  await select(name);
-  await ev(`${actionButton(label)}.click()`);
+  await chooseOn(item(name), `${label}…`);
   return waitFor(dialogReady);
 }
 /** Real typing: the field's text selected, then replaced by inserted text. */
@@ -224,34 +226,34 @@ try {
 
   // Selecting a reference filters the history; it never changes the repository.
   let before = state();
-  check("click on topic selects it and shows its details", await select("topic"));
-  check("details: commit and no upstream", (await text(".branch-details")).includes("No upstream."));
+  check("click on topic selects it", await select("topic"));
+  check("tooltip: commit and no upstream", (await details("topic")).includes(`At ${id("topic").slice(0, 7)}\nNo upstream.`), await details("topic"));
   check("selection changed nothing", state() === before);
-  await select("gone");
-  check("gone details: no longer exists, ahead/behind unknown", (await text(".branch-details")).includes("Tracks origin/gone-later, which no longer exists: ahead/behind unknown."));
-  await select("unmapped");
-  check("unmapped details show the raw settings", (await text(".branch-details")).includes("branch.unmapped.remote = nowhere, branch.unmapped.merge = refs/heads/unmapped"));
-  await select("wtbranch");
+  check("gone branch: its upstream no longer exists, ahead/behind unknown", (await details("gone")).includes("Tracks origin/gone-later, which no longer exists: ahead/behind unknown."));
+  check("unmapped branch: the raw settings", (await details("unmapped")).includes("branch.unmapped.remote = nowhere, branch.unmapped.merge = refs/heads/unmapped"));
+  await openRowMenu(item("wtbranch"));
   check("worktree branch: Switch, Rename and Delete disabled with the reason",
-    await ev(`return ['Switch to','Rename','Delete'].every(l => { const b=${actionButton("X").replace('"X…"', "l + '…'")}; return b.disabled && b.title.includes('another worktree'); })`));
-  await select("origin/HEAD");
-  check("origin/HEAD: no action at all", await ev("return document.querySelectorAll('.branch-details button').length === 0")
-    && (await text(".branch-details")).includes("Points to refs/remotes/origin/main"));
+    await ev(`return ['Switch to','Rename','Delete'].every(l => { const b=${entry("X").replace('"X"', "l + '…'")}; return b.getAttribute('aria-disabled') === 'true' && b.title.includes('another worktree'); })`));
+  await closeRowMenu();
+  await openRowMenu(item("origin/HEAD"));
+  check("origin/HEAD: nothing but its name to copy", await ev("return [...document.querySelectorAll('.context-menu [role=menuitem]')].map(b => b.textContent).join()") === "Copy branch name"
+    && (await details("origin/HEAD")).includes("Points to refs/remotes/origin/main"));
+  await closeRowMenu();
   check("selections changed nothing", state() === before);
   await shot("2-details-symbolic");
 
   // Checkout by keyboard: Cancel first, Escape cancels with focus restored, Tab + Enter confirms.
-  await select("topic");
-  await ev(`${actionButton("Switch to")}.focus()`);
+  await openRowMenu(item("topic"));
   await press("Enter");
-  check("Enter opens the confirmation on Cancel", await waitFor(dialogReady) && (await active()) === "branch-cancel");
+  check("Enter on the first entry opens the confirmation on Cancel", await waitFor(dialogReady) && (await active()) === "branch-cancel");
   check("dialog explains the switch and the carried changes", (await text("#branch-title")) === "Switch to topic?"
     && (await text("#branch-body")).includes("do not collide are carried"));
   check("dialog is labelled and described", await ev("const d=document.querySelector('dialog[open]'); return d.getAttribute('aria-labelledby')==='branch-title' && d.getAttribute('aria-describedby')==='branch-body'"));
   check("opening the dialog changed nothing", state() === before);
   await shot("3-checkout-confirm");
   await press("Escape");
-  check("Escape cancels, focus back on Switch to, nothing changed", await closed() && (await active()) === "Switch to…" && state() === before);
+  check("Escape cancels, focus back on the branch, nothing changed", await closed() && (await active()) === "topic" && state() === before);
+  await openRowMenu(item("topic"));
   await press("Enter");
   await waitFor(dialogReady);
   await press("Tab");
@@ -260,7 +262,7 @@ try {
   check("switched to topic", await waitFor("document.querySelector('.activity').textContent === 'Switched to topic'") && head() === "topic");
   check("unstaged change carried", read("notes.txt") === "notes\nlocal edit, not staged\n");
   check("page reloaded: label, HEAD line, current badge", await waitFor(`document.querySelector('.branch-label').textContent === 'topic' && document.querySelector('.branch-head p').textContent.startsWith('On topic') && ${item("topic")}.textContent.includes('current')`));
-  check("focus returns to the selected branch (its Switch to is now disabled)", await waitFor(`document.activeElement === ${item("topic")}`), await active());
+  check("focus returns to the branch", await waitFor(`document.activeElement === ${item("topic")}`), await active());
 
   // Conflicting switch: Git refuses, nothing changes, the dialog shows it with Reload.
   write("shared.txt", "my own shared edit\n");
@@ -314,7 +316,7 @@ try {
   // Create from HEAD; a double click on confirm sends one action. Amend, ticked on the old HEAD, does not carry over.
   await ev("document.querySelector('.amend-option input').click()");
   check("amend ticked before the branch action", await waitFor("document.querySelector('.amend-option input').checked"));
-  await ev("document.querySelector('.branch-head button').click()");
+  await ev("document.querySelector('.branches-group .reference-add').click()");
   check("New branch opens from HEAD", await waitFor(dialogReady) && (await text("#branch-body")).includes(`starts at HEAD (topic) at ${id("topic").slice(0, 7)}`) && (await text("#branch-body")).includes("becomes the current branch"));
   await typeName("created");
   await ev(`const b=${confirmButton}; b.click(); b.click();`);
@@ -332,7 +334,7 @@ try {
     && head() === "feature/x" && git("rev-parse", "--abbrev-ref", "feature/x@{upstream}").trim() === "origin/feature/x");
 
   // Rename: old name shown, the selection follows the new name.
-  check("rename opens on created", await openAction("created", "Rename") && (await ev("return document.getElementById('branch-name').value")) === "created");
+  check("rename opens on created", await select("created") && await openAction("created", "Rename") && (await ev("return document.getElementById('branch-name').value")) === "created");
   await typeName("renamed");
   await press("Enter");
   check("renamed", await closed() && exists("refs/heads/renamed") && !exists("refs/heads/created"));
@@ -356,9 +358,9 @@ try {
   await closed();
 
   // A branch gone before the dialog opens, and one moved after it opened.
-  await select("topic");
+  await openRowMenu(item("topic"));
   git("branch", "-q", "-D", "topic");
-  await ev(`${actionButton("Delete")}.click()`);
+  await ev(`${entry("Delete…")}.click()`);
   check("branch deleted outside: the dialog says it no longer exists, nothing to confirm",
     await waitFor("document.querySelector('.branch-dialog [role=alert]')?.textContent === 'topic no longer exists. Nothing was changed.'") && await ev(`return ${confirmButton}.disabled`));
   await press("Escape");
@@ -403,7 +405,7 @@ try {
   check("no branch marked current", await ev("return ![...document.querySelectorAll('.branch-badge')].some(b => b.textContent === 'current')"));
   check("unborn repository opens", await openRecent(empty));
   check("HEAD unborn shows the name, no commit", (await text(".branch-head p")) === "On main, no commit yet");
-  check("New branch disabled with its reason", await ev("const b=document.querySelector('.branch-head button'); return b.disabled && b.title.includes('no commit yet')"));
+  check("New branch disabled with its reason", await ev("const b=document.querySelector('.branches-group .reference-add'); return b.disabled && b.title.includes('no commit yet')"));
   check("the other repository's branches are gone", await ev("return document.querySelectorAll('.branch-badge').length === 0"));
   await shot("7-unborn");
 } catch (error) {

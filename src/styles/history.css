@@ -161,7 +161,7 @@
   display: grid;
   width: 100%;
   height: var(--commit-row);
-  grid-template-columns: var(--graph-column) minmax(0, auto) minmax(120px, 1fr) auto auto;
+  grid-template-columns: var(--graph-column) minmax(0, auto) minmax(110px, 1fr) auto auto;
   align-items: center;
   border-radius: 8px;
 }

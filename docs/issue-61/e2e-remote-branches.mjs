@@ -3,9 +3,9 @@
 // Usage: node docs/issue-61/e2e-remote-branches.mjs <exe> <out-dir> [delete|prune|tags]
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { DIALOG, askBranch, box, branch, button, check, clickOn as click, closed, commit, escape, ev, flat, focusOn, git, head, key, main, openRepository, refusal, run, said, shot, state, text, wait, withRemote } from "../gm112/harness.mjs";
+import { DIALOG, askBranch, box, branch, button, check, clickOn as click, closed, commit, escape, ev, flat, focusOn, git, head, key, main, openRepository, refusal, run, said, shot, state, text, wait, whyNot, withRemote } from "../gm112/harness.mjs";
 
-const DELETE = button(".branch-details", "Delete remote branch…"), PRUNE = button(".remotes-group", "Prune…"), PUSH = button(".sync-group", "Push…");
+const DELETE = "Delete remote branch…", PRUNE = button(".toolbar", "Prune"), PUSH = button(".toolbar", "Push");
 const short = (id) => id.slice(0, 7);
 const ask = (name) => askBranch(name, DELETE, "Delete remote branch");
 const confirm = () => click(`document.querySelector('${DIALOG} footer [type=submit]')`);
@@ -19,13 +19,13 @@ async function deleteGroup() {
   git(repo, "fetch", "-q"); git(repo, "branch", "-q", "--track", "feature/x", "origin/feature/x");
   await openRepository(repo);
 
-  await click(branch("feature/x")); check("a local branch does not offer it", !await ev(`return !!${DELETE}`));
+  check("a local branch does not offer it", await whyNot(branch("feature/x"), DELETE) === null);
   await ask("origin/theirs");
   const asked = flat(await text(DIALOG));
   check("the dialog says what is deleted, and which commits nothing else holds", asked === `Delete the remote branch origin/theirs? It is deleted on its remote, for everyone, at ${short(theirs)}. The local branches stay. Refused, with nothing changed, if it moved there since the last fetch. Cancel Delete remote branch`, asked);
   check("it opens on Cancel", await focusOn("branch-cancel"));
   await escape();
-  check("Escape changes nothing and gives the focus back", at(bare, "theirs") === theirs && await focusOn("Delete remote branch…"));
+  check("Escape changes nothing and gives the focus back", at(bare, "theirs") === theirs && await focusOn("origin/theirs"));
   await ask("origin/theirs"); await confirm(); await closed();
   check("the branch is deleted on the server, and the page no longer lists it", await said("Deleted origin/theirs on its remote") && !at(bare, "theirs") && !at(repo, "refs/remotes/origin/theirs") && await wait(`!${branch("origin/theirs")}`));
 
@@ -76,7 +76,7 @@ async function pruneGroup() {
   check("each can be left out", one === "Cancel Prune 1 branch" && none && await ev(`return !document.querySelector('${DIALOG} footer [type=submit]').disabled`), one);
   await confirm(); await closed();
   check("those selected are deleted, even not merged, the others stay", await said("Deleted squashed") && locals(repo) === "dev,kept,main,merged" && await wait(`!${branch("squashed")}`), locals(repo));
-  check("the focus is back in the page", await focusOn("Prune…"));
+  check("the focus is back in the page", await focusOn("Prune"));
 
   await prune(); git(repo, "switch", "-q", "kept"); await confirm();
   const stale = await refusal();
