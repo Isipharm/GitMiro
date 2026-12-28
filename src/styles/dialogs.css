@@ -1,5 +1,11 @@
 /* What opens over the page: the dialogs and the menus. */
 
+.dialog h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
 /* Issue #70: the settings. */
 .settings-dialog {
   width: min(720px, calc(100% - 48px));
@@ -138,6 +144,148 @@
   overflow-wrap: anywhere;
 }
 
+/* A short answer does not take the whole width. */
+:is(#branch-name, #stash-message, #sign-off-format, #credential-name),
+.field-button:has(#credential-secret) {
+  max-width: 300px;
+}
+
+/* One card for each choice. */
+.choices {
+  display: grid;
+  gap: 8px;
+}
+
+.choices label {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px;
+  border: 2px solid var(--surface-frame);
+  border-radius: 12px;
+  background: var(--surface-window);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.choices label:has(:checked) {
+  border-color: var(--accent);
+}
+
+.choices small {
+  display: block;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.prune-dialog {
+  width: min(548px, calc(100% - 48px));
+}
+
+.dialog .prune-list {
+  display: grid;
+  overflow: auto;
+  max-height: 300px;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.prune-list label {
+  min-height: 40px;
+  gap: 12px;
+  padding: 0 12px;
+  border-radius: 8px;
+}
+
+.prune-list label:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.prune-list label:not(:has(:checked)) {
+  color: var(--ink-muted);
+}
+
+/* What is lost, in the middle. */
+.discard-dialog {
+  width: min(568px, calc(100% - 48px));
+}
+
+.discard-dialog .dialog-header {
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  margin: 0;
+  text-align: center;
+}
+
+.discard-dialog .dialog-header > .icon {
+  width: 64px;
+  height: 64px;
+  padding: 0;
+  background: none;
+}
+
+.discard-dialog .dialog-header > div {
+  gap: 8px;
+}
+
+.discard-dialog .dialog-header p:not(.error-message) {
+  color: var(--ink);
+}
+
+.dialog .discard-files {
+  max-height: 260px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.discard-dialog code {
+  font: inherit;
+}
+
+.discard-files .status-kind {
+  width: 72px;
+  font-size: 13px;
+}
+
+.discard-dialog footer {
+  margin-top: 8px;
+}
+
+.discard-dialog footer .button-secondary {
+  border-color: transparent;
+}
+
+#clone-dialog,
+.remote-dialog {
+  padding: 24px 32px;
+  background: var(--surface-frame);
+}
+
+#clone-dialog {
+  width: min(768px, calc(100% - 48px));
+}
+
+.remote-dialog {
+  width: min(632px, calc(100% - 48px));
+}
+
+.submodule-dialog {
+  width: min(530px, calc(100% - 48px));
+}
+
+.update-dialog {
+  width: min(650px, calc(100% - 48px));
+}
+
+/* The changes take what the rest leaves. */
+.update-dialog form {
+  height: min(500px, calc(100vh - 98px));
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
 /* Issue #67: who asks for a password, whole and as it came. */
 .credential-target {
   max-height: 30vh;
@@ -153,14 +301,34 @@
 
 /* GM-103: the detached tag checkout review inside the tag dialog. */
 .tag-checkout-review {
-  margin-top: 12px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--divider);
+  overflow-wrap: anywhere;
+}
+
+.tag-publish-review {
+  gap: 16px;
 }
 
 .tag-checkout-review h3 {
-  margin: 0 0 8px;
-  font-size: 1em;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tag-message {
+  overflow: auto;
+  max-height: 160px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-window);
+  font: 11px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* GM-99: sync stays in the existing reference sidebar and uses the existing dialog language. */
@@ -170,7 +338,7 @@
   display: grid;
   grid-template-columns: minmax(7rem, 0.7fr) minmax(0, 1.3fr);
   gap: 0.35rem 0.7rem;
-  margin: 0.8rem 0;
+  margin: 0;
 }
 
 .sync-group dt,
@@ -181,20 +349,13 @@
 .sync-dialog dd,
 .tag-publish-review dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 
-.sync-dialog { width: min(46rem, calc(100vw - 2rem)); max-height: min(90vh, 58rem); overflow: auto; }
+.sync-dialog { width: min(46rem, calc(100vw - 2rem)); }
 
-.sync-dialog form { min-width: 0; }
-
-.sync-dialog input:not([type="checkbox"]),
-.sync-dialog select { width: 100%; min-width: 0; margin: 0.25rem 0 0.8rem; }
-
-.sync-dialog ul { max-height: 12rem; overflow: auto; padding-left: 1.25rem; }
+.sync-dialog ul { max-height: 12rem; overflow: auto; }
 
 .sync-dialog code,
 .tag-publish-review code,
 .sync-id { overflow-wrap: anywhere; }
-
-.tag-publish-review select { width: 100%; min-width: 0; margin: 0.25rem 0 0.8rem; }
 
 .remote-details code,
 .fetch-panel code,
@@ -208,6 +369,77 @@
   margin: 0 0 6px;
   padding-left: 18px;
   font-size: 12px;
+}
+
+/* The drop-down lists, as the menus, where the WebView lets the page draw them. Elsewhere they are those of the system. */
+@supports (appearance: base-select) {
+  select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+
+  select {
+    align-items: center;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  select::picker-icon {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    margin-right: -4px;
+    background: var(--ink-muted);
+    content: "";
+    mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5H7z"/></svg>');
+  }
+
+  ::picker(select) {
+    margin: 4px 0;
+    padding: 6px;
+    border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+    border-radius: 12px;
+    color: var(--ink);
+    background: var(--surface);
+    box-shadow: 0 0 12px 2px rgb(0 0 0 / 25%);
+  }
+
+  option {
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: 8px;
+    outline-offset: -2px;
+  }
+
+  option:not(:disabled):is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--ink) 9%, transparent);
+  }
+
+  option:checked {
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+  }
+
+  option:disabled {
+    color: var(--ink-muted);
+    background: none;
+    opacity: 0.6;
+  }
+
+  option::checkmark {
+    display: none;
+  }
+
+  optgroup {
+    padding-top: 8px;
+    color: var(--ink-muted);
+    font-size: 11px;
+  }
+
+  optgroup option {
+    color: var(--ink);
+    font-size: 13px;
+  }
 }
 
 /* The menus. The dialog has no room of its own: an event on it is one outside the menu. */
@@ -279,49 +511,72 @@
   cursor: default;
 }
 
+/* The name and the address of the user: for all the repositories, then for this one. */
+.dialog:has(.identity) {
+  width: min(550px, calc(100% - 48px));
+}
+
 .identity {
   display: grid;
-  gap: 10px;
-  grid-template-columns: 1fr 1fr;
+  gap: 12px;
   margin: 0;
-  padding: 10px 0 0;
+  padding: 0;
   border: 0;
-  border-top: 1px solid var(--border);
+}
+
+.identity:has(+ .identity) {
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.identity + .identity {
+  grid-template-columns: 1fr 1fr;
+  margin-top: 4px;
 }
 
 .identity legend {
-  padding: 0 8px 0 0;
-  font-size: 13px;
+  margin-bottom: 12px;
+  padding: 0;
   font-weight: 600;
 }
 
 .identity legend .muted {
-  margin-left: 4px;
-  font-size: 12px;
+  margin-left: 8px;
   font-weight: 400;
 }
 
-.identity label {
+.dialog .identity label {
   display: block;
   margin-bottom: 6px;
 }
 
-.save-dialog p.muted {
-  margin: 0;
-  font-size: 12px;
+.save-dialog form > .muted {
+  font-size: 11px;
 }
 
-.quick-actions ul {
-  min-height: 160px;
-  margin: 12px 0 0;
+.quick-actions {
+  width: min(728px, calc(100% - 48px));
+  background: var(--surface-frame);
+}
+
+.quick-actions[open] {
+  height: min(498px, calc(100% - 48px));
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.dialog.quick-actions ul {
+  overflow: auto;
   padding: 0;
   list-style: none;
 }
 
 .quick-actions li {
-  padding: 10px 12px;
-  border-radius: 6px;
-  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  border-radius: 8px;
+  font-size: 14px;
   cursor: pointer;
 }
 
@@ -330,7 +585,6 @@
 }
 
 .quick-actions li[aria-selected="true"] {
-  color: var(--accent-ink);
   background: var(--accent-soft);
 }
 
@@ -340,7 +594,6 @@
 }
 
 .updates-changes {
-  max-height: 45vh;
   overflow: auto;
 }
 

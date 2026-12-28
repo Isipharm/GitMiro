@@ -1,6 +1,7 @@
 // GM-80: resolve a conflicting file block by block, preview the result, edit it by hand, then write it after an
 // explicit confirmation. Nothing here writes: `onApply` asks Rust, which checks the snapshot token first.
 import { Fragment, useEffect, useRef, useState } from "react";
+import { DialogHeader } from "./DialogHeader";
 import {
   type BlockChoice,
   type ConflictDraft,
@@ -232,8 +233,7 @@ export function ConflictResolver({ path, blocks, draft, busy, error, onDraft, on
       {confirming && (
         // Modal: the page behind is inert. Escape presses Cancel (App's key handler), which writes nothing.
         <dialog className="dialog" aria-labelledby="conflict-confirm-title" aria-describedby="conflict-confirm-body" ref={openModal}>
-          <h2 id="conflict-confirm-title">Write the resolution?</h2>
-          <div id="conflict-confirm-body" className="conflict-confirm">
+          <DialogHeader name="conflict-confirm" icon="merge" title="Write the resolution?">
             <p>
               GitMiro replaces the content of <code>{path}</code> in the working tree with the result shown
               ({lineCount} {lineCount === 1 ? "line" : "lines"}{blocks.newline === "\r\n" ? ", CRLF line endings" : ""}).
@@ -242,7 +242,7 @@ export function ConflictResolver({ path, blocks, draft, busy, error, onDraft, on
             <p><strong>Write file only</strong> leaves the conflict in the index; stage the file later.</p>
             <p className="muted">Nothing is written if the file, its index entries or its attributes changed since the conflict was loaded.
               The file's current content, including any edits made by hand, is first backed up in the Git folder (<code>gitmiro/conflict-backups</code>).</p>
-          </div>
+          </DialogHeader>
           <footer>
             <button
               className="button button-secondary"
