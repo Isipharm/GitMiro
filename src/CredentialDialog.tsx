@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { showAndGiveBack } from "./dialog";
+import { DialogHeader } from "./DialogHeader";
+import { type IconName, Icon } from "./icons";
 
 type Question = {
   id: number;
@@ -15,6 +17,8 @@ type Question = {
 };
 
 const PASSPHRASE = { label: "Passphrase", refusal: "Wrong passphrase. Try again." };
+/** With a lock, but for these. */
+const ICONS: Partial<Record<Question["kind"], IconName>> = { sign: "key", host: "security" };
 const TEXTS: Record<Question["kind"], { title: string; intro: string; label?: string; refusal?: string }> = {
   http: {
     title: "Sign in to the server",
@@ -59,12 +63,11 @@ function CredentialDialog({ question, onClose }: { question: Question; onClose: 
   return (
     <dialog className="dialog branch-dialog" aria-labelledby="credential-title" aria-describedby="credential-body" ref={showAndGiveBack}>
       <form onSubmit={(event) => { event.preventDefault(); void answer(label ? secretRef.current?.value : "yes"); }}>
-        <h2 id="credential-title">{title}</h2>
-        <div id="credential-body" className="conflict-confirm">
+        <DialogHeader name="credential" icon={ICONS[kind] ?? "lock"} title={title}>
           <p>{intro}</p>
           <p className="credential-target">{target}</p>
           {message && <p className="error-message">{message}</p>}
-        </div>
+        </DialogHeader>
         {named && <>
           <label htmlFor="credential-name">User name</label>
           <input
@@ -82,7 +85,7 @@ function CredentialDialog({ question, onClose }: { question: Question; onClose: 
         </>}
         {label && <>
           <label htmlFor="credential-secret">{label}</label>
-          <div className="clone-parent">
+          <div className="field-button">
             <input
               {...field}
               id="credential-secret"
@@ -91,12 +94,11 @@ function CredentialDialog({ question, onClose }: { question: Question; onClose: 
               data-first={named && !username ? undefined : ""}
             />
             <button
-              className="button button-secondary"
               type="button"
               aria-label={`${visible ? "Hide" : "Show"} the ${label.toLowerCase()}`}
               onClick={() => { setVisible(!visible); secretRef.current?.focus(); }}
             >
-              {visible ? "Hide" : "Show"}
+              <Icon name={visible ? "visibility_off" : "visibility"} size={20} />
             </button>
           </div>
         </>}

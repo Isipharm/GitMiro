@@ -21,7 +21,7 @@ async function pullGroup() {
 
   await click("document.querySelector('.commit-list')"); await key("u", "KeyU", 85, { modifiers: 2 }); await ready();
   const asked = flat(await text(DIALOG)), short = base.slice(0, 7);
-  check("Ctrl+U asks how to pull the upstream", asked === `Pull origin/main into the current branch? First, origin/main is fetched from its remote: it may then be on another commit than below. origin/main (${short}) is merged into main (${short}). If they conflict, the merge stops: resolve the conflicts here, then continue it, or abort it. Refused, with nothing changed, if the repository changes before you confirm. Pull with merge: a merge commit if both branches have commits of their own Pull with rebase: no merge commit, the current branch goes on top of the other Cancel Pull branch`, asked);
+  check("Ctrl+U asks how to pull the upstream", asked === `Pull origin/main into the current branch? First, origin/main is fetched from its remote: it may then be on another commit than below. origin/main (${short}) is merged into main (${short}). If they conflict, the merge stops: resolve the conflicts here, then continue it, or abort it. Refused, with nothing changed, if the repository changes before you confirm. Pull with merge A merge commit if both branches have commits of their own Pull with rebase No merge commit, the current branch goes on top of the other Cancel Pull branch`, asked);
   check("with a merge by default, on Cancel", await ev(`return ${MERGE}.checked&&!${REBASE}.checked`) && await focusOn("branch-cancel"));
   await shot("pull-dialog"); await escape();
   check("Escape changes nothing", head(repo) === base && remotely(repo) === base);

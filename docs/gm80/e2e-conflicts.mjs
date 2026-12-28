@@ -177,8 +177,10 @@ async function saveTheme(mode) {
   await press("Enter");
   await waitFor("document.querySelector('.settings-dialog[open]')");
   await ev("document.getElementById('theme-mode').focus()");
+  await press("Enter"); // opens the list
   await press("Home");
   for (let i = 0; i < MODES.indexOf(mode); i++) await press("ArrowDown");
+  await press("Enter");
   if (mode === "custom") {
     await ev("document.getElementById('theme-json').focus()");
     await press("a", 2);

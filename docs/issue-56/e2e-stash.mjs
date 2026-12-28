@@ -62,7 +62,7 @@ async function changesGroup() {
   check("the page shows them, and the stash is still there", await listed(STAGED) === "Modified b.txt,Modified both.txt,Added staged new.txt" && await listed(UNSTAGED) === "Modified a.txt,Modified both.txt,Added folder/new é.txt,Removed gone.txt" && await items() === base, `${await listed(STAGED)} / ${await listed(UNSTAGED)}`);
 
   await chooseOn(ROW, WITH_MESSAGE);
-  check("with a message: the dialog says what happens, ready to type", await dialog() === "Stash all changes The files go back to the last commit. Staged and unstaged changes and new files are put aside; ignored files stay. MESSAGE (OPTIONAL) Cancel Stash" && await focused() === "stash-message", await dialog());
+  check("with a message: the dialog says what happens, ready to type", await dialog() === "Stash all changes The files go back to the last commit. Staged and unstaged changes and new files are put aside; ignored files stay. Message (optional) Cancel Stash" && await focused() === "stash-message", await dialog());
   await cdp("Input.insertText", { text: "my é \"message\"" });
   await shot("stash-message");
   await escape();

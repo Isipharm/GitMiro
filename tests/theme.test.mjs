@@ -178,6 +178,8 @@ test("texts are readable on every surface of Graphite, and syntax colors on ever
   const adjusted = kotlinTokens(custom);
   assert.equal(adjusted.adjustments.filter((line) => /^diff(Keyword|Comment) is hard to read on the lines of a diff/.test(line)).length, 2);
   for (const palette of [...palettes, kotlinTokens(DARK_BLUE).tokens, adjusted.tokens]) {
+    const red = rgb(palette["--error"]).toSpliced(3, 1, 0.14); // the box of an error, `.error-message`
+    assert.ok(contrast(rgb(palette["--ink"]), over(red, rgb(palette["--surface-window"]))) >= 4.5, "an error on its red");
     const under = rgb(palette["--surface-frame"]);
     for (const color of ["--diff-keyword", "--diff-annotation", "--diff-comment"]) {
       for (const line of ["--surface-frame", "--diff-added", "--diff-removed", "--accent-soft"]) {

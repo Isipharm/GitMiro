@@ -1,5 +1,6 @@
 import type { HunkSelection, StatusEntry } from "./diff-selection";
 import { showOnCancel } from "./dialog";
+import { DialogHeader } from "./DialogHeader";
 
 /** What a discard is about to lose, as it was when the user asked for it. */
 export type DiscardRequest =
@@ -40,15 +41,14 @@ export function DiscardDialog({ request, busy, onCancel, onConfirm }: {
   const verb = request.action === "delete" ? "Delete" : "Discard";
   const what = request.action === "lines" ? request.noun : request.action === "delete" ? "this file" : `${request.action} changes`;
   return (
-    <dialog className="dialog" aria-labelledby="discard-title" aria-describedby="discard-body" ref={showOnCancel}>
-      <h2 id="discard-title">{verb} {what}?</h2>
-      <div id="discard-body" className="conflict-confirm">
+    <dialog className="dialog discard-dialog" aria-labelledby="discard-title" aria-describedby="discard-body" ref={showOnCancel}>
+      <DialogHeader name="discard" icon="delete" tone="danger" title={`${verb} ${what}?`}>
         <p>{loss(request)}</p>
         <p className="error-message">
           {request.action !== "lines" && (request.all ? "Every change, also those that the truncated list leaves out. " : `${count(request.entries.length, "file")}. `)}
           This cannot be undone.
         </p>
-      </div>
+      </DialogHeader>
       <ul className="operation-list discard-files" aria-label="Affected files" tabIndex={0}>
         {request.action === "lines" ? <li><code>{request.path}</code></li> : request.entries.map((entry) => (
           <li key={entry.path_bytes.join()}>

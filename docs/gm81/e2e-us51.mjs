@@ -204,8 +204,10 @@ async function openThemeDialog() {
 }
 async function chooseMode(mode) {
   await ev("document.getElementById('theme-mode').focus()");
+  await press("Enter"); // opens the list
   await press("Home");
   for (let i = 0; i < MODES.indexOf(mode); i++) await press("ArrowDown");
+  await press("Enter");
 }
 const themeButton = (label) => ev(`[...document.querySelectorAll('.settings-dialog button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
 const powershell = (script) => execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim();

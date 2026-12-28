@@ -112,7 +112,7 @@ async function failuresGroup() {
 
 async function folderGroup() {
   const LOGS = button(".settings-dialog", "Open the logs folder"), repo = create("project", { "a.txt": "base\n" });
-  const tools = async () => { await click("document.getElementById('open-settings')"); await click(button(".settings-dialog nav", "Tools")); };
+  const settings = async () => { await click("document.getElementById('open-settings')"); await click(button(".settings-dialog nav", "Logs")); };
   /** What Explorer was asked to show. */
   const shown = async () => {
     for (const end = Date.now() + 15000; !existsSync(noted) && Date.now() < end;) await sleep(100);
@@ -121,7 +121,7 @@ async function folderGroup() {
     return line.replace(/^"?explorer\.exe"? /, "");
   };
   write(repo, "b.txt", "b\n"); git(repo, "add", "b.txt"); hook(repo, "pre-commit", LOOK_FOR_SECRETS);
-  await openRepository(repo); await tools(); await click(LOGS);
+  await openRepository(repo); await settings(); await click(LOGS);
   const selected = await shown();
   check("the settings show the file in its folder", selected === `/select,"${log}"`, selected);
   await shot("logs");
@@ -137,7 +137,7 @@ async function folderGroup() {
   const again = await refusedCommit(), first = head(repo);
   hook(repo, "pre-commit", "exit 0"); await committed();
   check("a log that cannot be written prevents nothing", again.includes(SECRET) && head(repo) !== first && readFileSync(logs, "utf8") === "");
-  await tools(); await click(LOGS); await wait("document.querySelector('.settings-dialog [role=alert]')");
+  await settings(); await click(LOGS); await wait("document.querySelector('.settings-dialog [role=alert]')");
   const why = await text(".settings-dialog [role=alert]");
   check("the settings then say why", why.startsWith(`Could not show the logs: Could not create ${logs}: `) && !existsSync(noted), why);
   await shot("logs-refused");

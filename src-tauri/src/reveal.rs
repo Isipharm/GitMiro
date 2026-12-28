@@ -9,6 +9,7 @@
 
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
@@ -166,6 +167,37 @@ pub(crate) fn launch(command: &mut Command) -> io::Result<bool> {
     Ok(true)
 }
 
+/// What the page of GitMiro may show in the browser (issue #116): it gives a name of this list, never an address.
+const PAGES: &str = include_str!("../../src/pages.json");
+
+pub(crate) fn show_page(
+    name: &str,
+    launch: impl Fn(&mut Command) -> io::Result<bool>,
+) -> Result<(), String> {
+    let pages: HashMap<&str, &str> =
+        serde_json::from_str(PAGES).map_err(|error| error.to_string())?;
+    let address = pages.get(name).ok_or("GitMiro does not know this page")?;
+    browse(address, launch)
+}
+
+/// Shows an address in the browser: the caller decides which ones are safe.
+pub(crate) fn browse(
+    address: &str,
+    launch: impl Fn(&mut Command) -> io::Result<bool>,
+) -> Result<(), String> {
+    let browser = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "xdg-open"
+    };
+    match launch(Command::new(browser).arg(address)) {
+        Ok(true) => Ok(()),
+        _ => Err(format!("Could not open {address}")),
+    }
+}
+
 #[cfg(windows)]
 fn select_command(item: &Path) -> Command {
     explorer("/select,", item)
@@ -263,11 +295,12 @@ fn file_uri(path: &Path) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{Revealed, launch, open_command, select_command, show};
+    use super::{PAGES, Revealed, launch, open_command, select_command, show, show_page};
     use crate::regression_tests::TempRepo;
     use crate::test_dirs::TempDir;
     use std::{
         cell::RefCell,
+        collections::HashMap,
         ffi::OsString,
         fs, io,
         path::{Path, PathBuf},
@@ -638,5 +671,29 @@ pub(crate) mod tests {
             let _ = run(&repo.path, path, |_| Ok(true));
         }
         assert_eq!(snapshot(), before);
+    }
+
+    #[test]
+    fn only_the_known_pages_are_shown_in_the_browser() {
+        let started = RefCell::new(Vec::new());
+        let ask = |name: &str, works| {
+            show_page(name, |command| {
+                started.borrow_mut().push(args(command));
+                Ok(works)
+            })
+        };
+        let pages: HashMap<&str, &str> = serde_json::from_str(PAGES).unwrap();
+        for (name, address) in pages {
+            assert!(address.starts_with("https://"), "{address}");
+            ask(name, true).unwrap();
+            assert_eq!(started.take()[0][1..], [OsString::from(address)]);
+        }
+        let source = "https://github.com/Isipharm/GitMiro";
+        for other in ["", "source code", source, "calc.exe"] {
+            assert!(ask(other, true).is_err(), "{other}");
+        }
+        assert!(started.take().is_empty());
+        let failure = Err(format!("Could not open {source}"));
+        assert_eq!(ask("Source code", false), failure);
     }
 }
