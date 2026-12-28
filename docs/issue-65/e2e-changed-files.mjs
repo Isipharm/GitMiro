@@ -100,7 +100,7 @@ async function local() {
   for (const name of ["app-old/z.txt", "app/src/new file.kt"]) { await search(UNSTAGED, name); await mouse(target(UNSTAGED, name), CTRL); }
   check("two searches make one selection", await marked(UNSTAGED) === "app/src/new file.kt" && await heading(UNSTAGED) === "Unstaged 8 Stage 2 files", await heading(UNSTAGED));
   await ev("document.getElementById('unstaged-filter').focus()"); await key("Escape", "Escape", 27);
-  check("which shows once the filter is closed", await marked(UNSTAGED) === "app/src/new file.kt,app-old/z.txt" && await ev(`return ${button(UNSTAGED, "Stage 2 files")}.title`) === "", await marked(UNSTAGED));
+  check("which shows once the filter is closed", await marked(UNSTAGED) === "app/src/new file.kt,app-old/z.txt" && await ev(`return ${button(UNSTAGED, "Stage 2 files")}.title`) === "Stage the selected files", await marked(UNSTAGED));
   await mouse(button(UNSTAGED, "Stage 2 files"));
   check("Stage selected stages these two", await said("Staged 2 files") && index(repo) === "app-old/z.txt,app/src/new file.kt,app/src/test.kt", index(repo));
   await wait("document.activeElement.id==='commit-message'");

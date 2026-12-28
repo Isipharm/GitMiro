@@ -222,7 +222,9 @@ async function quit() {
 const STAGED = "[aria-label='Staged changes']", UNSTAGED = "[aria-label='Unstaged changes']", DIALOG = "dialog[open]";
 const flat = (string) => string.replace(/\s+/g, " ").trim();
 /** The files of a list as the page shows them, like `Modified f.txt`. */
-const listed = (list) => ev(`return [...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>li.querySelector('.status-kind').innerText+' '+li.querySelector('code').textContent).join()`);
+/** The files of a list and their states, for `wait`. The parts of a path have room of their own: `innerText` breaks the line between them. */
+const listing = (list) => `[...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>li.querySelector('.status-kind').innerText+' '+li.querySelector('code').textContent).join()`;
+const listed = (list) => ev(`return ${listing(list)}`);
 const said = (activity) => wait(`document.querySelector('.activity').innerText===${JSON.stringify(activity)}`);
 const focusOn = (label) => wait(`(document.activeElement?.getAttribute('aria-label')||document.activeElement?.id||document.activeElement?.textContent)===${JSON.stringify(label)}`, 3000);
 const alerted = () => ev("return [...document.querySelectorAll('[role=alert]')].map((e)=>e.innerText).join()");
@@ -262,4 +264,4 @@ async function choose(label) {
 const refusal = async () => { await wait(`document.querySelector('${DIALOG} [role=alert]')`); return flat(await text(`${DIALOG} [role=alert]`)); };
 
 export { DIALOG, STAGED, UNFOLD, UNSTAGED, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, choose, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
-  has, head, id, ipc, key, last, launch, listed, menu, on, openDialog, openMenu, openMore, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, withRemote, work, write };
+  has, head, id, ipc, key, last, launch, listed, listing, menu, on, openDialog, openMenu, openMore, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, withRemote, work, write };

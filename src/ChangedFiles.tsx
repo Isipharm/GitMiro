@@ -171,7 +171,7 @@ export function ChangedFiles<T extends { path: string; kind: string; commit?: st
         </div>
       )}
       {list.rows.length ? (
-        <ul className={list.tree ? "file-tree" : undefined} onKeyDown={moveFocus}>
+        <ul onKeyDown={moveFocus}>
           {list.rows.map((row) => (
             <li
               key={"file" in row ? `${row.file.kind}-${row.file.commit}-${row.file.path}` : `folder-${row.folder}`}

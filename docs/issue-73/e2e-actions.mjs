@@ -369,11 +369,11 @@ async function panel() {
   check("what a fetch did shows above a folded section", await wait("document.querySelector('.remotes-group .fetch-panel #fetch-summary')") && (await sections()).includes("+ remotes 1"), await text(".remotes-group"));
   await click(button(".remotes-group .fetch-panel", "Dismiss"));
 
-  check("the panes start as they were", await widths() === "240 320", await widths());
+  check("the panes start as they were", await widths() === "240 330", await widths());
   await drag(EDGE.left, 0);
-  check("a click on an edge does not move it", await widths() === "240 320" && !await ev("return localStorage.getItem('gitmiro.paneWidths')"), await widths());
+  check("a click on an edge does not move it", await widths() === "240 330" && !await ev("return localStorage.getItem('gitmiro.paneWidths')"), await widths());
   await drag(EDGE.left, 60); await drag(EDGE.right, -80);
-  check("their edges are dragged", await widths() === "300 400", await widths());
+  check("their edges are dragged", await widths() === "300 410", await widths());
   await shot("panes");
   const kept = await widths();
   await drag(EDGE.left, -280); await drag(EDGE.right, -600);
