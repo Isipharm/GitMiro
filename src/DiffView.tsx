@@ -146,8 +146,10 @@ export function DiffHeader({ path, source, origin, diff, onBack, children }: { p
         {origin && <span className="muted">{origin}</span>}
         {!!diff?.hunks.length && <><code className="diff-count-added">+{count("added")}</code><code className="diff-count-removed">-{count("removed")}</code></>}
       </div>
-      {!!diff?.hunks.length && !isSingle(diff.snapshot) && <LayoutChoices />}
-      {children}
+      <div className="diff-tools">
+        {!!diff?.hunks.length && !isSingle(diff.snapshot) && <LayoutChoices />}
+        {children}
+      </div>
     </header>
   );
 }
@@ -199,7 +201,7 @@ function Lines({ hunk, hunkIndex = 0, path, split, controls }: { hunk: Hunk; hun
       <label
         className={`diff-line diff-${kind}${checked ? " diff-line-selected" : ""}`}
         onContextMenu={(event) => {
-          if (!controls.onDiscard || !getSelection()!.isCollapsed) return; // a text that is selected keeps the menu that copies it
+          if (!controls.onDiscard || !getSelection()!.isCollapsed) return; // while a text is selected, a line is not what is meant
           event.currentTarget.querySelector("input")!.focus({ preventScroll: true });
           controls.onMenu(event, () => controls.onDiscard!(toSelection(new Set([key])), "1 line"));
         }}

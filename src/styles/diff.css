@@ -25,7 +25,7 @@
 
 .file-diff-heading {
   display: flex;
-  flex-wrap: wrap; /* the choices go under the name rather than hiding it */
+  flex-wrap: wrap; /* the tools go under the name rather than hiding it */
   min-height: 53px;
   align-items: center;
   gap: 6px 12px;
@@ -34,11 +34,21 @@
   background: var(--surface);
 }
 
-.file-diff-heading > div:not(.diff-choice) {
+.file-diff-heading > div {
   display: flex;
   min-width: 0;
-  flex: 1 1 160px;
+  flex: 999 1 160px; /* all the room there is, next to the tools */
   align-items: center;
+}
+
+.file-diff-heading > .diff-tools {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+#diff-stage-file {
+  margin-left: auto;
 }
 
 /* A long path loses the end of its folder, not the name of the file. */
@@ -283,6 +293,10 @@
   border: 0;
   border-radius: 2px;
   background: none;
+}
+
+.diff-line input[type="checkbox"]:focus-visible {
+  outline-offset: -1px; /* not over the text */
 }
 
 .diff-line input[type="checkbox"]::before {

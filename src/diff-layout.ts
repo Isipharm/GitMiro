@@ -34,7 +34,7 @@ const follow = (view: () => void) => {
 export const useLayout = () => useSyncExternalStore(follow, () => (layout ??= readLayout()));
 
 export function changeLayout(choice: Partial<DiffLayout>) {
-  layout = { ...readLayout(), ...layout, ...choice };
+  layout = { ...(layout ?? readLayout()), ...choice };
   keepLayout(layout);
   views.forEach((view) => view());
 }

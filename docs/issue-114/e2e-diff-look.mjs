@@ -2,7 +2,7 @@
 // a real Tauri executable and a real Git repository (harness of GM-112). Clicks and keys are events inside the page.
 // Usage: node docs/issue-114/e2e-diff-look.mjs <exe> <out-dir> [diff|blame]
 import { fileURLToPath } from "node:url";
-import { STAGED, UNSTAGED, button, cdp, check, choose, clickOn, closed, commit, content, create, escape, ev, flat, has, head, key, listed, main, menu, openMenu, openRepository, said, shot, text, wait, write } from "../gm112/harness.mjs";
+import { STAGED, UNSTAGED, button, cdp, check, choose, clickOn, closed, commit, content, create, escape, ev, flat, has, head, key, listed, main, menu, openMenu, openRepository, said, shot, sleep, text, wait, write } from "../gm112/harness.mjs";
 
 const named = (label) => `document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)})`;
 const changedLine = (label) => `[...document.querySelectorAll('.diff-line input')].find((e)=>e.getAttribute('aria-label').startsWith(${JSON.stringify(label)}))`;
@@ -25,7 +25,11 @@ async function diff() {
   await openRepository(repo);
   await clickOn(named("View diff for src/shop/Order.kt")); await loaded("src/shop/Order.kt");
 
-  check("the header: back, the file, what it gains and loses, how to show it, then the file to stage", await ev(`const parts=['#diff-back','h2','.diff-count-added','.diff-count-removed','.diff-choice','.diff-choice + .diff-choice','#diff-stage-file'].map((e)=>document.querySelector('.file-diff-heading '+e).getBoundingClientRect());return parts.every((e,index)=>!index||e.left>=parts[index-1].right)`) && /\+2 -1/.test(await heading()), await heading());
+  const parts = "['#diff-back','h2','.diff-count-added','.diff-count-removed','.diff-choice','.diff-choice + .diff-choice','#diff-stage-file'].map((e)=>document.querySelector('.file-diff-heading '+e).getBoundingClientRect())";
+  check("in the window that GitMiro opens with, how to show the diff and the file to stage are on a line of their own", await ev(`const [back,,,,...tools]=${parts};return tools.every((e,index)=>e.top>=back.bottom&&(!index||(e.left>=tools[index-1].right&&e.top<tools[0].bottom)))`));
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  check("in a larger one, a single line: back, the file, what it gains and loses, how to show it, the file to stage", await ev(`const parts=${parts};return parts.every((e,index)=>!index||(e.left>=parts[index-1].right&&e.top<parts[0].bottom))`) && /\+2 -1/.test(await heading()), await heading());
+  await cdp("Emulation.clearDeviceMetricsOverride");
   check("the name of the file stands out from its folders", await ev("const h=document.querySelector('.file-diff-heading h2'),s=h.querySelector('small');return s.textContent==='src/shop/'&&getComputedStyle(s).color!==getComputedStyle(h).color"));
   const marked = await ev("return [...document.querySelectorAll('.syntax-changed')].map((e)=>e.textContent).join()");
   check("in a line that changed, only the words that did are marked", marked === "a,the", marked);
@@ -59,7 +63,8 @@ async function diff() {
   await loaded("src/shop/Order.kt"); await clickOn("document.getElementById('diff-stage-file')");
   check("the whole file is staged from its header, and its diff follows", await said("Staged src/shop/Order.kt") && await listed(STAGED) === "Modified src/shop/Order.kt" && await wait("/^Unstage file$/.test(document.getElementById('diff-stage-file')?.textContent)") && await holdsFocus("document.getElementById('diff-stage-file')"), await heading());
   await loaded("src/shop/Order.kt");
-  check("a staged line has nothing to discard: the application opens no menu on it", await ev(`const e=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});${changedLine("Added line 3")}.dispatchEvent(e);return !e.defaultPrevented`));
+  await ev(`${changedLine("Added line 3")}.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))`); await sleep(300);
+  check("a staged line has nothing to discard: no menu opens on it", !await has("[role=menu]"));
   await key("Enter", "Enter", 13, { text: "\r" });
   check("the same button, which kept the focus, takes it back", await said("Unstaged src/shop/Order.kt") && await listed(STAGED) === "" && await wait("/^Stage file$/.test(document.getElementById('diff-stage-file')?.textContent)") && await holdsFocus("document.getElementById('diff-stage-file')"), await heading());
   await clickOn(named("View diff for new.txt")); await loaded("new.txt");
