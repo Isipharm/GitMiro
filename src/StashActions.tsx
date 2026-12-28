@@ -2,6 +2,7 @@
 import { type MouseEvent, useState } from "react";
 import { holds } from "./changed-files";
 import { showModal, showOnCancel } from "./dialog";
+import { DialogHeader } from "./DialogHeader";
 import { useDates } from "./SettingsProvider";
 import { Section } from "./SidePanel";
 
@@ -83,13 +84,12 @@ export function StashDialog({ stash, busy, onCancel, onConfirm }: {
   return (
     <dialog className="dialog" aria-labelledby="stash-title" aria-describedby="stash-body" ref={stash ? showOnCancel : showModal}>
       <form onSubmit={(event) => { event.preventDefault(); onConfirm(message); }}>
-        <h2 id="stash-title">{stash ? "Delete this stash?" : "Stash all changes"}</h2>
-        <div id="stash-body" className="conflict-confirm">
+        <DialogHeader name="stash" icon={stash ? "delete" : "stash"} tone={stash && "danger"} title={stash ? "Delete this stash?" : "Stash all changes"}>
           {stash ? <>
             <p>{stash.message}</p>
             <p className="error-message">Its changes are lost. This cannot be undone.</p>
           </> : <p>The files go back to the last commit. Staged and unstaged changes and new files are put aside; ignored files stay.</p>}
-        </div>
+        </DialogHeader>
         {!stash && <>
           <label htmlFor="stash-message">Message (optional)</label>
           <input id="stash-message" value={message} onChange={(event) => setMessage(event.target.value)} />

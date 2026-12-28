@@ -24,6 +24,7 @@ import { type Menu, ContextMenu } from "./ContextMenu";
 import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
 import { Credentials } from "./CredentialDialog";
 import { showModal } from "./dialog";
+import { DialogHeader } from "./DialogHeader";
 import { type ConflictVersion, type FileDiff, CommitFileDiff, FileDiffContent } from "./DiffView";
 import { ActionButtons, type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
 import {
@@ -369,7 +370,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   setRecentRepositories: (change: (paths: string[]) => string[]) => void;
   tabs: TabHost;
 }) {
-  const { settings, theme } = useWindowSettings();
+  const { settings, theme, follow } = useWindowSettings();
   const [repository, setRepository] = useState<RepositorySummary | null>(null);
   const [starting, setStarting] = useState(start !== null);
   const [recentFilter, setRecentFilter] = useState("");
@@ -419,7 +420,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [commitError, setCommitError] = useState<string | null>(null);
   const [identityPrompt, setIdentityPrompt] = useState<{ name: string; email: string; save: boolean } | null>(null);
   const [identityError, setIdentityError] = useState<string | null>(null);
-  const [clonePrompt, setClonePrompt] = useState<{ source: string; parent: string; folder: string; submodules: boolean } | null>(null);
+  const [clonePrompt, setClonePrompt] = useState<{ source: string; parent: string; asDefault: boolean; folder: string; submodules: boolean } | null>(null);
   // Issue #69: those of the repository, and whether it was just cloned with them.
   const submodules = useSubmodules(repository?.path, repository?.status);
   const [bringSubmodules, setBringSubmodules] = useState(false);
@@ -625,6 +626,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   useEffect(() => {
     if (!shown) return;
     function handleKey(event: globalThis.KeyboardEvent) {
+      // In the list of a <select> that the page draws: Escape closes the list alone.
+      if (event.key === "Escape" && event.target instanceof HTMLOptionElement) return;
       const dialog = document.querySelector("dialog[open]");
       if (event.key === "Escape" && dialog) {
         // Prevented here, Escape never closes the dialog natively: React state alone decides. It presses the dialog's
@@ -695,7 +698,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   function openClonePrompt() {
     cloneOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setCloneError(null);
-    setClonePrompt({ source: "", parent: settings.clone_default_directory, folder: "", submodules: true });
+    setClonePrompt({ source: "", parent: settings.clone_default_directory, asDefault: false, folder: "", submodules: true });
   }
 
   async function openTerminal(path: string) {
@@ -734,6 +737,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     document.getElementById("clone-progress")?.focus();
     focusTargetRef.current = () => document.getElementById("clone-source");
     try {
+      if (clonePrompt.asDefault) {
+        const changed = { ...settings, clone_default_directory: clonePrompt.parent.trim() };
+        await invoke("save_settings", { settings: changed });
+        follow(changed);
+      }
       await invoke("clone_repository", { source, destination });
     } catch (error) {
       setCloneError(String(error));
@@ -1669,25 +1677,25 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   /** On a folder or a file of the local changes, or on one of several files `selected`: it is then for all of them. */
   function localMenu(group: StatusGroup, row: Row<StatusEntry>, selected: StatusEntry[] | null): MenuGroups {
-    const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
+    const [action, verb, icon] = group === "staged" ? ["unstage", "Unstage", "remove_done"] as const : ["stage", "Stage", "done"] as const;
     const busy = changingStatus || committing;
     const discard = (label: string, files: StatusEntry[]) => {
       const entries = files.filter((entry) => isDiscardable(group, entry));
-      return { label, danger: true, blocked: discardBlocked ?? (busy || !entries.length), run: () => askDiscard({ action: group, entries, all: false }) };
+      return { label, icon: "undo" as const, danger: true, blocked: discardBlocked ?? (busy || !entries.length), run: () => askDiscard({ action: group, entries, all: false }) };
     };
     if (!("file" in row)) {
       const files = row.files.filter(isPlainChange);
       return [
         [
-          { label: `${verb} changes in the directory`, blocked: busy || !(files.length || repository?.status.truncated), run: () => void changeFiles(action, files, row) },
-          { label: "Show in file explorer", run: () => void revealInFileManager(row.folder, folderBytes(row)) },
+          { label: `${verb} changes in the directory`, icon, blocked: busy || !(files.length || repository?.status.truncated), run: () => void changeFiles(action, files, row) },
+          { label: "Show in file explorer", icon: "folder_open", run: () => void revealInFileManager(row.folder, folderBytes(row)) },
         ],
         [group === "unstaged" && discard("Discard changes…", row.files)],
       ];
     }
     if (selected) return [
       [
-        { label: `${verb} ${selected.length} files`, blocked: busy, run: () => void changeFiles(action, selected) },
+        { label: `${verb} ${selected.length} files`, icon, blocked: busy, run: () => void changeFiles(action, selected) },
         discard(`Discard ${selected.length} files…`, selected),
       ],
       copyPaths(true, (absolute) => copyFilePaths(selected, absolute)),
@@ -1709,13 +1717,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   function remoteMenu(remote: Remote): MenuGroups {
     const [fetch, edit, remove] = actionsOfRemote(remote).map((action) => ({ ...action, blocked: action.blocked ?? branchBusy }));
-    return [[edit, { ...remove, danger: true }], [fetch]];
+    return [[{ ...edit, icon: "edit" }, { ...remove, icon: "delete", danger: true }], [fetch]];
   }
 
   const stashMenu = (stash: Stash): MenuGroups => [[
-    { label: "Apply", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("apply", opener, stash) },
-    { label: "Pop", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, stash) },
-    { label: "Delete…", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, stash) },
+    { label: "Apply", icon: "apply_stash", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("apply", opener, stash) },
+    { label: "Pop", icon: "apply_stash", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, stash) },
+    { label: "Delete…", icon: "delete", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, stash) },
   ]];
 
   /** Nothing until the branches or the tags are read. */
@@ -1805,11 +1813,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   };
   commandsRef.current = commands;
   const quickActions: MenuItem[] = [
-    { label: "Open repository in file manager", run: () => void openFolder() },
-    { label: "Open repository in terminal", ...commands.terminal },
-    { label: "Clone new repository", run: tabs.clone },
-    { label: "Refresh repository data", ...commands.refresh },
-    { label: "Signoff config", run: () => void openBarWindow("sign-off") },
+    { label: "Open repository in file manager", icon: "code", run: () => void openFolder() },
+    { label: "Open repository in terminal", icon: "terminal", ...commands.terminal },
+    { label: "Clone new repository", icon: "download", run: tabs.clone },
+    { label: "Refresh repository data", icon: "refresh", ...commands.refresh },
+    { label: "Signoff config", icon: "sign", run: () => void openBarWindow("sign-off") },
   ];
 
   async function openFolder() {
@@ -3125,8 +3133,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       {keepSide && (
         // Modal, opened on Cancel; Escape presses Cancel (key handler above). Nothing is written before the confirmation.
         <dialog className="dialog" aria-labelledby="keep-side-title" aria-describedby="keep-side-body" ref={showModal}>
-          <h2 id="keep-side-title">Keep the {keepSide.side} side?</h2>
-          <div id="keep-side-body" className="conflict-confirm">
+          <DialogHeader
+            name="keep-side"
+            icon={keepSide.version.kind === "deleted" ? "warning" : "merge"}
+            tone={keepSide.version.kind === "deleted" ? "warning" : undefined}
+            title={`Keep the ${keepSide.side} side?`}
+          >
             <p>
               {keepSide.submodule && keepSide.version.kind === "deleted" ? <>The {keepSide.side} side deleted the submodule <code>{keepSide.path}</code>: GitMiro removes it from the index. The submodule's folder is not changed.</>
                 : keepSide.version.kind === "deleted" ? <>The {keepSide.side} side deleted <code>{keepSide.path}</code>: GitMiro deletes it from the working tree.</>
@@ -3136,7 +3148,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             <p>The result is then staged: the conflict is resolved in the index, ready to commit.</p>
             <p className="muted">Nothing is changed if the file or its index entries changed since the conflict was loaded.
               {!keepSide.submodule && <> Whatever the working tree holds at this path now, including edits made by hand, is first moved to the Git folder (<code>gitmiro/conflict-backups</code>), where it can be restored.</>}</p>
-          </div>
+          </DialogHeader>
           <footer>
             <button className="button button-secondary" type="button" data-cancel autoFocus onClick={() => closeDialog(setKeepSide, keepSideOpenerRef)}>Cancel</button>
             <button className="button button-primary" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict(keepSide)}>
@@ -3216,7 +3228,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               );
             }}
           >
-            <h2 id="identity-title">Commit author</h2>
+            <DialogHeader name="identity" icon="person" title="Commit author">
+              <p>Your Git configuration has no name and email address yet. Which ones should this commit have?</p>
+            </DialogHeader>
             <label htmlFor="author-name">Name</label>
             <input id="author-name" value={identityPrompt.name} onChange={(event) => setIdentityPrompt({ ...identityPrompt, name: event.target.value })} />
             <label htmlFor="author-email">Email</label>
@@ -3241,65 +3255,71 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               void cloneRepository();
             }}
           >
-            <h2 id="clone-title">Clone a repository</h2>
-            <label htmlFor="clone-source">Repository URL or path</label>
-            <input
-              id="clone-source"
-              value={clonePrompt.source}
-              placeholder="https://host/owner/repository.git"
-              disabled={cloning}
-              spellCheck={false}
-              onChange={(event) => {
-                const source = event.target.value;
-                setCloneError(null);
-                // The folder follows the source until the user types a name of their own.
-                const following = !clonePrompt.folder || clonePrompt.folder === cloneFolderName(clonePrompt.source);
-                const folder = following ? cloneFolderName(source) : clonePrompt.folder;
-                setClonePrompt({ ...clonePrompt, source, folder });
-              }}
-            />
-            <label htmlFor="clone-parent">Clone into</label>
-            <div className="clone-parent">
+            <DialogHeader name="clone" icon="download" title={cloning ? "Cloning" : "Clone a repository"}>
+              {/* Inside the dialog, since the page behind it is inert; always rendered so the change is announced. */}
+              <p id="clone-progress" role="status" tabIndex={-1}>
+                {cloning ? "Cloning, this can take a while…" : "Download a repository and open it in a new tab."}
+              </p>
+            </DialogHeader>
+            {cloning ? <progress aria-label="Cloning" /> : <>
+              <label htmlFor="clone-source">Repository URL or path</label>
               <input
-                id="clone-parent"
-                value={clonePrompt.parent}
-                disabled={cloning}
+                id="clone-source"
+                data-first
+                value={clonePrompt.source}
+                placeholder="https://host/owner/repository.git"
+                spellCheck={false}
+                onChange={(event) => {
+                  const source = event.target.value;
+                  setCloneError(null);
+                  // The folder follows the source until the user types a name of their own.
+                  const following = !clonePrompt.folder || clonePrompt.folder === cloneFolderName(clonePrompt.source);
+                  const folder = following ? cloneFolderName(source) : clonePrompt.folder;
+                  setClonePrompt({ ...clonePrompt, source, folder });
+                }}
+              />
+              <label htmlFor="clone-parent">Clone into</label>
+              <div className="field-button">
+                <input
+                  id="clone-parent"
+                  value={clonePrompt.parent}
+                  spellCheck={false}
+                  onChange={(event) => {
+                    setCloneError(null);
+                    setClonePrompt({ ...clonePrompt, parent: event.target.value });
+                  }}
+                />
+                <button type="button" aria-label="Browse…" title="Browse…" onClick={() => void chooseCloneParent()}><Icon name="search" /></button>
+              </div>
+              <label className="amend-option">
+                <input
+                  type="checkbox"
+                  checked={clonePrompt.asDefault}
+                  onChange={(event) => setClonePrompt({ ...clonePrompt, asDefault: event.target.checked })}
+                />
+                Save as default
+              </label>
+              <label htmlFor="clone-folder">Folder name</label>
+              <input
+                id="clone-folder"
+                value={clonePrompt.folder}
                 spellCheck={false}
                 onChange={(event) => {
                   setCloneError(null);
-                  setClonePrompt({ ...clonePrompt, parent: event.target.value });
+                  setClonePrompt({ ...clonePrompt, folder: event.target.value });
                 }}
               />
-              <button className="button button-secondary" type="button" disabled={cloning} onClick={() => void chooseCloneParent()}>
-                Browse…
-              </button>
-            </div>
-            <label htmlFor="clone-folder">Folder name</label>
-            <input
-              id="clone-folder"
-              value={clonePrompt.folder}
-              disabled={cloning}
-              spellCheck={false}
-              onChange={(event) => {
-                setCloneError(null);
-                setClonePrompt({ ...clonePrompt, folder: event.target.value });
-              }}
-            />
-            <label className="amend-option">
-              <input
-                type="checkbox"
-                checked={clonePrompt.submodules}
-                disabled={cloning}
-                onChange={(event) => setClonePrompt({ ...clonePrompt, submodules: event.target.checked })}
-              />
-              Clone submodules recursively
-            </label>
+              <label className="amend-option">
+                <input
+                  type="checkbox"
+                  checked={clonePrompt.submodules}
+                  onChange={(event) => setClonePrompt({ ...clonePrompt, submodules: event.target.checked })}
+                />
+                Clone submodules recursively
+              </label>
+            </>}
             {cloneError && <p id="clone-error" className="error-message" tabIndex={-1}>{cloneError}</p>}
             <footer>
-              {/* Inside the dialog, since the titlebar status is inert behind it; always rendered so the change is announced. */}
-              <p id="clone-progress" className="clone-progress" role="status" tabIndex={-1}>
-                {cloning ? "Cloning, this can take a while…" : ""}
-              </p>
               {/* While cloning it stops Git, which removes the partial clone; only a click does that, never Escape. */}
               <button
                 className="button button-secondary"
@@ -3309,7 +3329,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               >
                 Cancel
               </button>
-              <button className="button button-primary" type="submit" disabled={cloning}>{cloning ? "Cloning…" : "Clone"}</button>
+              {!cloning && <button className="button button-primary" type="submit">Clone</button>}
             </footer>
           </form>
         </dialog>

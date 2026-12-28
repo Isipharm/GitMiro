@@ -16,6 +16,7 @@ import {
   shortId,
 } from "./remotes";
 import { showModal } from "./dialog";
+import { DialogHeader } from "./DialogHeader";
 
 export const FETCH_RUNNING = "A fetch is running: wait for it to finish or cancel it.";
 export const NO_REMOTE = "Not available without a remote repository";
@@ -97,13 +98,12 @@ export function RemoteDialog({ prompt, busy, progress, onChange, onCancel, onCon
   const typed = action !== "remove";
   const invalid = typed && (!prompt.url.trim() || (action === "add" && !prompt.name.trim()));
   return (
-    <dialog className="dialog branch-dialog" aria-labelledby="remote-title" aria-describedby="remote-body" ref={showModal}>
+    <dialog className={`dialog branch-dialog${typed ? " remote-dialog" : ""}`} aria-labelledby="remote-title" aria-describedby="remote-body" ref={showModal}>
       <form onSubmit={(event) => {
         event.preventDefault();
         if (!busy && snapshot && !invalid) onConfirm();
       }}>
-        <h2 id="remote-title">{TITLES[action](name)}</h2>
-        <div id="remote-body" className="conflict-confirm">
+        <DialogHeader name="remote" icon={action === "remove" ? "delete" : "cloud"} tone={action === "remove" ? "danger" : undefined} title={TITLES[action](name)}>
           {!snapshot && !prompt.readError && !prompt.error && <p role="status">Reading the remotes…</p>}
           {snapshot && action === "add" && <p>The remote is only added: nothing is fetched. Git gives it the usual refspec
             (its branches go to <code>refs/remotes/&lt;name&gt;/</code>). Leave the push URL empty to push to the URL.</p>}
@@ -125,7 +125,7 @@ export function RemoteDialog({ prompt, busy, progress, onChange, onCancel, onCon
             </>}
           </>}
           {snapshot && <p className="muted">Refused, with nothing changed, if the remotes change before you confirm.</p>}
-        </div>
+        </DialogHeader>
         {typed && <>
           {action === "add" && <>
             <label htmlFor="remote-name">Name</label>
@@ -152,7 +152,7 @@ export function RemoteDialog({ prompt, busy, progress, onChange, onCancel, onCon
           <button id="remote-cancel" className="button button-secondary" type="button" data-cancel autoFocus disabled={busy} onClick={onCancel}>
             Cancel
           </button>
-          <button className="button button-primary" type="submit" disabled={busy || !snapshot || invalid}>{CONFIRMS[action]}</button>
+          <button className={`button ${typed ? "button-primary" : "button-danger"}`} type="submit" disabled={busy || !snapshot || invalid}>{CONFIRMS[action]}</button>
         </footer>
       </form>
     </dialog>
@@ -176,8 +176,7 @@ export function FetchDialog({ prompt, busy, onPrune, onCancel, onConfirm, onRelo
         event.preventDefault();
         if (!busy && snapshot && targets.length) onConfirm();
       }}>
-        <h2 id="fetch-title">{prompt.remote === null ? "Fetch every remote" : `Fetch ${prompt.remote}`}</h2>
-        <div id="fetch-body" className="conflict-confirm">
+        <DialogHeader name="fetch" icon="sync" title={prompt.remote === null ? "Fetch every remote" : `Fetch ${prompt.remote}`}>
           {!snapshot && !prompt.readError && <p role="status">Reading the remotes…</p>}
           {snapshot && <>
             <p>Git downloads the new commits and updates the remote-tracking branches only. Local branches, tags, the
@@ -186,7 +185,7 @@ export function FetchDialog({ prompt, busy, onPrune, onCancel, onConfirm, onRelo
               <li key={remote.name}><code>{remote.name}</code>{remote.fetch_blocked && <span className="muted"> will be refused: {remote.fetch_blocked}</span>}</li>
             ))}</ul> : <p>There is no remote to fetch.</p>}
           </>}
-        </div>
+        </DialogHeader>
         <label className="amend-option">
           <input id="fetch-prune" type="checkbox" checked={prune} disabled={busy || !snapshot} onChange={(event) => onPrune(event.target.checked)} />
           Prune: also delete remote-tracking branches whose branch is gone from the remote

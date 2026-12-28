@@ -1,9 +1,10 @@
 // Issue #73: the bar at the bottom of a repository and what it opens: who makes the commits, the line that signs them, and the
 // quick actions. The bar is that of the window: the version and its updates are at its end (UpdateCheck.tsx).
-import { type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { flushSync } from "react-dom";
 import { holds } from "./changed-files";
 import { showAndGiveBack } from "./dialog";
+import { DialogHeader } from "./DialogHeader";
 import { Icon } from "./icons";
 import type { MenuItem } from "./menus";
 
@@ -28,8 +29,8 @@ export function BottomBar({ name, email, onAuthor, onActions }: { name?: string;
 }
 
 /** It stays open, with what is typed, until that is saved. */
-function SaveDialog({ title, about, onSave, onClose, children }: {
-  title: string; about: string; onSave: () => Promise<void>; onClose: () => void; children: ReactNode;
+function SaveDialog({ icon, title, about, onSave, onClose, children }: Pick<ComponentProps<typeof DialogHeader>, "icon" | "title"> & {
+  about: string; onSave: () => Promise<void>; onClose: () => void; children: ReactNode;
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,10 +49,9 @@ function SaveDialog({ title, about, onSave, onClose, children }: {
   }
 
   return (
-    <dialog className="dialog save-dialog" aria-labelledby="save-title" aria-describedby="save-about" ref={showAndGiveBack}>
+    <dialog className="dialog save-dialog" aria-labelledby="save-title" aria-describedby="save-body" ref={showAndGiveBack}>
       <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-        <h2 id="save-title">{title}</h2>
-        <p id="save-about" className="muted">{about}</p>
+        <DialogHeader name="save" icon={icon} title={title}><p>{about}</p></DialogHeader>
         {children}
         {error && <p className="error-message" role="alert">{error}</p>}
         <footer>
@@ -74,8 +74,11 @@ export function AuthorDialog({ identities, onSave, onClose }: {
       <input id={id} value={value ?? ""} placeholder={placeholder ?? undefined} spellCheck={false} onChange={(event) => onChange(event.target.value)} />
     </div>
   );
+  const [letter] = (local.name?.trim() || global.name?.trim() || "?").toUpperCase();
   return (
-    <SaveDialog title="Git identity" about="Name and e-mail written on the commits you create." onSave={() => onSave(global, local)} onClose={onClose}>
+    <SaveDialog
+      icon={<span className="avatar avatar-letter" aria-hidden="true">{letter}</span>}
+      title="Git identity" about="Name and e-mail written on the commits you create." onSave={() => onSave(global, local)} onClose={onClose}>
       <fieldset className="identity">
         <legend>Global <span className="muted">all your repositories</span></legend>
         {field("global-name", "Name", global.name, (name) => setGlobal({ ...global, name }))}
@@ -94,7 +97,7 @@ export function AuthorDialog({ identities, onSave, onClose }: {
 export function SignOffDialog({ signOff, onSave, onClose }: { signOff: SignOff; onSave: (signOff: SignOff) => Promise<void>; onClose: () => void }) {
   const [{ enabled, format }, setSignOff] = useState(signOff);
   return (
-    <SaveDialog title="Edit sign-off" about="Enable or disable the sign-off or adjust its format" onSave={() => onSave({ enabled, format })} onClose={onClose}>
+    <SaveDialog icon="sign" title="Edit sign-off" about="Enable or disable the sign-off or adjust its format" onSave={() => onSave({ enabled, format })} onClose={onClose}>
       <label htmlFor="sign-off-format">Format</label>
       <input id="sign-off-format" value={format} spellCheck={false} onChange={(event) => setSignOff({ enabled, format: event.target.value })} />
       <p className="muted">This line ends the message of your commits. <code>%user</code> and <code>%email</code> are replaced with the name and the e-mail of the author.</p>
@@ -143,6 +146,7 @@ export function QuickActions({ actions, onClose }: { actions: MenuItem[]; onClos
       <ul id="quick-actions" role="listbox" aria-label="Actions">
         {found.map((action, index) => (
           <li key={action.label} id={`quick-action-${index}`} role="option" aria-selected={index === selected} aria-disabled={!!action.blocked} onClick={() => run(action)}>
+            {action.icon && <Icon name={action.icon} size={24} />}
             {action.label}
           </li>
         ))}
