@@ -72,16 +72,17 @@ async function cloneGroup() {
   await openRepository(repo);
   /** Opens the dialog as the quick actions do, on a tab of its own, and gives the folder that it proposes. */
   const ask = async () => { await clickOn("document.querySelector('.bottom-bar-page button:last-child')"); await clickOn("[...document.querySelectorAll('.quick-actions li')].find((entry)=>/Clone/.test(entry.textContent))"); await wait("document.getElementById('clone-source')"); return ev("return document.getElementById('clone-parent').value"); };
-  const into = async (folder, asDefault) => {
+  const into = async (folder) => {
     await type("clone-source", bare); await type("clone-parent", work); await type("clone-folder", folder);
-    if (asDefault) await click(box("Save as default"));
     await click(CLONE); return await closed() && content(join(work, folder), "f.txt") === "1\n";
   };
   check("no folder is proposed at first, and the first field has the focus", await ask() === "" && await focusOn("clone-source"));
   await shot("clone");
-  check("a folder is not kept unless it is asked", await into("first", false) && !stored(), String(stored()));
+  check("a folder is not kept unless it is asked", await into("first") && !stored(), String(stored()));
   check("so it is not proposed", await ask() === "");
-  check("with « Save as default » it is kept", await into("second", true) && stored() === work, String(stored()));
+  await type("clone-source", `${bare}-missing`); await type("clone-parent", work); await click(box("Save as default")); await click(CLONE);
+  check("nor when nothing could be cloned there", await wait("document.getElementById('clone-error')") && !stored(), String(stored()));
+  check("with « Save as default » it is kept, once the clone is there", await ev(`return ${box("Save as default")}.checked`) && await into("second") && stored() === work, String(stored()));
   check("and proposed the next time, without the box", await ask() === work && !await ev(`return ${box("Save as default")}.checked`));
   await escape();
 }

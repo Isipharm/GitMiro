@@ -735,17 +735,18 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     cloningRef.current = true;
     setCloning(true);
     setCloneError(null);
-    // The inputs are disabled while cloning: the focus waits on the progress message (a held Enter must not reach
+    // The fields go while cloning: the focus waits on the progress message (a held Enter must not reach
     // Cancel), Tab leads to Cancel, and an error takes the focus (see the clone error effect).
     document.getElementById("clone-progress")?.focus();
     focusTargetRef.current = () => document.getElementById("clone-source");
+    let notKept: string | null = null;
     try {
+      await invoke("clone_repository", { source, destination });
+      // Not before: a folder where nothing can be cloned is no default. The clone is there, whatever becomes of this.
       if (clonePrompt.asDefault) {
         const changed = { ...settings, clone_default_directory: clonePrompt.parent.trim() };
-        await invoke("save_settings", { settings: changed });
-        follow(changed);
+        await invoke("save_settings", { settings: changed }).then(() => follow(changed), (error) => { notKept = String(error); });
       }
-      await invoke("clone_repository", { source, destination });
     } catch (error) {
       setCloneError(String(error));
       return;
@@ -757,6 +758,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     // The clone is kept even if opening it fails; that error shows like any other open error. It is also kept if one of its
     // submodules fails: they come once it is open.
     if (await openRepository({ path: destination, opener: cloneOpenerRef.current })) setBringSubmodules(clonePrompt.submodules);
+    if (notKept) setError(`The folder of the clones is not kept as the default: ${notKept}`);
   }
 
   /** Opens the repository at `path`, or the one of the folder that the user chooses, made first for `create`. Tells whether it

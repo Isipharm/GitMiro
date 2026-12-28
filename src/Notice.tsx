@@ -24,7 +24,7 @@ export function Notice({ activity: { text, quiet, turn }, place }: { activity: A
   return place && createPortal(
     <span
       key={turn}
-      className={quiet || over === turn ? "visually-hidden" : running ? "running" : undefined}
+      className={quiet || over === turn ? "visually-hidden" : running ? "running" : "done"}
       style={running ? undefined : { animationDuration: `${Math.max(2, text.length / 16)}s` }}
       onAnimationEnd={() => running || setOver(turn)}
     >
