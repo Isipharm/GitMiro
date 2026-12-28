@@ -4,10 +4,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type Blame, type BlameBlock, blameParts, linesMoved } from "./blame-parts";
-import { LINE_HEIGHT, LineText, LinesNearView, PART } from "./DiffView";
+import { LineText, LinesNearView, PART } from "./DiffView";
 import { startReading } from "./reading";
 import { useDates } from "./SettingsProvider";
 import { type Token, highlight } from "./syntax";
+
+const LINE_HEIGHT = 26;
 
 const Block = memo(function Block({ blocks, tokens }: { blocks: BlameBlock[]; tokens: Token[][] }) {
   const write = useDates();

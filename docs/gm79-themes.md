@@ -68,11 +68,12 @@ but have no visual effect. This is not pixel parity with Compose.
 | `modifiedFile` | `--status-modified` | "modified" status (Graphite keeps it muted) |
 | `conflictingFile` | `--status-conflicting` | "conflicting" status |
 | `diffLineAdded`, `diffLineRemoved` | `--diff-added`, `--diff-removed` | added and removed diff lines |
+| `diffContentAdded`, `diffContentRemoved` | `--diff-content-added`, `--diff-content-removed` | what changed inside these lines (#114) |
 | `diffKeyword`, `diffAnnotation`, `diffComment` | `--diff-keyword`, `--diff-annotation`, `--diff-comment` | syntax colors of a diff (#63) |
 | `dialogOverlay` | `--backdrop` | modal backdrop |
 | `isLight` | `data-theme`, `color-scheme` | base palette and native controls |
 | `graphColors` | graph lanes | absent or empty: `defaultGraphColors` (as Kotlin) |
-| `primaryVariant`, `secondary`, `onSecondary`, `onError`, `secondarySurface`, `tertiarySurface`, `normalScrollbar`, `hoverScrollbar`, `diffContentAdded`, `diffContentRemoved` | none | no matching element: no intra-line diff, native scrollbars, no secondary/tertiary surfaces or filled error buttons |
+| `primaryVariant`, `secondary`, `onSecondary`, `onError`, `secondarySurface`, `tertiarySurface`, `normalScrollbar`, `hoverScrollbar` | none | no matching element: native scrollbars, no secondary/tertiary surfaces or filled error buttons |
 
 ## Validation (strict, both sides)
 

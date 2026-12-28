@@ -164,70 +164,110 @@ button.blame-commit:focus-visible {
 
 .file-diff-heading {
   display: flex;
-  flex-wrap: wrap; /* the buttons go under the title rather than hiding it */
-  min-height: 52px;
+  flex-wrap: wrap; /* the choices go under the name rather than hiding it */
+  min-height: 53px;
   align-items: center;
-  justify-content: flex-end;
   gap: 6px 12px;
   padding: 6px 14px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
 }
 
-.file-diff-heading > div {
+.file-diff-heading > div:not(.diff-choice) {
+  display: flex;
   min-width: 0;
   flex: 1 1 160px;
+  align-items: center;
 }
 
+/* A long path loses the end of its folder, not the name of the file. */
 .repository-view .file-diff-heading h2 {
+  display: flex;
   overflow: hidden;
-  margin: 0 0 2px;
-  font-family: var(--mono);
-  font-size: 12px;
+  margin: 0;
+  font-size: inherit;
+  white-space: pre;
+}
+
+.file-diff-heading small {
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: inherit;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
+.file-diff-heading .muted {
+  overflow: hidden;
+  margin-left: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.file-diff-heading span {
-  color: var(--ink-muted);
-  font-size: 11px;
+.file-diff-heading code {
+  margin-left: 6px;
+  color: var(--error);
+  font: 11px var(--mono);
 }
 
-.file-diff-patch {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-  margin: 0;
-  padding: 14px;
-  color: var(--ink);
-  background: var(--surface);
-  font: 11px/1.55 var(--mono);
-  tab-size: 4;
-  white-space: pre;
+.file-diff-heading .diff-count-added {
+  margin-left: 12px;
+  color: var(--success);
 }
 
-.file-diff-error,
-.diff-bar {
+#diff-back {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-color: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+/* A segment that slides, over the top of what it is about to change. Its words are for the screen readers. */
+.diff-loading {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  height: 4px;
+  flex: none;
+  margin: 0 0 -4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  font-size: 0;
+}
+
+.diff-loading::before {
+  position: absolute;
+  width: 35%;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: diff-loading 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  content: "";
+}
+
+@keyframes diff-loading {
+  from {
+    left: -35%;
+  }
+
+  to {
+    left: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .diff-loading::before {
+    left: 32.5%;
+    animation: none;
+  }
+}
+
+.file-diff-error {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 8px 14px;
-  border-bottom: 1px solid var(--border);
-}
-
-.diff-bar {
-  flex-wrap: wrap;
-}
-
-.diff-toolbar,
-.diff-layout {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.diff-layout {
-  margin-left: auto;
-  font-size: 12px;
+  border-bottom: 1px solid var(--divider);
 }
 
 .file-diff-error > p {
@@ -238,12 +278,19 @@ button.blame-commit:focus-visible {
 .diff-note {
   margin: 0;
   padding: 8px 14px;
-  font-size: 12px;
+}
+
+.file-diff-patch {
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 8px 14px;
+  font: 13px/2 var(--mono);
+  tab-size: 4;
 }
 
 .file-diff-header {
   padding: 6px 14px;
-  border-bottom: 1px solid var(--border);
   color: var(--ink-muted);
   font-size: 11px;
 }
@@ -258,114 +305,73 @@ button.blame-commit:focus-visible {
   font: 11px/1.55 var(--mono);
 }
 
-/* The hunks scroll together, both ways: long lines keep their spaces and never wrap, but side by side. */
+/* The hunks scroll together. The lines wrap: only those of a blame go on to the right. */
 .diff-hunks {
   min-height: 0;
   flex: 1;
   overflow: auto;
-  background: var(--surface);
-}
-
-.diff-hunks-content {
-  width: max-content;
-  min-width: 100%;
-  padding-bottom: 14px;
+  background: var(--surface-window);
 }
 
 .diff-hunk-header {
   display: flex;
+  flex-wrap: wrap;
+  min-height: 30px;
   align-items: center;
-  gap: 10px;
-  padding: 6px 14px;
-  border-block: 1px solid var(--border);
-  color: var(--ink-muted);
-  background: var(--surface-window);
+  gap: 4px clamp(8px, 10% - 50px, 32px); /* less in a small window */
+  padding: 0 30px 0 14px;
+  background: var(--surface-side);
+  user-select: none;
+}
+
+.diff-hunk-header code {
+  flex: 1;
+  color: var(--diff-hunk);
   font: 11px var(--mono);
 }
 
-.diff-hunk + .diff-hunk {
-  margin-top: 10px;
-}
-
 .diff-line {
-  display: grid;
-  /* Line numbers up to 6 digits, plus the 8px padding inside the border-box. */
-  grid-template-columns: 26px calc(6ch + 8px) calc(6ch + 8px) 2ch auto;
-  align-items: start;
+  display: flex;
+  min-height: 26px;
+  align-items: center;
   color: var(--ink);
-  font: 11px/1.7 var(--mono);
+  font: 13px/1.3 var(--mono);
 }
 
-.diff-line input {
-  width: 13px;
-  height: 13px;
-  margin: 3px 0 0 8px;
-  accent-color: var(--accent);
-}
-
-/* Side by side, each version keeps its half of the view. */
-.diff-split .diff-hunks-content {
-  width: auto;
-}
-
-.diff-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.diff-row > :last-child {
-  border-left: 1px solid var(--border);
-}
-
-.diff-row > .diff-line {
-  grid-template-columns: 26px calc(6ch + 8px) 2ch minmax(0, 1fr);
-}
-
-.diff-row .diff-text {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.diff-row > .diff-no-newline {
-  padding-left: calc(34px + 8ch);
-}
-
-.diff-blank {
-  background: var(--surface-window);
-}
-
-.diff-split[data-side="old"] .diff-row > :last-child,
-.diff-split[data-side="new"] .diff-row > :first-child {
-  user-select: none;
-}
-
-.syntax-keyword {
-  color: var(--diff-keyword);
-}
-
-.syntax-annotation {
-  color: var(--diff-annotation);
-}
-
-.syntax-comment {
-  color: var(--diff-comment);
+/* After the numbers, before the text: the box of a line that can be selected. */
+.diff-line > :first-child {
+  width: 16px;
+  flex: none;
 }
 
 .diff-number {
-  padding-right: 8px;
+  width: calc(var(--digits) * 1ch + 16px);
+  flex: none;
+  order: -1;
+  padding: 0 6px 0 10px;
   color: var(--ink-muted);
+  font-size: 11px;
   text-align: right;
+  user-select: none;
 }
 
-.diff-number,
+/* The color of the line says it, and its box for the screen readers. */
 .diff-sign {
-  user-select: none;
+  display: none;
 }
 
 .diff-text {
   padding-right: 14px;
   tab-size: 4;
   white-space: pre;
+}
+
+.diff-line .diff-text {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .diff-cr {
@@ -380,15 +386,144 @@ button.blame-commit:focus-visible {
   background: var(--diff-removed);
 }
 
-.diff-line-selected {
-  background: var(--accent-soft);
-  box-shadow: inset 3px 0 var(--accent);
+.diff-added .syntax-changed {
+  background: var(--diff-content-added);
+}
+
+.diff-removed .syntax-changed {
+  background: var(--diff-content-removed);
+}
+
+.syntax-keyword {
+  color: var(--diff-keyword);
+}
+
+.syntax-annotation {
+  color: var(--diff-annotation);
+}
+
+.syntax-comment {
+  color: var(--diff-comment);
 }
 
 .diff-no-newline {
-  padding-left: calc(26px + 12ch);
+  padding-left: calc(var(--digits) * 2ch + 48px);
   color: var(--ink-muted);
-  font: italic 11px/1.7 var(--mono);
+  font: italic 11px/20px var(--mono);
+  user-select: none;
+}
+
+/* A square with a sign in it, at the top of the text, which is in the middle of its line when it does not wrap. The box is as
+   high as the line. */
+.diff-line input[type="checkbox"] {
+  position: relative;
+  height: auto;
+  align-self: stretch;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+}
+
+.diff-line input[type="checkbox"]::before {
+  position: absolute;
+  top: clamp(0px, (30px - 100%) * 9, 4.5px);
+  width: 16px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--accent);
+  content: "";
+  mask: var(--diff-sign) 0 0 / 16px, linear-gradient(currentColor 0 0);
+  mask-composite: exclude;
+}
+
+.diff-line input[type="checkbox"]:checked::before {
+  --diff-sign: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>');
+}
+
+.diff-hunks[data-group="unstaged"] {
+  --diff-sign: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>');
+}
+
+.diff-hunks[data-group="staged"] {
+  --diff-sign: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 13H5v-2h14v2z"/></svg>');
+}
+
+.diff-hunks[data-group="staged"] input[type="checkbox"]::before {
+  background: var(--error);
+}
+
+.diff-line-selected {
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+/* It only shows on the line that is pointed at, that has the focus or that is selected. */
+@media (hover: hover) {
+  .diff-line:not(:hover) > input[type="checkbox"]:not(:checked, :focus-visible)::before {
+    content: none;
+  }
+}
+
+/* Without the colors of the application: the signs of a patch, and the box of the system. */
+@media (forced-colors: active) {
+  .diff-sign {
+    display: inline;
+    order: 1;
+    width: 2ch;
+  }
+
+  .diff-line .diff-text {
+    order: 2;
+  }
+
+  .syntax-changed {
+    text-decoration: underline;
+  }
+
+  .diff-line input[type="checkbox"] {
+    align-self: center;
+  }
+
+  .diff-line input[type="checkbox"]::before {
+    content: none;
+  }
+}
+
+/* Side by side, each version keeps its half of the view; nothing is next to a line that the other one does not have. */
+.diff-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.diff-row > :last-child {
+  border-left: 4px solid var(--surface);
+}
+
+.diff-blank {
+  background: var(--surface);
+}
+
+.diff-row > .diff-no-newline {
+  padding-left: calc(var(--digits) * 1ch + 32px);
+}
+
+.diff-split[data-side="old"] .diff-row > :last-child,
+.diff-split[data-side="new"] .diff-row > :first-child {
+  user-select: none;
+}
+
+/* What to do with the lines that are selected. */
+.diff-toolbar:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--divider);
+  background: var(--surface);
+}
+
+.diff-toolbar p {
+  margin: 0;
 }
 
 .diff-images {
@@ -397,38 +532,85 @@ button.blame-commit:focus-visible {
   flex: 1;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: 16px;
   overflow: auto;
-  padding: 14px;
-  font-size: 12px;
+  padding: 24px;
 }
 
 .diff-images figure {
   display: flex;
+  min-height: 0;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
   margin: 0;
 }
 
 .diff-images figcaption {
-  font-weight: 600;
+  font-size: 20px;
+}
+
+/* A new or a deleted image is alone, in the middle: which version it is goes without saying. */
+.diff-images figure:only-child {
+  justify-content: center;
+}
+
+.diff-images figure:only-child figcaption {
+  font-size: 0;
 }
 
 /* The words of Git LFS: several lines, with long ids. */
 .diff-images p {
-  margin: 0;
+  margin: 10px 0;
   overflow-wrap: anywhere;
   white-space: pre-line;
 }
 
-/* A checkerboard shows what is transparent, whatever the theme. */
-.diff-images img {
-  max-width: 100%;
-  background: repeating-conic-gradient(#ccc 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+.diff-image {
+  min-height: 0;
+  flex: 0 1 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
 }
 
-.diff-toolbar p {
+.diff-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.diff-images .icon {
+  max-width: 100%;
+  height: auto;
+  color: var(--accent);
+}
+
+.diff-submodule {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.diff-submodule h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.diff-submodule p {
   margin: 0;
-  font-size: 12px;
+}
+
+.diff-submodule b {
+  font-weight: 600;
+}
+
+.diff-submodule :is(.muted, .button) {
+  margin-top: 8px;
 }

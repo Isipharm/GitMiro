@@ -176,13 +176,19 @@ test("texts are readable on every surface of Graphite, and syntax colors on ever
   const adjusted = kotlinTokens(custom);
   assert.equal(adjusted.adjustments.filter((line) => /^diff(Keyword|Comment) is hard to read on the lines of a diff/.test(line)).length, 2);
   for (const palette of [...palettes, kotlinTokens(DARK_BLUE).tokens, adjusted.tokens]) {
-    const under = rgb(palette["--surface-frame"]);
-    for (const color of ["--diff-keyword", "--diff-annotation", "--diff-comment"]) {
-      for (const line of ["--surface-frame", "--diff-added", "--diff-removed", "--accent-soft"]) {
-        const ratio = contrast(rgb(palette[color]), over(rgb(palette[line]), under));
-        assert.ok(ratio >= 4.5, `${color} ${palette[color]} on ${line} ${palette[line]}: ${ratio.toFixed(2)}`);
-      }
+    const window = rgb(palette["--surface-window"]);
+    const readable = (color, on, ground) => {
+      const ratio = contrast(rgb(palette[color]), ground);
+      assert.ok(ratio >= 4.5, `${color} ${palette[color]} on ${on} ${palette[on]}: ${ratio.toFixed(2)}`);
+    };
+    for (const line of ["--surface-window", "--diff-added", "--diff-removed"]) {
+      const ground = over(rgb(palette[line]), window);
+      for (const color of ["--ink", "--diff-keyword", "--diff-annotation", "--diff-comment"]) readable(color, line, ground);
+      if (palette !== adjusted.tokens) readable("--ink-muted", line, ground); // the numbers
+      const changed = line.replace("--diff-", "--diff-content-");
+      if (changed !== line) readable("--ink", changed, over(rgb(palette[changed]), ground));
     }
+    readable("--diff-hunk", "--surface-side", rgb(palette["--surface-side"]));
   }
 });
 
