@@ -306,6 +306,9 @@ async function toolbar() {
   await cdp("Emulation.setDeviceMetricsOverride", { width: 800, height: 560, deviceScaleFactor: 1, mobile: false }); await sleep(200);
   check("at the smallest size of the window the toolbar is one line, with nothing cut", await ev("const bar=document.querySelector('.repository-toolbar'),r=document.querySelector('.toolbar').getBoundingClientRect();return bar.scrollWidth<=bar.clientWidth&&r.right<=document.getElementById('open-settings').getBoundingClientRect().left&&r.height<=40"));
   await shot("toolbar-narrow");
+  // At 200 % it has half of this: the icons alone, which keep their names.
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 400, height: 280, deviceScaleFactor: 2, mobile: false }); await sleep(200);
+  check("in half of it the buttons keep their names, and their place", await tools() === "Fetch, Pull, Push 2, Prune" && await ev("const bar=document.querySelector('.repository-toolbar');return bar.scrollWidth<=bar.clientWidth&&document.querySelector('.tool-label').clientWidth<=1"), await tools());
   await cdp("Emulation.clearDeviceMetricsOverride");
   git(repo, "switch", "-q", "-c", "local"); await press("F5"); await wait("document.querySelector('.reference-item-current .reference-name')?.textContent==='local'");
   await click(arrow("Push"));
@@ -366,11 +369,11 @@ async function panel() {
   check("what a fetch did shows above a folded section", await wait("document.querySelector('.remotes-group .fetch-panel #fetch-summary')") && (await sections()).includes("+ remotes 1"), await text(".remotes-group"));
   await click(button(".remotes-group .fetch-panel", "Dismiss"));
 
-  check("the panes start as they were", await widths() === "240 320", await widths());
+  check("the panes start as they were", await widths() === "240 330", await widths());
   await drag(EDGE.left, 0);
-  check("a click on an edge does not move it", await widths() === "240 320" && !await ev("return localStorage.getItem('gitmiro.paneWidths')"), await widths());
+  check("a click on an edge does not move it", await widths() === "240 330" && !await ev("return localStorage.getItem('gitmiro.paneWidths')"), await widths());
   await drag(EDGE.left, 60); await drag(EDGE.right, -80);
-  check("their edges are dragged", await widths() === "300 400", await widths());
+  check("their edges are dragged", await widths() === "300 410", await widths());
   await shot("panes");
   const kept = await widths();
   await drag(EDGE.left, -280); await drag(EDGE.right, -600);

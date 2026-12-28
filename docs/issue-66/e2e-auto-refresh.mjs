@@ -3,10 +3,10 @@
 // Usage: node docs/issue-66/e2e-auto-refresh.mjs <exe> <out-dir> [files|refs|operations|submodules|quiet|bursts|still|views|busy|limits|measures]
 // `measures` needs GITMIRO_BIG, a repository of 50,000 files where `target/` is ignored.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, alerted, app, branch, button, cdp, check, clickOn as click, closed, commit, create, env, escape, ev, gainFocus, git, head, id, ipc, key, main, openRepository, run, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, alerted, app, branch, button, cdp, check, choose, clickOn as click, closed, commit, create, env, escape, ev, gainFocus, git, head, id, ipc, key, listing, main, openMenu, openMore, openRepository, run, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
 // One file for each Git process that the app starts, and none for those of this script.
 const traces = join(work, "traces");
@@ -53,7 +53,7 @@ function fastImport(repo, input) {
   const done = spawnSync("git", ["-C", repo, "fast-import", "--quiet", "--force"], { input, env, encoding: "utf8" });
   if (done.status !== 0) throw Error(`fast-import: ${done.stderr}`);
 }
-const lists = (staged, unstaged) => `(()=>{const of=(list)=>[...document.querySelectorAll(list+' li')].map((li)=>li.innerText.replace(/\\s+/g,' ').replace(/ (Stage|Unstage)( resolution)?$/,'').trim()).join();return of(${JSON.stringify(STAGED)})===${JSON.stringify(staged)}&&of(${JSON.stringify(UNSTAGED)})===${JSON.stringify(unstaged)}})()`;
+const lists = (staged, unstaged) => `${listing(STAGED)}===${JSON.stringify(staged)}&&${listing(UNSTAGED)}===${JSON.stringify(unstaged)}`;
 const first = (subject) => `document.querySelector('.commit-list .commit-subject')?.textContent===${JSON.stringify(subject)}`;
 const inSidebar = (name) => `/${name}/.test(document.querySelector('.reference-sidebar').innerText)`;
 const bannerSays = (words) => `/${words}/.test(document.querySelector('.operation-banner')?.innerText.replace(/\\s+/g,' '))`;
@@ -308,7 +308,7 @@ async function viewsGroup() {
     return [line.querySelector('.diff-text').textContent,line.getBoundingClientRect().top-top]`);
   const blamed = (what) => `[...document.querySelectorAll('${VIEW} .diff-text')].some((line)=>line.textContent===${JSON.stringify(what)})`;
 
-  await click(named("Blame long.txt")); await wait(blamed("line 3")); await calm();
+  await openMenu(named("View diff for long.txt")); await choose("Blame file"); await wait(blamed("line 3")); await calm();
   await scrollTo(VIEW, 6000); await wait(blamed("line 330"));
   await ev(`[...document.querySelectorAll('${VIEW} .blame-commit')].find((commit)=>commit.closest('.blame-block').querySelector('.diff-text').textContent==='line 336').focus({preventScroll:true})`);
   // The page notes whenever it shows no line.
@@ -326,7 +326,7 @@ async function viewsGroup() {
   await click(id("blame-close"));
 
   git(repo, "commit", "-q", "-am", "Third"); await wait(first("Third")); await calm();
-  await click("document.querySelectorAll('.commit-list .commit-subject')[0]"); await click(named("History of long.txt"));
+  await click("document.querySelectorAll('.commit-list .commit-subject')[0]"); await openMenu("document.querySelector('.commit-file')"); await choose("File history");
   const version = "document.querySelector('.version-list [aria-pressed=true]')?.textContent", versions = "document.querySelectorAll('.version-list .commit-subject').length";
   await wait(`${versions}===3&&document.querySelector('.file-history .diff-line')`); await calm();
   await ev("document.querySelector('.file-history .diff-hunks').mark='same'");
@@ -373,7 +373,7 @@ async function busyGroup() {
 
   // The dialog of the interactive rebase (issue #62), with commits moved and a message typed: even the return to the window
   // changes nothing in it.
-  await click("document.querySelectorAll('.commit-list .commit-subject')[3]"); await click(button(".commit-details", "Interactive rebase…"));
+  await click("document.querySelectorAll('.commit-list .commit-subject')[3]"); await openMore(".commit-actions"); await choose("Interactive rebase…");
   const steps = `${DIALOG} .rebase-steps li`;
   await wait(`document.querySelectorAll('${steps}').length>1`); await calm();
   await ev(`[...document.querySelectorAll('${steps} .rebase-handle')].at(-1).focus()`); await key("ArrowUp", "ArrowUp", 38);
@@ -424,7 +424,7 @@ async function limitsGroup() {
   check("the worktree that was open before is no longer watched", ipc.length === from, asked(from));
   git(repo, "worktree", "remove", "--force", linked);
   check("its folder can be removed", !existsSync(linked)); await calm();
-  await shows("a folder of the open repository can be renamed", () => renameSync(join(repo, "folder"), join(repo, "renamed")), `/renamed\\/b\\.txt/.test(document.querySelector(${JSON.stringify(UNSTAGED)}).innerText)`);
+  await shows("a folder of the open repository can be renamed", () => renameSync(join(repo, "folder"), join(repo, "renamed")), `/renamed\\/b\\.txt/.test(document.querySelector(${JSON.stringify(UNSTAGED)}).textContent)`);
 
   // The folder of the repository can be renamed: the watch goes with it.
   const away = join(work, "away"), alert = "document.querySelector('.status-column [role=alert]')";
@@ -441,6 +441,8 @@ async function limitsGroup() {
   cpSync(other, away, { recursive: true }); rmSync(other, { recursive: true });
   check("a repository that is removed: the page says once, quietly, that it no longer follows it", await said(NO_LONGER) && await alerted() === "", `${await text(".activity")} / ${await alerted()}`);
   await sleep(1500);
+  const logged = readFileSync(join(work, "app-data", "logs", "gitmiro.log"), "utf8").trim().split("\n").at(-1);
+  check("the log says why (debug build)", /ERROR Could not go on watching the repository \| ".*other" \| ".+"$/.test(logged), logged);
   check("once", await ev(`return window.activities.filter((text)=>text===${JSON.stringify(NO_LONGER)}).length`) === 1, await ev("return window.activities.join(' | ')"));
   await shot("no-longer-watched");
   await gainFocus();

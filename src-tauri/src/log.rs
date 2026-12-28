@@ -149,7 +149,10 @@ pub(crate) fn failed(failure: &str, repository: &Path, error: &str) {
         return;
     };
     #[cfg(test)]
-    tests::LOGGED.with_borrow_mut(|logged| logged.push(text.clone()));
+    {
+        eprintln!("{text}"); // shown with a test that fails
+        tests::LOGGED.with_borrow_mut(|logged| logged.push(text.clone()));
+    }
     if let Some(log) = LOG.get() {
         let _ = log.lines.send(line("ERROR", &text));
     }

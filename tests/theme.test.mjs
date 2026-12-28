@@ -157,6 +157,8 @@ test("unreadable custom colors are nudged until text reaches 4.5:1, and the chan
   assert.ok(adjustments.some((line) => line.startsWith("onBackground is hard to read")));
   assert.ok(adjustments.some((line) => line.startsWith("onPrimary is hard to read on primary")));
   assert.ok(adjustments.some((line) => line.startsWith("Text is hard to read on diffLineAdded")));
+  const { "--ink": ink } = kotlinTokens({ ...DARK_BLUE, tertiarySurface: "FFFFFFFF" }).tokens;
+  assert.equal(ink, "#ffffff", "white columns do not make the texts black on all that is dark");
 });
 
 test("texts are readable on every surface of Graphite, and syntax colors on every line of a diff in every built-in theme", () => {

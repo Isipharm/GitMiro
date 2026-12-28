@@ -2,15 +2,15 @@
 // and real Git repositories (harness of GM-112). The mouse is the one of the WebView's DevTools, never that of the desktop.
 // Usage: node docs/issue-62/e2e-interactive-rebase.mjs <exe> <out-dir> [steps|stops]
 import { fileURLToPath } from "node:url";
-import { DIALOG, UNSTAGED, act, alerted, banner, box, button, cdp, check, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, key, listed, main, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, UNSTAGED, act, alerted, banner, box, button, cdp, check, choose as pick, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, key, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
 
-const DETAILS = ".commit-details", LIST = `${DIALOG} .rebase-steps`, ACTION = "Interactive rebase…", CONFIRM = button(DIALOG, "Rebase commits");
+const ACTIONS = ".commit-actions", LIST = `${DIALOG} .rebase-steps`, ACTION = "Interactive rebase…", CONFIRM = button(DIALOG, "Rebase commits");
 const short = (id) => id.slice(0, 7);
 const named = (label) => `[...document.querySelectorAll('${LIST} [aria-label]')].find((e)=>e.getAttribute('aria-label').startsWith(${JSON.stringify(label)}))`;
 const handle = (subject) => named(`Move “${subject}”`), choice = (subject) => named(`What becomes of “${subject}”`);
-const select = async (id) => { await click(`document.querySelector('#history-commit-${id} button')`); await wait(button(DETAILS, ACTION)); };
+const select = async (id) => { await click(`document.querySelector('#history-commit-${id} button')`); await wait(button(ACTIONS, "Checkout")); };
 /** Opens the dialog on the commits after `id`, once it has read them. */
-const ask = async (id) => { if (!await ev(`return document.querySelector('#history-commit-${id} button')?.getAttribute('aria-pressed')==='true'`)) await select(id); await click(button(DETAILS, ACTION)); await wait(`document.querySelector('${LIST}')`); };
+const ask = async (id) => { if (!await ev(`return document.querySelector('#history-commit-${id} button')?.getAttribute('aria-pressed')==='true'`)) await select(id); await openMore(ACTIONS); await pick(ACTION); await wait(`document.querySelector('${LIST}')`); };
 const confirm = async () => { await click(CONFIRM); await closed(); };
 /** What the dialog shows for each commit, like `pick One`. */
 const steps = () => ev(`return [...document.querySelectorAll('${LIST} li')].map((li)=>li.querySelector('select').value+' '+(li.querySelector('textarea')?.value??li.querySelector('span').textContent)).join()`);
@@ -39,7 +39,8 @@ async function stepsGroup() {
   const { repo, base } = project(), before = head(repo);
   await openRepository(repo);
   await select(before);
-  check("nothing comes after HEAD", await ev(`return ${button(DETAILS, ACTION)}.title`) === "HEAD is on this commit: there is none to make again after it." && await ev(`return ${button(DETAILS, ACTION)}.disabled`));
+  await openMore(ACTIONS); const last = await menu(); await escape();
+  check("nothing comes after HEAD: the last commit does not offer it", last.includes("Revert…") && !last.includes(ACTION), last);
 
   await ask(base);
   const asked = flat(await text(`${DIALOG} h2`) + " " + await text(`${DIALOG} #branch-body`));
@@ -47,7 +48,7 @@ async function stepsGroup() {
   check("it lists the commits, the oldest first, all picked", await steps() === "pick One,pick Two,pick Three,pick #4 Four", await steps());
   check("it opens on Cancel, and their whole message is there to read", await focusOn("branch-cancel") && await ev(`return document.querySelector('${LIST} span').title`) === "One\n\nWhy one\n");
   await escape();
-  check("Escape changes nothing and gives the focus back", head(repo) === before && await focusOn(ACTION));
+  check("Escape changes nothing and gives the focus back", head(repo) === before && await focusOn("More actions"));
 
   await ask(base); await confirm();
   check("all picked, nothing changes, and it says so", await said("Nothing to rebase: the commits are the same") && head(repo) === before, await text(".activity"));
