@@ -39,7 +39,7 @@ const LEAST = 150;
 const most = () => Math.round(window.innerWidth * 0.4);
 
 function readWidths(): Widths {
-  const widths = { left: 240, right: 320 };
+  const widths = { left: 240, right: 330 };
   try {
     const kept = JSON.parse(localStorage.getItem(WIDTHS_KEY) ?? "{}");
     for (const side of ["left", "right"] as const) if (kept[side] >= LEAST) widths[side] = Number(kept[side]);

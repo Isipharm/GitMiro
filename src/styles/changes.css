@@ -1,109 +1,125 @@
-/* The column of the changes: the details of a commit, the message, and the lists of files. */
+/* The right column: the files changed and the message of the next commit, or the details of a commit. */
 
-.commit-composer,
-.commit-details {
-  display: grid;
-  gap: 8px;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--border);
+/* Read on the line of the text around it, and not shown. */
+.unseen {
+  font-size: 0;
 }
 
-.commit-details p,
-.commit-body {
+.status-column {
+  padding: 0;
+}
+
+.status-truncated,
+.status-column > .error-message {
+  flex: none;
   margin: 0;
-  font-size: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--divider);
+  border-radius: 0;
   overflow-wrap: anywhere;
 }
 
-.repository-view .commit-details h2 {
-  margin: 0;
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-.commit-details > .button {
-  justify-self: start;
-}
-
-.commit-hash {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.commit-hash code {
-  font: 12px var(--mono);
-}
-
-.commit-body {
-  max-height: 180px;
-  overflow-y: auto;
-  font-family: inherit;
-  white-space: pre-wrap;
-}
-
-.commit-composer textarea {
-  min-height: 88px;
-  resize: vertical;
-}
-
+/* The two lists share the height that the message leaves; in a low window they keep two rows each, and the column scrolls. */
 .status-panels {
   display: flex;
-  min-height: 0;
+  min-height: 226px;
+  flex: 1 1 0;
   flex-direction: column;
-  gap: 12px;
 }
 
 .status-pane {
   display: flex;
   min-width: 0;
-  min-height: 120px;
+  min-height: 113px;
+  flex: 1 1 0;
   flex-direction: column;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
 }
 
-.status-pane h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
+.status-pane + .status-pane {
+  border-top: 1px solid var(--divider);
 }
 
 .status-heading {
   display: flex;
-  flex-wrap: wrap;
+  height: 49px;
+  flex: none;
   align-items: center;
-  row-gap: 4px;
-  margin-bottom: 8px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--divider);
 }
 
 .status-heading h2 {
-  margin-bottom: 0;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
   white-space: nowrap;
 }
 
-/* The width of the button of a list does not change with the number of files selected: the heading would wrap, and the
-   rows would move under the pointer between two Ctrl clicks. */
+.status-heading h2 > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-heading .status-count {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--divider);
+}
+
 .status-heading .status-actions {
-  gap: 2px;
+  gap: 0;
 }
 
-.status-heading .status-action {
-  min-width: 73px; /* "Stage 99 files" */
-  padding-inline: 4px;
+/* An icon until it is pointed at. */
+.status-heading .status-action,
+.status-pane .file-filter .status-action,
+#commit-back {
+  display: grid;
+  min-width: 28px;
+  height: 28px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: var(--ink);
 }
 
-.status-heading .status-action:has(svg) {
-  min-width: 0;
-}
-
-.status-truncated {
-  margin: 0;
+/* What stages or unstages the whole list, or the selected files: their number, for more words would cut the title short. */
+.status-heading .status-all {
+  display: block;
+  margin: 0 2px;
+  padding: 0 12px;
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+[aria-label="Unstaged changes"] .status-all:enabled {
+  color: var(--accent-ink);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+[aria-label="Unstaged changes"] .status-all:enabled:hover {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.status-pane > .muted {
+  margin: 0;
+  padding: 8px 14px;
+  overflow-wrap: anywhere;
+}
+
+/* In the place of the files. */
+.status-pane > .muted:last-child {
+  display: grid;
+  min-height: 96px;
+  place-items: center;
+  text-align: center;
 }
 
 .status-pane ul {
@@ -117,30 +133,17 @@
 
 .status-pane li {
   display: flex;
-  flex-wrap: wrap; /* in a narrow column the actions go under the path instead of hiding it */
+  height: var(--file-row);
   align-items: center;
-  gap: 4px 8px;
-  min-width: 0;
-  padding: var(--file-row-padding) 0;
-  border-top: 1px solid var(--border);
+  padding-left: min(var(--depth) * 12px, 50%); /* the deepest rows keep room for their name */
+}
+
+.status-pane li:hover {
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
 
 .status-pane li:has([aria-pressed="true"]) {
-  background: var(--surface-hover);
-}
-
-.status-file {
-  flex: 1 1 48px;
-  min-width: 0;
-  color: var(--ink);
-}
-
-.status-pane code {
-  display: block;
-  overflow: hidden;
-  font: 11px var(--mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  background: var(--accent-soft);
 }
 
 .status-kind {
@@ -153,40 +156,110 @@
 
 .status-added { color: var(--success); }
 
-.status-modified { color: var(--status-modified); }
+.status-modified,
+.status-renamed { color: var(--status-modified); }
 
 .status-removed { color: var(--status-removed); }
 
 .status-conflicting { color: var(--status-conflicting); }
 
-.status-renamed { color: var(--accent-ink); }
-
-.status-pane .muted {
-  margin: 0;
-  font-size: 12px;
+/* The word is read, its letter shows: after it, for a letter before it would take the capital. */
+.status-pane .status-kind {
+  width: 32px;
+  font-size: 0;
+  text-align: center;
 }
 
-.commit-author {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 2px 10px;
+.status-pane .status-kind::after {
+  font: 500 11px var(--mono);
 }
 
-.commit-author .avatar {
-  grid-row: 1 / 3;
-}
+.status-kind.status-added::after { content: "A" / ""; }
 
-/* A long path wraps: the end of it is what tells files apart. */
-.commit-file {
-  flex: 1;
+.status-kind.status-modified::after { content: "M" / ""; }
+
+.status-kind.status-removed::after { content: "D" / ""; }
+
+.status-kind.status-conflicting::after { content: "U" / ""; }
+
+.status-kind.status-renamed::after { content: "R" / ""; }
+
+.status-pane .commit-target-button {
+  display: flex;
   min-width: 0;
+  height: 100%;
+  flex: 1;
+  align-items: center;
+  padding-right: 16px;
   color: var(--ink);
-  font: 11px/1.4 var(--mono);
-  overflow-wrap: anywhere;
 }
 
-/* Issue #65: the filter of a list of files, and their tree. */
+/* Around the whole row. */
+.status-pane .commit-target-button:focus-visible {
+  outline: 0;
+}
+
+.status-pane .commit-target-button:focus-visible::after {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: -2px;
+}
+
+/* The folder gives its place up before the name does. */
+.status-pane code {
+  display: flex;
+  min-width: 0;
+  color: var(--ink-muted);
+  font: inherit;
+  white-space: nowrap;
+}
+
+.status-pane code > span {
+  overflow: hidden;
+  flex: 0 1e6 auto;
+  text-overflow: ellipsis;
+}
+
+.status-pane code > :last-child {
+  flex-shrink: 1;
+  color: var(--ink);
+}
+
+.file-folder .icon {
+  margin: 0 8px;
+}
+
+.file-folder .status-count {
+  flex: none;
+  margin-left: 8px;
+}
+
+/* The button of a row: over the end of the name, when the row is pointed at or has the focus. */
+.status-pane li > .status-action[data-group] {
+  position: absolute;
+  right: 12px;
+  padding: 2px 8px;
+  border-color: var(--accent);
+  border-radius: 8px;
+  color: var(--accent-ink);
+  background: var(--surface-window);
+}
+
+.status-pane li > .status-action[data-group="staged"] {
+  border-color: currentColor;
+  color: var(--error);
+}
+
+.status-pane li > .status-action[data-group]:enabled:hover {
+  background: color-mix(in srgb, currentColor 12%, var(--surface-window));
+}
+
+@media (hover: hover) {
+  .status-pane li:not(:hover, :focus-within) > .status-action {
+    opacity: 0;
+  }
+}
+
+/* Issue #65: the filter of a list of files. The search of the history has one too. */
 .file-filter {
   display: flex;
   align-items: center;
@@ -201,58 +274,213 @@
   font-size: 12px;
 }
 
-.file-tree li {
-  padding-left: min(var(--depth) * 12px, 50%); /* the deepest rows keep room for their name */
+/* Its cross is in the field. */
+.status-pane .file-filter {
+  flex: none;
+  margin: 4px;
+  padding-right: 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-window);
+  box-shadow: 0 0 0 4px var(--surface-window);
 }
 
-.file-tree .status-kind {
-  width: 12px;
-  text-align: center;
-}
-
-.file-folder {
-  display: flex;
+.status-pane .file-filter input {
   min-width: 0;
-  flex: 1 1 48px;
-  align-items: center;
+  min-height: 36px;
+  padding: 0 0 0 11px;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  outline: 0;
+}
+
+.status-pane .file-filter ::placeholder,
+.commit-composer ::placeholder {
+  font-size: 13px;
+}
+
+.status-pane .file-filter ::-webkit-search-cancel-button {
+  display: none;
+}
+
+.status-pane .file-filter:has(input:focus-visible) {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: -1px;
+}
+
+/* The next commit. */
+.commit-composer {
+  display: grid;
+  flex: none;
   gap: 8px;
+  padding: 14px;
+  border-top: 1px solid var(--divider);
+}
+
+.commit-composer p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* It grows with its text. */
+.commit-composer textarea {
+  min-height: 88px;
+  max-height: 30vh;
+  padding: 9px 11px;
+  background: var(--surface-frame);
+  field-sizing: content;
+  font-size: 14px;
+  resize: none;
+}
+
+.commit-composer .amend-option {
+  justify-self: start;
+  margin-bottom: -6px;
+  padding: 6px 2px;
   color: var(--ink);
 }
 
-.file-folder .status-count {
-  flex: none;
+.commit-composer .button {
+  min-height: 36px;
+  font-size: 14px;
+  font-weight: 400;
 }
 
-/* The blame and the history of a file. In a row that has more actions, they only show, over the end of the name, when the
-   row is pointed at or has the focus: the column has no room for them. */
-.file-history-buttons {
-  position: relative; /* above the .commit-target-button that covers the row */
+.commit-composer .button-primary:disabled {
+  background: var(--border);
+}
+
+/* Issue #53: the details of a commit. */
+.commit-details {
+  position: relative;
+  display: grid;
+  flex: none;
+  gap: 10px;
+  padding: 18px 18px 14px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.commit-details p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.commit-details .muted {
+  font-size: 11px;
+  font-weight: 400;
+}
+
+#commit-back {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+.commit-details .commit-hash {
+  display: flex;
+  gap: 8px;
+  padding-right: 32px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.commit-hash button {
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: var(--accent-ink);
+  background: none;
+  font: inherit;
+  font-family: var(--mono);
+  cursor: pointer;
+}
+
+.commit-hash [title]:not(button) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-hash [role="status"] {
+  color: var(--accent-ink);
+}
+
+.commit-message {
+  display: grid;
+  max-height: min(180px, 25vh); /* in a low window the files and the buttons keep their place */
+  gap: 10px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.commit-message h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.commit-message pre {
+  margin: 0;
+  color: color-mix(in srgb, var(--ink) 80%, transparent);
+  font: inherit;
+  white-space: pre-wrap;
+}
+
+.commit-author {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 10px;
+  padding-top: 4px;
+  font-weight: 500;
+}
+
+.commit-author .avatar {
+  grid-row: 1 / 3;
+  align-self: center;
+}
+
+.status-pane[aria-label="Files changed"] :is(.status-heading, .muted) {
+  padding-left: 18px;
+}
+
+[aria-label="Files changed"] h2 {
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+[aria-label="Files changed"] h2 .status-added {
+  margin-left: 4px;
+}
+
+.commit-actions {
   display: flex;
   flex: none;
-  gap: 2px;
-  margin-left: auto;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding: 14px 18px;
+  border-top: 1px solid var(--divider);
 }
 
-@media (hover: hover) {
-  .status-actions > .file-history-buttons {
-    position: absolute;
-    right: 100%;
-    padding-inline: 8px 4px;
-    background: var(--surface);
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  li:is(:hover, :focus-within) > .status-actions > .file-history-buttons {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
-  .status-pane li:has([aria-pressed="true"]) > .status-actions > .file-history-buttons {
-    background: linear-gradient(var(--surface-hover) 0 0) var(--surface);
-  }
+.commit-actions .button {
+  height: 34px;
 }
 
+.commit-actions .button-primary {
+  flex: 1;
+  padding-inline: 8px;
+}
+
+.commit-actions [aria-haspopup] {
+  display: grid;
+  width: 34px;
+  place-items: center;
+  padding: 0;
+}
+
+/* Narrow window: the column goes under the history, and has its parts side by side. */
 @media (max-width: 900px) {
   .repository-layout {
     grid-template-columns: min(var(--left), 40%) minmax(0, 1fr);
@@ -263,35 +491,74 @@
   }
 
   .status-column {
-    grid-column: 1 / -1;
+    display: grid;
     max-height: 280px;
-    flex-direction: row;
-    border-top: 1px solid var(--border);
+    grid-column: 1 / -1;
+    grid-template: repeat(3, auto) minmax(0, 1fr) / minmax(0, 1fr) 208px;
+    border-top: 1px solid var(--divider);
     border-left: 0;
   }
 
-  .status-panels {
-    flex: 1;
-    flex-direction: row;
+  .status-truncated,
+  .status-column > .error-message {
+    grid-column: 1 / -1;
   }
 
-  .status-pane,
-  .commit-details {
-    flex: 1;
+  .status-panels,
+  .commit-composer {
+    grid-row: 4;
   }
 
-  /* The two lists are side by side: one button is enough for the choice they share, and leaves the other heading on one
-     line. */
+  /* One button is enough for the choice that the two lists share. */
   .status-pane + .status-pane .file-view {
     display: none;
   }
+
+  .commit-composer {
+    align-content: start;
+    border-top: 0;
+    border-left: 1px solid var(--divider);
+  }
+
+  .commit-composer textarea {
+    max-height: 88px;
+  }
+
+  .status-column:has(> .commit-details) {
+    grid-template: minmax(136px, 1fr) auto / repeat(2, minmax(0, 1fr));
+  }
+
+  .commit-details {
+    align-content: start;
+    padding-block: 12px 10px;
+    border: 0;
+    overflow-y: auto;
+  }
+
+  #commit-back {
+    top: 6px;
+  }
+
+  .commit-details ~ .status-pane {
+    border-left: 1px solid var(--divider);
+    grid-area: 1 / 2 / 3 / 3;
+  }
+
+  .commit-actions {
+    grid-area: 2 / 1;
+    padding: 10px 14px;
+  }
 }
 
-.composer-note {
-  margin: 0;
-}
+/* The two lists are side by side too. */
+@media (min-width: 701px) and (max-width: 900px) {
+  .status-panels {
+    min-height: 0;
+    flex-direction: row;
+  }
 
-.composer-amend {
-  margin: 0;
-  overflow-wrap: anywhere;
+  .status-pane + .status-pane {
+    border-top: 0;
+    border-left: 1px solid var(--divider);
+  }
 }

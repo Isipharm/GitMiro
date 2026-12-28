@@ -71,6 +71,11 @@ test("the menu of a commit: the last one is not rebased but can be amended", () 
   ]);
   choose(merge, "Reset to it…");
   assert.deepEqual(calls, [["reset", "row"]]);
+  assert.deepEqual(shown(commitMenu({ id: B, parents: [A] }, onMain, { ...on, shown: ["detach", "cherry-pick"] })), [
+    ["New branch from here…", "New tag…"],
+    ["Interactive rebase…", "Revert…", "!Reset to it…"],
+    ["Copy hash"],
+  ], "without what has a button next to it");
 });
 
 const entry = (kind, extra = {}) => ({ path: "a/b.txt", path_bytes: [97], kind, submodule: false, other_commit: false, changed_inside: false, ...extra });

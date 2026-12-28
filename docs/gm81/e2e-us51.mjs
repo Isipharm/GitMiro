@@ -204,8 +204,10 @@ async function openThemeDialog() {
 }
 async function chooseMode(mode) {
   await ev("document.getElementById('theme-mode').focus()");
+  await press("Enter"); // opens the list
   await press("Home");
   for (let i = 0; i < MODES.indexOf(mode); i++) await press("ArrowDown");
+  await press("Enter");
 }
 const themeButton = (label) => ev(`[...document.querySelectorAll('.settings-dialog button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
 const powershell = (script) => execFileSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim();
@@ -378,11 +380,16 @@ try {
   // 9. GM-78: Show in file explorer, existing and deleted files; nothing changes in Git.
   closeExplorerWindows();
   const indexBefore = readFileSync(join(repo, ".git", "index")).toString("hex");
-  await ev(`document.querySelector('[aria-label="Show notes.txt in file explorer"]').click()`);
+  const reveal = async (path) => { // from the menu of its row, since issue #110
+    await ev(`document.querySelector('[aria-label="View diff for ${path}"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+    const entry = "[...document.querySelectorAll('.context-menu button')].find(e => e.textContent === 'Show in file explorer')";
+    if (await waitFor(entry)) await ev(`${entry}.click()`);
+  };
+  await reveal("notes.txt");
   check("notes.txt: status line", await waitFor("document.querySelector('.activity').textContent === 'Showing notes.txt in the file explorer'"));
   check("notes.txt selected in Explorer", await explorerShows(`${repoWin}|notes.txt`), explorerWindows().join(" ; "));
   closeExplorerWindows();
-  await ev(`document.querySelector('[aria-label="Show gone.txt in file explorer"]').click()`);
+  await reveal("gone.txt");
   check("gone.txt (deleted): closest folder opened", await waitFor("document.querySelector('.activity').textContent === 'gone.txt is not on disk; opened its closest existing folder'")
     && await explorerShows(`${repoWin}|`), explorerWindows().join(" ; "));
   closeExplorerWindows();

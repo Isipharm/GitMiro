@@ -6,134 +6,297 @@
   font-weight: 600;
 }
 
-/* Issue #70: the settings. */
+/* Issue #70: the settings. Always of the same height, whatever the page: a message takes its room from the rows. */
 .settings-dialog {
-  width: min(720px, calc(100% - 48px));
+  width: min(1000px, calc(100% - 48px));
+  padding: 0;
+  background: var(--surface-frame);
 }
 
-/* Always of the same height, whatever the section: a message takes its room from the settings. */
 .settings-dialog form {
-  display: flex;
-  height: min(620px, calc(100vh - 80px));
-  flex-direction: column;
+  height: min(720px, calc(100vh - 48px));
+  grid-template: auto minmax(0, 1fr) / 240px minmax(0, 1fr);
+  gap: 0;
 }
 
-.settings-body {
-  display: grid;
-  min-height: 0;
-  flex: 1;
-  grid-template-columns: 140px minmax(0, 1fr);
-  gap: 18px;
+.settings-body > :not(nav) {
+  grid-column: 2;
 }
 
 .settings-body nav {
+  grid-row: 1 / span 4;
+  overflow-y: auto;
+  padding: 0 12px 12px;
+  background: var(--surface-side);
+}
+
+.settings-body h2 {
+  margin: 24px 8px 18px;
+  font-size: 16px;
+}
+
+.settings-body h3 {
+  margin: 0;
+  font-weight: 600;
+}
+
+.settings-body nav h3 {
+  padding: 6px 10px;
+  color: var(--ink-muted);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.settings-body nav button + h3 {
+  margin-top: 16px;
+}
+
+.settings-body nav button {
+  display: flex;
+  width: 100%;
+  height: 34px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  background: none;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.settings-body nav button:hover {
+  background: var(--surface-hover);
+}
+
+.settings-body nav [aria-current] {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  font-weight: 500;
+}
+
+.settings-body header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24px 20px 0 40px;
+}
+
+.settings-body header h3 {
+  font-size: 16px;
+}
+
+.settings-body header button {
   display: grid;
-  align-content: start;
-  gap: 2px;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  border-radius: 8px;
+  color: var(--ink-muted);
+  background: none;
+  cursor: pointer;
+}
+
+.settings-body header button:hover {
+  color: var(--ink);
+  background: var(--surface-hover);
 }
 
 .settings-pane {
   overflow-y: auto;
-  padding: 0 12px 0 6px; /* room for the outline of what has the focus */
+  padding: 12px 40px;
 }
 
-.settings-pane fieldset {
+.settings-pane > .muted {
+  padding: 4px 0 16px;
+}
+
+/* What a setting is, and at its right what changes it. */
+.setting {
   display: grid;
-  min-width: 0;
-  gap: 16px;
-  margin: 0 0 26px;
-  padding: 0;
-  border: 0;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 24px;
+  padding: 16px 0;
+  border-top: 1px solid var(--divider);
 }
 
-.settings-pane legend {
-  margin-bottom: 12px;
-  padding: 0;
+.settings-dialog .setting > :is(label, span) {
+  margin: 0;
+  color: var(--ink);
   font-size: 14px;
   font-weight: 600;
 }
 
-.setting {
-  display: grid;
-  gap: 6px;
+.setting > :is(input, select, div, button) {
+  grid-area: 1 / 2 / span 2;
 }
 
-.setting p,
-.settings-pane fieldset > .muted {
-  margin: 0;
-  font-size: 12px;
+.setting > :is(label, span, p) {
+  grid-column: 1;
 }
 
-.setting > button {
-  justify-self: start;
-}
-
-.setting .amend-option {
-  color: var(--ink);
-  font-size: 13px;
-}
-
-.setting .amend-option:has(:disabled) {
-  color: var(--ink-muted);
-}
-
-.setting .amend-option ~ p {
-  padding-left: 28px; /* under the text of the box */
-}
-
-.settings-dialog select,
-.settings-dialog input[type="number"] {
-  max-width: 260px;
-}
-
-.settings-dialog :is(input, select):disabled {
+.setting:has(> * :disabled, > :disabled) > :is(label, span, p) {
   opacity: 0.6;
 }
 
+.setting input:not([type="checkbox"], [type="radio"]) {
+  width: 240px;
+}
+
+.setting input[type="number"] {
+  width: 136px;
+  text-align: right;
+}
+
+.setting select {
+  width: 180px;
+}
+
+.setting :is(input:not([type="radio"]), select):disabled {
+  opacity: 0.6;
+}
+
+.setting .diff-choice {
+  background: var(--surface-frame);
+}
+
+.setting .diff-choice label {
+  padding: 6px 14px;
+}
+
+.setting .diff-choice:has(:disabled) {
+  opacity: 0.6;
+}
+
+/* A box, drawn as a switch. */
+.setting > input[type="checkbox"] {
+  width: 48px;
+  height: 28px;
+  place-content: center start;
+  padding: 4px;
+  border: 0;
+  border-radius: 14px;
+  background: color-mix(in srgb, color-mix(in srgb, var(--ink), var(--accent)) 60%, transparent);
+}
+
+.setting > input[type="checkbox"]::before {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--on-accent);
+  content: "";
+  mask: none;
+}
+
+.setting > input[type="checkbox"]:checked {
+  background: var(--accent);
+}
+
+.setting > input[type="checkbox"]:checked::before {
+  translate: 20px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .setting > input[type="checkbox"]::before {
+    transition: translate 0.15s;
+  }
+}
+
+/* The JSON of a theme has the whole width. */
+.setting-wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.setting.setting-wide > * {
+  grid-area: auto;
+}
+
+.setting-wide textarea {
+  min-height: 220px;
+  margin: 8px 0;
+  resize: vertical;
+  font: 11px/1.5 var(--mono);
+}
+
+.dialog .setting-wide ul {
+  margin-top: 4px;
+  padding-left: 18px;
+}
+
+.settings-body > .error-message {
+  margin: 0 40px 12px;
+}
+
 .settings-dialog footer {
-  align-items: center;
+  gap: 10px;
+  padding: 14px 40px;
+  border-top: 1px solid var(--divider);
 }
 
 .settings-dialog footer p {
-  margin: 0 auto 0 0;
+  margin-right: auto;
+  font-size: 11px;
 }
 
-/* At a large scale the window has little room: the sections go above, and all scrolls together. */
+.settings-dialog footer p:not(.muted) {
+  color: var(--accent-ink);
+}
+
+/* At a large scale the window has little room: the pages go above, and all scrolls together. */
 @media (max-width: 640px), (max-height: 460px) {
   .settings-dialog form {
-    height: auto;
-  }
-
-  .settings-body {
     display: block;
+    height: auto;
   }
 
   .settings-body nav {
     display: flex;
     flex-wrap: wrap;
-    margin-bottom: 14px;
+    gap: 2px;
   }
 
-  .settings-body .reference-item {
+  .settings-body h2 {
+    width: 100%;
+    margin: 16px 8px 8px;
+  }
+
+  .settings-body nav h3 {
+    display: none;
+  }
+
+  .settings-body nav button {
     width: auto;
   }
 
-  .settings-pane {
-    overflow: visible;
-    padding: 0;
+  .settings-body header {
+    padding: 16px 12px 0 16px;
   }
-}
 
-.settings-dialog textarea {
-  min-height: 220px;
-  resize: vertical;
-  font: 11px/1.5 var(--mono);
-}
+  .settings-pane {
+    padding: 12px 16px;
+  }
 
-.settings-dialog ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
-  font-size: 12px;
+  .setting {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setting.setting > * {
+    grid-area: auto;
+  }
+
+  .setting > :is(input, select, .diff-choice, .button) {
+    justify-self: start;
+  }
+
+  .settings-dialog footer {
+    flex-wrap: wrap;
+    padding: 14px 16px;
+  }
 }
 
 .branch-dialog {
@@ -591,6 +754,96 @@
 .quick-actions li[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
+}
+
+/* What the page says: a notification over the middle pane, 48 px above the bottom of the window. It takes no click. */
+.history-panel {
+  anchor-name: --middle;
+}
+
+.activity {
+  position: fixed;
+  z-index: 3; /* over the edges of the panes */
+  right: 8px;
+  right: calc(anchor(--middle right, 0px) + 8px);
+  bottom: 48px;
+  bottom: calc(anchor(--middle bottom, 29px) + 19px);
+  left: 8px;
+  left: calc(anchor(--middle left, 0px) + 8px);
+  display: grid;
+  justify-items: center;
+  margin: 0;
+  pointer-events: none;
+}
+
+.activity > :is(.done, .running) {
+  display: grid;
+  max-width: 100%;
+  grid-template-columns: auto minmax(0, auto);
+  align-items: center;
+  gap: 8px;
+  padding: 2px 10px 2px 2px;
+  border: 2px solid color-mix(in srgb, var(--ink) 20%, var(--surface-window));
+  border-radius: 12px;
+  background: var(--surface-window);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  animation: notice 2s both; /* longer for a long one */
+}
+
+.activity .icon {
+  box-sizing: content-box;
+  height: auto;
+  align-self: stretch;
+  padding: 4px;
+  border-radius: 10px 0 0 10px;
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+/* What is running shows for as long as it does, unless it is soon over. */
+.activity > .running {
+  width: 360px;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px 12px;
+  padding: 14px 16px;
+  font-weight: 600;
+  animation: appear 0.15s 0.3s both;
+}
+
+.activity .running .icon {
+  padding: 0;
+  color: var(--accent-ink);
+  background: none;
+}
+
+.activity .running::after {
+  grid-column: 1 / -1;
+  content: "";
+}
+
+/* The dialog says it. */
+.app-shell:has(dialog[open]) .activity > .running {
+  opacity: 0;
+  animation: none;
+}
+
+@keyframes notice {
+  from,
+  to {
+    opacity: 0;
+  }
+
+  5%,
+  92% {
+    opacity: 1;
+  }
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
 }
 
 .updates-changes {

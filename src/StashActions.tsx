@@ -1,4 +1,4 @@
-// Issue #56: the stashes in the sidebar, what the one shown in place of the local changes offers, and their dialog.
+// Issue #56: the stashes in the sidebar, and their dialog.
 import { type MouseEvent, useState } from "react";
 import { holds } from "./changed-files";
 import { showModal, showOnCancel } from "./dialog";
@@ -51,28 +51,6 @@ export function StashList({ stashes, filter, selected, busy, blocked, onSelect, 
         ))}
       </ul>
     </Section>
-  );
-}
-
-export function StashButtons({ busy, blocked, onApply, onDelete }: {
-  busy: boolean;
-  /** Why no stash can be applied now; it can still be deleted. */
-  blocked?: string;
-  onApply: (action: "apply" | "pop", opener: HTMLElement) => void;
-  onDelete: (opener: HTMLElement) => void;
-}) {
-  return (
-    <div className="actions">
-      <button className="button button-primary" type="button" title={blocked ?? "The stash stays in the list"} disabled={busy || !!blocked} onClick={(event) => onApply("apply", event.currentTarget)}>
-        Apply
-      </button>
-      <button className="button button-secondary" type="button" title={blocked ?? "Applies the stash, then deletes it"} disabled={busy || !!blocked} onClick={(event) => onApply("pop", event.currentTarget)}>
-        Pop
-      </button>
-      <button className="button button-danger" type="button" disabled={busy} onClick={(event) => onDelete(event.currentTarget)}>
-        Delete…
-      </button>
-    </div>
   );
 }
 

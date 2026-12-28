@@ -31,7 +31,7 @@ Target experience, as in the Kotlin reference; the rewrite covers only part of i
 ## Capabilities and Constraints
 
 - UI is React in a Tauri WebView, styled with plain CSS and custom properties. The Kotlin app themes (Material 1 `Colors` + custom `ColorsScheme`, JSON-serializable and user-customizable) are the reference, so any visual system must map to a flat set of named color tokens.
-- Bundled fonts: Geist (UI), OFL, stored in Git LFS in `assets/fonts`; the Kotlin reference also uses Geist Mono for code. Changing faces means shipping new font files.
+- Bundled fonts, those of the Kotlin reference: Geist (UI) and Geist Mono (code, paths, ids), OFL, stored in Git LFS in `assets/fonts`. Changing faces means shipping new font files.
 - Light and dark themes are equal citizens; a "Dark Blue" legacy theme also exists.
 - Log graph lanes use a repeating list of `graphColors`.
 
