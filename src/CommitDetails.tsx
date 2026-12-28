@@ -1,8 +1,10 @@
 // The commit selected in the history, shown in place of the local changes (issue #53), or a stash (issue #56). Read-only.
 import { invoke } from "@tauri-apps/api/core";
-import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
+import { type MouseEvent, useEffect, useState } from "react";
 import { Avatar } from "./Avatar";
-import { type FileLists, ChangedFiles, FileKind, FileListButtons, useFileList } from "./ChangedFiles";
+import { type FileLists, ChangedFiles, FileKind, FileListButtons, FilePath, useFileList } from "./ChangedFiles";
+import { Icon } from "./icons";
+import type { MenuGroups, MenuItem } from "./menus";
 import { useDates } from "./SettingsProvider";
 import type { Stash } from "./StashActions";
 
@@ -27,22 +29,30 @@ type Details = {
   truncated: boolean;
 };
 
+/** What it offers: two buttons, the main one first, and what the menu next to them holds. */
+type Actions = { buttons: Array<MenuItem & { title?: string }>; more: MenuGroups };
+
+const COPIED = "Copied!";
+
 export const changedFileId = (file: ChangedFile) => `diff-commit-${file.commit ?? ""}${file.path_bytes.join("-")}`;
 
 /** Mounted with the commit as its `key`: it reads that commit once, and an answer that comes late goes nowhere. */
-export function CommitDetails({ path, commitId, stash, actions, fileActions, lists, openFile, onOpen, onMenu, onClose }: {
+export function CommitDetails({ path, commitId, branch, stash, actions, lists, openFile, onOpen, onMenu, onMore, onClose }: {
   path: string;
   commitId: string;
+  /** The one that ends at this commit. */
+  branch?: string;
   lists: FileLists;
   /** The stash this commit is. */
   stash?: Stash;
-  /** The buttons, given the commit once it is read. */
-  actions: (commit: Details | null) => ReactNode;
-  fileActions: (file: ChangedFile) => ReactNode;
+  /** Given the commit once it is read. */
+  actions: (commit: Details | null) => Actions | null;
   /** The file whose diff is shown. */
   openFile: ChangedFile | null;
   onOpen: (file: ChangedFile) => void;
   onMenu: (event: MouseEvent, file: ChangedFile) => void;
+  /** Opens the menu of a button. */
+  onMore: (button: HTMLElement, label: string, groups: MenuGroups) => void;
   onClose: () => void;
 }) {
   const write = useDates();
@@ -50,6 +60,7 @@ export function CommitDetails({ path, commitId, stash, actions, fileActions, lis
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState("");
   const list = useFileList(lists, "commit", details?.files);
+  const offered = actions(details);
 
   useEffect(() => {
     const read = (id: string) => invoke<Details>("get_commit_details", { path, commitId: id });
@@ -63,10 +74,16 @@ export function CommitDetails({ path, commitId, stash, actions, fileActions, lis
     } : details), (failure) => setError(String(failure)));
   }, []);
 
+  useEffect(() => {
+    if (copied !== COPIED) return;
+    const timer = setTimeout(() => setCopied(""), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
   async function copyHash() {
     try {
       await navigator.clipboard.writeText(commitId);
-      setCopied("Copied");
+      setCopied(COPIED);
     } catch (failure) {
       setCopied(`Could not copy: ${failure}`);
     }
@@ -75,36 +92,40 @@ export function CommitDetails({ path, commitId, stash, actions, fileActions, lis
   return (
     <aside className="status-column" aria-label={stash ? "Stash details" : "Commit details"}>
       <section className="commit-details" aria-label={stash ? "Stash" : "Commit"}>
-        <button id="commit-back" className="button button-secondary" type="button" onClick={onClose}>Back to local changes</button>
+        <button id="commit-back" className="status-action" type="button" title="Back to local changes" onClick={onClose}>
+          <Icon name="close" size={18} />
+          <span className="visually-hidden">Back to local changes</span>
+        </button>
         <p className="commit-hash">
-          <code title={commitId}>{commitId.slice(0, 7)}</code>
-          <button className="status-action" type="button" aria-label="Copy the full commit hash" onClick={() => void copyHash()}>Copy hash</button>
-          <span className="muted" role="status">{copied}</span>
+          <button type="button" title={commitId} onClick={() => void copyHash()}><span className="unseen">Copy hash </span>{commitId.slice(0, 7)}</button>
+          {branch && !copied && <span title={branch}>on {branch}</span>}
+          <span role="status">{copied}</span>
         </p>
         {error ? <p className="error-message" role="alert">{error}</p>
           : !details ? <p className="muted" role="status">Reading the commit…</p>
           : <>
-            <h2>{details.subject}</h2>
-            {details.body && <pre className="commit-body" role="region" aria-label="Commit message body" tabIndex={0}>{details.body}</pre>}
+            <div className="commit-message" role="region" aria-label="Commit message" tabIndex={details.body ? 0 : undefined}>
+              <h2>{details.subject}</h2>
+              {details.body && <pre>{details.body}</pre>}
+            </div>
             <div className="commit-author">
               <Avatar name={details.author} email={details.email} />
-              <p>{details.author} <span className="muted">&lt;{details.email}&gt;</span></p>
+              <p title={details.email}>{details.author}<span className="unseen"> &lt;{details.email}&gt;</span></p>
               <p className="muted" title={write(details.date, "full")}>{write(details.date, "time")}</p>
             </div>
             {details.parents.length > 1 && !stash && (
               <p className="muted">Merge commit: its changes are those made to its first parent, {details.parents[0].slice(0, 7)}.</p>
             )}
           </>}
-        {actions(details)}
       </section>
       {details && (
         <section className="status-pane" aria-label="Files changed">
           <div className="status-heading">
             <h2>
-              Files changed <span className="status-count">{details.files.length}</span>
+              <span>{details.files.length} file{details.files.length === 1 ? "" : "s"}</span>
               {!details.truncated && <>
-                <span className="status-count status-added">+{details.added}</span>
-                <span className="status-count status-removed">−{details.removed}</span>
+                <span className="status-added">+{details.added.toLocaleString()}</span>
+                <span className="status-removed">−{details.removed.toLocaleString()}</span>
               </>}
             </h2>
             <span className="status-actions"><FileListButtons list={list} /></span>
@@ -114,7 +135,7 @@ export function CommitDetails({ path, commitId, stash, actions, fileActions, lis
             <ChangedFiles list={list} onMenu={(event, row) => "file" in row && onMenu(event, row.file)}>
               {(file, name) => (
                 <>
-                  <FileKind kind={file.kind} tree={list.tree} />
+                  <FileKind kind={file.kind} />
                   <button
                     id={changedFileId(file)}
                     className="commit-target-button commit-file"
@@ -124,14 +145,32 @@ export function CommitDetails({ path, commitId, stash, actions, fileActions, lis
                     title={file.original ? `Renamed from ${file.original.path}` : file.path}
                     onClick={() => onOpen(file)}
                   >
-                    {name}
+                    <FilePath path={name} />
                   </button>
-                  {fileActions(file)}
                 </>
               )}
             </ChangedFiles>
           ) : <p className="muted">No file changed.</p>}
         </section>
+      )}
+      {offered && (
+        <div className="commit-actions">
+          {offered.buttons.map(({ label, title, blocked, run }, index) => (
+            <button
+              key={label}
+              className={`button ${index ? "button-secondary" : "button-primary"}`}
+              type="button"
+              title={typeof blocked === "string" ? blocked : title}
+              disabled={!!blocked}
+              onClick={(event) => run(event.currentTarget)}
+            >
+              {label}
+            </button>
+          ))}
+          <button className="button button-secondary" type="button" aria-haspopup="menu" aria-label="More actions" title="More actions" onClick={(event) => onMore(event.currentTarget, "More actions", offered.more)}>
+            <Icon name="more_vert" />
+          </button>
+        </div>
       )}
     </aside>
   );

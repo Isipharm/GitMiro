@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  COMMIT_ACTIONS,
   actionBlocker,
   branchActions,
+  branchAt,
   branchBadges,
   branchMutation,
   commitBlocker,
@@ -286,7 +286,8 @@ test("a commit offers what applies to it, and a reset says what it loses as read
   const commit = { id: B, subject: "Topic", parents: [A] };
   const merge = { ...commit, parents: [A, C] };
   const { head } = list();
-  const blocked = (commit, head) => COMMIT_ACTIONS.filter((action) => commitBlocker(action, commit, head));
+  const actions = ["detach", "create", "interactive-rebase", "cherry-pick", "revert", "reset"];
+  const blocked = (commit, head) => actions.filter((action) => commitBlocker(action, commit, head));
   assert.deepEqual(blocked(commit, head), []);
   for (const other of [merge, { ...commit, parents: [] }]) assert.deepEqual(blocked(other, head), ["cherry-pick", "revert"]);
   assert.deepEqual(blocked(commit, { state: "unborn", refname: "refs/heads/new", name: "new" }), ["interactive-rebase", "cherry-pick", "revert", "reset"]);
@@ -438,4 +439,12 @@ test("a branch and the remote one that it follows make one label", () => {
   assert.deepEqual(labels(reference("local", "main", "origin/main"), reference("tag", "origin/main")), ["main", "origin/main"]);
   const all = [reference("local", "main", "origin/main"), ...origin];
   assert.deepEqual(commitLabels(all, false), all);
+});
+
+test("the details of a commit name the branch that ends there, a local one first", () => {
+  const reference = (kind, name, id = A) => ({ id, kind, name, upstream: null });
+  const remote = [reference("remote", "origin/HEAD"), reference("remote", "origin/main")];
+  assert.equal(branchAt(A, [...remote, reference("tag", "v1"), reference("local", "main")]), "main");
+  assert.equal(branchAt(A, remote), "origin/main");
+  assert.equal(branchAt(A, [remote[0], reference("tag", "v1"), reference("local", "main", B)]), undefined);
 });
