@@ -136,7 +136,7 @@ import { HistorySearch, useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
 import { startReading } from "./reading";
 import { isNearEnd } from "./scroll";
-import { SettingsButton } from "./SettingsDialog";
+import { SettingsDialog } from "./SettingsDialog";
 import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
 import { shortcutOf, shortcutText } from "./shortcuts";
 
@@ -352,6 +352,8 @@ type TabHost = {
   open: (path: string) => void;
   /** Asks what to clone, in a new tab. */
   clone: () => void;
+  /** Opens the settings, which are those of the window. */
+  settings: () => void;
 };
 
 /**
@@ -2291,7 +2293,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     return () => void tabs.pages.delete(id);
   });
 
-  const settingsButton = <SettingsButton onSaved={() => setActivity("Settings saved")} />;
+  const settingsButton = <button id="open-settings" type="button" title={shortcutText("settings")} onClick={tabs.settings}><Icon name="settings" size={18} />Settings</button>;
   // On the welcome page. Not when the user goes from tab to tab, and the repository of this one cannot be opened.
   const takesFocus = start === null || !inTabBar();
 
@@ -3329,6 +3331,7 @@ function App() {
   const [statusLine, setStatusLine] = useState<HTMLElement | null>(null);
   const [bottomBar, setBottomBar] = useState<HTMLElement | null>(null);
   const [tabs, setTabs] = useState<Tabs | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // As the last change left them: another one can come before they are drawn.
   const tabsRef = useRef<Tabs | null>(null);
   const [host] = useState<TabHost>(() => ({
@@ -3345,6 +3348,7 @@ function App() {
       flushSync(() => change((tabs) => openTab(tabs)));
       host.pages.get(tabsRef.current!.selected)?.clone();
     },
+    settings: () => setSettingsOpen(true),
   }));
   const title = nameOf(tabs?.list.find(({ id }) => id === tabs.selected)?.path ?? null);
 
@@ -3372,6 +3376,12 @@ function App() {
 
   const say = (text: string) => host.pages.get(tabsRef.current?.selected ?? 0)?.say(text);
 
+  function closeSettings() {
+    flushSync(() => setSettingsOpen(false));
+    // The button that opened them can be gone: its page showed the repository that it was opening.
+    if (document.activeElement === document.body) document.getElementById("open-settings")?.focus();
+  }
+
   useEffect(() => {
     void invoke<string | null>("folder_argument").catch(() => null).then((folder) => {
       if (tabsRef.current) return; // React runs effects twice in development
@@ -3380,7 +3390,7 @@ function App() {
     });
     function handleKey(event: globalThis.KeyboardEvent) {
       const { key, ctrlKey, metaKey, shiftKey, altKey, repeat } = event;
-      if (shortcutOf(event) === "settings" && !document.querySelector("dialog[open]")) return document.getElementById("open-settings")?.click();
+      if (shortcutOf(event) === "settings" && !document.querySelector("dialog[open]")) return setSettingsOpen(true);
       const command = (ctrlKey || metaKey) && !shiftKey && !altKey ? key.toLowerCase() : "";
       // Option and an arrow move by a word on macOS.
       const arrows = altKey && !ctrlKey && !metaKey && !shiftKey && !navigator.platform.startsWith("Mac");
@@ -3430,6 +3440,7 @@ function App() {
       </header>
       {/* The first dialog of the document: Escape answers the first one that is open, and this one opens above the others. */}
       <Credentials />
+      {settingsOpen && <SettingsDialog onSaved={() => say("Settings saved")} onClose={closeSettings} />}
       {/* In the order the tabs were made: a page that moves in the document loses the focus and how far it is scrolled. */}
       {tabs?.list.filter(({ seen }) => seen).sort((one, other) => one.id - other.id).map(({ id, path }) => (
         <TabPage id={id} shown={id === tabs.selected} key={id}>
