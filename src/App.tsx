@@ -3236,7 +3236,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             }}
           >
             <DialogHeader name="identity" icon="person" title="Commit author">
-              <p>Your Git configuration has no name and email address yet. Which ones should this commit have?</p>
+              <p>Your Git configuration does not have a user identity set. What identity would you like to use for this commit?</p>
             </DialogHeader>
             <label htmlFor="author-name">Name</label>
             <input id="author-name" value={identityPrompt.name} onChange={(event) => setIdentityPrompt({ ...identityPrompt, name: event.target.value })} />

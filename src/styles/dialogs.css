@@ -808,7 +808,7 @@
   gap: 14px 12px;
   padding: 14px 16px;
   font-weight: 600;
-  animation: running 0.15s 0.3s both;
+  animation: appear 0.15s 0.3s both;
 }
 
 .activity .running .icon {
@@ -840,7 +840,7 @@
   }
 }
 
-@keyframes running {
+@keyframes appear {
   from {
     opacity: 0;
   }
