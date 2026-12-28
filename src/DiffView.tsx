@@ -79,23 +79,23 @@ function DiffToolbar({ group, keys, busy, unstagesAll, onClear, onApply, onDisca
   const selection = toSelection(keys);
   const noun = keys.size === 1 ? "1 line" : `${keys.size} lines`;
   // A staged new file is diffed against /dev/null: always one hunk.
-  const allSelected = keys.size > 0 && unstagesAll(selection);
+  const allSelected = unstagesAll(selection);
   return (
     <div className="diff-toolbar" hidden={!keys.size}>
       <button
         className="button button-primary"
         type="button"
-        disabled={busy || !keys.size || allSelected}
+        disabled={busy || allSelected}
         onClick={() => onApply(selection, noun)}
       >
-        {verb} selected lines{keys.size ? ` (${keys.size})` : ""}
+        {verb} selected lines ({keys.size})
       </button>
       {onDiscard && (
-        <button className="button button-danger" type="button" disabled={busy || !keys.size || !!discardBlocked} title={discardBlocked} onClick={() => onDiscard(selection, noun)}>
+        <button className="button button-danger" type="button" disabled={busy || !!discardBlocked} title={discardBlocked} onClick={() => onDiscard(selection, noun)}>
           Discard…
         </button>
       )}
-      <button className="button button-secondary" type="button" disabled={busy || !keys.size} onClick={onClear}>
+      <button className="button button-secondary" type="button" disabled={busy} onClick={onClear}>
         Clear selection
       </button>
       {allSelected && <p className="muted" role="status">Use Unstage file to remove a new file from the index.</p>}
@@ -201,7 +201,7 @@ function Lines({ hunk, hunkIndex = 0, path, split, controls }: { hunk: Hunk; hun
       <label
         className={`diff-line diff-${kind}${checked ? " diff-line-selected" : ""}`}
         onContextMenu={(event) => {
-          if (!controls.onDiscard || !getSelection()!.isCollapsed) return; // while a text is selected, a line is not what is meant
+          if (!controls.onDiscard) return;
           event.currentTarget.querySelector("input")!.focus({ preventScroll: true });
           controls.onMenu(event, () => controls.onDiscard!(toSelection(new Set([key])), "1 line"));
         }}
