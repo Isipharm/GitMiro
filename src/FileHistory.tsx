@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { Avatar } from "./Avatar";
 import { type ChangedFile, origin } from "./CommitDetails";
-import { CommitFileDiff, FileHeading } from "./DiffView";
-import { startReading } from "./reading";
+import { CommitFileDiff, FileHeading, readCommitFile } from "./DiffView";
+import { Kept, startReading, useRead } from "./reading";
 import { RowDay } from "./SettingsProvider";
 
 type FileVersions = { versions: Array<{ id: string; author: string; email: string; date: string; subject: string; file: ChangedFile }>; has_more: boolean };
@@ -21,6 +21,7 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const shown = found?.versions.find(({ id }) => id === selected) ?? found?.versions[0];
+  const read = useRead(shown?.id ?? null, () => readCommitFile(repository, shown!.id, shown!.file));
   // Read again when HEAD moved.
   useEffect(() => {
     setLoading(true);
@@ -51,6 +52,7 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
       </FileHeading>
       {error && <p className="error-message diff-note" role="alert">{error}</p>}
       {found && !shown && !found.has_more && <p className="muted diff-note">No commit changed a file of this name.</p>}
+      {read.wait && <p className="diff-loading" role="status">Loading diff…</p>}
       {found && (shown || found.has_more) && (
         <div className="file-versions">
           <ol className="version-list">
@@ -70,7 +72,7 @@ export function FileHistory({ repository, path, pathBytes, tips, onClose }: { re
               </li>
             )}
           </ol>
-          {shown && <CommitFileDiff key={shown.id} path={repository} commitId={shown.id} source="Commit" file={shown.file} />}
+          {shown && <Kept wait={read.wait}><CommitFileDiff key={shown.id} path={repository} commitId={shown.id} source="Commit" file={shown.file} read={read} /></Kept>}
         </div>
       )}
     </section>

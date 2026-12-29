@@ -172,6 +172,27 @@ pub(crate) fn remember(output: &Output) {
     });
 }
 
+/// Runs both at the same time. What the Git commands of `other` that failed printed is remembered with the rest.
+pub(crate) fn both<A, B: Send>(
+    one: impl FnOnce() -> A,
+    other: impl FnOnce() -> B + Send,
+) -> (A, B) {
+    thread::scope(|scope| {
+        let other = scope.spawn(|| {
+            FAILED.set(Some(Vec::new()));
+            (other(), FAILED.take())
+        });
+        let one = one();
+        let (other, printed) = other.join().unwrap_or_else(|it| panic::resume_unwind(it));
+        FAILED.with_borrow_mut(|failed| {
+            if let Some(failed) = failed {
+                failed.extend(printed.into_iter().flatten());
+            }
+        });
+        (one, other)
+    })
+}
+
 /// These hooks made the last Git command that failed do so: the log names them, and keeps nothing of what it printed.
 pub(crate) fn hooks_failed(hooks: &[String]) {
     FAILED.with_borrow_mut(|failed| {

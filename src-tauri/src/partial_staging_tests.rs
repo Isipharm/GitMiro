@@ -1277,6 +1277,18 @@ fn stages_a_hunk_of_a_non_utf8_name_with_quote_path_off() {
     assert_eq!(repo.git(&["cat-file", "blob", &id]).stdout, b"b\n");
 }
 
+/// Issue #129: the status of its path lists the files of the folder too.
+#[test]
+fn a_file_replaced_by_a_folder_shows_as_deleted() {
+    let repo = TempRepo::new();
+    repo.commit_file("a", "one\n", "base");
+    // Not deleted: on Windows its name could stay taken for a while.
+    fs::rename(repo.path.join("a"), repo.path.join("b")).unwrap();
+    repo.write("a/inside.txt", "two\n");
+    let shown = diff(&repo, "a", UNSTAGED);
+    assert!(shown.patch.unwrap().ends_with("\n-one\n"));
+}
+
 fn stage(repo: &TempRepo, files: StatusFiles) -> Result<RepositoryStatus, String> {
     stage_status_paths(&repo.path, &files)
 }

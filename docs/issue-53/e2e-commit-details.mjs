@@ -14,7 +14,7 @@ const panel = () => text("[aria-label='Commit details']").then(flat);
 const center = () => text(".history-panel").then(flat);
 const focused = (expression) => wait(`document.activeElement===${expression}`, 3000);
 async function select(id) { await click(row(id)); if (!await wait("document.querySelector('.commit-details h2')")) throw Error(`no details: ${await panel()}`); }
-async function openFile(path) { await click(file(path)); await wait("document.querySelector('.file-diff-view')&&!/Loading diff/.test(document.querySelector('.file-diff-view').innerText)"); }
+async function openFile(path) { await click(file(path)); await wait("document.querySelector('.file-diff-view')&&!document.querySelector('.diff-loading')"); }
 
 async function detailsGroup() {
   const repo = create("project", { "src/old name.txt": "1\n2\n3\n4\n5\n6\n7\n8\n", "kept.txt": "kept\n", "gone.txt": "gone\n", "image.bin": Buffer.from("a\0b") });

@@ -1,10 +1,10 @@
 // The diff of one file: a status file, whose lines can be staged, unstaged or discarded, or a file of a commit, only read.
 import { invoke } from "@tauri-apps/api/core";
-import { type CSSProperties, type MouseEvent, type ReactNode, Fragment, memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, type ReactNode, Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { changedParts, markChanged } from "./changed-parts";
 import { type ChangedFile, origin } from "./CommitDetails";
-import { changeLayout, digits, parts, sideBySide, unchangedLines, useLayout, versionIds } from "./diff-layout";
+import { changeLayout, currentLayout, digits, parts, sideBySide, unchangedLines, useLayout, versionIds } from "./diff-layout";
 import {
   type Hunk,
   type HunkSelection,
@@ -132,6 +132,20 @@ function LayoutChoices() {
 /** A new or a deleted file has a single version, which its diff shows whole. */
 const isSingle = (header: string | null) => /^(new|deleted) file mode /m.test(header ?? "");
 
+type Version = { id: string; text?: string; error?: string };
+const readVersion = (path: string, id: string): Promise<Version> =>
+  invoke<string>("get_file_text", { path, id }).then((text) => ({ id, text }), (error) => ({ id, error: String(error) }));
+/** The version that came with the last diff. */
+let ahead: Version | null = null;
+
+/** The diff that `command` reads, with the whole file when it is asked for: both show at once (issue #129). */
+export async function readDiff(command: string, args: { path: string } & Record<string, unknown>) {
+  const diff = await invoke<FileDiff>(command, args);
+  const id = currentLayout().whole && diff.hunks.length && !isSingle(diff.snapshot) ? versionIds(diff.snapshot).old : null;
+  if (id) ahead = await readVersion(args.path, id);
+  return diff;
+}
+
 /** Above the diff of the file `path`, once there is one: `source` says in words which one it is, `origin` where the file comes
  * from, and `children` are what can be done with it. */
 export function DiffHeader({ path, source, origin, diff, onBack, children }: { path: string; source: string; origin?: string; diff: FileDiff | null; onBack?: () => void; children?: ReactNode }) {
@@ -241,11 +255,12 @@ function Lines({ hunk, hunkIndex = 0, path, split, controls }: { hunk: Hunk; hun
 export const PART = 200;
 
 /** `count` lines, rendered by `children`. They only hold their place until they come near the view, with the height that a
- * line has when it does not wrap: a long file opens as fast as a short one. */
-export function LinesNearView({ count, height = 26, children }: { count: number; height?: number; children: () => ReactNode }) {
+ * line has when it does not wrap: a long file opens as fast as a short one. `shown`: they are in the view from the start. */
+export function LinesNearView({ count, height = 26, shown = false, children }: { count: number; height?: number; shown?: boolean; children: () => ReactNode }) {
   const place = useRef<HTMLDivElement>(null);
-  const [near, setNear] = useState(false);
+  const [near, setNear] = useState(shown);
   useEffect(() => {
+    if (!place.current) return;
     const observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       setNear(true);
@@ -257,8 +272,8 @@ export function LinesNearView({ count, height = 26, children }: { count: number;
   return near ? children() : <div ref={place} style={{ height: count * height }} />;
 }
 
-const UnchangedLines = memo(function UnchangedLines({ hunk, path, split }: { hunk: Hunk; path: string; split: boolean }) {
-  return <LinesNearView count={hunk.lines.length}>{() => <Lines hunk={hunk} path={path} split={split} />}</LinesNearView>;
+const UnchangedLines = memo(function UnchangedLines({ hunk, path, split, shown }: { hunk: Hunk; path: string; split: boolean; shown: boolean }) {
+  return <LinesNearView count={hunk.lines.length} shown={shown}>{() => <Lines hunk={hunk} path={path} split={split} />}</LinesNearView>;
 });
 
 /** Runs `update`, which changes what stands above the hunk being read, and leaves that hunk where it was, or at the top of
@@ -282,14 +297,15 @@ function DiffHunks({ file, hunks, header, controls }: { file: DiffFile; hunks: H
   const single = isSingle(header);
   const split = layout.split && !single;
   const wholeId = layout.whole && !single ? versionIds(header).old : null;
-  const [old, setOld] = useState<{ id: string; text?: string; error?: string } | null>(null);
-  useEffect(() => {
+  const [old, setOld] = useState<Version | null>(null);
+  // Before the page is drawn: one that is already there shows with the hunks.
+  useLayoutEffect(() => {
     if (!wholeId) return;
     let gone = false;
-    const show = (version: { text?: string; error?: string }) => {
-      if (!gone) keepInPlace(view.current, () => setOld({ id: wholeId, ...version }));
-    };
-    invoke<string>("get_file_text", { path: file.repository, id: wholeId }).then((text) => show({ text }), (error) => show({ error: String(error) }));
+    void (async () => {
+      const version = await (ahead?.id === wholeId ? ahead : readVersion(file.repository, wholeId));
+      if (!gone) keepInPlace(view.current, () => setOld(version));
+    })();
     return () => { gone = true; };
   }, [wholeId]);
   // Until the version it wants is there, the one before holds its place.
@@ -298,9 +314,12 @@ function DiffHunks({ file, hunks, header, controls }: { file: DiffFile; hunks: H
     () => (whole?.text === undefined ? [] : unchangedLines(hunks, whole.text).map((lines) => parts(lines, PART))),
     [hunks, whole?.text],
   );
+  // The view opens on the first hunk: what is less than a screen away from it shows at once.
+  const first = hunks[0]?.old_start;
+  const shown = ({ old_start, lines }: Hunk) => old_start < first + 100 && old_start + lines.length > first - 100;
   // Known by their place in the old version, what did not change stays as it is on the page, and in view.
   const around = (index: number) => (unchanged[index] ?? []).map((part) => (
-    <UnchangedLines hunk={part} path={file.path} split={split} key={part.old_start} />
+    <UnchangedLines hunk={part} path={file.path} split={split} shown={shown(part)} key={part.old_start} />
   ));
 
   // The width of the numbers: that of each hunk, or of the whole file, whose text is in one column.
@@ -415,7 +434,7 @@ function ImageVersion({ file, title, id }: { file: DiffFile; title: "Old" | "New
   return (
     <figure ref={figure}>
       <figcaption>{title}</figcaption>
-      {!image && <p className="muted" role="status">{downloads ? "Downloading the image…" : "Loading the image…"}</p>}
+      {!image && <p className="muted late" role="status">{downloads ? "Downloading the image…" : "Loading the image…"}</p>}
       {image?.error && <p className="muted" role="status">{image.error}</p>}
       {image?.elsewhere && (
         <>
@@ -488,19 +507,15 @@ export function FileDiffContent({ file, diff, blocker, controls, openSubmodule }
   );
 }
 
-/** What a commit (`source`, in words) changed in one file. Mounted with the file as its `key`: it reads that diff once. */
-export function CommitFileDiff({ path, commitId, source, file, openSubmodule, onBack }: { path: string; commitId: string; source: string; file: ChangedFile; openSubmodule?: ReactNode; onBack?: () => void }) {
-  const [diff, setDiff] = useState<FileDiff | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    invoke<FileDiff>("get_commit_file_diff", { path, commitId: file.commit ?? commitId, file }).then(setDiff, (failure) => setError(String(failure)));
-  }, []);
+export const readCommitFile = (path: string, commitId: string, file: ChangedFile) => readDiff("get_commit_file_diff", { path, commitId: file.commit ?? commitId, file });
+
+/** What a commit (`source`, in words) changed in one file: `read` is the answer of `readCommitFile`. */
+export function CommitFileDiff({ path, commitId, source, file, read, openSubmodule, onBack, inert }: { path: string; commitId: string; source: string; file: ChangedFile; read: { value?: FileDiff; error?: string }; openSubmodule?: ReactNode; onBack?: () => void; inert?: boolean }) {
   return (
-    <div className="file-diff-view" aria-label="File diff">
-      <DiffHeader path={file.path} source={`${source} ${commitId.slice(0, 7)}`} origin={origin(file) ?? undefined} diff={diff} onBack={onBack} />
-      {error ? <p className="error-message diff-note" role="alert">{error}</p>
-        : diff ? <FileDiffContent file={{ repository: path, path: file.path, pathBytes: file.path_bytes }} diff={diff} openSubmodule={openSubmodule} />
-        : <p className="diff-loading" role="status">Loading diff…</p>}
+    <div className="file-diff-view" aria-label="File diff" inert={inert}>
+      <DiffHeader path={file.path} source={`${source} ${commitId.slice(0, 7)}`} origin={origin(file) ?? undefined} diff={read.value ?? null} onBack={onBack} />
+      {read.error && <p className="error-message diff-note" role="alert">{read.error}</p>}
+      {read.value && <FileDiffContent file={{ repository: path, path: file.path, pathBytes: file.path_bytes }} diff={read.value} openSubmodule={openSubmodule} />}
     </div>
   );
 }
