@@ -142,13 +142,14 @@ test("the instruction follows the detected facts, in one sentence", () => {
 
 test("the card of the conflicts says what comes next, and promises nothing that GitMiro cannot do", () => {
   const all = ["continue", "skip", "abort"], conflicts = [conflict("a")];
-  assert.equal(nextText(merge({ conflicts }), all, 0), "Fixing the conflict stages the file. Then Continue finishes the operation.");
-  assert.equal(nextText(rebase({ conflicts }), all, 3), "Fixing the conflict stages the file. Then Continue replays the next commit.");
-  assert.equal(nextText(rebase({ step: { number: 5, total: 5 } }), all, 0), "Everything is staged. Continue finishes the operation.");
-  assert.equal(nextText(pick({ sequence: true, remaining: 2 }), all, 0), "Everything is staged. Continue replays the next commit.");
-  assert.equal(nextText(pick({ sequence: true, remaining: 1 }), all, 0), "Everything is staged. Continue finishes the operation.");
-  assert.equal(nextText(merge(), all, 1), "Some changes aren't staged yet. Stage them to include them in the commit.");
-  assert.equal(nextText(pick({ no_commit: true, notice_only: "no_commit", conflicts }), [], 0), null);
+  assert.equal(nextText(merge({ conflicts }), all, 0, 0), "Fixing the conflict stages the file. Then Continue finishes the operation.");
+  assert.equal(nextText(rebase({ conflicts }), all, 0, 3), "Fixing the conflict stages the file. Then Continue replays the next commit.");
+  assert.equal(nextText(rebase({ step: { number: 5, total: 5 } }), all, 1, 0), "Everything is staged. Continue finishes the operation.");
+  assert.equal(nextText(rebase(), all, 0, 0), null, "the banner says to skip this commit");
+  assert.equal(nextText(pick({ sequence: true, remaining: 2 }), all, 1, 0), "Everything is staged. Continue replays the next commit.");
+  assert.equal(nextText(pick({ sequence: true, remaining: 1 }), all, 1, 0), "Everything is staged. Continue finishes the operation.");
+  assert.equal(nextText(merge(), all, 0, 1), "Some changes aren't staged yet. Stage them to include them in the commit.");
+  assert.equal(nextText(pick({ no_commit: true, notice_only: "no_commit", conflicts }), [], 0, 0), null);
   const about = (state) => isAboutConflicts(state);
   assert.deepEqual([merge(), pick(), rebase(), rebase({ stop: "other", markers: ["REBASE_HEAD"] })].map(about), [true, true, true, true]);
   assert.deepEqual([rebase({ stop: "edit" }), rebase({ stop: "uncommitted" }), rebase({ stop: "other", current: null }), { kind: "conflicts_only", ...common, conflicts }].map(about),
@@ -442,7 +443,7 @@ test("a rebase that says which commits it makes again counts them, and not the o
   ]);
   // Stopped between two commits, and a list told from its second commit on.
   assert.deepEqual([0, 1].map((index) => replayed({ ...progress, first: 1, stopped: false }, index).state), ["waiting", "waiting"]);
-  assert.match(nextText({ ...conflicted, conflicts: [] }, ["continue"], 0), /replays the next commit/);
+  assert.match(nextText({ ...conflicted, conflicts: [] }, ["continue"], 1, 0), /replays the next commit/);
   const last = { ...progress, done: 3, stopped: true };
-  assert.match(nextText(rebase({ step: { number: 4, total: 9 }, progress: last }), ["continue"], 0), /finishes the operation/);
+  assert.match(nextText(rebase({ step: { number: 4, total: 9 }, progress: last }), ["continue"], 1, 0), /finishes the operation/);
 });

@@ -195,6 +195,7 @@
 }
 
 .operation-stopped .status-pane > :is(.attention-hint, .attention-resolved) {
+  padding: 0;
   font-size: 13px;
 }
 

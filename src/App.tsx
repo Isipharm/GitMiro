@@ -2762,7 +2762,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                       {group === "unstaged" && attention && isAboutConflicts(operation) && (
                         <Attention
                           files={conflicts}
-                          hint={nextText(operation, repository.status.operation_actions, others.length)}
+                          hint={nextText(operation, repository.status.operation_actions, repository.status.staged.length, others.length)}
                           resolved={seenConflicts.length - conflicts.length}
                           busy={changingStatus || committing}
                           onOpen={openConflict}

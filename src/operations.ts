@@ -254,14 +254,16 @@ export function stopText(state: OperationState, { staged, unstaged }: { staged: 
 }
 
 /** Under the files in conflict: what comes once they are resolved. Nothing when GitMiro cannot continue. */
-export function nextText(state: OperationState, offered: Action[], unstaged: number): string | null {
+export function nextText(state: OperationState, offered: Action[], staged: number, unstaged: number): string | null {
   if (!offered.includes("continue")) return null;
   const at = state.kind === "rebase" ? rebaseStep(state) : null;
   const goesOn = state.kind === "rebase" ? at?.number !== at?.total || !at
     : (state.kind === "cherry_pick" || state.kind === "revert") && state.sequence && state.remaining !== 1;
   const next = `Continue ${goesOn ? "replays the next commit" : "finishes the operation"}.`;
   if (state.conflicts.length) return `Fixing the conflict stages the file. Then ${next}`;
-  return unstaged ? "Some changes aren't staged yet. Stage them to include them in the commit." : `Everything is staged. ${next}`;
+  if (unstaged) return "Some changes aren't staged yet. Stage them to include them in the commit.";
+  // With nothing left for this commit, the banner says to skip it.
+  return state.kind === "rebase" && !staged ? null : `Everything is staged. ${next}`;
 }
 
 /** `available`: Rust offers it. `waiting`: offered, but not before the conflicts are resolved. `inapplicable`: Git has

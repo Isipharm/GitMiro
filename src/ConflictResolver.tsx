@@ -28,6 +28,7 @@ import {
   wholeChoice,
 } from "./conflict-blocks";
 import { changedParts, markChanged } from "./changed-parts";
+import { showOnCancel } from "./dialog";
 import { DialogHeader } from "./DialogHeader";
 import { type FileDiff, LineText } from "./DiffView";
 import { Icon } from "./icons";
@@ -42,11 +43,6 @@ type Work = { token: string; choices: Choices; edited: string | null; /** A box 
 const SIDE_LABEL: Record<Side, string> = { current: "Current", incoming: "Incoming" };
 // ponytail: without its colors beyond, a longer file opens as fast; the lines on the screen alone could be colored.
 const COLORED_LINES = 5000;
-
-// Stable, so React opens the dialog only when it mounts.
-function openModal(dialog: HTMLDialogElement | null) {
-  if (dialog && !dialog.open) dialog.showModal();
-}
 
 /** The lines of each side with their colors, and what only that side has: those of a chunk start at `starts`. */
 function readSides(path: string, { chunks }: ReadyBlocks) {
@@ -412,7 +408,7 @@ export function ConflictView({ path, names, hint, diff, blocks, draft, busy, err
       )}
       {ready && work && confirming === work.token && (
         // Modal: the page behind is inert. Escape presses Cancel (App's key handler), which writes nothing.
-        <dialog className="dialog" aria-labelledby="conflict-confirm-title" aria-describedby="conflict-confirm-body" ref={openModal}>
+        <dialog className="dialog" aria-labelledby="conflict-confirm-title" aria-describedby="conflict-confirm-body" ref={showOnCancel}>
           <DialogHeader name="conflict-confirm" icon="merge" title="Write the resolution?">
             <p>
               GitMiro replaces the content of <code>{path}</code> in the working tree with the result shown
@@ -428,7 +424,6 @@ export function ConflictView({ path, names, hint, diff, blocks, draft, busy, err
               className="button button-secondary"
               type="button"
               data-cancel
-              autoFocus
               onClick={() => {
                 setConfirming(null);
                 focusRef.current = ["#conflict-apply"];
