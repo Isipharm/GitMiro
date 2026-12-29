@@ -860,3 +860,33 @@
   overflow-wrap: anywhere;
   white-space: pre-line;
 }
+
+/* Issue #116: what GitMiro is made of. */
+.about-dialog {
+  width: min(600px, calc(100% - 48px));
+}
+
+.projects {
+  max-height: 45vh;
+  overflow: auto;
+  padding: 0 4px; /* room for the outline of what has the focus */
+  list-style: none;
+}
+
+.projects li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  color: var(--ink-muted);
+}
+
+.projects button {
+  padding: 0;
+  color: var(--ink);
+}
+
+.projects li > button:hover,
+.projects span > button:not(:hover) {
+  color: var(--accent-ink);
+}

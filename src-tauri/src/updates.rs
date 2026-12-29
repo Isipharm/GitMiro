@@ -48,18 +48,7 @@ pub(crate) fn changes() -> Result<Vec<Release>, String> {
 /// Shows the page of this release in the browser.
 pub(crate) fn show(version: &str) -> Result<(), String> {
     numbers(version).ok_or("This is not a version of GitMiro")?;
-    let browser = if cfg!(windows) {
-        "explorer.exe"
-    } else if cfg!(target_os = "macos") {
-        "/usr/bin/open"
-    } else {
-        "xdg-open"
-    };
-    let page = format!("{RELEASES}/tag/v{version}");
-    match reveal::launch(Command::new(browser).arg(&page)) {
-        Ok(true) => Ok(()),
-        _ => Err(format!("Could not open {page}")),
-    }
+    reveal::browse(&format!("{RELEASES}/tag/v{version}"), reveal::launch)
 }
 
 /// Downloads the installer of this version and starts it. It shows how far it is, and starts GitMiro again once it has replaced

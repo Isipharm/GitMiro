@@ -141,6 +141,7 @@ import { isNearEnd } from "./scroll";
 import { SettingsDialog } from "./SettingsDialog";
 import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
 import { shortcutOf, shortcutText } from "./shortcuts";
+import { WelcomeLinks } from "./WelcomeLinks";
 
 type GraphState = Record<string, string>;
 
@@ -3060,7 +3061,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               Start a local repository
             </button>
           </div>
-          <div className="welcome-links">{settingsButton}</div>
+          <WelcomeLinks onError={setError}>{settingsButton}</WelcomeLinks>
           {error && <p className="error-message" role="alert">{error}</p>}
           {recentRepositories.length === 0 ? <p>No recent repositories</p> : <section className="recent-repositories" aria-label="Recent repositories">
             <input
