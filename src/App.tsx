@@ -52,7 +52,6 @@ import {
   runBranchMutation,
   startedBy,
   trackingName,
-  trackingState,
 } from "./branches";
 import { Icon } from "./icons";
 import { Commit, OperationBanner, OperationDialog, OperationResult } from "./OperationActions";
@@ -1465,7 +1464,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           {branch && branchBadges(branch).map((badge) => (
             <span className={badge === "current" ? "branch-badge branch-badge-current" : "branch-badge"} key={badge}>{badge}</span>
           ))}
-          {branch?.current && trackingState(branch) === "none" && !!remotes?.remotes.length && <span className="branch-badge">no upstream</span>}
         </button>
       </li>
     );
