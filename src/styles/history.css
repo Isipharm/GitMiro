@@ -1,5 +1,13 @@
 /* The history: its search, its filters, then the rows of the local changes and of the commits, with the graph. */
 
+/* A length, worked out once for the list. As mere text, each row would ask for the width of the history: a letter typed anywhere
+   would then style and lay out all the commits loaded again. */
+@property --graph-column {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 80px;
+}
+
 .history-panel {
   display: flex;
   min-width: 0;
