@@ -1445,8 +1445,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   function referenceItem(reference: GitReference, prefix = "") {
     const key = referenceKey(reference);
     const branch = branchByKey.get(key);
-    // A double click opens the switch (or create-from-remote) confirmation; a click only filters.
-    const quickAction = branch && (branch.refname.startsWith("refs/remotes/") ? "track" : "checkout");
     return (
       <li key={key} onContextMenu={(event) => openMenu(event, reference.name, referenceMenu(reference))}>
         <button
@@ -1455,10 +1453,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           title={branch ? branchText(branch) : reference.name}
           onClick={() => setHistoryFilter(historyFilter === key ? "" : key)}
           onDoubleClick={(event) => {
-            setHistoryFilter(key);
-            if (branches && quickAction && !branchBusy && !actionBlocker(quickAction, branch, branches.head)) {
-              openBranchDialog(quickAction, branch, event.currentTarget);
-            }
+            setHistoryFilter(key); // the two clicks chose it, then no longer
+            goTo(event, reference);
           }}
         >
           <Icon name="branch" size={14} />
@@ -1707,6 +1703,18 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     });
   }
 
+  /** What a double click on a name does: what its menu has to go there, which asks first. */
+  function goTo(event: MouseEvent, reference: GitReference | undefined) {
+    const item = reference && referenceMenu(reference).flat().find((item) => item && item.icon === "start");
+    if (item && !item.blocked) item.run((event.target as Element).closest("li")!.querySelector("button")!);
+  }
+
+  /** The branch or the tag whose name is under the pointer, in the history. */
+  function namedUnder(event: MouseEvent) {
+    const key = (event.target as Element).closest("[data-reference]")?.getAttribute("data-reference");
+    return repository?.history_refs.references.find((reference) => referenceKey(reference) === key);
+  }
+
   /** Of its row, and of its details, which have a button for some of it (`shown`). */
   function menuOfCommit(commit: Parameters<typeof commitMenu>[0], shown?: BranchAction[]): MenuGroups {
     if (!repository) return [];
@@ -1734,10 +1742,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   function openHistoryMenu(event: MouseEvent) {
     const row = (event.target as Element).closest("li");
     const commit = repository?.commits.find(({ id }) => row?.id === `history-commit-${id}`);
-    if (!repository || !commit) return;
-    // The button of a commit covers its whole row, the names of the branches too. The keyboard, which has no button, is on the commit.
-    const chip = event.button < 0 ? undefined : document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.matches("[data-reference]"));
-    const reference = commit.references.find((reference) => referenceKey(reference) === chip?.getAttribute("data-reference"));
+    if (!commit) return;
+    const reference = namedUnder(event);
     const stash = stashes.find(({ id }) => id === commit.id);
     if (reference) openMenu(event, reference.name, referenceMenu(reference));
     else if (stash) openMenu(event, stash.message, stashMenu(stash));
@@ -2643,6 +2649,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                     onSelect={showCommit}
                     onChanges={showChanges}
                     onMenu={openHistoryMenu}
+                    onDoubleClick={(event) => goTo(event, namedUnder(event))}
                     onChangesMenu={(event) => openMenu(event, "Uncommitted changes", changesMenu())}
                     onMenuUnder={openMenuUnder}
                     // After a failed page the button retries: scrolling must not hammer Git.
@@ -2835,6 +2842,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                                       const shown = keys(list.visible.filter(isPlainChange));
                                       setFileSelection((current) => selectFile(current, group, keys(selectable), fileKey(entry.path_bytes), shiftKey, shown));
                                     } else void openFile(entry, group);
+                                  }}
+                                  onDoubleClick={({ ctrlKey, metaKey, shiftKey }) => {
+                                    if (!(ctrlKey || metaKey || shiftKey || busy || blocker || conflict)) void changeFiles(action, [entry]);
                                   }}
                                 >
                                   <FilePath path={name} />

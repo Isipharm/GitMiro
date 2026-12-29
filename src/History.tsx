@@ -131,7 +131,7 @@ type Repository = {
 };
 
 /** `kept`: the commits that the filters keep; null without any filter. `selected`: null while the local changes show. */
-export function CommitHistory({ repository, selected, stashes, kept, filters, onFilter, search, widths, setWidths, loadingMore, onSelect, onChanges, onMenu, onChangesMenu, onMenuUnder, onEnd, onMore }: {
+export function CommitHistory({ repository, selected, stashes, kept, filters, onFilter, search, widths, setWidths, loadingMore, onSelect, onChanges, onMenu, onDoubleClick, onChangesMenu, onMenuUnder, onEnd, onMore }: {
   repository: Repository;
   selected: string | null;
   stashes: Set<string>;
@@ -145,6 +145,7 @@ export function CommitHistory({ repository, selected, stashes, kept, filters, on
   onSelect: (id: string) => void;
   onChanges: () => void;
   onMenu: (event: MouseEvent) => void;
+  onDoubleClick: (event: MouseEvent) => void;
   onChangesMenu: (event: MouseEvent) => void;
   onMenuUnder: (button: HTMLElement, label: string, groups: MenuGroups) => void;
   /** The end of the list is near. */
@@ -237,7 +238,7 @@ export function CommitHistory({ repository, selected, stashes, kept, filters, on
               </span>
             </button>
           )}
-          <ol className="commit-list" onContextMenu={onMenu}>
+          <ol className="commit-list" onContextMenu={onMenu} onDoubleClick={onDoubleClick}>
             {commits.map((commit, index) => (
               <CommitRow
                 commit={commit}

@@ -19,8 +19,8 @@ In the existing reference sidebar, no new navigation:
   cannot map) and its worktree, then every action, disabled with its reason in `title` when Rust would always refuse
   it (current branch, other worktree, symbolic, nothing to remove). Local: Switch to, New branch from here, Rename,
   Delete, Set upstream, Remove upstream. Remote: Create local branch. Symbolic refs: none.
-- A double click on a branch opens the Switch (local) or Create local branch (remote) confirmation; it never acts
-  by itself.
+- A double click on a branch, here or on its name in the history (issue #125), opens the Switch (local) or Create local
+  branch (remote) confirmation, and one on the name of a tag in the history that of its checkout; it never acts by itself.
 
 ## Confirmations
 
