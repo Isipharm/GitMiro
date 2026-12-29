@@ -156,6 +156,8 @@ async function slow() {
   check("nor does it when Escape came before the bar", await ev(`return ${MIDDLE}`) === "history");
 
   await hold("get_commit_details", 1200);
+  await ev(`${subject("Change both")}.click()`); await sleep(200); await key("Escape", "Escape", 27); await sleep(1500);
+  check("Escape does not let a commit open either", await ev(`return ${COLUMN}`) === "Staged 0 2" && await wait(`document.activeElement.closest('[id^=history-commit]')`, 3000), await ev(`return ${COLUMN}`));
   await late("so does a commit", subject("Change both"), COLUMN, "Staged 0 2", "Change both 2");
   await hold("get_commit_file_diff", 1200);
   await late("and a file of it", row(COMMIT, "a.txt"), MIDDLE, "history", "a.txt 7");

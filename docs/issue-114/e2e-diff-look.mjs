@@ -2,11 +2,11 @@
 // a real Tauri executable and a real Git repository (harness of GM-112). Clicks and keys are events inside the page.
 // Usage: node docs/issue-114/e2e-diff-look.mjs <exe> <out-dir> [diff|blame]
 import { fileURLToPath } from "node:url";
-import { STAGED, UNSTAGED, button, cdp, check, choose, clickOn, closed, commit, content, create, escape, ev, flat, has, head, key, listed, main, menu, openMenu, openRepository, said, shot, sleep, text, wait, write } from "../gm112/harness.mjs";
+import { STAGED, UNSTAGED, UP_TO_DATE, button, cdp, check, choose, clickOn, closed, commit, content, create, escape, ev, flat, has, head, key, listed, main, menu, openMenu, openRepository, said, shot, sleep, text, wait, write } from "../gm112/harness.mjs";
 
 const named = (label) => `document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)})`;
 const changedLine = (label) => `[...document.querySelectorAll('.diff-line input')].find((e)=>e.getAttribute('aria-label').startsWith(${JSON.stringify(label)}))`;
-const loaded = (path) => wait(`document.querySelector('.file-diff-heading h2')?.textContent===${JSON.stringify(path)}&&document.querySelector('.diff-hunk')`);
+const loaded = (path) => wait(`${UP_TO_DATE}&&document.querySelector('.file-diff-heading h2')?.textContent===${JSON.stringify(path)}&&document.querySelector('.diff-hunk')`);
 const heading = async () => flat(await text(".file-diff-heading"));
 const holdsFocus = (expression) => wait(`document.activeElement===${expression}`, 3000);
 const tab = () => key("Tab", "Tab", 9);

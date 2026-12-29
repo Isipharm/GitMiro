@@ -2,13 +2,13 @@
 // and real Git repositories (harness of GM-112). The mouse is the one of the WebView's DevTools, never that of the desktop.
 // Usage: node docs/issue-62/e2e-interactive-rebase.mjs <exe> <out-dir> [steps|stops]
 import { fileURLToPath } from "node:url";
-import { DIALOG, UNSTAGED, act, alerted, banner, box, button, cdp, check, choose as pick, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, id, key, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, UNSTAGED, UP_TO_DATE, act, alerted, banner, box, button, cdp, check, choose as pick, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, id, key, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
 
 const ACTIONS = ".commit-actions", LIST = `${DIALOG} .rebase-steps`, ACTION = "Interactive rebase…", CONFIRM = button(DIALOG, "Rebase commits");
 const short = (id) => id.slice(0, 7);
 const named = (label) => `[...document.querySelectorAll('${LIST} [aria-label]')].find((e)=>e.getAttribute('aria-label').startsWith(${JSON.stringify(label)}))`;
 const handle = (subject) => named(`Move “${subject}”`), choice = (subject) => named(`What becomes of “${subject}”`);
-const select = async (id) => { await click(`document.querySelector('#history-commit-${id} button')`); await wait(button(ACTIONS, "Checkout")); };
+const select = async (id) => { await click(`document.querySelector('#history-commit-${id} button')`); await wait(`${UP_TO_DATE}&&${button(ACTIONS, "Checkout")}`); };
 /** Opens the dialog on the commits after `id`, once it has read them. */
 const ask = async (id) => { if (!await ev(`return document.querySelector('#history-commit-${id} button')?.getAttribute('aria-pressed')==='true'`)) await select(id); await openMore(ACTIONS); await pick(ACTION); await wait(`document.querySelector('${LIST}')`); };
 const confirm = async () => { await click(CONFIRM); await closed(); };

@@ -412,7 +412,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const tagsRef = useRef<TagHandle>(null);
   const cloningRef = useRef(false);
   const focusTargetRef = useRef<(() => HTMLElement | null | undefined) | null>(null);
-  // Escape while a file is read: it does not open.
+  // Escape while a file or a commit is read: it does not open.
   const stopOpeningRef = useRef<(() => void) | null>(null);
   const changingStatusRef = useRef(false);
   const committingRef = useRef(false);
@@ -460,7 +460,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   repositoryRef.current = repository;
   soughtRef.current = sought;
   fileDiffRef.current = fileDiff;
-  stopOpeningRef.current = diffLoading ? backToHistory : commitFileRead.wait ? () => setCommitFile(null) : null;
+  stopOpeningRef.current = diffLoading ? backToHistory : commitFileRead.wait ? () => setCommitFile(null) : commitRead.wait ? closeCommit : null;
 
   // Only when a repository is opened: status refreshes replace `repository` and must not move the focus.
   useEffect(() => {
@@ -1971,6 +1971,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     setActivity({ quiet: `Showing commit ${id.slice(0, 7)}` });
   }, []);
 
+  function closeCommit() {
+    focusTargetRef.current = () => document.querySelector<HTMLElement>(`#history-commit-${historyTargetCommit} button`);
+    selectCommit(null);
+  }
+
   function showChanges() {
     selectCommit(null);
     setActivity({ quiet: "Showing the local changes" });
@@ -2734,10 +2739,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   setCommitFile(file);
                 }}
                 onMenu={(event, file) => openMenu(event, file.path, commitFileMenu({ ...commitFileHistory(file), ...pathRuns(file) }))}
-                onClose={() => {
-                  focusTargetRef.current = () => document.querySelector<HTMLElement>(`#history-commit-${historyTargetCommit} button`);
-                  selectCommit(null);
-                }}
+                onClose={closeCommit}
               />
             ) : <aside className="status-column" aria-label="Repository status">
               {repository.status.truncated && (

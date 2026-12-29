@@ -2,7 +2,7 @@
 // undone, and moving the current branch to it, on a real Tauri executable and real Git repositories (harness of GM-112).
 // Usage: node docs/issue-60/e2e-commit-actions.mjs <exe> <out-dir> [commit|conflicts|reset]
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, act, alerted, banner, box, branch, button, check, choose, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, id, last, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, UP_TO_DATE, act, alerted, banner, box, branch, button, check, choose, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, id, last, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
 
 const DETAILS = ".commit-details", ACTIONS = ".commit-actions";
 const GO = ["Checkout", "Check out commit"], NEW = ["New branch from here…", "Create and switch"], PICK = ["Cherry-pick", "Cherry-pick commit"],
@@ -12,7 +12,7 @@ const row = (id) => `document.querySelector('#history-commit-${id} button')`;
 const confirm = ([, verb]) => click(button(DIALOG, verb));
 const select = async (id) => {
   if (!await ev(`return ${row(id)}?.getAttribute('aria-pressed')==='true'`)) await click(row(id));
-  await wait(`${button(DETAILS, "Copy hash")}&&document.querySelector('${DETAILS} h2')`);
+  await wait(`${UP_TO_DATE}&&${button(DETAILS, "Copy hash")}&&document.querySelector('${DETAILS} h2')`);
 };
 /** Opens the dialog of an action on a commit, which has a button or is under its "…", once it has read the repository. */
 const ask = async (id, [action, verb]) => {

@@ -6,12 +6,12 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
-import { STAGED, UNSTAGED, button, cdp, check, click, clickOn, closed, commit, content, create, ev, flat, focusOn, gainFocus, git, has, head, key, main, openRepository, run, said, shot, sleep, text, wait, work, write } from "../gm112/harness.mjs";
+import { STAGED, UNSTAGED, UP_TO_DATE, button, cdp, check, click, clickOn, closed, commit, content, create, ev, flat, focusOn, gainFocus, git, has, head, key, main, openRepository, run, said, shot, sleep, text, wait, work, write } from "../gm112/harness.mjs";
 
 const named = (label) => `document.querySelector(${JSON.stringify(`button[aria-label="${label}"]`)})`;
 const file = (list, path) => `document.querySelector(${JSON.stringify(`${list} [aria-label="View diff for ${path}"]`)})`;
 /** Nothing is being read, and the lines around the hunks are there: those up to 1000 px from the view come with the next frame. */
-const READY = `!/Loading/.test(document.querySelector('.file-diff-view').innerText)&&![...document.querySelectorAll('.diff-hunks-content > div:empty')].some((e)=>{const r=e.getBoundingClientRect(),v=e.closest('.diff-hunks').getBoundingClientRect();return r.bottom>v.top-1000&&r.top<v.bottom+1000})`;
+const READY = `${UP_TO_DATE}&&!/Loading/.test(document.querySelector('.file-diff-view').innerText)&&![...document.querySelectorAll('.diff-hunks-content > div:empty')].some((e)=>{const r=e.getBoundingClientRect(),v=e.closest('.diff-hunks').getBoundingClientRect();return r.bottom>v.top-1000&&r.top<v.bottom+1000})`;
 const loaded = (path) => wait(`document.querySelector('.file-diff-heading h2')?.textContent===${JSON.stringify(path)}&&${READY}`);
 async function open(list, path) { await clickOn(file(list, path)); if (!await loaded(path)) throw Error(`no diff of ${path}: ${await text(".history-panel")}`); }
 const choice = (label) => `[...document.querySelectorAll('.diff-choice label')].find((e)=>e.innerText.trim()===${JSON.stringify(label)})?.querySelector('input')`;
