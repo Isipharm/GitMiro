@@ -121,8 +121,8 @@ try {
     return waitFor(`document.querySelector('.repository-heading h1')?.textContent===${JSON.stringify(name)}`);
   };
   const backToWelcome = async () => {
-    // No UI route back to the welcome screen: reload keeps only the recents.
-    await ev("location.reload()");
+    // Without its tabs, the page loads as at the first start: the welcome screen, and only the recents.
+    await ev("localStorage.removeItem('gitmiro.tabs');location.reload()");
     await sleep(500);
     await waitFor("document.querySelectorAll('.recent-repository').length>0");
   };
@@ -148,7 +148,7 @@ try {
   check("F6 cycles references, history, status; Shift+F6 goes back", panes.join(",") === "reference-sidebar,history-panel,status-column,history-panel", panes.join(","));
   await focusLabel("View diff for f.txt");
   await press("Enter");
-  check("Enter on Diff opens the diff view", await waitFor("document.querySelector('.file-diff-patch')"));
+  check("Enter on Diff opens the diff view", await waitFor("document.querySelector('.file-diff-view')?.innerText.includes('unstaged edit')"));
   await press("Escape"); // the focus is still on the Diff button, outside the diff view
   check("Escape closes the diff view",await waitFor("!document.querySelector('.file-diff-view')", 3000));
   check("focus returns to the Diff button that opened it", (await activeLabel()) === "View diff for f.txt", await activeLabel());
@@ -169,16 +169,14 @@ try {
   await sleep(300);
   check("after a keyboard unstage the focus moves to the next row of the staged list", (await activeLabel()) === "Unstage new.txt", await activeLabel());
 
-  // --- merge with an empty index
+  // --- merge with an empty index: the banner continues it (GM-111)
   await backToWelcome();
   check("open merge repository", await openRecent("merge"));
-  check("amend is disabled while a merge is in progress", await ev("return document.querySelector('.amend-option input')?.disabled===true"));
-  const commitLabel = await ev("return [...document.querySelectorAll('.button-primary')].map(b=>b.textContent+':'+b.disabled).join('|')");
-  check("merge with nothing staged offers 'Commit merge' prefilled from MERGE_MSG and enabled", commitLabel.includes("Commit merge:false"), commitLabel);
-  await ev(`const t=document.getElementById('commit-message'); const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set; set.call(t,'Merge side'); t.dispatchEvent(new Event('input',{bubbles:true}));`);
-  check("commit merge button becomes enabled with an empty index", await waitFor("[...document.querySelectorAll('.button-primary')].some(b=>b.textContent==='Commit merge' && !b.disabled)"));
-  await ev("[...document.querySelectorAll('.button-primary')].find(b=>b.textContent==='Commit merge').click()");
-  await waitFor("document.querySelector('.commit-composer .button-primary')?.textContent==='Commit staged changes'", 15000);
+  await waitFor("document.getElementById('operation-continue')?.disabled===false");
+  await ev("document.getElementById('operation-continue').click()");
+  check("Continue asks for the message of the merge", await waitFor("document.getElementById('operation-message')?.value && !document.getElementById('operation-confirm').disabled"));
+  await ev("document.getElementById('operation-confirm').click()");
+  check("the merge is over", await waitFor("!document.querySelector('.operation-banner') && document.querySelector('.commit-composer')"));
   const parents = git(join(fixtures, "merge"), "rev-list", "--parents", "-n", "1", "HEAD").trim().split(" ").length;
   check("the merge commit really has two parents", parents === 3, `fields=${parents}`);
 
@@ -266,8 +264,8 @@ try {
   check("removing a recent entry moves the focus to the next entry", await ev("return document.querySelectorAll('.recent-repository').length===1 && document.activeElement===document.querySelector('.recent-repository')"));
 
   // --- capabilities
-  const denied = await ev("try{ await window.__TAURI_INTERNALS__.invoke('plugin:window|set_title',{label:'main',value:'x'}); return 'allowed' }catch(e){ return String(e) }");
-  check("capability: window title mutation is denied to the page", denied !== "allowed", denied.slice(0, 80));
+  const denied = await ev("try{ await window.__TAURI_INTERNALS__.invoke('plugin:window|set_resizable',{label:'main',value:true}); return 'allowed' }catch(e){ return String(e) }");
+  check("capability: of its window, the page only sets what it needs", denied !== "allowed", denied.slice(0, 80));
   const deniedFs = await ev("try{ await window.__TAURI_INTERNALS__.invoke('plugin:path|resolve_directory',{directory:13}); return 'allowed' }catch(e){ return String(e) }");
   check("capability: path plugin is not exposed to the page", deniedFs !== "allowed", deniedFs.slice(0, 80));
   const listen = await ev("try{ const id=await window.__TAURI_INTERNALS__.invoke('plugin:event|listen',{event:'tauri://focus',target:{kind:'Window',label:'main'},handler:window.__TAURI_INTERNALS__.transformCallback(()=>{})}); return typeof id }catch(e){ return 'denied '+String(e) }");

@@ -27,14 +27,15 @@ import {
   outcomeView,
   prepared,
   progressText,
-  refusalText,
   promptTitle,
+  refusalText,
+  replayed,
   riskText,
   runOperation,
   sideNames,
   sidesText,
   stopText,
-  stoppedCommits, replayed,
+  stoppedCommits,
 } from "../src/operations.ts";
 
 const A = "a".repeat(40);

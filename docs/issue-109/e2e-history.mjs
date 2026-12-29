@@ -5,7 +5,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, UNSTAGED, alerted, branch, button, cdp, check, choose, chooseOn, clickOn as click, commit, create, escape, ev, flat, gainFocus, git, has, head, key, main, menu, openMenu, openRepository, run, said, shot, sleep, text, theme, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, UNSTAGED, alerted, branch, button, cdp, check, choose, chooseOn, clickOn as click, commit, create, escape, ev, flat, gainFocus, git, has, head, key, main, menu, openMenu, openRepository, run, said, shot, sleep, text, theme, wait, work, write } from "../gm112/harness.mjs";
 import { rowMenu } from "../gm112/row-menu.mjs";
 
 const PENDING = "document.querySelector('.pending-row')", LIST = "document.querySelector('.commit-history')";
@@ -214,6 +214,11 @@ async function sizes() {
   await openMenu(`${li(long)}.querySelector('.ref-chip')`);
   check("a right click on the name has the menu of the branch", /^Switch to…/.test(await menu()), await menu());
   await escape(); await wait("!document.querySelector('.context-menu')");
+
+  const beside = "feature/beside-the-others";
+  git(repo, "branch", beside); git(repo, "worktree", "add", "-q", join(work, "beside"), beside); await gainFocus();
+  check("in the side panel, what is said of a branch gives way to its name", await wait(`${branch(beside)}?.textContent.includes('worktree')`)
+    && await ev(`const row=${branch(beside)},name=row.querySelector('.reference-name');return name.scrollWidth<=name.clientWidth&&row.scrollWidth<=row.clientWidth`));
 
   for (const scheme of ["light", "dark"]) {
     await theme(scheme);

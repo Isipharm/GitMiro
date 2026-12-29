@@ -219,7 +219,7 @@ export function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onCl
     </>,
     Authentication: flag("cache_credentials_in_memory", "Remember the passwords and passphrases until GitMiro closes", "In memory only. Otherwise, GitMiro asks for them each time."),
     Security: flag("verify_ssl", "Verify the certificates of the servers (SSL)", "Without it, anyone on the way can read your passwords and change what you receive. With it, the configuration of Git decides."),
-    Terminal: line("terminal_path", "Terminal", "What « Open repository in terminal » opens: a whole path, or the name of a program of the PATH such as wt. Empty, it is Windows PowerShell, or the usual one of macOS and Linux.", false, () => void browse("terminal_path")),
+    Terminal: line("terminal_path", "Terminal", "What “Open repository in terminal” opens: a whole path, or the name of a program of the PATH such as wt. Empty, it is Windows PowerShell, or the usual one of macOS and Linux.", false, () => void browse("terminal_path")),
     Logs: <div className="setting">
       <span>Logs</span>
       <button className="button button-primary" type="button" aria-describedby="logs-hint" onClick={() => void showLogs()}>Open the logs folder</button>
