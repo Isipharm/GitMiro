@@ -30,11 +30,12 @@ const follow = (view: () => void) => {
   return () => { views.delete(view); };
 };
 
+export const currentLayout = () => (layout ??= readLayout());
 /** The choices of the user, the same ones for every diff on the page. */
-export const useLayout = () => useSyncExternalStore(follow, () => (layout ??= readLayout()));
+export const useLayout = () => useSyncExternalStore(follow, currentLayout);
 
 export function changeLayout(choice: Partial<DiffLayout>) {
-  layout = { ...(layout ?? readLayout()), ...choice };
+  layout = { ...currentLayout(), ...choice };
   keepLayout(layout);
   views.forEach((view) => view());
 }

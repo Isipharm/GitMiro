@@ -23,11 +23,11 @@ import { ConflictView } from "./ConflictResolver";
 import { Attention, ConflictedFiles, useSeenConflicts } from "./Conflicts";
 import { RebaseProgress } from "./RebaseSteps";
 import { type Menu, ContextMenu } from "./ContextMenu";
-import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
+import { type ChangedFile, CommitDetails, changedFileId, readCommit } from "./CommitDetails";
 import { Credentials } from "./CredentialDialog";
 import { showModal } from "./dialog";
 import { DialogHeader } from "./DialogHeader";
-import { type ConflictVersion, type FileDiff, CommitFileDiff, DiffHeader, FileDiffContent } from "./DiffView";
+import { type ConflictVersion, type FileDiff, CommitFileDiff, DiffHeader, FileDiffContent, readCommitFile, readDiff } from "./DiffView";
 import { type BranchPrompt, BranchDialog } from "./BranchActions";
 import {
   type Branch,
@@ -145,7 +145,7 @@ import { type HistoryFilter, keptCommits } from "./history-filter";
 import { type HistoryCommit, CommitHistory, byName, referenceKey } from "./History";
 import { useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
-import { startReading } from "./reading";
+import { Kept, startReading, useKept, useRead } from "./reading";
 import { SettingsDialog } from "./SettingsDialog";
 import { useWindowSettings } from "./SettingsProvider";
 import { shortcutOf, shortcutText, withShortcut } from "./shortcuts";
@@ -348,12 +348,18 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // of the side panel goes to the list of the files in conflict.
   const stopped = isStopped(operation);
   const seenConflicts = useSeenConflicts(JSON.stringify([repository?.path, operationKey(operation)]), stopped ? operation.conflicts : []);
-  const attention = stopped && !historyTargetCommit;
-  const resolving = attention && !!selectedDiff && seenConflicts.length > 0;
+  // Issue #129: a commit takes the right column, and a file the middle of the page, once they are read. Until then, what was there
+  // stays, with the places of the panes.
+  const commitRead = useRead(historyTargetCommit, () => readCommit(repository!.path, historyTargetCommit!, selectedStash));
+  const commitFileRead = useRead(commitFile && `${historyTargetCommit} ${changedFileId(commitFile)}`, () => readCommitFile(repository!.path, historyTargetCommit!, commitFile!));
+  const diffWaited = diffLoading || commitFileRead.wait;
+  const attention = useKept(commitRead.wait, stopped && !historyTargetCommit);
+  const resolving = useKept(diffLoading, attention && !!selectedDiff && seenConflicts.length > 0);
+  const historyOfFile = useKept(diffLoading, !!fileHistory);
   // The steps of a rebase take the place of the history and of the side panel, unless the user asked for those (`orig_head`).
   const [historyAsked, setHistoryAsked] = useState<string | null>(null);
   const rebase = operation.kind === "rebase" ? operation : null;
-  const stepsShown = attention && !selectedDiff && !!rebase?.progress && historyAsked !== rebase.orig_head;
+  const stepsShown = useKept(diffLoading, attention && !selectedDiff && !!rebase?.progress && historyAsked !== rebase.orig_head);
   const names = sideNames(operation, repository?.branch ?? "", repository?.history_refs.references);
   const sideName = (side: Side) => names[side] ?? `the ${side} side`;
   // At an identified edit stop an amend is the only commit: no box to tick.
@@ -406,6 +412,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const tagsRef = useRef<TagHandle>(null);
   const cloningRef = useRef(false);
   const focusTargetRef = useRef<(() => HTMLElement | null | undefined) | null>(null);
+  // Escape while a file or a commit is read: it does not open.
+  const stopOpeningRef = useRef<(() => void) | null>(null);
   const changingStatusRef = useRef(false);
   const committingRef = useRef(false);
   const commitPersistTimerRef = useRef<number | null>(null);
@@ -452,6 +460,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   repositoryRef.current = repository;
   soughtRef.current = sought;
   fileDiffRef.current = fileDiff;
+  stopOpeningRef.current = diffLoading ? backToHistory : commitFileRead.wait ? () => setCommitFile(null) : commitRead.wait ? closeCommit : null;
 
   // Only when a repository is opened: status refreshes replace `repository` and must not move the focus.
   useEffect(() => {
@@ -550,8 +559,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // where that action asked (the message box if that control is gone), unless the user has moved it meanwhile.
   useEffect(() => {
     const target = focusTargetRef.current;
-    // A diff reloading after an action has not rendered the controls the target may name yet.
-    if (!target || !shown || opening || committing || changingStatus || cloning || diffLoading) return;
+    // What is being read has not rendered the controls the target may name yet.
+    if (!target || !shown || opening || committing || changingStatus || cloning || diffWaited || commitRead.wait) return;
     // A control disabled or hidden in this very render still holds the focus until Chromium's next frame: it counts as lost.
     const active = document.activeElement;
     const kept = active && active !== document.body && !active.matches(":disabled") && active.checkVisibility();
@@ -580,6 +589,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         // Cancel button, which a dialog disables or unmarks while Escape must not act (a commit or a clone running).
         event.preventDefault();
         dialog.querySelector<HTMLButtonElement>("button[data-cancel]:not(:disabled)")?.click();
+      } else if (event.key === "Escape" && stopOpeningRef.current) {
+        event.preventDefault();
+        stopOpeningRef.current();
       } else if (event.key === "Escape") {
         // Closes the search, the open diff, the blame or the history of a file, else the commit details: their Back or Close
         // button, the first one shown in the document, does it.
@@ -1503,7 +1515,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // When the commit is selected, when older commits bring its row, and when the history comes back after one of its diffs;
   // not when more commits load below it, which would pull the list back while the user scrolls.
   useEffect(() => {
-    if (!historyTargetCommit) return;
+    if (!historyTargetCommit || commitFile) return;
     const row = document.getElementById(`history-commit-${historyTargetCommit}`);
     row?.scrollIntoView({ block: "nearest" });
   }, [historyTargetCommit, !!selectedHistoryCommit, commitFile]);
@@ -1555,7 +1567,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   const diffNotices = (
     <>
-      {diffLoading && <p className="diff-loading" role="status">Loading diff…</p>}
       {diffError && (
         <div className="file-diff-error">
           <p className="error-message" role="alert">{diffError}</p>
@@ -1909,7 +1920,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     setConflictError(null);
     setDiffLoading(true);
     try {
-      const diff = await invoke<FileDiff>("get_file_diff", {
+      const diff = await readDiff("get_file_diff", {
         path: targetPath,
         pathBytes: entry.path_bytes,
         group,
@@ -1960,6 +1971,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     setActivity({ quiet: `Showing commit ${id.slice(0, 7)}` });
   }, []);
 
+  function closeCommit() {
+    focusTargetRef.current = () => document.querySelector<HTMLElement>(`#history-commit-${historyTargetCommit} button`);
+    selectCommit(null);
+  }
+
   function showChanges() {
     selectCommit(null);
     setActivity({ quiet: "Showing the local changes" });
@@ -1996,8 +2012,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       return;
     }
     const requestId = ++diffRequestRef.current;
-    // ponytail: re-reads the open diff on every focus (get_file_diff runs its own status scan, about 4 Git processes
-    // per focus with the status refresh); limit that scan to the file's path if focus refreshes get slow.
+    // ponytail: re-reads the open diff on every focus (about 4 Git processes per focus with the status refresh).
     invoke<FileDiff>("get_file_diff", { path: repository.path, pathBytes: current.pathBytes, group: current.group })
       .then((diff) => {
         if (requestId !== diffRequestRef.current) return;
@@ -2357,11 +2372,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               }}
             />
           )}
+          {(diffWaited || commitRead.wait) && <p className="diff-loading" role="status">{diffWaited ? "Loading diff…" : "Reading the commit…"}</p>}
           <div
-            className={["repository-layout", fileHistory && "file-history-open", resolving ? "operation-resolving" : attention && "operation-stopped", stepsShown && "operation-steps"].filter(Boolean).join(" ")}
+            className={["repository-layout", historyOfFile && "file-history-open", resolving ? "operation-resolving" : attention && "operation-stopped", stepsShown && "operation-steps"].filter(Boolean).join(" ")}
             style={{ "--left": `${paneWidths.left}px`, "--right": `${paneWidths.right}px` } as CSSProperties}
           >
-            {resolving && (
+            {resolving && selectedDiff && (
               <ConflictedFiles
                 repository={repository.path}
                 files={seenConflicts}
@@ -2539,7 +2555,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             </aside>
             <PaneEdge side="left" widths={paneWidths} setWidths={setPaneWidths} />
             <PaneEdge side="right" widths={paneWidths} setWidths={setPaneWidths} />
-            <section className={blamed && !blamed.minimized && !fileHistory ? "history-panel blame-open" : "history-panel"} aria-label="Commit history">
+            <Kept wait={diffWaited}><section className={blamed && !blamed.minimized && !fileHistory ? "history-panel blame-open" : "history-panel"} aria-label="Commit history">
               {historyTargetCommit && commitFile ? (
                 <CommitFileDiff
                   key={changedFileId(commitFile)}
@@ -2547,6 +2563,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   commitId={historyTargetCommit}
                   source={selectedStash ? "Stash" : "Commit"}
                   file={commitFile}
+                  read={commitFileRead}
                   openSubmodule={openSubmoduleButton(commitFile.path)}
                   onBack={() => {
                     focusTargetRef.current = () => document.getElementById(changedFileId(commitFile)) ?? document.getElementById("commit-back");
@@ -2555,6 +2572,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 />
               ) : selectedDiff && (fileDiff ? fileDiff.kind === "conflict" : selectedDiff.group === "unstaged" && shownEntry?.kind === "conflicting") ? (
                 <ConflictView
+                  key={fileKey(selectedDiff.pathBytes)}
                   path={selectedDiff.path}
                   names={names}
                   hint={sidesText(operation)}
@@ -2577,7 +2595,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   {diffNotices}
                 </ConflictView>
               ) : selectedDiff ? (
-                <div className="file-diff-view" aria-label="File diff">
+                <div className="file-diff-view" aria-label="File diff" key={`${selectedDiff.group} ${fileKey(selectedDiff.pathBytes)}`}>
                   {/* What else can be done with the file is in the menu of its row, as in the original app. */}
                   <DiffHeader path={selectedDiff.path} source={selectedDiff.group === "staged" ? "Staged changes" : "Unstaged changes"} diff={fileDiff} onBack={backToHistory}>
                     {shownEntry && isPlainChange(shownEntry) && (
@@ -2687,12 +2705,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   onClose={() => closeDialog(setFileHistory, fileHistoryOpenerRef)}
                 />
               )}
-            </section>
-            {historyTargetCommit ? (
+            </section></Kept>
+            <Kept wait={commitRead.wait}>{historyTargetCommit ? (
               <CommitDetails
                 key={historyTargetCommit}
-                path={repository.path}
                 commitId={historyTargetCommit}
+                details={commitRead.value}
+                error={commitRead.error}
                 branch={branchAt(historyTargetCommit, repository.history_refs.references)}
                 stash={selectedStash}
                 actions={(commit) => selectedStash ? {
@@ -2720,10 +2739,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   setCommitFile(file);
                 }}
                 onMenu={(event, file) => openMenu(event, file.path, commitFileMenu({ ...commitFileHistory(file), ...pathRuns(file) }))}
-                onClose={() => {
-                  focusTargetRef.current = () => document.querySelector<HTMLElement>(`#history-commit-${historyTargetCommit} button`);
-                  selectCommit(null);
-                }}
+                onClose={closeCommit}
               />
             ) : <aside className="status-column" aria-label="Repository status">
               {repository.status.truncated && (
@@ -2916,7 +2932,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 ) : null}
                 {commitError && <p className="error-message" role="alert">{commitError}</p>}
               </section>}
-            </aside>}
+            </aside>}</Kept>
           </div>
         </section>
       ) : starting ? (

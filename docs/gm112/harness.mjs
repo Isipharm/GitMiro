@@ -233,8 +233,10 @@ const focusOn = (label) => wait(`(document.activeElement?.getAttribute('aria-lab
 const alerted = () => ev("return [...document.querySelectorAll('[role=alert]')].map((e)=>e.innerText).join()");
 const content = (repo, path) => existsSync(join(repo, path)) ? readFileSync(join(repo, path), "utf8") : null;
 const state = (repo) => run(repo, ["-c", "core.quotePath=false", "status", "--porcelain", "-uall"]).stdout.trimEnd().split("\n").join();
+/** The page still shows what it showed before, until it has read what it was asked for: nothing there takes a click (issue #129). */
+const UP_TO_DATE = "!document.querySelector('[inert]')";
 /** A click that gives the focus, as a real one does. */
-async function clickOn(expression) { await wait(expression); await ev(`${expression}.focus()`); await click(expression); }
+async function clickOn(expression) { await wait(`${UP_TO_DATE}&&${expression}`); await ev(`${expression}.focus()`); await click(expression); }
 /** The last commit: its message, then those of its parents. */
 const last = (repo) => [git(repo, "log", "-1", "--format=%s"), ...git(repo, "log", "-1", "--format=%P").split(" ").filter(Boolean).map((id) => git(repo, "log", "-1", "--format=%s", id))].join(" < ");
 const subjects = () => ev("return [...document.querySelectorAll('.commit-list .commit-subject')].map((e)=>e.textContent).join()");
@@ -265,5 +267,5 @@ async function choose(label) {
 /** Why the dialog could not do it. */
 const refusal = async () => { await wait(`document.querySelector('${DIALOG} [role=alert]')`); return flat(await text(`${DIALOG} [role=alert]`)); };
 
-export { DIALOG, STAGED, UNFOLD, UNSTAGED, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, choose, chooseOn, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
+export { DIALOG, STAGED, UNFOLD, UNSTAGED, UP_TO_DATE, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, choose, chooseOn, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
   has, head, id, ipc, keeps, key, last, launch, listed, listing, menu, on, openDialog, openMenu, openMore, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, whyNot, withRemote, work, write };

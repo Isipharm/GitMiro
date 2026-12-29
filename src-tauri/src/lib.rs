@@ -1173,18 +1173,68 @@ fn conflict_versions(
     Ok((version(stages.get(&2))?, version(stages.get(&3))?))
 }
 
+/// What happened to the file, as the list `group` of `repository_status` says it.
+fn change_kind(path: &Path, path_bytes: &[u8], group: StatusGroup) -> Result<StatusKind, String> {
+    let args = ["--literal-pathspecs", "--no-optional-locks", "status"];
+    let mut command = git_in(path, &args);
+    command.args(["--porcelain=v2", "-z", "--untracked-files=all", "--"]);
+    command.arg(git_path_os_string(path_bytes)?);
+    // The files of a folder that took its place are listed too, after it.
+    let (output, truncated) = execute_until_limit(command)?;
+    let status = parse_status(&output.stdout, truncated)?;
+    let entries = match group {
+        StatusGroup::Staged => status.staged,
+        StatusGroup::Unstaged => status.unstaged,
+    };
+    let entry = entries.iter().find(|entry| entry.path_bytes == path_bytes);
+    entry
+        .map(|entry| entry.kind)
+        .ok_or_else(|| "The file is no longer in this change list".to_owned())
+}
+
 fn file_diff(path: &Path, path_bytes: &[u8], group: StatusGroup) -> Result<FileDiff, String> {
     check_git_path(path_bytes)?;
-    let status = repository_status(path)?;
-    let entries = match group {
-        StatusGroup::Staged => &status.staged,
-        StatusGroup::Unstaged => &status.unstaged,
+    let unstaged = group == StatusGroup::Unstaged;
+    let patch = |options: &[&str], before: Option<&str>| {
+        let mut command = diff_command(path, &[&["diff"], options].concat());
+        command.arg("--").args(before);
+        command.arg(git_path_os_string(path_bytes)?);
+        let (output, _) = execute(
+            command,
+            Collect {
+                kill_on_truncated_stdout: true,
+                ..Collect::default()
+            },
+        )?;
+        // Compared with no file, one differs.
+        if output.status.success() || before.is_some() && output.status.code() == Some(1) {
+            Ok(output.stdout)
+        } else {
+            Err(stderr_text(&output))
+        }
     };
-    let entry = entries
-        .iter()
-        .find(|entry| entry.path_bytes == path_bytes)
-        .ok_or_else(|| "The file is no longer in this change list".to_owned())?;
-    if entry.kind == StatusKind::Conflicting {
+    let tracked = || patch(if unstaged { &[] } else { &["--cached"] }, None);
+    let untracked = || {
+        let nothing = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        patch(&["--no-index"], Some(nothing))
+    };
+    // At the same time, as none needs another one: on Windows, to start Git is most of what each costs (issue #129).
+    let ((tracked, new), (kind, filtered)) = log::both(
+        || {
+            let tracked = tracked();
+            // Nothing for a file that Git does not know, which is what the status is about to say.
+            let nothing = matches!(&tracked, Ok(patch) if patch.is_empty());
+            (tracked, (unstaged && nothing).then(untracked))
+        },
+        || {
+            log::both(
+                || change_kind(path, path_bytes, group),
+                || has_filter_attribute(path, path_bytes),
+            )
+        },
+    );
+    let kind = kind?;
+    if kind == StatusKind::Conflicting {
         let (current, incoming) = conflict_versions(path, path_bytes)?;
         return Ok(FileDiff {
             kind: FileDiffKind::Conflict,
@@ -1197,34 +1247,16 @@ fn file_diff(path: &Path, path_bytes: &[u8], group: StatusGroup) -> Result<FileD
         });
     }
     // Untracked and intent-to-add files (`git add -N`, status `.A`) are both diffed as new files.
-    let untracked = group == StatusGroup::Unstaged && entry.kind == StatusKind::Added;
-    let mut args = vec!["diff"];
-    if untracked {
-        args.push("--no-index");
-    } else if group == StatusGroup::Staged {
-        args.push("--cached");
-    }
-    let mut command = diff_command(path, &args);
-    command.arg("--");
-    if untracked {
-        command.arg(if cfg!(windows) { "NUL" } else { "/dev/null" });
-    }
-    command.arg(git_path_os_string(path_bytes)?);
-    let (output, _) = execute(
-        command,
-        Collect {
-            kill_on_truncated_stdout: true,
-            ..Collect::default()
-        },
-    )?;
-    if !(output.status.success() || untracked && output.status.code() == Some(1)) {
-        return Err(stderr_text(&output));
-    }
-    let mut diff = parse_file_diff(output.stdout, path_bytes);
+    let patch = if unstaged && kind == StatusKind::Added {
+        new.unwrap_or_else(untracked)
+    } else {
+        tracked
+    };
+    let mut diff = parse_file_diff(patch?, path_bytes);
     // A file with a `filter` attribute (Git LFS, clean/smudge), whose diff shows the cleaned form, can only be staged
-    // as a whole file; checked only when there are hunks to withhold. An attribute lookup that fails withholds them
-    // too: the diff still shows, line actions are refused.
-    if !diff.hunks.is_empty() && has_filter_attribute(path, path_bytes).unwrap_or(true) {
+    // as a whole file. An attribute lookup that fails withholds its hunks too: the diff still shows, line actions are
+    // refused.
+    if filtered.unwrap_or(true) {
         diff.hunks.clear();
     }
     Ok(diff)

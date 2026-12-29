@@ -97,7 +97,8 @@
   border-color: color-mix(in srgb, var(--ink) 10%, transparent);
 }
 
-/* A segment that slides, over the top of what it is about to change. Its words are for the screen readers. */
+/* A segment that slides, over the top of what it is about to change. Its words are for the screen readers. A reading that is
+   soon over does not show: it would only flicker (issue #129). */
 .diff-loading {
   position: relative;
   z-index: 1;
@@ -108,6 +109,11 @@
   border-radius: 2px;
   background: color-mix(in srgb, var(--ink) 10%, transparent);
   font-size: 0;
+}
+
+.diff-loading,
+.late {
+  animation: appear 0.15s 0.3s both;
 }
 
 .diff-loading::before {

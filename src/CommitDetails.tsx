@@ -15,7 +15,7 @@ export type ChangedFile = GitPath & { kind: "added" | "modified" | "removed" | "
 /** What a renamed file was called or, in the history of a file, which goes through copies, the file it is a copy of. */
 export const origin = ({ kind, original }: ChangedFile) => original && `${kind === "renamed" ? "renamed" : "copied"} from ${original.path}`;
 
-type Details = {
+export type Details = {
   id: string;
   parents: string[];
   author: string;
@@ -36,10 +36,25 @@ const COPIED = "Copied!";
 
 export const changedFileId = (file: ChangedFile) => `diff-commit-${file.commit ?? ""}${file.path_bytes.join("-")}`;
 
-/** Mounted with the commit as its `key`: it reads that commit once, and an answer that comes late goes nowhere. */
-export function CommitDetails({ path, commitId, branch, stash, actions, lists, openFile, onOpen, onMenu, onMore, onClose }: {
-  path: string;
+export async function readCommit(path: string, commitId: string, stash?: Stash): Promise<Details> {
+  const read = (id: string) => invoke<Details>("get_commit_details", { path, commitId: id });
+  // Git keeps the new files of a stash in a commit of their own.
+  const commit = stash?.parents[2];
+  const [details, extra] = await Promise.all([read(commitId), commit && read(commit)]);
+  return extra ? {
+    ...details,
+    files: [...details.files, ...extra.files.map((file) => ({ ...file, commit }))],
+    added: details.added + extra.added,
+    truncated: details.truncated || extra.truncated,
+  } : details;
+}
+
+/** Mounted with the commit as its `key`. */
+export function CommitDetails({ commitId, details, error, branch, stash, actions, lists, openFile, onOpen, onMenu, onMore, onClose, inert }: {
   commitId: string;
+  /** The answer of `readCommit`. */
+  details?: Details;
+  error?: string;
   /** The one that ends at this commit. */
   branch?: string;
   lists: FileLists;
@@ -54,25 +69,12 @@ export function CommitDetails({ path, commitId, branch, stash, actions, lists, o
   /** Opens the menu of a button. */
   onMore: (button: HTMLElement, label: string, groups: MenuGroups) => void;
   onClose: () => void;
+  inert?: boolean;
 }) {
   const write = useDates();
-  const [details, setDetails] = useState<Details | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState("");
   const list = useFileList(lists, "commit", details?.files);
-  const offered = actions(details);
-
-  useEffect(() => {
-    const read = (id: string) => invoke<Details>("get_commit_details", { path, commitId: id });
-    // Git keeps the new files of a stash in a commit of their own.
-    const commit = stash?.parents[2];
-    Promise.all([read(commitId), commit && read(commit)]).then(([details, extra]) => setDetails(extra ? {
-      ...details,
-      files: [...details.files, ...extra.files.map((file) => ({ ...file, commit }))],
-      added: details.added + extra.added,
-      truncated: details.truncated || extra.truncated,
-    } : details), (failure) => setError(String(failure)));
-  }, []);
+  const offered = actions(details ?? null);
 
   useEffect(() => {
     if (copied !== COPIED) return;
@@ -90,7 +92,7 @@ export function CommitDetails({ path, commitId, branch, stash, actions, lists, o
   }
 
   return (
-    <aside className="status-column" aria-label={stash ? "Stash details" : "Commit details"}>
+    <aside className="status-column" aria-label={stash ? "Stash details" : "Commit details"} inert={inert}>
       <section className="commit-details" aria-label={stash ? "Stash" : "Commit"}>
         <button id="commit-back" className="status-action" type="button" title="Back to local changes" onClick={onClose}>
           <Icon name="close" size={18} />
@@ -101,9 +103,9 @@ export function CommitDetails({ path, commitId, branch, stash, actions, lists, o
           {branch && !copied && <span title={branch}>on {branch}</span>}
           <span role="status">{copied}</span>
         </p>
-        {error ? <p className="error-message" role="alert">{error}</p>
-          : !details ? <p className="muted" role="status">Reading the commit…</p>
-          : <>
+        {error && <p className="error-message" role="alert">{error}</p>}
+        {details && (
+          <>
             <div className="commit-message" role="region" aria-label="Commit message" tabIndex={details.body ? 0 : undefined}>
               <h2>{details.subject}</h2>
               {details.body && <pre>{details.body}</pre>}
@@ -116,7 +118,8 @@ export function CommitDetails({ path, commitId, branch, stash, actions, lists, o
             {details.parents.length > 1 && !stash && (
               <p className="muted">Merge commit: its changes are those made to its first parent, {details.parents[0].slice(0, 7)}.</p>
             )}
-          </>}
+          </>
+        )}
       </section>
       {details && (
         <section className="status-pane" aria-label="Files changed">

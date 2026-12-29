@@ -3,9 +3,9 @@ use super::{
     FILE, Failed, MAX_BYTES, MAX_CHARS, OLD_FILE, append, cause, described, line, masked, watched,
 };
 use crate::{
-    GIT_CLONE_STALL_TIMEOUT, HistoryRefs, branches, clone_repository_to,
+    GIT_CLONE_STALL_TIMEOUT, HistoryRefs, StatusGroup, branches, clone_repository_to,
     clone_tests::{git_without_credential_helpers, local_server},
-    history_search,
+    file_diff, history_search,
     recovery::{self, Action, Detail},
     regression_tests::{TempRepo, commit_changes},
     test_dirs::TempDir,
@@ -84,6 +84,28 @@ fn the_words_of_a_hook_stay_out() {
     let said = r"The post-checkout hook failed\nSwitched to 'other', but Git reported an error afterwards: …";
     let said = format!(r#"Could not | "C:/repo" | "{said}" (lines of output left out: 3)"#);
     assert_eq!(logged(switch).1, [said]);
+}
+
+/// Issue #129: the diff of a file comes from Git commands that run at the same time.
+#[test]
+fn the_words_of_a_filter_stay_out_wherever_it_runs() {
+    let repo = TempRepo::new();
+    repo.commit_file("a.txt", "a\n", "base");
+    repo.write(".gitattributes", "a.txt filter=own\n");
+    repo.git(&["config", "filter.own.required", "true"]);
+    repo.git(&["config", "filter.own.clean", "cat secret >&2; exit 1"]);
+    repo.write("secret", "hunter2\n");
+    // Of the same size: the status has to read it, unlike the diff of what is staged.
+    repo.write("a.txt", "b\n");
+    let (diff, log) = logged(|| file_diff(&repo.path, b"a.txt", StatusGroup::Staged));
+    assert!(diff.is_err_and(|error| error.contains("hunter2")));
+    let [said] = &log[..] else {
+        panic!("one line, not {log:?}");
+    };
+    assert!(
+        said.contains("clean filter 'own' failed") && !said.contains("hunter2"),
+        "{said}"
+    );
 }
 
 fn failed(printed: &str) -> Failed {
