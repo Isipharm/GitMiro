@@ -189,7 +189,19 @@ fn the_rest_follows_a_stop() {
         ("pick", "four"),
     ];
     assert_eq!(rebase(&repo, &plan(&repo, &lines), false), Ok(false));
-    assert_eq!(stop(&repo).stop, RebaseStop::Edit);
+    let stopped = stop(&repo);
+    assert_eq!(stopped.stop, RebaseStop::Edit);
+    // The page shows what is left of the list, which GitMiro writes without the messages.
+    let progress = stopped.progress.unwrap();
+    assert_eq!(
+        (progress.total, progress.done, progress.stopped),
+        (4, 0, true)
+    );
+    let subjects = progress.commits.iter().map(|told| told.subject.as_deref());
+    assert_eq!(
+        subjects.collect::<Vec<_>>(),
+        ["two", "#1 one", "#9 new", "four"].map(Some)
+    );
     repo.write("two.txt", "changed\n");
     repo.git(&["add", "."]);
     commit_changes(&repo.path, "#2 changed", true, None, false).unwrap();

@@ -18,8 +18,10 @@ import { ChangedFiles, FileKind, FileListButtons, FilePath, useFileList, useFile
 import { BlameView } from "./Blame";
 import { type Identities, type Identity, type SignOff, AuthorDialog, BottomBar, QuickActions, SignOffDialog } from "./BottomBar";
 import { cloneDestination, cloneFolderName } from "./clone";
-import type { ConflictBlocks, ConflictDraft, Resolution, Side } from "./conflict-blocks";
-import { ConflictResolver } from "./ConflictResolver";
+import { type ConflictBlocks, type ConflictDraft, type Resolution, type Side, OTHER_SIDE, SIDES } from "./conflict-blocks";
+import { ConflictView } from "./ConflictResolver";
+import { Attention, ConflictedFiles, useSeenConflicts } from "./Conflicts";
+import { RebaseProgress } from "./RebaseSteps";
 import { type Menu, ContextMenu } from "./ContextMenu";
 import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails";
 import { Credentials } from "./CredentialDialog";
@@ -63,9 +65,13 @@ import {
   composer,
   confirmable,
   dropStale,
+  isAboutConflicts,
+  isStopped,
   lostResultView,
   matchesStatus,
   newOperationPrompt,
+  nextText,
+  operationHeading,
   operationKey,
   operationName,
   outcomeView,
@@ -73,7 +79,9 @@ import {
   prepared,
   refusalText,
   runOperation,
+  sideNames,
   sidesText,
+  stopText,
 } from "./operations";
 import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, NO_REMOTE, RemoteDialog, remoteActions } from "./RemoteActions";
 import { PaneEdge, Section, usePaneWidths } from "./SidePanel";
@@ -199,7 +207,8 @@ type RepositoryStatus = {
   remotes: string;
 };
 /** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
-type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string };
+/** `deletion`: the file was deleted on `side`, and either one may be kept. */
+type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string; deletion?: boolean };
 
 /** They have a row of the history, and a lane of its graph. */
 const hasChanges = ({ staged, unstaged }: RepositoryStatus) => staged.length + unstaged.length > 0;
@@ -229,6 +238,12 @@ const STASH_WORDS = {
 type FileOfCommit = { path: string; pathBytes: number[]; commitId: string | null };
 
 const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
+/** An operation that stopped shows its conflicts apart from the other changes. */
+function splitUnstaged(status?: RepositoryStatus): { conflicts: StatusEntry[]; others: StatusEntry[] } {
+  const unstaged = status?.unstaged ?? [];
+  if (!status || !isStopped(status.operation)) return { conflicts: [], others: unstaged };
+  return { conflicts: unstaged.filter(({ kind }) => kind === "conflicting"), others: unstaged.filter(({ kind }) => kind !== "conflicting") };
+}
 /** Where the focus goes once the remotes have changed. */
 const remotesButton = () => document.getElementById("remote-add");
 
@@ -309,9 +324,10 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [fileSelection, setFileSelection] = useState<FileSelection | null>(null);
   // Issue #65: a list or a tree, the filter of each list, the folders folded.
   const fileLists = useFileLists(shown);
+  const { conflicts, others } = useMemo(() => splitUnstaged(repository?.status), [repository?.status]);
   const localFiles = {
     staged: useFileList(fileLists, "staged", repository?.status.staged),
-    unstaged: useFileList(fileLists, "unstaged", repository?.status.unstaged),
+    unstaged: useFileList(fileLists, "unstaged", others),
   };
   const [fileDiff, setFileDiff] = useState<FileDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
@@ -321,6 +337,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [conflictError, setConflictError] = useState<string | null>(null);
   // Block choices and edits per file (path bytes), kept while the user looks elsewhere or the view reloads.
   const conflictDraftsRef = useRef(new Map<string, ConflictDraft>());
+  const conflictCountsRef = useRef(new Map<string, number | null>());
   // Tied to the diff it was made on: a new snapshot (any change to the file's index or worktree side) drops it.
   const [lineSelection, setLineSelection] = useState<LineSelection>({ snapshot: null, keys: new Set() });
   const [commitMessage, setCommitMessage] = useState("");
@@ -328,6 +345,18 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // GM-111: what the commit panel offers during an operation; a box ticked before it began does not count.
   const operation = repository?.status.operation ?? NO_OPERATION;
   const compose = composer(operation, repository?.status.operation_actions ?? []);
+  // Issue #111: beside an operation that stopped, the right column says what is left to do. An open file takes its place, and that
+  // of the side panel goes to the list of the files in conflict.
+  const stopped = isStopped(operation);
+  const seenConflicts = useSeenConflicts(JSON.stringify([repository?.path, operationKey(operation)]), stopped ? operation.conflicts : []);
+  const attention = stopped && !historyTargetCommit;
+  const resolving = attention && !!selectedDiff && seenConflicts.length > 0;
+  // The steps of a rebase take the place of the history and of the side panel, unless the user asked for those (`orig_head`).
+  const [historyAsked, setHistoryAsked] = useState<string | null>(null);
+  const rebase = operation.kind === "rebase" ? operation : null;
+  const stepsShown = attention && !selectedDiff && !!rebase?.progress && historyAsked !== rebase.orig_head;
+  const names = sideNames(operation, repository?.branch ?? "", repository?.history_refs.references);
+  const sideName = (side: Side) => names[side] ?? `the ${side} side`;
   // At an identified edit stop an amend is the only commit: no box to tick.
   const amending = compose.mode === "amend" || (isAmend && compose.mode === "commit");
   const [committing, setCommitting] = useState(false);
@@ -525,12 +554,14 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     // A diff reloading after an action has not rendered the controls the target may name yet.
     if (!target || !shown || opening || committing || changingStatus || cloning || diffLoading) return;
     focusTargetRef.current = null;
-    // A control disabled in this very render still holds the focus until Chromium's next frame: it counts as lost.
+    // A control disabled or hidden in this very render still holds the focus until Chromium's next frame: it counts as lost.
     const active = document.activeElement;
-    if (active && active !== document.body && !active.matches(":disabled")) return;
-    // During an operation there may be no message box: its banner is the next place to act. Beside a commit there is none.
-    [target(), document.getElementById("commit-message"), document.querySelector<HTMLElement>(".operation-banner button:not(:disabled)"), document.querySelector<HTMLElement>(".commit-list .commit-selected button")]
-      .find((element) => element?.isConnected && !element.matches(":disabled"))
+    if (active && active !== document.body && !active.matches(":disabled") && active.checkVisibility()) return;
+    // During an operation there may be no message box: its banner is the next place to act, once no conflict is left. Beside a
+    // commit there is none.
+    [target(), ...["#commit-message", "#operation-continue", "#operation-resolve", ".conflicted-files li:not(.conflict-resolved) button",
+      ".operation-banner button:not(:disabled)", ".commit-list .commit-selected button"].map((place) => document.querySelector<HTMLElement>(place))]
+      .find((element) => element?.isConnected && !element.matches(":disabled") && element.checkVisibility())
       ?.focus();
   });
 
@@ -558,7 +589,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       } else if (event.key === "F6" && !dialog) {
         // F6 / Shift+F6 move between the operation banner and the reference, history (or diff) and status panes, as in
         // Windows applications.
-        const panes = [...document.querySelectorAll<HTMLElement>(".operation-banner, .reference-sidebar, .history-panel, .status-column")];
+        const panes = [...document.querySelectorAll<HTMLElement>(".operation-banner, .conflicted-files, .reference-sidebar, .history-panel, .status-column")];
         if (!panes.length) return;
         event.preventDefault();
         const step = event.shiftKey ? -1 : 1;
@@ -936,12 +967,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     focusTargetRef.current = () => document.getElementById("operation-result-title");
   }
 
-  function openConflict(conflict: Conflict) {
+  function openConflict(conflict: Pick<Conflict, "path" | "path_bytes">) {
     // Given up so that the resolver takes the focus once it is loaded: the banner is far from it in the tab order.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     selectCommit(null);
     focusTargetRef.current = () => document.getElementById("conflict-blocks-title") ?? document.getElementById("diff-back");
-    void viewFileDiff(conflict, "unstaged");
+    void viewFileDiff(conflict, "unstaged").then((diff) => askDeletion(conflict, diff));
   }
 
   // The sidebar's branch list; the last read wins, and none applies to another repository.
@@ -1525,6 +1556,24 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     setBlamed((blamed) => blamed && { ...blamed, minimized: true });
   }
 
+  const diffNotices = (
+    <>
+      {diffLoading && <p className="diff-loading" role="status">Loading diff…</p>}
+      {diffError && (
+        <div className="file-diff-error">
+          <p className="error-message" role="alert">{diffError}</p>
+          <button className="button button-secondary" type="button" disabled={changingStatus || committing} onClick={() => {
+            // The button goes with the error; the focus moves to the hunk it is above.
+            focusHunkAction(0);
+            setDiffError(null);
+            void refreshStatusAndDiff(setDiffError);
+          }}>
+            Reload diff
+          </button>
+        </div>
+      )}
+    </>
+  );
   const diffKeys = selectedKeys(lineSelection, fileDiff?.snapshot);
   const shownEntry = selectedDiff && repository?.status[selectedDiff.group].find((entry) => samePathBytes(entry.path_bytes, selectedDiff.pathBytes));
   // Rust refuses it as well: the changes may be the operation's own. Conflicts alone, as a stash leaves them, do not block.
@@ -1824,7 +1873,17 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   function openFile(entry: StatusEntry, group: StatusGroup) {
     setFileSelection(null);
     leaveFileViews();
-    return viewFileDiff(entry, group);
+    // The column of its row may go: the conflicts take the place of the panes on both sides.
+    if (stopped) focusTargetRef.current = () => document.getElementById("diff-back");
+    return viewFileDiff(entry, group).then((diff) => askDeletion(entry, diff));
+  }
+
+  /** A file of the list of conflicts as the lists of changes have it now: none once it is resolved as the last commit has it. */
+  function changeOf({ path_bytes }: Conflict) {
+    for (const group of ["unstaged", "staged"] as const) {
+      const entry = repository?.status[group].find((entry) => samePathBytes(entry.path_bytes, path_bytes));
+      if (entry) return { entry, group };
+    }
   }
 
   /** Resolves to the diff, once it is the one shown. */
@@ -2100,7 +2159,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const what = entries.length === 1 && !truncated ? entries[0].path
       : `${truncated ? "all" : entries.length} files${folder ? ` of ${folder.folder}` : ""}`;
     const files = entries.map((entry) => entry.path_bytes);
-    const index = all ? 0 : localFiles[group].visible.findIndex((entry) => samePathBytes(entry.path_bytes, files[0]));
+    const rows = [...(group === "unstaged" ? conflicts : []), ...localFiles[group].visible];
+    const index = all ? 0 : rows.findIndex((entry) => samePathBytes(entry.path_bytes, files[0]));
     const targetPath = repository?.path;
     let failure = null as string | null;
     await changeStatus(command, { action, files: folder ? { folder: folderBytes(folder) } : all ? "all" : { listed: files } }, files, next, [`${running} ${what}…`, command === "discard_status_entries" ? `${done} ${what}` : { quiet: `${done} ${what}` }], () => {
@@ -2146,11 +2206,20 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   }
 
   /** The preview says why, when a side cannot be kept. */
-  function askKeepSide({ path, pathBytes }: Pick<KeepSide, "path" | "pathBytes">, diff: FileDiff, side: Side, opener: HTMLElement) {
+  function askKeepSide({ path, pathBytes }: Pick<KeepSide, "path" | "pathBytes">, diff: FileDiff, side: Side, opener: HTMLElement | null, deletion = false) {
     const version = diff[side];
     if (!version || !diff.snapshot) return;
     keepSideOpenerRef.current = opener;
-    setKeepSide({ path, pathBytes, side, version, submodule: diff.current?.kind === "submodule" || diff.incoming?.kind === "submodule", token: diff.snapshot });
+    setKeepSide({ path, pathBytes, side, version, submodule: diff.current?.kind === "submodule" || diff.incoming?.kind === "submodule", token: diff.snapshot, deletion });
+  }
+
+  /** A file that one side deleted is asked about as soon as it is opened, as in the original app: there is nothing to compare. */
+  function askDeletion({ path, path_bytes }: Pick<StatusEntry, "path" | "path_bytes">, diff: FileDiff | undefined) {
+    const [deleted, other] = SIDES.filter((side) => diff?.[side]?.kind === "deleted");
+    if (diff && deleted && !other && !SIDES.some((side) => diff[side]?.kind === "submodule")) {
+      askKeepSide({ path, pathBytes: path_bytes }, diff, deleted, document.getElementById("diff-back"), true);
+    }
+    return diff;
   }
 
   // GM-81: keeps the confirmed side. Rust refuses it, changing nothing, when the conflict changed since the diff the
@@ -2249,15 +2318,18 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             <Toolbar commands={commands} ahead={currentBranch?.upstream?.ahead ?? 0} rebase={settings.pull_with_rebase} onMenu={openMenuUnder} />
             {settingsButton}
           </header>
-          {/* A selected commit hides the column where the last three show. */}
-          {[error, ...(historyTargetCommit ? [commitError, statusError, revealError] : [])].map((message, index) => message && (
+          {/* A selected commit hides the column where the last three show; so does a conflict. */}
+          {[error, ...(historyTargetCommit || resolving ? [commitError, statusError, revealError] : [])].map((message, index) => message && (
             <p className="error-message repository-error" role="alert" key={index}>{message}</p>
           ))}
           {operation.kind !== "none" && (
             <OperationBanner
               state={operation}
               offered={repository.status.operation_actions}
+              heading={operationHeading(operation, names)}
+              instruction={stopText(operation, { staged: repository.status.staged.length, unstaged: others.filter(({ kind }) => kind !== "added").length })}
               branch={repository.branch}
+              showResolve={!attention || !!fileHistory}
               busy={branchBusy || fetching}
               busyReason={fetching ? FETCH_RUNNING : undefined}
               onAction={(action, event) => openOperationDialog(action, event.currentTarget)}
@@ -2274,14 +2346,33 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               }}
               onDismiss={() => {
                 setOperationResult(null);
-                focusTargetRef.current = () => document.querySelector<HTMLElement>(".operation-banner button:not(:disabled)");
+                focusTargetRef.current = () => null; // what is left to do, which the effect finds
               }}
             />
           )}
           <div
-            className={fileHistory ? "repository-layout file-history-open" : "repository-layout"}
+            className={["repository-layout", fileHistory && "file-history-open", resolving ? "operation-resolving" : attention && "operation-stopped", stepsShown && "operation-steps"].filter(Boolean).join(" ")}
             style={{ "--left": `${paneWidths.left}px`, "--right": `${paneWidths.right}px` } as CSSProperties}
           >
+            {resolving && (
+              <ConflictedFiles
+                repository={repository.path}
+                files={seenConflicts}
+                left={operation.conflicts}
+                shown={selectedDiff.pathBytes}
+                blocks={conflictBlocks}
+                counts={conflictCountsRef.current}
+                onOpen={(file) => {
+                  const change = changeOf(file);
+                  if (change) void openFile(change.entry, change.group);
+                  else setActivity(`${file.path} is as the current side has it: there is no change to show`);
+                }}
+                onMenu={(event, file) => {
+                  const change = changeOf(file);
+                  if (change) openMenu(event, file.path, localMenu(change.group, { file: change.entry, name: file.path, depth: 0 }, null));
+                }}
+              />
+            )}
             <aside className="reference-sidebar" aria-label="Repository references">
               <div className="reference-filter">
                 <label className="search-field">
@@ -2455,6 +2546,29 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                     setCommitFile(null);
                   }}
                 />
+              ) : selectedDiff && (fileDiff ? fileDiff.kind === "conflict" : selectedDiff.group === "unstaged" && shownEntry?.kind === "conflicting") ? (
+                <ConflictView
+                  path={selectedDiff.path}
+                  names={names}
+                  hint={sidesText(operation)}
+                  diff={fileDiff}
+                  blocks={conflictBlocks}
+                  draft={conflictDraftsRef.current.get(selectedDiff.pathBytes.join(","))}
+                  busy={changingStatus || committing}
+                  error={conflictError}
+                  more={shownEntry ? localMenu("unstaged", { file: shownEntry, name: selectedDiff.path, depth: 0 }, null) : []}
+                  onBack={backToHistory}
+                  onKeep={(side, opener) => fileDiff && askKeepSide(selectedDiff, fileDiff, side, opener)}
+                  onMenu={openMenuUnder}
+                  onDraft={(draft) => conflictDraftsRef.current.set(selectedDiff.pathBytes.join(","), draft)}
+                  onApply={applyConflictResolution}
+                  onReload={() => {
+                    focusTargetRef.current = () => document.getElementById("conflict-blocks-title");
+                    void viewFileDiff({ path: selectedDiff.path, path_bytes: selectedDiff.pathBytes }, selectedDiff.group);
+                  }}
+                >
+                  {diffNotices}
+                </ConflictView>
               ) : selectedDiff ? (
                 <div className="file-diff-view" aria-label="File diff">
                   {/* What else can be done with the file is in the menu of its row, as in the original app. */}
@@ -2475,90 +2589,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                       </button>
                     )}
                   </DiffHeader>
-                  {diffLoading && <p className="diff-loading" role="status">Loading diff…</p>}
-                  {diffError && (
-                    <div className="file-diff-error">
-                      <p className="error-message" role="alert">{diffError}</p>
-                      <button className="button button-secondary" type="button" disabled={changingStatus || committing} onClick={() => {
-                        // The button goes with the error; the focus moves to the hunk it is above.
-                        focusHunkAction(0);
-                        setDiffError(null);
-                        void refreshStatusAndDiff(setDiffError);
-                      }}>
-                        Reload diff
-                      </button>
-                    </div>
-                  )}
-                  {fileDiff?.kind === "conflict" ? (
-                    <div className="conflict-view">
-                      <p className="muted conflict-note" role="status">
-                        {conflictBlocks?.status === "ready"
-                          ? "Keep a complete side to resolve and stage this file, or resolve it block by block below."
-                          : "Keep a complete side to resolve and stage this file."}
-                        {` ${sidesText(operation)}`}
-                        {!fileDiff.snapshot && " Keep current and Keep incoming are unavailable: the file in the working tree cannot be read."}
-                      </p>
-                      <p className="muted conflict-note">
-                        You can also resolve it in your editor or merge tool, then use Stage resolution in the list of unstaged changes.
-                      </p>
-                      <div className="conflict-preview">
-                        {(["current", "incoming"] as const).map((side) => {
-                          const version = fileDiff[side];
-                          if (!version) return null;
-                          const label = side === "current" ? "Current" : "Incoming";
-                          return (
-                            <section className="conflict-version" aria-label={`${label} side`} key={side}>
-                              <header>
-                                <h3>{label}</h3>
-                                <button
-                                  className="button button-secondary"
-                                  type="button"
-                                  onClick={(event) => askKeepSide(selectedDiff, fileDiff, side, event.currentTarget)}
-                                  disabled={changingStatus || committing || !fileDiff.snapshot}
-                                >
-                                  {version.kind === "deleted" ? `Keep ${side} (delete)` : `Keep ${side}`}
-                                </button>
-                              </header>
-                              {version.kind === "submodule" ? (
-                                <p className="muted" role="status">Submodule commit: {version.content}</p>
-                              ) : version.content !== null ? (
-                                <pre>{version.content}</pre>
-                              ) : (
-                                <p className="muted" role="status">
-                                  {version.kind === "deleted" ? "File is deleted on this side."
-                                    : version.kind === "tooLarge" ? "Side exceeds the 512 KiB preview limit."
-                                      : "Binary side preview is unavailable."}
-                                </p>
-                              )}
-                            </section>
-                          );
-                        })}
-                      </div>
-                      {conflictBlocks?.status === "ready" ? (
-                        <ConflictResolver
-                          key={conflictBlocks.token}
-                          path={selectedDiff.path}
-                          blocks={conflictBlocks}
-                          draft={conflictDraftsRef.current.get(selectedDiff.pathBytes.join(","))}
-                          busy={changingStatus || committing}
-                          error={conflictError}
-                          onDraft={(draft) => conflictDraftsRef.current.set(selectedDiff.pathBytes.join(","), draft)}
-                          onApply={applyConflictResolution}
-                          onReload={() => {
-                            focusTargetRef.current = () => document.getElementById("conflict-blocks-title");
-                            void viewFileDiff({ path: selectedDiff.path, path_bytes: selectedDiff.pathBytes }, selectedDiff.group);
-                          }}
-                        />
-                      ) : conflictBlocks && (
-                        <p
-                          className={`${conflictBlocks.status === "error" ? "error-message" : "muted"} conflict-note`}
-                          role={conflictBlocks.status === "error" ? "alert" : "status"}
-                        >
-                          Block resolution is not available: {conflictBlocks.reason}
-                        </p>
-                      )}
-                    </div>
-                  ) : fileDiff && (
+                  {diffNotices}
+                  {fileDiff && (
                     <FileDiffContent
                       file={{ repository: repository.path, path: selectedDiff.path, pathBytes: selectedDiff.pathBytes, onDisk: selectedDiff.group === "unstaged" }}
                       diff={fileDiff}
@@ -2587,32 +2619,40 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   )}
                 </div>
               ) : (
-                <CommitHistory
-                  repository={repository}
-                  selected={historyTargetCommit}
-                  stashes={stashIds}
-                  kept={shownCommits}
-                  filters={{ branch: branchReference, ...otherFilters }}
-                  onFilter={(change) => {
-                    if ("branch" in change) setHistoryFilter(change.branch ? referenceKey(change.branch) : "");
-                    else setOtherFilters((filters) => ({ ...filters, ...change }));
-                  }}
-                  search={search}
-                  widths={paneWidths}
-                  setWidths={setPaneWidths}
-                  loadingMore={loadingMore}
-                  onSelect={showCommit}
-                  onChanges={showChanges}
-                  onMenu={openHistoryMenu}
-                  onChangesMenu={(event) => openMenu(event, "Uncommitted changes", changesMenu())}
-                  onMenuUnder={openMenuUnder}
-                  // After a failed page the button retries: scrolling must not hammer Git.
-                  onEnd={() => { if (!loadMoreFailedRef.current) void loadMoreCommits(); }}
-                  onMore={() => {
-                    loadMoreFailedRef.current = false;
-                    void loadMoreCommits();
-                  }}
-                />
+                <>
+                  {rebase?.progress && (
+                    <RebaseProgress progress={rebase.progress} shown={stepsShown} onShow={(show) => {
+                      setHistoryAsked(show ? null : rebase.orig_head);
+                      if (show) selectCommit(null); // its details are where the steps have what is left to do
+                    }} />
+                  )}
+                  <CommitHistory
+                    repository={repository}
+                    selected={historyTargetCommit}
+                    stashes={stashIds}
+                    kept={shownCommits}
+                    filters={{ branch: branchReference, ...otherFilters }}
+                    onFilter={(change) => {
+                      if ("branch" in change) setHistoryFilter(change.branch ? referenceKey(change.branch) : "");
+                      else setOtherFilters((filters) => ({ ...filters, ...change }));
+                    }}
+                    search={search}
+                    widths={paneWidths}
+                    setWidths={setPaneWidths}
+                    loadingMore={loadingMore}
+                    onSelect={showCommit}
+                    onChanges={showChanges}
+                    onMenu={openHistoryMenu}
+                    onChangesMenu={(event) => openMenu(event, "Uncommitted changes", changesMenu())}
+                    onMenuUnder={openMenuUnder}
+                    // After a failed page the button retries: scrolling must not hammer Git.
+                    onEnd={() => { if (!loadMoreFailedRef.current) void loadMoreCommits(); }}
+                    onMore={() => {
+                      loadMoreFailedRef.current = false;
+                      void loadMoreCommits();
+                    }}
+                  />
+                </>
               )}
               {blamed && (
                 <BlameView
@@ -2684,8 +2724,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               {statusError && <p className="error-message" role="alert">{statusError}</p>}
               {revealError && <p className="error-message" role="alert">{revealError}</p>}
               <div className="status-panels">
-                {(settings.swap_status_panes ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const).map((group) => {
-                  const entries = repository.status[group];
+                {(settings.swap_status_panes || attention ? ["unstaged", "staged"] as const : ["staged", "unstaged"] as const).map((group) => {
+                  const entries = group === "unstaged" ? others : repository.status[group];
                   const title = group === "staged" ? "Staged" : "Unstaged";
                   const [action, verb] = group === "staged" ? ["unstage", "Unstage"] as const : ["stage", "Stage"] as const;
                   const selectable = entries.filter(isPlainChange);
@@ -2718,11 +2758,22 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                     }],
                   ];
                   return (
-                    <section className="status-pane" aria-label={`${title} changes`} key={group}>
+                    <section className={attention && !entries.length ? "status-pane status-pane-empty" : "status-pane"} aria-label={`${title} changes`} key={group}>
+                      {group === "unstaged" && attention && isAboutConflicts(operation) && (
+                        <Attention
+                          files={conflicts}
+                          hint={nextText(operation, repository.status.operation_actions, repository.status.staged.length, others.length)}
+                          resolved={seenConflicts.length - conflicts.length}
+                          busy={changingStatus || committing}
+                          onOpen={openConflict}
+                          onStage={(file) => void changeFiles("stage", [file])}
+                          onMenu={(event, file) => openMenu(event, file.path, localMenu("unstaged", { file, name: file.path, depth: 0 }, null))}
+                        />
+                      )}
                       <div className="status-heading">
-                        <h2><span>{title}</span> <span className="status-count">{entries.length}</span></h2>
+                        <h2><span>{attention && group === "unstaged" ? "Changes not staged" : title}</span> <span className="status-count">{entries.length}</span></h2>
                         <span className="status-actions">
-                          {canStash && (
+                          {canStash && !attention && ( // refused until the operation ends: the menu says so
                             <button
                               className="status-action"
                               type="button"
@@ -2808,7 +2859,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   );
                 })}
               </div>
-              <section className="commit-composer" aria-label="Create commit">
+              {/* Nothing is committed here while an operation is stopped, but at a stop to edit a commit. */}
+              {(!attention || commitError || rebase?.stop === "edit") && <section className="commit-composer" aria-label="Create commit">
                 {compose.mode === "amend" && operation.kind === "rebase" && operation.current && (
                   <p id="composer-amend-target" className="composer-amend">
                     <strong>Amend commit</strong> <Commit commit={operation.current} />
@@ -2850,21 +2902,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   >
                     {committing ? "Committing…" : amending ? <>Amend<span className="unseen"> commit</span></> : <>Commit<span className="unseen"> staged changes</span></>}
                   </button>
-                ) : (operation.kind === "merge" || operation.kind === "cherry_pick" || operation.kind === "revert")
-                  && repository.status.operation_actions.includes("continue") && (
-                  <button
-                    id="composer-continue"
-                    className="button button-primary"
-                    type="button"
-                    aria-describedby={operation.conflicts.length ? "operation-continue-reason" : undefined}
-                    onClick={(event) => openOperationDialog("continue", event.currentTarget)}
-                    disabled={branchBusy || fetching || operation.conflicts.length > 0}
-                  >
-                    Continue {operationName(operation)}…
-                  </button>
-                )}
+                ) : null}
                 {commitError && <p className="error-message" role="alert">{commitError}</p>}
-              </section>
+              </section>}
             </aside>}
           </div>
         </section>
@@ -2974,10 +3014,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             name="keep-side"
             icon={keepSide.version.kind === "deleted" ? "warning" : "merge"}
             tone={keepSide.version.kind === "deleted" ? "warning" : undefined}
-            title={`Keep the ${keepSide.side} side?`}
+            title={keepSide.deletion ? "File deleted on one side" : `Keep the ${keepSide.side} side?`}
           >
             <p>
-              {keepSide.submodule && keepSide.version.kind === "deleted" ? <>The {keepSide.side} side deleted the submodule <code>{keepSide.path}</code>: GitMiro removes it from the index. The submodule's folder is not changed.</>
+              {keepSide.deletion ? <>“{keepSide.path}” was deleted in {sideName(keepSide.side)}, but modified in {sideName(OTHER_SIDE[keepSide.side])}.</>
+                : keepSide.submodule && keepSide.version.kind === "deleted" ? <>The {keepSide.side} side deleted the submodule <code>{keepSide.path}</code>: GitMiro removes it from the index. The submodule's folder is not changed.</>
                 : keepSide.version.kind === "deleted" ? <>The {keepSide.side} side deleted <code>{keepSide.path}</code>: GitMiro deletes it from the working tree.</>
                 : keepSide.version.kind === "submodule" ? <>GitMiro keeps submodule commit <code>{keepSide.version.content}</code> for <code>{keepSide.path}</code>. The submodule's folder is not changed.</>
                   : <>GitMiro replaces <code>{keepSide.path}</code> in the working tree with its {keepSide.side} version.</>}
@@ -2988,9 +3029,16 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           </DialogHeader>
           <footer>
             <button className="button button-secondary" type="button" data-cancel autoFocus onClick={() => closeDialog(setKeepSide, keepSideOpenerRef)}>Cancel</button>
-            <button className="button button-primary" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict(keepSide)}>
-              {keepSide.version.kind === "deleted" ? "Delete and stage" : `Keep ${keepSide.side} and stage`}
-            </button>
+            {keepSide.deletion ? <>
+              <button className="button button-danger" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict(keepSide)}>Delete file</button>
+              <button className="button button-primary" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict({ ...keepSide, side: OTHER_SIDE[keepSide.side] })}>
+                Keep modified file
+              </button>
+            </> : (
+              <button className="button button-primary" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict(keepSide)}>
+                {keepSide.version.kind === "deleted" ? "Delete and stage" : `Keep ${keepSide.side} and stage`}
+              </button>
+            )}
           </footer>
         </dialog>
       )}

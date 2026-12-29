@@ -259,7 +259,7 @@ async function versions() {
   await openMenu(file(UNSTAGED, "clash.txt"));
   await offers("a file in conflict", "Stage resolution | Resolve conflict: keep current…, Resolve conflict: keep incoming… | Blame file, File history, Show in file explorer | Copy path, Copy relative path");
   await choose("Resolve conflict: keep incoming…");
-  check("the side is shown and confirmed first", await heading() === "Keep the incoming side?" && await wait("document.querySelector('.conflict-preview')") && /<<<<<<</.test(content(repo, "clash.txt")), await heading());
+  check("the side is shown and confirmed first", await heading() === "Keep the incoming side?" && await wait("document.querySelector('.conflict-view')") && /<<<<<<</.test(content(repo, "clash.txt")), await heading());
   await click(`document.querySelector('${DIALOG} .button:not([data-cancel])')`);
   check("the incoming side is kept", await wait(`!${file(UNSTAGED, "clash.txt")}`) && content(repo, "clash.txt") === "side\n", content(repo, "clash.txt"));
   check("no error", await alerted() === "", await alerted());

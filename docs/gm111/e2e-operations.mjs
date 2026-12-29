@@ -81,6 +81,8 @@ async function launch() {
   };
   for (const domain of ["Runtime", "Page", "Network"]) await cdp(`${domain}.enable`);
   await wait("document.querySelector('.titlebar')");
+  // Kept for `refocus`: how the page hears that its window got the focus.
+  await cdp("Page.addScriptToEvaluateOnNewDocument", { source: "(()=>{const real=window.fetch;window.fetch=(url,options)=>{if(/event(%7C|\\|)listen$/.test(String(url))){const {event,handler}=JSON.parse(options.body);if(event==='tauri://focus')window.focusListener=handler}return real(url,options)}})()" });
 }
 async function ev(code) {
   const { result } = await cdp("Runtime.evaluate", { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true });
@@ -93,6 +95,7 @@ async function wait(expression, timeout = 60000) {
 }
 const id = (name) => `document.getElementById(${JSON.stringify(name)})`;
 const text = (selector) => ev(`return document.querySelector(${JSON.stringify(selector)})?.innerText??''`);
+const flat = (value) => value.replace(/\s+/g, " ").trim();
 const focused = () => ev("return document.activeElement?.id||document.activeElement?.tagName");
 const enabled = (name) => `(${id(name)}&&!${id(name)}.disabled)`;
 async function press(name) { if (!await wait(enabled(name))) throw Error(`${name} is not available`); await ev(`${id(name)}.focus();${id(name)}.click()`); }
@@ -121,11 +124,9 @@ async function openRepository(repo) {
   if (!await wait("document.querySelector('.repository-layout')")) throw Error(`cannot open ${repo}`);
   await wait("document.querySelector('.commit-target-button')&&!/Reading (the )?(branches|remotes|tags)/.test(document.querySelector('.reference-sidebar').innerText)");
 }
-/** A real loss and return of the window's focus: it is what makes the page read the repository again. */
-function refocus() {
-  const script = `$p=Get-Process -Id ${app.pid};Add-Type -Name W -Namespace N -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int c);[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);';`
-    + "[void][N.W]::ShowWindow($p.MainWindowHandle,6);Start-Sleep -Milliseconds 300;[void][N.W]::ShowWindow($p.MainWindowHandle,9);[void][N.W]::SetForegroundWindow($p.MainWindowHandle)";
-  execFileSync("powershell", ["-NoProfile", "-Command", script], { stdio: "ignore" });
+/** Tells the page that its window got the focus, which makes it read the repository again; the desktop keeps its own (issue #111). */
+async function refocus() {
+  await ev("const id=window.focusListener,event={event:'tauri://focus',id:0,payload:null},tauri=window.__TAURI_INTERNALS__;if(tauri.runCallback)tauri.runCallback(id,event);else window['_'+id](event)");
 }
 const prepared = () => wait("document.querySelector('.operation-dialog #operation-dialog-text:not([role=status])')");
 async function openDialog(action) { await press(`operation-${action}`); await prepared(); }
@@ -159,21 +160,24 @@ async function mergeGroup() {
   await openRepository(repo);
 
   let shown = await banner();
-  check("merge: banner with operation, branch, commit and conflicts", /Merge in progress/.test(shown) && /main/.test(shown) && shown.includes(topic.slice(0, 7)) && /Reword the introduction/.test(shown) && /2 conflicts/.test(shown));
-  check("merge: the full object id is reachable", await ev(`return document.querySelector('.operation-commit code').title===${JSON.stringify(topic)}`));
+  check("merge: banner with operation, branch, commit and conflicts", /Merge in progress/.test(shown) && /Merging topic into main/.test(shown) && /2 conflicts/.test(shown) && /2 files still have conflicts\. Resolve them, then continue the merge\./.test(shown), flat(shown));
   check("merge: no progress is invented and there is no Skip", !/Step|left, this/.test(shown) && !await ev(`return !!${id("operation-skip")}`));
-  check("merge: Continue waits for the conflicts and says why", await ev(`return ${id("operation-continue")}.disabled&&${id("composer-continue")}.disabled`)
-    && /Resolve and stage the remaining conflicts to continue\./.test(shown) && /2 conflicts left/.test(await ev(`return ${id("operation-continue-reason")}.textContent`))
+  check("merge: Continue waits for the conflicts and says why", await ev(`return ${id("operation-continue")}.disabled`)
+    && /2 conflicts left/.test(await ev(`return ${id("operation-continue-reason")}.textContent`))
     && await ev(`return ${id("operation-continue")}.getAttribute('aria-describedby')==='operation-continue-reason'`));
   check("merge: the banner takes two lines while its details are folded", await ev("return document.querySelector('.operation-banner').getBoundingClientRect().height") <= 70 && !/MERGE_HEAD/.test(shown),
     `${await ev("return Math.round(document.querySelector('.operation-banner').getBoundingClientRect().height)")}px`);
-  check("merge: the commit panel offers no commit", !await ev(`return !!${id("commit-message")}`) && !/Commit merge|Commit staged/.test(await text(".commit-composer")));
+  check("merge: no commit is offered", !await ev(`return !!document.querySelector('#commit-message,.commit-composer')`));
+  const card = flat(await text(".attention-card"));
+  check("merge: what is left to do is beside the history: the files in conflict, and how to go on", /^2 files in conflict/.test(card) && /readme\.txt/.test(card) && /Resolve conflicts/.test(card)
+    && /Then Continue finishes the operation\./.test(await text("[aria-label='Unstaged changes']")) && await ev("return document.querySelector('.commit-history').checkVisibility()"), card);
   await shot("merge-banner");
   await ev("document.querySelector('.operation-banner .operation-toggle').focus()");
   await key("Enter", "Enter", 13, { text: "\r" });
   check("details: the keyboard opens them, with the conflicted files and Git's markers", await wait(`${id("operation-details")}`) && await ev("return document.querySelector('.operation-banner .operation-toggle').getAttribute('aria-expanded')==='true'")
-    && /MERGE_HEAD/.test(await text("#operation-details")) && await ev(`return document.querySelectorAll('#operation-details li').length===2`));
-  await key("Tab", "Tab", 9);
+    && /MERGE_HEAD/.test(await text("#operation-details")) && /Reword the introduction/.test(await text("#operation-details"))
+    && await ev(`return [...document.querySelectorAll('#operation-details [title]')].some((e)=>e.title===${JSON.stringify(topic)})`) && await ev(`return document.querySelectorAll('#operation-details li').length===2`));
+  await key("Tab", "Tab", 9); await key("Tab", "Tab", 9); // past Abort; Continue waits
   check("details: Tab reaches the Resolve button of a conflicted file", /^Resolve /.test(await ev("return document.activeElement?.getAttribute('aria-label')??''")), await ev("return document.activeElement?.getAttribute('aria-label')??document.activeElement?.tagName"));
   await shot("merge-details");
   await ev("document.querySelector('.operation-banner .operation-toggle').click()");
@@ -181,6 +185,7 @@ async function mergeGroup() {
   await press("operation-resolve");
   check("merge: Resolve opens the existing resolver and gives it the focus", await wait("document.activeElement?.id==='conflict-blocks-title'"), await focused());
   check("merge: the banner stays above the resolver, which names its sides by operation", /Merge in progress/.test(await banner()) && /incoming is the merged commit/.test(await text(".conflict-view")));
+  check("merge: the files in conflict are listed beside the open one, in the place of the side panel", await ev("return document.querySelectorAll('.conflicted-files li').length===2&&!document.querySelector('.reference-sidebar').checkVisibility()&&!document.querySelector('.status-column').checkVisibility()"));
   await shot("merge-resolver");
 
   const before = state(repo);
@@ -259,12 +264,19 @@ async function rebaseGroup() {
   run(repo, ["rebase", "main"]);
   await openRepository(repo);
   let shown = await banner();
-  check("rebase: progress, branch and stopped commit", /Rebase in progress/.test(shown) && /Step 1 of 4/.test(shown) && /topic/.test(shown) && shown.includes(ids[0].slice(0, 7)) && /First change/.test(shown));
-  check("rebase: committing is off", !await ev(`return !!${id("commit-message")}`) && /Commit unavailable during rebase\./.test(await text(".commit-composer")));
+  check("rebase: progress, branch and stopped commit", /Rebase in progress/.test(shown) && /Step 1 of 4/.test(shown) && /Rebasing topic onto main/.test(shown) && /Commit 1 of 4 stopped on a conflict\./.test(shown), flat(shown));
+  const steps = () => ev("return [...document.querySelectorAll('.rebase-progress li')].map((li)=>li.innerText.replace(/\\s+/g,' ').trim())");
+  check("rebase: its commits take the place of the history, with the one it is at", JSON.stringify(await steps()) === JSON.stringify(["! First change Stopped here, waiting for you", "Second change Waiting", "Third change Waiting", "Fourth change Waiting"])
+    && await ev("return !document.querySelector('.commit-history').checkVisibility()&&!document.querySelector('.reference-sidebar').checkVisibility()"), JSON.stringify(await steps()));
+  await press("rebase-history");
+  check("rebase: the history and the side panel are one click away, and the steps too", await ev("return document.querySelector('.commit-history').checkVisibility()&&document.querySelector('.reference-sidebar').checkVisibility()&&!document.querySelector('.rebase-progress li')")
+    && await focused() === "rebase-history" && /^Show the steps$/.test(await text("#rebase-history")));
+  await press("rebase-history");
+  check("rebase: committing is off", !await ev(`return !!document.querySelector('#commit-message,.commit-composer')`));
   await shot("rebase-banner");
 
-  write(repo, "a.txt", "resolved\n"); git(repo, "add", "a.txt"); refocus();
-  check("rebase: a resolution made in a terminal shows when the window gets the focus back", await wait(enabled("operation-continue")) && !/conflict/.test(await text(".operation-summary")));
+  write(repo, "a.txt", "resolved\n"); git(repo, "add", "a.txt"); await refocus();
+  check("rebase: a resolution made in a terminal shows when the window gets the focus back", await wait(enabled("operation-continue")) && /All conflicts are resolved\. Continue the rebase\./.test(await banner()) && !/\d conflict/.test(await banner()));
 
   await openDialog("continue");
   write(repo, "extra.txt", "staged meanwhile\n"); git(repo, "add", "extra.txt");
@@ -281,7 +293,7 @@ async function rebaseGroup() {
   check("stale: Check again shows the new state, for a new confirmation", /extra\.txt/.test(await text(".operation-dialog")));
   await confirm({ acknowledge: await ev(`return !!${id("operation-acknowledge")}`) });
   shown = await banner();
-  check("next step: stopped on the conflicts of step 3", /Rebase paused: conflicts detected/.test(await result()) && /Step 3 of 4/.test(shown) && /Third change/.test(shown) && /1 conflict/.test(shown), (await result()).replace(/\s+/g, " ").slice(0, 160));
+  check("next step: stopped on the conflicts of step 3", /Rebase paused: conflicts detected/.test(await result()) && /Step 3 of 4/.test(shown) && /1 conflict/.test(shown) && /^! Third change Stopped here/.test((await steps())[2]) && /^First change Applied$/.test((await steps())[0]), (await result()).replace(/\s+/g, " ").slice(0, 160));
   await shot("rebase-next-conflict");
 
   for (const path of Object.keys(bulk)) write(repo, path, "edited\n");
@@ -327,11 +339,11 @@ async function recoveryGroup() {
   check("abort: the autostash risk is told", /autostash/.test(await text(".operation-risks")));
   check("abort, 1 file: footer and acknowledgement in view", dialogFits(await dialogLayout()) && await ev("return document.querySelectorAll('.operation-effects li').length") === 1, JSON.stringify(await dialogLayout()));
   await shot("rebase-abort");
-  git(second.repo, "rebase", "--abort"); refocus();
+  git(second.repo, "rebase", "--abort"); await refocus();
   check("external end: the open preview is dropped and the banner goes", await wait("document.querySelector('.operation-dialog [role=alert]')&&!document.querySelector('.operation-banner')") && !await ev(`return !!${id("operation-confirm")}`));
   await key("Escape", "Escape", 27);
   check("external end: the commit panel is back with the focus", await wait("document.activeElement?.id==='commit-message'"), await focused());
-  run(second.repo, ["rebase", "--autostash", "main"]); refocus();
+  run(second.repo, ["rebase", "--autostash", "main"]); await refocus();
   check("external start: the banner appears", await wait(enabled("operation-abort")));
   await openDialog("abort"); await confirm({ acknowledge: true });
   check("abort: the branch is back where it was, the local change too", /Rebase aborted/.test(await result()) && head(second.repo) === tip && git(second.repo, "branch", "--show-current") === "topic" && readFileSync(join(second.repo, "b.txt"), "utf8") === "local work\n");
@@ -348,7 +360,7 @@ async function recoveryGroup() {
   check("edit stop: no Amend previous commit box, the amend is the only commit and is ready", !await ev("return !!document.querySelector('.commit-composer [type=checkbox]')")
     && await ev(`return ${commitButton}.innerText`) === "Amend commit" && await ev(`return !${commitButton}.disabled`));
   await ev(`${id("commit-message")}.focus();${id("commit-message")}.select()`); await cdp("Input.insertText", { text: "Edited" });
-  refocus();
+  await refocus();
   check("edit stop: the message typed is kept through a status refresh", await wait(`${id("commit-message")}?.value==='Edited'`, 3000) && await ev(`return ${id("commit-message")}.value`) === "Edited", await ev(`return ${id("commit-message")}?.value`));
   await shot("rebase-edit");
   await openDialog("abort");
@@ -368,8 +380,8 @@ async function recoveryGroup() {
 
 /** The real sizes of the main areas, in CSS pixels, and whatever does not fit. */
 const measure = () => ev(`const h=(s)=>{const e=document.querySelector(s);return e?Math.round(e.getBoundingClientRect().height):0};
-  const cut=[...document.querySelectorAll('.operation-banner button,.operation-result button,.commit-composer button')].filter((b)=>{const r=b.getBoundingClientRect();return r.width>0&&(b.scrollWidth>b.clientWidth+1||r.right>innerWidth+0.5||r.left<-0.5)}).map((b)=>b.innerText);
-  return {viewport:innerWidth+'x'+innerHeight,dpr:devicePixelRatio,banner:h('.operation-banner'),result:h('.operation-result'),history:h('.commit-history'),
+  const cut=[...document.querySelectorAll('.operation-banner button,.operation-result button,.commit-composer button,.rebase-progress button,.attention-card button')].filter((b)=>{const r=b.getBoundingClientRect();return r.width>0&&(b.scrollWidth>b.clientWidth+1||r.right>innerWidth+0.5||r.left<-0.5)}).map((b)=>b.innerText);
+  return {viewport:innerWidth+'x'+innerHeight,dpr:devicePixelRatio,banner:h('.operation-banner'),result:h('.operation-result'),commits:h('.rebase-progress ol')||h('.commit-history'),
     historyPanel:h('.history-panel'),status:h('.status-column'),header:h('.repository-toolbar'),overflow:document.documentElement.scrollWidth>innerWidth||document.documentElement.scrollHeight>innerHeight,cut}`);
 const SIZES = [[800, 560], [1024, 640], [1100, 720], [1366, 768], [1920, 1080]];
 /** A Windows scale above 100 % leaves fewer CSS pixels on the same screen: 1366x768 at 125 % and 1920x1080 at 150 %. */
@@ -384,15 +396,21 @@ async function layoutGroup() {
   await openDialog("continue"); await confirm({ acknowledge: await ev(`return !!${id("operation-acknowledge")}`) });
   await wait("/Step 3 of 4/.test(document.querySelector('.operation-banner')?.innerText??'')");
   const sizes = {};
+  // The commits: those of the rebase, then the history that takes their place.
+  const histories = [];
   for (const [width, height, scale = 1] of [...SIZES, ...SCALED]) {
     await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false }); await sleep(300);
     const m = sizes[`${width}x${height}@${scale}`] = await measure();
     console.log(`INFO ${width}x${height} at ${scale * 100} %: ${JSON.stringify(m)}`);
     if (width === 800) await shot("rebase-result-small");
+    await press("rebase-history"); await sleep(200);
+    histories.push(await measure());
+    if (width === 800) await shot("rebase-history-small");
+    await press("rebase-history"); await sleep(200);
   }
   const small = sizes["800x560@1"];
-  check("800x560: at least 180 px of commit list with the banner and the result, details folded", small.history >= 180, `${small.history}px`);
-  check("every size: no control cut or out of the window, no page overflow", Object.values(sizes).every((m) => !m.cut.length && !m.overflow), JSON.stringify(Object.values(sizes).map((m) => [m.viewport, m.cut, m.overflow])));
+  check("800x560: at least 180 px of commits with the banner and the result, details folded: those of the rebase, or the history", small.commits >= 180 && histories[0].commits >= 180, `${small.commits}px, ${histories[0].commits}px`);
+  check("every size: no control cut or out of the window, no page overflow", [...Object.values(sizes), ...histories].every((m) => !m.cut.length && !m.overflow), JSON.stringify([...Object.values(sizes), ...histories].map((m) => [m.viewport, m.cut, m.overflow])));
   await cdp("Emulation.clearDeviceMetricsOverride");
 }
 
@@ -430,7 +448,7 @@ async function identityGroup() {
 
   // A commit made in a terminal with no operation in progress, then the window gets the focus back.
   await ev("document.querySelector('.operation-result button:last-child').click()");
-  git(repo, "commit", "-q", "--allow-empty", "-m", "Made in a terminal"); refocus(); await sleep(2000);
+  git(repo, "commit", "-q", "--allow-empty", "-m", "Made in a terminal"); await refocus(); await sleep(2000);
   const seen = /Made in a terminal/.test(await text(".history-panel"));
   console.log(`INFO focus return after an external commit without operation: history ${seen ? "shows" : "does not show"} it; HEAD shown ${await ev("return document.querySelector('.branch-head')?.innerText.replace(/\\s+/g,' ')")}; HEAD is ${head(repo).slice(0, 7)}`);
 }
@@ -442,8 +460,8 @@ async function othersGroup() {
   git(pick, "switch", "-q", "main"); commit(pick, "Main moved", { "a.txt": "main\n" });
   run(pick, ["cherry-pick", "topic~3..topic"]);
   await openRepository(pick);
-  check("cherry-pick: what is left of the sequence", /Cherry-pick in progress/.test(await banner()) && /3 commits left, this one included/.test(await banner()) && /Picking/.test(await banner()));
-  check("cherry-pick: no ordinary commit, Continue goes through its confirmation", !await ev(`return !!${id("commit-message")}`) && await ev(`return !!${id("composer-continue")}`));
+  check("cherry-pick: what is left of the sequence", /Cherry-pick in progress/.test(await banner()) && /3 commits left, this one included/.test(await banner()) && /1 file still has conflicts/.test(await banner()), flat(await banner()));
+  check("cherry-pick: no ordinary commit, Continue goes through its confirmation", await ev(`return !document.querySelector('#commit-message,.commit-composer')&&!!${id("operation-continue")}`));
   await shot("cherry-pick-banner");
   await openDialog("skip"); await confirm({ acknowledge: await ev(`return !!${id("operation-acknowledge")}`) });
   check("cherry-pick: Skip goes on to the end of the sequence", /Cherry-pick completed/.test(await result()) && git(pick, "log", "-3", "--format=%s") === "Pick three\nPick two\nMain moved");
@@ -453,8 +471,8 @@ async function othersGroup() {
   run(revert, ["revert", "--no-edit", target]);
   write(revert, "a.txt", "resolved\n"); git(revert, "add", "a.txt");
   await openRepository(revert);
-  check("revert: Continue goes through its confirmation, as a cherry-pick", (await text(".operation-banner [role=status]")) === "No conflict left at this commit. Continue when ready."
-    && await ev(`return !!(${id("operation-continue")}&&${id("composer-continue")}&&!${id("commit-message")})`));
+  check("revert: Continue goes through its confirmation, as a cherry-pick", (await text(".operation-banner [role=status]")) === "All conflicts are resolved. Continue the revert."
+    && await ev(`return !!${id("operation-continue")}&&!${id("commit-message")}`));
   await shot("revert-banner");
   await openDialog("abort");
   check("revert abort: its staged resolution is a certain loss, the summary warns there is no backup", /Certain loss: changes that will be lost \(1 file\)\./.test(await text(".operation-risks"))
@@ -464,7 +482,7 @@ async function othersGroup() {
 
   const noticeOnly = async (name, repo, title, commitPanel) => {
     await openRepository(repo);
-    check(`${name}: shown without any action`, title.test(await banner()) && !await ev(`return !!document.querySelector('#operation-continue,#operation-skip,#operation-abort,#composer-continue')`), (await text(".operation-banner [role=status]")).slice(0, 120));
+    check(`${name}: shown without any action`, title.test(await banner()) && !await ev(`return !!document.querySelector('#operation-continue,#operation-skip,#operation-abort')`), (await text(".operation-banner [role=status]")).slice(0, 120));
     check(`${name}: the commit panel is ${commitPanel ? "available" : "off"}`, await ev(`return !!${id("commit-message")}`) === commitPanel);
   };
   const am = create("am", { "a.txt": "base\n" });
@@ -497,7 +515,7 @@ async function othersGroup() {
   git(ambiguous, "switch", "-q", "main"); git(ambiguous, "merge", "-q", "--no-ff", "--no-commit", "topic");
   writeFileSync(join(ambiguous, ".git/CHERRY_PICK_HEAD"), `${other}\n`);
   await noticeOnly("ambiguous", ambiguous, /Multiple Git operations detected/, false);
-  check("ambiguous: explained simply, the marker names only in the details", /more than one operation/.test(await text(".operation-banner [role=status]")) && !/MERGE_HEAD/.test(await text(".operation-line")));
+  check("ambiguous: explained simply, the marker names only in the details", /more than one operation/.test(await text(".operation-banner [role=status]")) && !/MERGE_HEAD/.test(await text(".operation-summary")));
   await shot("ambiguous-notice");
 }
 

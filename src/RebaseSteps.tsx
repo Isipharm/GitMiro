@@ -1,8 +1,48 @@
-import { type KeyboardEvent, type PointerEvent, useState } from "react";
+import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { shortId } from "./branches";
 import { moved, placeOf } from "./drag";
+import { Icon } from "./icons";
+import { type Progress, replayed } from "./operations";
 import { STEP_LABELS, type Step, type StepAction, canJoin, stepsBlocker, subject } from "./rebase-steps";
+
+/** Issue #111: the commits that a rebase makes again, and where it is. They take the place of the history, or stay in a line above it. */
+export function RebaseProgress({ progress, shown, onShow }: { progress: Progress; shown: boolean; onShow: (shown: boolean) => void }) {
+  const { total, done, first, commits } = progress;
+  const currentRef = useRef<HTMLLIElement>(null);
+  // In braces: the WebView may return a promise, which React would take for what undoes the effect.
+  useEffect(() => { currentRef.current?.scrollIntoView({ block: "nearest" }); }, [shown, done]);
+  const others = (count: number, where: string) => count > 0 && <li className="replayed-others">{count} {where}</li>;
+  return (
+    <div className={shown ? "rebase-progress" : "rebase-progress rebase-progress-line"}>
+      <header>
+        <h2 className="panel-label">Replaying {total} {total === 1 ? "commit" : "commits"}</h2>
+        <progress aria-label="Commits applied" max={total} value={done} />
+        <span>{done} done</span>
+        <button id="rebase-history" className="button button-secondary" type="button" onClick={() => onShow(!shown)}>
+          {shown ? "Show the history" : "Show the steps"}
+        </button>
+      </header>
+      {shown && (
+        <ol aria-label="Commits to replay, in order">
+          {others(first, "before these")}
+          {commits.map(({ id, subject }, index) => {
+            const { state, text } = replayed(progress, index);
+            const name = subject ?? (id ? shortId(id) : "Merge commit");
+            return (
+              <li key={index} ref={state === "current" ? currentRef : undefined} className={`replayed-${state}`} aria-current={state === "current" ? "step" : undefined}>
+                <span className="replayed-mark" aria-hidden="true">{state === "done" ? <Icon name="done" size={14} /> : state === "current" ? "!" : null}</span>
+                <span className="replayed-subject" title={id ? `${shortId(id)} ${name}` : name}>{name}</span>
+                <span className="replayed-text">{text}</span>
+              </li>
+            );
+          })}
+          {others(total - first - commits.length, "after these")}
+        </ol>
+      )}
+    </div>
+  );
+}
 
 /** The commits of an interactive rebase. Their handle moves them, dragged or with the arrow keys. */
 export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: boolean; onChange: (steps: Step[]) => void }) {
@@ -31,6 +71,7 @@ export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: bo
   }
 
   return <>
+    <div className="rebase-labels" aria-hidden="true"><span>Action</span><span>Commit</span><span>Hash</span></div>
     <ol className="operation-list rebase-steps" aria-label="Commits to make again, the oldest first"
       onPointerMove={drag} onLostPointerCapture={() => setDragged(null)}>
       {steps.map((step, index) => {
@@ -55,6 +96,7 @@ export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: bo
             </button>
             <select
               aria-label={`What becomes of “${name}”`}
+              data-action={action}
               value={action}
               disabled={busy}
               onChange={(event) => change(id, { action: event.target.value as StepAction })}
@@ -66,7 +108,7 @@ export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: bo
             {action === "reword"
               ? <textarea
                 aria-label={`New message of “${name}”`}
-                rows={3}
+                rows={2}
                 value={newMessage ?? message}
                 disabled={busy}
                 onChange={(event) => change(id, { newMessage: event.target.value })}

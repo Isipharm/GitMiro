@@ -1,17 +1,27 @@
 // GM-111: the page side of the operation in progress (GM-109, docs/gm109-operation-detection.md) and of its Continue,
 // Skip and Abort (GM-110, docs/gm110-operation-actions.md). The types mirror `operation.rs` and `recovery.rs`. Rust alone
 // decides what is available, refused, lost or done; this file only puts words on what it returned.
-import { type Branches, type Head, type Invoke, shortId } from "./branches.ts";
+import { type Branches, type GitReference, type Head, type Invoke, shortId } from "./branches.ts";
 
 export type CommitRef = { id: string; subject: string | null };
 export type Step = { number: number; total: number };
 export type RebaseStop = "conflict" | "edit" | "uncommitted" | "other";
+/** How far a rebase is, in commits. `commits`: those around where it is, after the `first` ones; `stopped`: at the one that follows
+ * those that are `done`, not between two of them. */
+export type Progress = {
+  total: number;
+  done: number;
+  stopped: boolean;
+  first: number;
+  commits: { command: string; id: string | null; subject: string | null }[];
+};
 export type Rebase = {
   backend: "merge" | "apply";
   branch: string | null;
   onto: CommitRef;
   orig_head: string;
   step: Step | null;
+  progress: Progress | null;
   command: string | null;
   current: CommitRef | null;
   stop: RebaseStop;
@@ -111,7 +121,8 @@ export type Outcome = {
   differences: Differences | null;
 };
 
-export const ACTIONS: Action[] = ["continue", "skip", "abort"];
+/** In the order of the buttons. */
+export const ACTIONS: Action[] = ["abort", "skip", "continue"];
 export const ACTION_LABEL: Record<Action, string> = { continue: "Continue", skip: "Skip", abort: "Abort" };
 
 const NAMES: Partial<Record<Operation["kind"], string>> = {
@@ -119,6 +130,11 @@ const NAMES: Partial<Record<Operation["kind"], string>> = {
 };
 /** The operation as it is named inside a sentence. */
 export const operationName = (operation: Operation) => NAMES[operation.kind] ?? "operation";
+/** One that GitMiro continues and aborts: the page makes room for what is left to do. */
+export const isStopped = ({ kind }: Operation) => kind === "merge" || kind === "rebase" || kind === "cherry_pick" || kind === "revert";
+/** What the button of an action says, as the original app. */
+export const actionLabel = (action: Action, operation: Operation) => action === "skip" ? "Skip this commit"
+  : action === "continue" && operation.kind === "rebase" ? "Continue" : `${ACTION_LABEL[action]} ${operationName(operation)}`;
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 export const branchName = (refname: string) => refname.replace(/^refs\/heads\//, "");
@@ -133,6 +149,34 @@ export function operationTitle(state: OperationState): string {
   }
 }
 
+/** Whose version each side of a conflict is: a branch when its name is known, else a commit, else nothing. */
+export type SideNames = { current: string | null; incoming: string | null };
+
+/** `branch` is the one checked out. Git keeps neither the branch that a rebase goes onto (one of the `references` may be there)
+ * nor, but in its message, the one that is merged. */
+export function sideNames(state: OperationState, branch: string, references: GitReference[] = []): SideNames {
+  const commit = (ref: CommitRef | null | undefined) => ref ? shortId(ref.id) : null;
+  switch (state.kind) {
+    case "merge": {
+      const merged = state.message?.match(/^Merge (?:remote-tracking )?branch '([^']+)'/)?.[1];
+      return { current: branch, incoming: merged ?? (state.heads.length === 1 ? commit(state.heads[0]) : null) };
+    }
+    case "rebase": {
+      const at = (kind: GitReference["kind"]) => references.find((reference) => reference.kind === kind && reference.id === state.onto.id)?.name;
+      return { current: at("local") ?? at("remote") ?? commit(state.onto), incoming: state.branch ? branchName(state.branch) : "detached HEAD" };
+    }
+    case "cherry_pick": return { current: branch, incoming: commit(state.current) };
+    case "revert": return { current: branch, incoming: state.current && `before ${commit(state.current)}` };
+    default: return { current: null, incoming: null };
+  }
+}
+
+/** What is going on, and with what, as the original app says it. */
+export function operationHeading(state: OperationState, { current, incoming }: SideNames): string {
+  if (state.kind === "rebase") return `Rebasing ${incoming} onto ${current}`;
+  return state.kind === "merge" && incoming ? `Merging ${incoming} into ${current}` : operationTitle(state);
+}
+
 /** The step Git recorded; nothing is computed when it recorded none. */
 export function progressText(state: OperationState): string | null {
   if ((state.kind === "rebase" || state.kind === "am") && state.step) return `Step ${state.step.number} of ${state.step.total}`;
@@ -143,6 +187,18 @@ export function progressText(state: OperationState): string | null {
 }
 
 export const conflictCount = (state: OperationState) => plural(state.conflicts.length, "conflict");
+
+/** The commit that a rebase is at. Git's own steps are also the other commands of its list. */
+const rebaseStep = ({ progress, step }: Rebase): Step | null => progress ? { number: progress.done + Number(progress.stopped), total: progress.total } : step;
+
+/** What becomes of the commit at this place of a rebase, and how the page says it. */
+export function replayed({ done, stopped, first, commits }: Progress, index: number): { state: "done" | "current" | "waiting"; text: string } {
+  const place = first + index;
+  const state = place < done ? "done" : stopped && place === done ? "current" : "waiting";
+  const { command } = commits[index];
+  const text = { done: "Applied", current: "Stopped here, waiting for you", waiting: "Waiting" }[state];
+  return { state, text: command === "pick" ? text : `${text} (${command})` };
+}
 
 /** The commits the operation is about at this stop (several for an octopus merge). */
 export function stoppedCommits(state: OperationState): CommitRef[] {
@@ -165,29 +221,49 @@ const NOTICES: Record<Notice, string> = {
 /** Git writes REBASE_HEAD when a rebase step stops on conflicts; it stays once they are resolved. */
 const stoppedOnConflicts = (state: OperationState) =>
   state.kind === "rebase" && (state.stop === "conflict" || (state.stop === "other" && state.current !== null && state.markers.includes("REBASE_HEAD")));
+/** The conflicts are what this stop is about, also once they are resolved. */
+export const isAboutConflicts = (state: OperationState) => isStopped(state) && (state.kind !== "rebase" || state.conflicts.length > 0 || stoppedOnConflicts(state));
 
-/** What the user has to do now, from the facts Rust detected. */
-export function stopText(state: OperationState): string {
+/** What the user has to do now, from the facts Rust detected. `staged` and `unstaged`: how many changes there are of files that
+ * Git follows, the conflicts left out. */
+export function stopText(state: OperationState, { staged, unstaged }: { staged: number; unstaged: number }): string {
   if (state.notice_only) return NOTICES[state.notice_only] ?? "GitMiro offers no action for this state.";
-  if (state.conflicts.length) {
-    const remaining = `Resolve and stage the remaining ${state.conflicts.length === 1 ? "conflict" : "conflicts"}`;
-    return state.kind === "conflicts_only" ? `${remaining}.` : `${remaining} to continue.`;
+  const count = state.conflicts.length;
+  if (count) {
+    const progress = progressText(state);
+    const at = state.kind === "rebase" ? rebaseStep(state) : null;
+    const step = at ? `Commit ${at.number} of ${at.total} stopped on a conflict. ` : progress ? `${progress}. ` : "";
+    const files = count === 1 ? "1 file still has conflicts. Resolve it" : `${count} files still have conflicts. Resolve them`;
+    return `${step}${files}, then continue the ${operationName(state)}.`;
   }
   switch (state.kind) {
-    case "merge": return "No conflict left. Continue to create the merge commit.";
     case "rebase":
       if (state.stop === "edit") {
         return state.head_moved ? "Stopped to edit this commit. HEAD has moved since: GitMiro cannot amend it." : "Stopped to edit this commit. Amend it if needed, then continue.";
       }
       if (state.stop === "uncommitted") return "This step is applied but not committed: it is empty, or a hook or the signature failed.";
-      return stoppedOnConflicts(state) ? "No conflict left at this step. Continue when ready."
-        : "Stopped between two steps (a break, a failed command or a failed step).";
+      if (!stoppedOnConflicts(state)) return "Stopped between two steps (a break, a failed command or a failed step).";
+      if (unstaged) return "Some changes aren't staged. Stage them, then continue the rebase.";
+      if (!staged) return "Nothing left to commit for this commit. Skip it to go on with the rebase.";
+      break;
     case "cherry_pick":
     case "revert":
       if (state.stopped_after_commit) return "This step was committed by hand. The sequence waits for its next step.";
-      return "No conflict left at this commit. Continue when ready.";
-    default: return "";
   }
+  return `All conflicts are resolved. Continue the ${operationName(state)}.`;
+}
+
+/** Under the files in conflict: what comes once they are resolved. Nothing when GitMiro cannot continue. */
+export function nextText(state: OperationState, offered: Action[], staged: number, unstaged: number): string | null {
+  if (!offered.includes("continue")) return null;
+  const at = state.kind === "rebase" ? rebaseStep(state) : null;
+  const goesOn = state.kind === "rebase" ? at?.number !== at?.total || !at
+    : (state.kind === "cherry_pick" || state.kind === "revert") && state.sequence && state.remaining !== 1;
+  const next = `Continue ${goesOn ? "replays the next commit" : "finishes the operation"}.`;
+  if (state.conflicts.length) return `Fixing the conflict stages the file. Then ${next}`;
+  if (unstaged) return "Some changes aren't staged yet. Stage them to include them in the commit.";
+  // With nothing left for this commit, the banner says to skip it.
+  return state.kind === "rebase" && !staged ? null : `Everything is staged. ${next}`;
 }
 
 /** `available`: Rust offers it. `waiting`: offered, but not before the conflicts are resolved. `inapplicable`: Git has

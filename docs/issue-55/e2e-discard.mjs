@@ -159,10 +159,11 @@ async function operationsGroup() {
   write(repo, "local.txt", "changed\n");
   const off = (expression) => ev(`const b=${expression};return b.disabled&&b.title`);
   await openRepository(repo);
-  await click(file(UNSTAGED, "local.txt")); await shows("local.txt");
   const WHY = "Finish or abort the merge before discarding changes", local = await rowOffers("local.txt");
+  await click(file(UNSTAGED, "local.txt")); await shows("local.txt"); // in the place of the lists, during a merge
   const reasons = await Promise.all([named("Discard hunk 1 of 1"), button(".diff-toolbar", "Discard…")].map(off));
   check("during a merge every discard is off, and says why", reasons.every((reason) => reason === WHY) && [DISCARD, DELETE].every((label) => local.includes(`${label} (${WHY})`)), `${reasons.join(" | ")} / ${local}`);
+  await click("document.getElementById('diff-back')");
   const all = [await offered(STAGED), await offered(UNSTAGED)];
   check("those of a whole list too", all.every((entry) => entry === `${ALL} (${WHY})`), all.join(" | "));
   await shot("discard-merge");

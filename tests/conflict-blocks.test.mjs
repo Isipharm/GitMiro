@@ -4,13 +4,17 @@ import {
   blocksOf,
   choiceLabel,
   editableText,
+  fileState,
   lineBody,
   markerLine,
   restoreDraft,
   resultLines,
   resultText,
   sameResult,
+  sideState,
+  toggleFile,
   toggleLine,
+  toggleSide,
   wholeChoice,
 } from "../src/conflict-blocks.ts";
 
@@ -91,4 +95,44 @@ test("a draft keeps its choices only for identical blocks, and its edited text a
   const changed = [chunks[0], chunks[1]];
   assert.deepEqual(restoreDraft(draft, changed), { choices: [null], edited: "typed\n" });
   assert.deepEqual(restoreDraft(undefined, chunks), { choices: [null, null], edited: null });
+});
+
+test("a side is kept whole without touching the other one, and goes after it", () => {
+  const block = { kind: "conflict", current: ["a\n", "b\n"], incoming: ["c\n"] };
+  const incoming = toggleSide(block, null, "incoming");
+  assert.deepEqual([sideState(block, incoming, "current"), sideState(block, incoming, "incoming")], ["none", "all"]);
+  const both = toggleSide(block, incoming, "current");
+  assert.ok(sameResult(both, wholeChoice(block, "incoming-current")));
+  const some = toggleLine(both, "current", 0);
+  assert.equal(sideState(block, some, "current"), "some");
+  assert.ok(sameResult(toggleSide(block, some, "current"), both), "the lines come back at their place, in the same order");
+  assert.ok(sameResult(toggleSide(block, both, "incoming"), wholeChoice(block, "current")));
+  assert.equal(toggleSide(block, incoming, "incoming"), null, "nothing is kept: to be decided again");
+  assert.deepEqual(["current", "incoming"].map((side) => sideState(block, wholeChoice(block, "neither"), side)), ["none", "none"]);
+});
+
+test("a side without lines is kept by leaving out the other one", () => {
+  const block = { kind: "conflict", current: [], incoming: ["c\n"] };
+  const none = toggleSide(block, null, "current");
+  assert.ok(sameResult(none, wholeChoice(block, "neither")));
+  assert.equal(sideState(block, none, "current"), "all");
+  assert.equal(toggleSide(block, none, "current"), null);
+  const incoming = toggleSide(block, none, "incoming");
+  assert.deepEqual([sideState(block, incoming, "current"), sideState(block, incoming, "incoming")], [null, "all"]);
+  assert.ok(sameResult(toggleSide(block, incoming, "current"), none));
+});
+
+test("a side is kept in all the blocks at once", () => {
+  const blocks = [{ kind: "conflict", current: ["a\n"], incoming: ["b\n"] }, { kind: "conflict", current: [], incoming: ["c\n"] }];
+  const undecided = [null, null];
+  assert.equal(fileState(blocks, undecided, "incoming"), "none");
+  const incoming = toggleFile(blocks, undecided, "incoming");
+  assert.deepEqual([fileState(blocks, incoming, "incoming"), fileState(blocks, incoming, "current")], ["all", "none"]);
+  const both = toggleFile(blocks, incoming, "current");
+  assert.equal(fileState(blocks, both, "current"), "all");
+  assert.equal(both[1], incoming[1], "a block where the side has no line keeps the lines of the other one");
+  assert.equal(fileState(blocks, [incoming[0], null], "incoming"), "some");
+  assert.deepEqual(toggleFile(blocks, incoming, "incoming"), undecided);
+  // The only block has no line on that side: its lines are left out.
+  assert.deepEqual(toggleFile([blocks[1]], [incoming[1]], "current"), [wholeChoice(blocks[1], "neither")]);
 });

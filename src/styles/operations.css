@@ -1,71 +1,260 @@
 /* What Git has stopped at: the banner, the conflicts, the result, and the steps of a rebase. */
 
-.conflict-preview {
-  display: grid;
-  min-height: 0;
-  flex: 1;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  overflow: auto;
-  padding: 10px 14px;
+/* Issue #111: the panes beside an operation that stopped, as in the original app. Classes, not :has(), as diff.css says. */
+.operation-stopped {
+  grid-template-columns: min(var(--left), 40%) minmax(0, 1fr) min(372px, 40%);
 }
 
-.conflict-version {
+/* The files in conflict, then the open one. */
+.operation-resolving {
+  grid-template-columns: min(300px, 32%) minmax(0, 1fr);
+}
+
+/* The steps of a rebase take the place of the side panel and of the history. */
+.operation-steps {
+  grid-template-columns: minmax(0, 1fr) min(372px, 40%);
+}
+
+.operation-stopped > .pane-edge-right,
+.operation-resolving > :is(.reference-sidebar, .status-column, .pane-edge),
+.operation-steps > :is(.reference-sidebar, .pane-edge),
+.operation-steps > .history-panel > .history-view {
+  display: none;
+}
+
+.repository-view .panel-label,
+.repository-view .operation-stopped .status-heading h2 {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.conflicted-files {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 10px;
+  border-right: 1px solid var(--divider);
+  background: var(--surface-side);
+}
+
+.repository-view .conflicted-files > .panel-label {
+  margin: 0 0 12px 8px;
+}
+
+.conflicted-files ul,
+.attention-card ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a long name does not widen it */
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conflicted-files li {
+  position: relative; /* its button covers the row */
+  display: flex;
+  min-height: 48px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border-radius: 12px;
+  color: var(--status-conflicting);
+}
+
+.conflicted-files .conflict-resolved {
+  color: var(--success);
+}
+
+.conflicted-files li:hover {
+  background: var(--surface-hover);
+}
+
+.conflicted-files li:has([aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.conflicted-files .commit-target-button[aria-pressed] {
+  display: grid;
+  min-width: 0;
+  color: inherit;
+}
+
+/* The folder gives its place up before the name does, as in the lists of the right column. */
+.conflicted-files code {
   display: flex;
   min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.conflict-version > header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px;
-  border-bottom: 1px solid var(--border);
-}
-
-.conflict-version h3 {
-  margin: 0;
   color: var(--ink);
-  font-size: 12px;
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
-.conflict-version > pre {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-  margin: 0;
-  padding: 10px;
-  color: var(--ink);
-  font: 11px/1.55 var(--mono);
-  white-space: pre;
+.conflicted-files code > span {
+  overflow: hidden;
+  flex: 0 1e6 auto;
+  color: inherit;
+  font-size: inherit;
+  text-overflow: ellipsis;
 }
 
-.conflict-version > p {
-  padding: 10px;
+.conflicted-files code > :last-child {
+  flex-shrink: 1;
 }
 
-/* GM-80: the whole-side previews, then the block resolver, scroll together. */
-.conflict-view {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  overflow: auto;
+.conflict-count {
+  color: color-mix(in srgb, currentcolor 80%, var(--ink)); /* readable on the row that is open or pointed at */
+  font-size: 11px;
 }
 
-.conflict-view .conflict-preview {
+/* The column scrolls whole: the card, the other changes, then those that are staged. */
+.operation-stopped > .status-column {
+  gap: 14px;
+  padding: 18px;
+}
+
+.operation-stopped .status-panels {
+  flex: none;
+  gap: 20px;
+}
+
+.operation-stopped .status-pane {
+  flex: none;
+  gap: 14px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.operation-stopped .status-heading {
+  padding: 0;
+}
+
+.operation-stopped .status-pane-empty > :is(.status-heading, .status-heading ~ .muted) {
+  display: none;
+}
+
+.operation-stopped .status-pane ul {
   flex: none;
   overflow: visible;
 }
 
-.conflict-view .conflict-version > pre {
-  max-height: 220px;
+.attention-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+}
+
+.attention-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.attention-card h3 .icon {
+  color: var(--status-conflicting);
+}
+
+.attention-done h3 .icon {
+  color: var(--success);
+}
+
+.attention-card li {
+  flex-wrap: nowrap;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--surface-window);
+}
+
+.attention-card li:hover {
+  background: linear-gradient(var(--surface-hover) 0 0) var(--surface-window);
+}
+
+.attention-card .status-file {
+  display: flex;
+  white-space: nowrap;
+}
+
+.attention-card code > :last-child {
+  font-weight: 500;
+}
+
+.attention-card .button {
+  min-height: 36px;
+}
+
+.operation-stopped .status-pane > :is(.attention-hint, .attention-resolved) {
+  padding: 0;
+  font-size: 13px;
+}
+
+.operation-stopped .status-pane > .attention-resolved {
+  font-size: 11px;
+}
+
+/* On a row that is pointed at or has the focus: its place is for the name. */
+@media (hover: hover) {
+  .attention-card li:not(:hover, :focus-within) .status-actions {
+    position: absolute;
+    right: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* A file in conflict: the lines of both sides, then the result under them. */
+.conflict-view {
+  --conflict-incoming: var(--success);
+}
+
+/* A long path is cut, to keep the state and the buttons on its line; in a narrow window the buttons go under it. */
+.repository-view .conflict-heading h2 {
+  max-width: max(100% - 500px, 300px);
+}
+
+.conflict-heading > .conflict-state {
+  --tone: var(--status-conflicting);
+
+  padding: 2px 8px;
+  border-radius: 10px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.conflict-heading > .conflict-state:empty {
+  display: none;
+}
+
+.conflict-heading > .conflict-state-done {
+  --tone: var(--success);
+}
+
+.conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.conflict-heading .status-action,
+.conflict-block-actions {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border: 0;
 }
 
 .conflict-note {
@@ -75,51 +264,183 @@
 }
 
 .conflict-blocks {
-  margin: 0 14px 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
-.conflict-blocks-header,
-.conflict-result > header,
-.conflict-block > header {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
-}
-
-.conflict-blocks h3 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 12px;
-}
-
-.conflict-blocks-header p {
-  margin: 0 auto 0 0;
-  color: var(--ink-muted);
-  font-size: 12px;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow-y: auto; /* in a low window, where the two halves keep a few lines each */
 }
 
 .conflict-chunks {
-  overflow-x: auto;
-  padding: 8px 0;
+  min-height: 130px;
+  flex: 3 1 0;
+  overflow-y: auto;
+}
+
+/* The two sides, half and half. */
+.conflict-block-sides,
+.conflict-preview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.conflict-block-sides > * {
+  min-width: 0;
+}
+
+.conflict-block-sides > :nth-child(2),
+.conflict-preview > :nth-child(2) {
+  border-left: 1px solid var(--divider);
+}
+
+.conflict-side-current {
+  --side: var(--conflict-current);
+}
+
+.conflict-side-incoming {
+  --side: var(--conflict-incoming);
+}
+
+.conflict-heads {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--surface-window);
+}
+
+.conflict-head {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 0 8px;
+  padding-right: 8px;
+  color: color-mix(in srgb, var(--side) 40%, var(--ink));
+  background: color-mix(in srgb, var(--side) 10%, transparent);
+  font-weight: 500;
+}
+
+.conflict-head > :is(label, h3) {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-self: stretch;
+  align-items: center;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.conflict-head > h3 {
+  padding-left: 12px;
+}
+
+.conflict-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--side);
+}
+
+.conflict-side-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Without blocks: the two versions, as they are. */
+.conflict-preview {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+
+.conflict-preview > .conflict-head {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  padding: 0;
+  background: none;
+}
+
+.conflict-preview > .conflict-head > h3 {
+  min-height: 36px;
+}
+
+.conflict-preview > .conflict-head > .status-action {
+  margin-right: 8px;
+}
+
+.conflict-preview > .conflict-head > :is(pre, p) {
+  overflow: auto;
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--divider);
+  color: var(--ink);
+  font: 11px/1.7 var(--mono);
+  tab-size: 4;
+}
+
+.conflict-view input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin: 0 9px;
+  accent-color: var(--side);
 }
 
 .conflict-line {
-  display: block;
+  display: flex;
   min-height: 1.7em;
-  padding: 0 10px;
   color: var(--ink);
   font: 11px/1.7 var(--mono);
-  white-space: pre;
+  counter-increment: line;
 }
 
 .conflict-common .conflict-line {
+  padding-left: 32px;
+}
+
+/* Far from the screen, a line only keeps its place. */
+.conflict-common .conflict-line,
+.conflict-preview-lines .conflict-line {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.7em;
+}
+
+.conflict-line::before {
+  width: 5ch;
+  flex: none;
+  margin-right: 12px;
   color: var(--ink-muted);
+  content: counter(line);
+  text-align: right;
+}
+
+.conflict-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.conflict-text .diff-text {
+  padding: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.conflict-side .syntax-changed {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--side) 28%, transparent);
+}
+
+/* On these stronger tints, only the color of the text is readable (4.5:1). */
+.conflict-picked::before,
+.conflict-kept::before,
+.conflict-picked .syntax-comment {
+  color: inherit;
 }
 
 .conflict-no-newline {
@@ -127,185 +448,448 @@
   font-style: italic;
 }
 
+/* The lines of the two sides are the rows of one grid: a long one that wraps keeps the others face to face. */
 .conflict-block {
-  margin: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface-window);
+  padding: 2px 0;
 }
 
-.conflict-block-undecided {
-  border-color: var(--status-conflicting);
-}
-
-.conflict-block > header strong {
-  color: var(--ink);
-  font-size: 12px;
-}
-
-.conflict-block-state {
-  margin-right: auto;
-  color: var(--ink-muted);
-  font-size: 11px;
-}
-
-.conflict-block-undecided .conflict-block-state {
-  color: var(--status-conflicting);
-}
-
-.conflict-block-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.conflict-block-actions [aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--ink);
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.conflict-block-sides {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.conflict-block > .conflict-block-sides {
+  grid-template-rows: repeat(var(--rows), minmax(26px, auto));
 }
 
 .conflict-side {
-  min-width: 0;
-  overflow-x: auto;
-  padding-bottom: 6px;
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+  background: color-mix(in srgb, var(--side) 6%, transparent);
 }
 
-.conflict-side + .conflict-side {
-  border-left: 1px solid var(--border);
-}
-
-.conflict-side h4 {
-  margin: 0;
-  padding: 4px 10px;
-  color: var(--ink-muted);
+.conflict-block-head {
+  display: flex;
+  align-items: center;
+  color: color-mix(in srgb, var(--side) 40%, var(--ink));
+  background: color-mix(in srgb, var(--side) 20%, transparent);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
-.conflict-side-current .conflict-pick {
-  background: var(--diff-removed);
-}
-
-.conflict-side-incoming .conflict-pick {
-  background: var(--diff-added);
+.conflict-block-head > label {
+  display: flex;
+  min-height: 26px;
+  flex: 1;
+  align-items: center;
 }
 
 .conflict-pick {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
+  align-items: baseline;
+  padding: 3px 8px 3px 0;
+  background: color-mix(in srgb, var(--side) 12%, transparent);
 }
 
-.conflict-pick input {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  margin: 3px 0 0;
-  accent-color: var(--accent);
+.conflict-pick::before {
+  order: 1;
 }
 
-.conflict-pick:has(input:checked) {
-  box-shadow: inset 3px 0 var(--accent);
+.conflict-pick > .conflict-text {
+  order: 2;
 }
 
-.conflict-empty-side {
-  margin: 0;
-  padding: 0 10px;
-  font-size: 11px;
+.conflict-pick > input {
+  align-self: center;
+}
+
+.conflict-pick.conflict-picked {
+  background: color-mix(in srgb, var(--side) 26%, transparent);
+}
+
+.conflict-block-head.conflict-picked {
+  background: color-mix(in srgb, var(--side) 34%, transparent);
+}
+
+.conflict-view label:has(input:enabled) {
+  cursor: pointer;
+}
+
+/* On what is pointed at or has the focus. */
+@media (hover: hover) {
+  .conflict-head:not(:hover, :focus-within) > .conflict-keep,
+  .conflict-block-head:not(:hover, :focus-within) > .conflict-block-actions {
+    opacity: 0;
+  }
 }
 
 .conflict-result {
+  display: flex;
+  min-height: 110px;
+  flex: 2 1 0;
+  flex-direction: column;
   border-top: 1px solid var(--border);
 }
 
-.conflict-result > header span {
+.conflict-result > header {
+  display: flex;
+  min-height: 36px;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
+}
+
+.repository-view .conflict-result h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.conflict-result > header > span {
   margin-right: auto;
+  color: var(--ink-muted);
   font-size: 11px;
 }
 
-.conflict-preview-lines {
-  max-height: 360px;
+.conflict-result > header > .conflict-edited {
+  color: var(--status-conflicting);
+}
+
+.conflict-result .button {
+  min-height: 28px;
+}
+
+.conflict-locked {
+  flex: none;
+  margin: 0;
+  padding: 6px 16px;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--status-conflicting) 40%, transparent);
+}
+
+.conflict-preview-lines,
+.conflict-edit-lines {
+  min-height: 0;
+  flex: 1;
   overflow: auto;
-  padding: 8px 0;
-  background: var(--surface-window);
-  counter-reset: result-line;
-}
-
-.conflict-preview-lines > .conflict-line::before {
-  display: inline-block;
-  width: 5ch;
-  margin-right: 10px;
-  color: var(--ink-muted);
-  content: counter(result-line);
-  counter-increment: result-line;
-  text-align: right;
-}
-
-.conflict-preview-lines > .conflict-undecided::before {
-  content: "";
+  counter-reset: line;
 }
 
 .conflict-kept {
-  background: var(--accent-soft);
+  background: var(--diff-added);
 }
 
 .conflict-undecided {
-  color: var(--status-conflicting);
+  padding: 2px 16px;
+  color: var(--ink-muted);
+  background: color-mix(in srgb, var(--status-conflicting) 12%, transparent);
   font-style: italic;
 }
 
-.conflict-edit {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 260px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 0 0 8px 8px;
-  color: var(--ink);
+/* The numbers beside the text, which is as high as its lines: the two scroll together. */
+.conflict-edit-lines {
+  display: flex;
+  align-items: flex-start;
+}
+
+.conflict-edit-lines > pre {
+  position: sticky;
+  left: 0;
+  min-width: 5ch;
+  flex: none;
+  margin: 0;
+  padding-right: 12px;
+  color: var(--ink-muted);
   background: var(--surface-window);
   font: 11px/1.7 var(--mono);
-  resize: vertical;
+  text-align: right;
+}
+
+.conflict-edit {
+  width: auto;
+  min-width: 0;
+  min-height: 100%;
+  flex: 1 0 auto;
+  padding: 0 12px 0 0;
+  border: 0;
+  border-radius: 0;
+  color: var(--ink);
+  background: none;
+  font: 11px/1.7 var(--mono);
+  resize: none;
   tab-size: 4;
+  field-sizing: content;
 }
 
 .conflict-edit:focus-visible,
 .conflict-preview-lines:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
-.rebase-steps {
-  overflow: auto;
-  max-height: 45vh;
-  font-size: 12px;
+/* The commits that a rebase makes again, one under the other. */
+.rebase-progress {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 18px;
+  padding: 28px 40px 0;
 }
 
-.rebase-steps li {
-  border-radius: 4px;
+.rebase-progress > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.rebase-progress progress {
+  overflow: hidden;
+  min-width: 80px;
+  flex: 1;
+  background: none; /* the segment that moves is for what has no known end */
+  animation: none;
+}
+
+.rebase-progress ::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.rebase-progress ::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.rebase-progress > header > span {
+  color: var(--ink-muted);
+  font: 11px var(--mono);
+}
+
+.rebase-progress .button {
+  min-height: 28px;
+}
+
+/* Above the history, once it is asked for. */
+.rebase-progress-line {
+  flex: none;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.rebase-progress ol {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rebase-progress li {
+  position: relative; /* for the line that goes to the next one */
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 3px 16px;
+  padding: 2px 0 22px;
+}
+
+.rebase-progress .replayed-others {
+  display: block;
+  padding: 0 0 14px 44px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.rebase-progress li:not(.replayed-others, :last-child)::before {
+  position: absolute;
+  inset: 28px auto 0 13px;
+  width: 2px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  content: "";
+}
+
+.replayed-mark {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  box-sizing: border-box;
+  grid-row: 1 / 3;
+  place-content: center;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+  font-weight: 700;
+}
+
+.replayed-mark:empty::before {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ink-muted);
+  content: "";
+}
+
+.replayed-done > .replayed-mark {
+  border-color: var(--success);
+  color: var(--surface-window);
+  background: var(--success);
+}
+
+.replayed-current > .replayed-mark {
+  border-color: var(--status-conflicting);
+  color: var(--status-conflicting);
+  background: color-mix(in srgb, var(--status-conflicting) 16%, transparent);
+}
+
+.replayed-subject {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.replayed-done > .replayed-subject,
+.replayed-text {
+  color: var(--ink-muted);
+}
+
+.replayed-current > .replayed-subject {
+  font-weight: 600;
+}
+
+.replayed-text {
+  font-size: 11px;
+}
+
+.replayed-current > .replayed-text {
+  color: var(--status-conflicting);
+}
+
+/* An interactive rebase takes the page under the tabs, as in the original app. Its buttons are at the top, beside the title. */
+.branch-dialog.rebase-dialog {
+  inset: 48px 0 0;
+  overflow: hidden;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-window);
+}
+
+.rebase-dialog > form {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  overflow-y: auto; /* in a low window */
+}
+
+.rebase-dialog > form > * {
+  flex: none;
+  margin: 0;
+  padding: 0 18px;
+}
+
+/* Beside the buttons. */
+.rebase-dialog > form > :first-child {
+  min-height: 52px;
+  box-sizing: border-box;
+  padding: 18px 270px 8px 18px;
+}
+
+.rebase-dialog > form > .rebase-steps {
+  min-height: 140px;
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 18px 12px;
+  border: 0;
+  background: none;
+}
+
+.rebase-dialog #branch-body {
+  max-width: 100ch;
+  color: var(--ink-muted);
+}
+
+.rebase-dialog > form > :is(p, .amend-option, .branch-error) {
+  padding-block: 4px;
+}
+
+.rebase-dialog > form > :last-child {
+  position: absolute;
+  top: 12px;
+  right: 18px;
+  padding: 0;
+  background: var(--surface-window);
+}
+
+.rebase-labels,
+.rebase-dialog .rebase-steps li {
+  display: grid;
+  grid-template-columns: 16px 96px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+}
+
+.rebase-dialog .rebase-labels {
+  margin-top: 8px;
+  padding: 14px 32px 8px;
+  border-top: 1px solid var(--divider);
+  color: var(--ink-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.rebase-labels > :first-child {
+  grid-column: 2;
+}
+
+.rebase-dialog .rebase-steps li {
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 6px 14px;
+  border-radius: 12px;
+}
+
+.rebase-steps li:is(:hover, :focus-within) {
+  background: var(--surface-hover);
 }
 
 .rebase-steps .rebase-dragged {
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
+/* Each action has its color. */
 .rebase-steps select {
-  width: 92px;
+  --tone: var(--success);
+
+  width: 96px;
   min-height: 28px;
-  padding: 2px 6px;
+  padding: 2px 6px 2px 10px;
+  border-radius: 8px;
+  color: var(--tone);
+  font-size: 13px;
+  font-weight: 500;
+  text-transform: lowercase;
 }
 
-.rebase-steps span,
-.rebase-steps textarea {
-  flex: 1;
-  min-width: 0;
+.rebase-steps [data-action="reword"] {
+  --tone: color-mix(in srgb, var(--accent-ink), var(--success)); /* the blue that no token has */
+}
+
+.rebase-steps :is([data-action="squash"], [data-action="fixup"]) {
+  --tone: var(--status-conflicting);
+}
+
+.rebase-steps [data-action="edit"] {
+  --tone: var(--accent-ink);
+}
+
+.rebase-steps [data-action="drop"] {
+  --tone: var(--error);
 }
 
 .rebase-steps span {
@@ -315,12 +899,17 @@
 }
 
 .rebase-steps textarea {
+  min-height: 40px;
+  max-height: 30vh;
+  box-sizing: border-box;
   resize: vertical;
+  field-sizing: content;
 }
 
-.rebase-steps li code {
-  flex: none;
+.rebase-dialog .rebase-steps li code {
   color: var(--ink-muted);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .rebase-steps .rebase-dropped {
@@ -329,7 +918,7 @@
 }
 
 .rebase-handle {
-  padding: 2px 6px;
+  padding: 2px 0;
   border: 0;
   border-radius: 4px;
   color: var(--ink-muted);
@@ -343,29 +932,88 @@
   cursor: grabbing;
 }
 
+/* As in the original app: a line of the color of what they say. */
 .operation-banner,
 .operation-result {
+  --tone: var(--status-conflicting);
+
   flex: none;
-  padding: 6px 14px;
-  border-bottom: 1px solid var(--border);
   overflow-y: auto;
-  font-size: 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tone) 35%, transparent);
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
 }
 
 /* Opened details scroll inside the banner, never the panes away. */
 .operation-banner {
   max-height: 40vh;
-  border-left: 3px solid var(--accent);
+}
+
+.operation-summary {
+  display: flex;
+  min-height: 60px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 6px 18px;
+}
+
+.operation-summary > .icon {
+  color: var(--tone);
+}
+
+.operation-text {
+  display: grid;
+  min-width: 0;
+  flex: 1 1 280px;
+  gap: 2px;
+}
+
+.repository-view .operation-text h2,
+.operation-heading {
+  overflow: hidden;
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.operation-text > [role="status"] {
+  margin: 0;
+  color: var(--tone);
+}
+
+.operation-toggle.operation-more {
+  display: grid;
+  width: 30px;
+  height: 34px;
+  flex: none;
+  place-content: center;
+  border-radius: 8px;
+  color: var(--ink-muted);
+}
+
+.operation-more:is(:hover, [aria-expanded="true"]) {
+  background: var(--surface-hover);
+}
+
+/* Under the line: why an action is not offered, then Git's own facts. */
+.operation-banner > :is(p, div):not(.operation-summary) {
+  margin: 0;
+  padding: 0 18px 8px 52px;
+  overflow-wrap: anywhere;
 }
 
 .operation-result {
+  --tone: var(--success);
+
   display: flex;
   max-height: 30vh;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  column-gap: 12px;
-  border-left: 3px solid var(--success);
+  gap: 4px 14px;
+  padding: 6px 18px;
 }
 
 .operation-result-text {
@@ -379,20 +1027,14 @@
   display: inline;
 }
 
-.operation-result .operation-result-text p {
+.operation-result-text p {
   margin: 0 0 0 8px;
+  overflow-wrap: anywhere;
 }
 
 .operation-result > .operation-message {
   flex: 1 0 100%;
   margin-bottom: 2px;
-}
-
-.operation-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 10px;
 }
 
 .operation-toggle {
@@ -412,51 +1054,34 @@
 }
 
 .operation-result-stopped {
-  border-left-color: var(--accent);
+  --tone: var(--status-conflicting);
 }
 
 .operation-result-failed {
-  border-left-color: var(--error);
+  --tone: var(--error);
 }
 
-.operation-banner h2,
-.operation-result h2 {
+.repository-view .operation-result h2 {
   margin: 0;
   font-size: 13px;
+  font-weight: 600;
 }
 
-.operation-banner p,
-.operation-result p {
-  margin: 4px 0 0;
-  overflow-wrap: anywhere;
-}
-
-.operation-summary,
 .operation-actions {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-}
-
-.operation-summary .branch-label {
-  flex: 0 1 auto;
-  overflow-wrap: anywhere;
-}
-
-.operation-actions {
-  flex: none;
+  gap: 8px 14px;
   margin-left: auto;
 }
 
 .operation-actions .button {
-  min-height: 30px;
-  padding: 0 10px;
+  min-height: 34px;
 }
 
-.operation-conflict-count {
-  color: var(--status-conflicting);
-  font-weight: 600;
+.operation-result .button {
+  min-height: 30px;
 }
 
 .operation-list {
@@ -606,13 +1231,13 @@
 }
 
 .operation-effects-certain .operation-certainty,
-.operation-effects-possible .operation-certainty,
-.operation-result-failed .operation-certainty {
+.operation-effects-possible .operation-certainty {
   color: var(--error);
 }
 
 .operation-result .operation-certainty {
   margin: 0 4px 0 0;
+  color: var(--tone);
 }
 
 .operation-acknowledge {
@@ -621,16 +1246,47 @@
   font-weight: 600;
 }
 
-/* Narrow window: the status column goes under the history. During an operation it holds no message box, and its own
-   lists scroll: kept low, it leaves the history at least 180 px at 800x560 with a banner and a result. */
+/* Narrow window: what is left to do goes under the side panel, and the history keeps its whole height. */
 @media (max-width: 900px) {
-  .repository-view:has(.operation-banner) .status-column {
-    max-height: 132px;
-    padding-block: 8px;
+  .operation-stopped {
+    grid-template: minmax(0, 1fr) fit-content(60%) / min(max(var(--left), 280px), 40%) minmax(0, 1fr);
   }
 
-  /* The lists scroll inside their pane, not the column around them. */
-  .repository-view:has(.operation-banner) .status-pane {
+  .operation-stopped > .history-panel {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+
+  .operation-stopped > .status-column {
+    display: flex;
+    grid-area: 2 / 1;
+    max-height: none;
+    padding: 12px;
+    border-right: 1px solid var(--divider);
+  }
+
+  .operation-stopped .status-panels {
+    flex-direction: column;
+  }
+
+  /* With the steps of a rebase there is no side panel to put it under. */
+  .operation-steps {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) min(340px, 45%);
+  }
+
+  .operation-steps > :is(.history-panel, .status-column) {
+    grid-area: auto;
+  }
+
+  .rebase-progress:not(.rebase-progress-line) {
+    padding: 14px 18px 0;
+  }
+
+  /* Beside another operation, the column stays under the history. It holds no message box, and its lists scroll. */
+  .repository-view:has(.operation-banner) > :not(.operation-stopped) > .status-column {
+    max-height: 132px;
+  }
+
+  .repository-view:has(.operation-banner) > :not(.operation-stopped) .status-pane {
     min-height: 0;
   }
 }
