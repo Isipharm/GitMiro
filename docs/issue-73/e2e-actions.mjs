@@ -297,6 +297,10 @@ async function toolbar() {
   check("rebase is chosen in the dialog", await wait(`${box("Pull with rebase")}?.checked`));
   await escape();
   check("the focus is back on the arrow", await focused(arrow("Pull")));
+  // Between the render that shows what was read and its effects.
+  await ev(`new MutationObserver((_, watch)=>{if(!${box("Pull with rebase")}?.checked)return;watch.disconnect();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))}).observe(document.body,{subtree:true,childList:true,attributes:true})`);
+  await click(arrow("Pull")); await choose("Pull with rebase…");
+  check("also when it closes at the very moment it is ready", await wait(`!document.querySelector('${DIALOG}')`) && await focused(arrow("Pull")), await ev("return document.activeElement.outerHTML.slice(0,80)"));
   await click(arrow("Push"));
   await offers("the other ways to push", "Push including tags…, !Force push…");
   await choose("Push including tags…");

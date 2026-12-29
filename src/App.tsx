@@ -552,10 +552,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const target = focusTargetRef.current;
     // A diff reloading after an action has not rendered the controls the target may name yet.
     if (!target || !shown || opening || committing || changingStatus || cloning || diffLoading) return;
-    focusTargetRef.current = null;
     // A control disabled or hidden in this very render still holds the focus until Chromium's next frame: it counts as lost.
     const active = document.activeElement;
-    if (active && active !== document.body && !active.matches(":disabled") && active.checkVisibility()) return;
+    const kept = active && active !== document.body && !active.matches(":disabled") && active.checkVisibility();
+    // In a dialog the target waits: this may be the effect of an earlier render, run just before the one that closes it.
+    if (kept && active.closest("dialog[open]")) return;
+    focusTargetRef.current = null;
+    if (kept) return;
     // During an operation there may be no message box: its banner is the next place to act, once no conflict is left. Beside a
     // commit there is none.
     [target(), ...["#commit-message", "#operation-continue", "#operation-resolve", ".conflicted-files li:not(.conflict-resolved) button",
