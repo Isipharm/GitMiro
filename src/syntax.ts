@@ -2,7 +2,8 @@
 // tokenizer. Strings are only recognized so that nothing is colored inside them.
 import type { Hunk } from "./diff-selection";
 
-export type Token = { text: string; kind: "keyword" | "annotation" | "comment" | null };
+/** `changed`: what is different in the other version of the line (see changed-parts.ts). */
+export type Token = { text: string; kind: "keyword" | "annotation" | "comment" | "changed" | null };
 /** What can span several lines, and the text that ends it. */
 type Block = { close: string; kind: "comment" | null };
 

@@ -218,7 +218,10 @@ async function blameGroup() {
   check("the blame takes the place of the history, not that of the changes", await blameOf("src/order.ts") && !await shows("document.querySelector('.commit-list')") && await shows(`document.querySelector(${JSON.stringify(UNSTAGED)})`) && /Blame of the local file/.test(await text(".blame-view header")));
   check("each line has its commit, through the rename; those of the disk have none", await blame() === "Ada Lovelace 1-4,Émile Zola 5-6,Ada Lovelace 7-11,Uncommitted change 12,Ada Lovelace 13-39,Grace Hopper 40,Ada Lovelace 41-60,Uncommitted change 61", await blame());
   check("the text is that of the file, with its colors", JSON.stringify(await blameLines()) === JSON.stringify(content(repo, "src/order.ts").split("\n")) && await has(".blame-view .syntax-keyword"));
-  check("a commit says its author, its date, its id and its subject", flat(await ev(`return ${commitOf(ZOLA)}.innerText`)).startsWith(`${ZOLA} `) && (await ev(`return ${commitOf(ZOLA)}.innerText`)).includes(id("Say it in words").slice(0, 7)) && /Say it in words/.test(await ev(`return ${commitOf(ZOLA)}.innerText`)), flat(await ev(`return ${commitOf(ZOLA)}.innerText`)));
+  const line = (number) => `[...document.querySelectorAll('.blame-view .diff-line')].find((e)=>e.querySelector('.diff-number').textContent==='${number}').querySelector('.blame-commit')`;
+  const [first, next, about] = [await ev(`return ${line(5)}.innerText`), await ev(`return ${line(6)}.innerText`), flat(await ev(`return ${line(6)}.title`))];
+  check("each line says the author and the subject of its commit", [first, next].every((said) => flat(said) === `${ZOLA} Say it in words`), `${flat(first)} / ${flat(next)}`);
+  check("its tooltip has the date and the id too", about.startsWith(`Say it in words ${ZOLA} · `) && /\d{4}/.test(about) && about.includes(id("Say it in words").slice(0, 7)), about);
   check("and to a screen reader, the lines too", /^Lines 5 to 6: Say it in words, by Émile Zola, .*Show commit [0-9a-f]{7}$/.test(await ev(`return ${commitOf(ZOLA)}.getAttribute('aria-label')`)), await ev(`return ${commitOf(ZOLA)}.getAttribute('aria-label')`));
   await shot("blame");
 
@@ -241,7 +244,7 @@ async function blameGroup() {
   await mouse(commitOf(ZOLA));
   const said_ = id("Say it in words");
   check("a click leads to the commit in the history: selected, in view, with the focus", await wait(`document.activeElement===${row(said_)}?.querySelector('button')`, 10000) && await inside(row(said_), ".commit-history") && await wait("document.querySelector('.commit-details h2')?.innerText.includes('Say it in words')"), await focused());
-  check("a bar is left of the blame", await bar() && flat(await text(".blame-bar")) === "Blame of src/order.ts Show Close blame", flat(await text(".blame-bar")));
+  check("a bar is left of the blame", await bar() && flat(await text(".blame-bar")) === "Minimized file blame src/order.ts Show Close blame", flat(await text(".blame-bar")));
   await shot("blame-minimized");
   await mouse(button(".blame-bar", "Show"));
   check("Show brings it back", await shows("document.querySelector('.blame-view .diff-line')") && !await has(".blame-bar") && await focused() === "blame-close", await focused());
@@ -346,7 +349,8 @@ async function versionsGroup() {
   await ev(`${list}.scrollTop=700`); await sleep(100);
   await fileHistory("docs/new.txt", UNSTAGED);
   check("the history of a file takes the room of the repository", await historyOf("docs/new.txt") && await focused() === "file-history-close" && !await shows("document.querySelector('.reference-sidebar')") && !await shows(`document.querySelector(${JSON.stringify(UNSTAGED)})`), await focused());
-  check("a version is a subject, then its author and its date, then its id", await ev("const [a,b,c]=[...document.querySelectorAll('.version-list li:first-child>:not(.avatar)')].map((e)=>e.getBoundingClientRect());return a.bottom<=b.top&&b.bottom<=c.top&&a.left===b.left&&b.left===c.left"));
+  check("a version is the picture of its author, its subject, then its id and its date on one line", await ev("const [face,subject,id,day]=['.avatar','button','code','.row-tip'].map((e)=>document.querySelector('.version-list li:first-child '+e).getBoundingClientRect());return face.right<=subject.left&&subject.left===id.left&&subject.bottom<=id.top&&id.right<day.left&&day.top<id.bottom&&id.top<day.bottom"));
+  check("its author is told too", (await ev("return document.querySelector('.version-list li:first-child button').title")) === `Edit in the middle\n${GRACE}`, await ev("return document.querySelector('.version-list li:first-child button').title"));
   check("its versions, the newest first, through the rename and the merge", await versions() === "Edit in the middle,Merge the side,Rename and edit | renamed from old name.txt,On the side,Base | added" && /^docs\/new\.txt 5 versions$/.test(flat(await text(".file-history > header > div"))), `${await versions()} / ${flat(await text(".file-history > header > div"))}`);
   check("the newest one is shown, with what it changed", await wait("document.querySelector('.file-history .diff-line')") && /-\s?line 6,\+\s?six/.test(await diffLines()), await diffLines());
   await shot("file-history");

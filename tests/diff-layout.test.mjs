@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { keepLayout, parts, readLayout, sideBySide, unchangedLines, versionIds } from "../src/diff-layout.ts";
+import { digits, keepLayout, parts, readLayout, sideBySide, unchangedLines, versionIds } from "../src/diff-layout.ts";
 import { numberLines } from "../src/diff-selection.ts";
 
 /** A hunk from its lines, written as in a patch. */
@@ -56,6 +56,14 @@ test("unchanged lines are cut in parts that keep their numbers", () => {
   // Always at the same lines of the old version, whatever changes before them: 5 and 6 stay together.
   const [, after] = unchangedLines([hunk(1, 1, "-1", "+one", "+and", " 2", " 3")], "1\n2\n3\n4\n5\n6\n7\n");
   assert.deepEqual(parts(after, 2).map(({ old_start, new_start, lines }) => [old_start, new_start, lines.map(({ text }) => text).join()]), [[4, 5, "4"], [5, 6, "5,6"], [7, 8, "7"]]);
+});
+
+test("the numbers of a hunk have the width of its highest one", () => {
+  const nine = Array.from({ length: 9 }, () => " x");
+  assert.equal(digits(hunk(1, 1, ...nine)), 1);
+  assert.equal(digits(hunk(1, 1, ...nine, "+x")), 2);
+  assert.equal(digits(hunk(91, 1, ...nine, "-x")), 3);
+  assert.equal(digits(hunk(0, 1, "+x")), 1, "a new file");
 });
 
 test("the two versions come from the header of the diff", () => {

@@ -25,7 +25,7 @@ import { type ChangedFile, CommitDetails, changedFileId } from "./CommitDetails"
 import { Credentials } from "./CredentialDialog";
 import { showModal } from "./dialog";
 import { DialogHeader } from "./DialogHeader";
-import { type ConflictVersion, type FileDiff, CommitFileDiff, FileDiffContent } from "./DiffView";
+import { type ConflictVersion, type FileDiff, CommitFileDiff, DiffHeader, FileDiffContent } from "./DiffView";
 import { type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
 import {
   type Branch,
@@ -117,7 +117,6 @@ import {
   type StatusEntry,
   type StatusGroup,
   diffGroupAfterChange,
-  fileDiscards,
   fileKey,
   isDiscardable,
   isPlainChange,
@@ -1483,7 +1482,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const openSubmodule = (path: string) => tabs.open(`${repository?.path}/${path}`);
   /** For the diff of a submodule that is here: in an empty folder, Git would find this repository again. */
   const openSubmoduleButton = (path: string) => submodules.read?.list.some((submodule) => submodule.initialized && submodule.path === path) && (
-    <button className="button button-secondary" type="button" title="Show it in another tab" onClick={() => openSubmodule(path)}>
+    <button className="button button-primary" type="button" title="Show it in another tab" onClick={() => openSubmodule(path)}>
       Open submodule
     </button>
   );
@@ -1621,8 +1620,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   }
 
   const diffKeys = selectedKeys(lineSelection, fileDiff?.snapshot);
-  const otherDiffGroup = (["staged", "unstaged"] as const).find((group) => selectedDiff && group !== selectedDiff.group
-    && repository?.status[group].some((entry) => samePathBytes(entry.path_bytes, selectedDiff.pathBytes)));
   const shownEntry = selectedDiff && repository?.status[selectedDiff.group].find((entry) => samePathBytes(entry.path_bytes, selectedDiff.pathBytes));
   // Rust refuses it as well: the changes may be the operation's own. Conflicts alone, as a stash leaves them, do not block.
   const discardBlocked = operation.kind === "none" || operation.kind === "conflicts_only" ? undefined
@@ -2044,11 +2041,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       });
   }
 
-  // Focus after a line action or a reload: the same hunk's action (the next one if it went), else Back to history.
+  // Focus after a line action or a reload: the same hunk's action (the next one if it went), else that of the file, else Back to log.
   function focusHunkAction(hunk: number) {
     focusTargetRef.current = () => {
       const actions = document.querySelectorAll<HTMLElement>(".diff-hunk-action");
-      return actions[Math.min(hunk, actions.length - 1)] ?? document.getElementById("diff-back");
+      return actions[Math.min(hunk, actions.length - 1)] ?? document.getElementById("diff-stage-file") ?? document.getElementById("diff-back");
     };
   }
 
@@ -2591,7 +2588,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   commitId={historyTargetCommit}
                   source={selectedStash ? "Stash" : "Commit"}
                   file={commitFile}
-                  actions={openSubmoduleButton(commitFile.path)}
+                  openSubmodule={openSubmoduleButton(commitFile.path)}
                   onBack={() => {
                     focusTargetRef.current = () => document.getElementById(changedFileId(commitFile)) ?? document.getElementById("commit-back");
                     setCommitFile(null);
@@ -2599,46 +2596,25 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 />
               ) : selectedDiff ? (
                 <div className="file-diff-view" aria-label="File diff">
-                  <header className="file-diff-heading">
-                    <button id="diff-back" className="button button-secondary" onClick={backToHistory}>Back to history</button>
-                    <div>
-                      <h2 title={selectedDiff.path}>{selectedDiff.path}</h2>
-                      <span>{selectedDiff.group === "staged" ? "Staged changes" : "Unstaged changes"}</span>
-                    </div>
-                    {otherDiffGroup && (
-                      // The file is listed in both groups: its other side is one click away.
+                  {/* What else can be done with the file is in the menu of its row, as in the original app. */}
+                  <DiffHeader path={selectedDiff.path} source={selectedDiff.group === "staged" ? "Staged changes" : "Unstaged changes"} diff={fileDiff} onBack={backToHistory}>
+                    {shownEntry && isPlainChange(shownEntry) && (
                       <button
-                        className="button button-secondary"
+                        id="diff-stage-file"
+                        className={selectedDiff.group === "staged" ? "button button-danger" : "button"}
                         type="button"
-                        disabled={changingStatus || committing}
-                        onClick={() => void viewFileDiff({ path: selectedDiff.path, path_bytes: selectedDiff.pathBytes }, otherDiffGroup)}
+                        disabled={changingStatus || committing || (selectedDiff.group === "unstaged" && !!stageBlocker(shownEntry))}
+                        title={selectedDiff.group === "unstaged" ? stageBlocker(shownEntry) : undefined}
+                        onClick={() => {
+                          void changeFiles(selectedDiff.group === "staged" ? "unstage" : "stage", [shownEntry]);
+                          focusTargetRef.current = () => document.getElementById("diff-stage-file"); // the diff goes on in the other list
+                        }}
                       >
-                        {otherDiffGroup === "staged" ? "View staged changes" : "View unstaged changes"}
+                        {selectedDiff.group === "staged" ? "Unstage file" : "Stage file"}
                       </button>
                     )}
-                    <button
-                      className="button button-secondary"
-                      type="button"
-                      aria-label={`Show ${selectedDiff.path} in file explorer`}
-                      onClick={() => void revealInFileManager(selectedDiff.path, selectedDiff.pathBytes)}
-                    >
-                      Show in file explorer
-                    </button>
-                    {openSubmoduleButton(selectedDiff.path)}
-                    {shownEntry && fileDiscards(selectedDiff.group, shownEntry).map((action) => (
-                      <button
-                        key={action}
-                        className="button button-danger"
-                        type="button"
-                        disabled={changingStatus || committing || !!discardBlocked}
-                        title={discardBlocked}
-                        onClick={() => askDiscard({ action, entries: [shownEntry], all: false })}
-                      >
-                        {action === "delete" ? "Delete file…" : "Discard changes…"}
-                      </button>
-                    ))}
-                  </header>
-                  {diffLoading && <p className="muted" role="status">Loading diff…</p>}
+                  </DiffHeader>
+                  {diffLoading && <p className="diff-loading" role="status">Loading diff…</p>}
                   {diffError && (
                     <div className="file-diff-error">
                       <p className="error-message" role="alert">{diffError}</p>
@@ -2726,6 +2702,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                       file={{ repository: repository.path, path: selectedDiff.path, pathBytes: selectedDiff.pathBytes, onDisk: selectedDiff.group === "unstaged" }}
                       diff={fileDiff}
                       blocker={selectionBlocker(fileDiff)}
+                      openSubmodule={openSubmoduleButton(selectedDiff.path)}
                       controls={{
                         group: selectedDiff.group,
                         keys: diffKeys,
@@ -2743,6 +2720,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                           askDiscard({ action: "lines", path: selectedDiff.path, pathBytes: selectedDiff.pathBytes, noun, selection, snapshot: fileDiff.snapshot ?? "", added, removed: kinds.length - added });
                         },
                         discardBlocked,
+                        onMenu: (event, discard) => openMenu(event, "Changed line", [[{ label: "Discard line", danger: true, blocked: discardBlocked ?? (changingStatus || committing), run: discard }]]),
                       }}
                     />
                   )}
