@@ -3,9 +3,9 @@
 // Usage: node docs/issue-59/e2e-pull.mjs <exe> <out-dir> [pull|conflicts|changes|network]
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, escape, ev, flat, focusOn, git, head, key, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, withRemote, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, act, alerted, askBranch, banner, box, branch, button, check, clickOn as click, closed, commit, content, escape, ev, flat, focusOn, git, head, key, last, listed, main, openRepository, refusal, said, shot, state, subjects, text, wait, whyNot, withRemote, write } from "../gm112/harness.mjs";
 
-const PULL = button(".branch-details", "Pull into current…"), SYNC = button(".sync-group", "Pull…");
+const PULL = "Pull into current…", SYNC = button(".toolbar", "Pull");
 const MERGE = box("Pull with merge"), REBASE = box("Pull with rebase"), ASIDE = box("autostash");
 const ready = () => wait(`${button(DIALOG, "Pull branch")}&&!${button(DIALOG, "Pull branch")}.disabled`);
 /** Opens the dialog for the upstream, once it has read the repository. */
@@ -28,7 +28,7 @@ async function pullGroup() {
   await ask(); await confirm(); await closed();
   check("the branch moves to what the remote has, without a merge commit", await said("Pulled origin/main into main") && head(repo) === first && remotely(repo) === first && state(repo) === "", last(repo));
   check("the history shows it", (await subjects()).startsWith("First,Base"), await subjects());
-  check("and so does the panel", await wait("/0 ahead \\/ 0 behind/.test(document.querySelector('.sync-group').innerText)"), flat(await text(".sync-group")));
+  check("and so does the panel", await wait(`/Tracks origin\\/main: up to date with it/.test(${branch("main")}.title)`), flat(await ev(`return ${branch("main")}.title`)));
   await shot("pull-done");
   await ask(); await confirm(); await closed();
   check("pulling again says that there is nothing to pull", await said("Nothing to pull: every commit is already there") && head(repo) === first, await text(".activity"));
@@ -43,7 +43,7 @@ async function pullGroup() {
   check("the commits go on top of the others", await said("Pulled origin/main into main") && last(repo) === "Mine < Second" && content(repo, "second.txt") === "2\n", last(repo));
 
   push("Feature", { "feature.txt": "x\n" }, "feature/x");
-  await click(branch("main")); check("a local branch is not pulled into the current one", !await ev(`return !!${PULL}`));
+  check("a local branch is not pulled into the current one", await whyNot(branch("alone"), PULL) === null);
   await askBranch("origin/feature/x", PULL, "Pull branch"); await confirm(); await closed();
   check("another remote branch can be pulled", await said("Pulled origin/feature/x into main") && last(repo) === "Merge branch 'origin/feature/x' into main < Mine < Feature" && git(repo, "rev-parse", "--abbrev-ref", "@{u}") === "origin/main", last(repo));
 
@@ -64,7 +64,7 @@ async function conflictsGroup() {
     if (way === "Merge") {
       await ask(); await confirm(); const other = await refusal(); await escape();
       check("no other pull meanwhile", other === "Not pulled: A merge is in progress: finish or abort it before changing branches. Nothing was changed", other);
-    } else check("no other pull meanwhile: HEAD is on no branch", !await ev(`return !!${SYNC}`) && /Detached HEAD: pull and push require a current local branch/.test(await text(".sync-group")), flat(await text(".sync-group")));
+    } else check("no other pull meanwhile: HEAD is on no branch", await wait(`${SYNC}.disabled&&${SYNC}.title==="No branch is checked out."`), await ev(`return ${SYNC}.title`));
     const aborted = await act("abort");
     check("aborted, the branch is as before", head(repo) === before && state(repo) === "", aborted);
   }

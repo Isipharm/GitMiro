@@ -110,7 +110,7 @@ await send("Page.addScriptToEvaluateOnNewDocument", {
 
 try {
   // Seed recents and reload so the welcome screen lists the fixtures.
-  await waitFor("document.body");
+  await waitFor("localStorage"); // refused as long as the page is not the one of the app
   const paths = ["big", "merge", "plain", "noid"].map((n) => join(fixtures, n));
   await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', ${JSON.stringify(JSON.stringify(paths))}); location.reload();`);
   await sleep(500);

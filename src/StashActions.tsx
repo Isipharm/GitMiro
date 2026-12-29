@@ -3,6 +3,7 @@ import { type MouseEvent, useState } from "react";
 import { holds } from "./changed-files";
 import { showModal, showOnCancel } from "./dialog";
 import { DialogHeader } from "./DialogHeader";
+import { Icon } from "./icons";
 import { useDates } from "./SettingsProvider";
 import { Section } from "./SidePanel";
 
@@ -12,28 +13,19 @@ export type Stash = { id: string; parents: string[]; message: string; date: stri
 export type StashAction = "push" | "apply" | "pop" | "drop";
 
 /** The last one first. A click shows a stash in place of the local changes, a second one the local changes again. */
-export function StashList({ stashes, filter, selected, busy, blocked, onSelect, onStash, onMenu }: {
+export function StashList({ stashes, filter, selected, onSelect, onMenu }: {
   stashes: Stash[];
   /** Of the side panel. */
   filter: string;
   selected?: Stash;
-  busy: boolean;
-  /** Why nothing can be stashed now. */
-  blocked?: string;
   onSelect: (stash: Stash | null) => void;
-  onStash: (opener: HTMLElement) => void;
   onMenu: (event: MouseEvent, stash: Stash) => void;
 }) {
   const write = useDates();
   const kept = stashes.filter(({ message }) => holds(message, filter));
   return (
     <Section label="Stashes" count={kept.length}>
-      <div className="branch-actions">
-        <button className="status-action" type="button" title={blocked} disabled={busy || !!blocked} onClick={(event) => onStash(event.currentTarget)}>
-          Stash all…
-        </button>
-      </div>
-      {!stashes.length && <p className="muted">No stash.</p>}
+      {!stashes.length && <p className="visually-hidden">No stash.</p>}
       <ul>
         {kept.map((stash) => (
           <li key={stash.id} onContextMenu={(event) => onMenu(event, stash)}>
@@ -44,7 +36,7 @@ export function StashList({ stashes, filter, selected, busy, blocked, onSelect, 
               title={`${stash.message}\n${write(stash.date, "full")}`}
               onClick={() => onSelect(stash === selected ? null : stash)}
             >
-              <span className="reference-dot" aria-hidden="true" />
+              <Icon name="stash" size={14} />
               <span className="reference-name">{stash.message}</span>
             </button>
           </li>

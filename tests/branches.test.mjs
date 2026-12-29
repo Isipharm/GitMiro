@@ -6,6 +6,7 @@ import {
   branchAt,
   branchBadges,
   branchMutation,
+  branchText,
   commitBlocker,
   commitLabels,
   createRequestGuard,
@@ -98,6 +99,10 @@ test("sidebar badges: current, counts, gone, unmappable, worktree and symbolic t
   assert.deepEqual(branchBadges(elsewhere), ["worktree"]);
   assert.deepEqual(branchBadges(originHead), ["→ origin/main"]);
   assert.deepEqual(branchBadges(local("u", { upstream: upstream("origin/u", { ahead: null, behind: null }), config: originConfig("u") })), ["↑? ↓?"]);
+  // The tooltip of its row spells them out.
+  assert.equal(branchText(main), "main\nCurrent branch at aaaaaaa\nTracks origin/main: 2 ahead, 1 behind.\nAhead and behind are those of the last fetch.");
+  assert.equal(branchText(elsewhere), "elsewhere\nAt aaaaaaa\nNo upstream.\nChecked out in another worktree: /tmp/other");
+  assert.equal(branchText(originMain), "origin/main\nAt ccccccc");
 });
 
 test("a symbolic reference and a branch of another worktree are no action targets", () => {

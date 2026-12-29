@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { createWorkDir } from "../gm89/e2e-workdir.mjs";
+import { rowMenu } from "../gm112/row-menu.mjs";
 
 const args = process.argv.slice(2);
 if (args.length !== 2 || !existsSync(args[0]) || !statSync(args[0]).isFile()) {
@@ -161,7 +162,7 @@ async function waitFor(condition, timeout = 60000) {
   }
   return false;
 }
-const KEYS = { Enter: [13, "\r"], Escape: [27], Tab: [9], " ": [32, " "] };
+const KEYS = { Enter: [13, "\r"], Escape: [27], Tab: [9], F5: [116], " ": [32, " "] };
 const press = async (name, modifiers = 0) => {
   const [vk, text] = KEYS[name];
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name === " " ? "Space" : name, windowsVirtualKeyCode: vk, modifiers, text });
@@ -183,10 +184,9 @@ const submit = "document.querySelector('dialog[open] button[type=submit]')";
 const dialogError = () => text("dialog[open] [role=alert]");
 const closed = () => waitFor("!document.querySelector('dialog[open]')");
 const fetchDone = (timeout = 60000) => waitFor("document.getElementById('fetch-summary') || document.querySelector('.fetch-panel [role=alert]')", timeout);
-async function selectRemote(name) {
-  await ev(`const b=${remoteItem(name)}; if (b.getAttribute('aria-expanded') !== 'true') b.click()`);
-  return waitFor(`${remoteItem(name)}?.getAttribute('aria-expanded') === 'true' && document.querySelector('.remote-details')`);
-}
+/** What its row says of a remote, in its tooltip. */
+const details = (name) => ev(`return ${remoteItem(name)}.title`);
+const { whyNot, chooseOn } = rowMenu((...of) => send(...of), ev, waitFor);
 async function type(id, value) {
   await ev(`const i=document.getElementById(${JSON.stringify(id)}); i.focus(); i.select()`);
   await send("Input.insertText", { text: value });
@@ -224,12 +224,10 @@ try {
   check("main before fetch: up to date (no mark)", !(await ev("return [...document.querySelectorAll('.reference-item')].find(b => b.querySelector('.reference-name')?.textContent === 'main').textContent")).includes("↓"));
 
   // Details: masked URL, several URLs, edit refused with its reason.
-  check("secret details open", await selectRemote("secret"));
-  const secretDetails = await text(".remote-details");
+  const secretDetails = await details("secret");
   check("secret URL masked: user-info and query", secretDetails.includes("https://***@127.0.0.1") && secretDetails.includes("?***") && !secretDetails.includes(SECRET), secretDetails);
-  check("multi details: two URLs, edit refused with the reason", await selectRemote("multi")
-    && (await ev("return document.querySelectorAll('.remote-details p code').length")) >= 2
-    && await ev(`const b=${button(".remote-details", "Edit…")}; return b.disabled && b.title.includes('several URLs')`));
+  check("multi details: two URLs, edit refused with the reason", (await details("multi")).match(/^URL /gm)?.length === 2
+    && (await whyNot(remoteItem("multi"), "Edit…"))?.includes("several URLs"), await details("multi"));
   check("multi badge says 2 URLs", (await ev(`return ${remoteItem("multi")}.textContent`)).includes("2 URLs"));
   await shot("1-remotes-dark");
 
@@ -259,7 +257,7 @@ try {
   check("new remote listed and selected", await waitFor(`${remoteItem("extra")}?.getAttribute('aria-expanded') === 'true'`));
 
   // Edit a masked URL: the untouched field keeps the stored secret; only the push URL changes.
-  check("edit secret opens", await selectRemote("secret") && await ev(`${button(".remote-details", "Edit…")}.click(); return true`) && await waitFor(remoteDialogReady));
+  check("edit secret opens", (await chooseOn(remoteItem("secret"), "Edit…"), true) && await waitFor(remoteDialogReady));
   const shownUrl = await ev("return document.getElementById('remote-url').value");
   check("edit shows the masked URL, never the secret", shownUrl.includes("***") && !shownUrl.includes(SECRET), shownUrl);
   await type("remote-push-url", "ssh://git@127.0.0.1/x.git");
@@ -267,8 +265,7 @@ try {
   check("edit saved: URL kept byte for byte, push URL set", await closed() && git("config", "remote.secret.url").trim() === secretUrl
     && git("config", "remote.secret.pushurl").trim() === "ssh://git@127.0.0.1/x.git");
   check("still no secret in the page", !(await ev("return document.documentElement.outerHTML")).includes(SECRET));
-  await selectRemote("secret");
-  await ev(`${button(".remote-details", "Edit…")}.click()`);
+  await chooseOn(remoteItem("secret"), "Edit…");
   await waitFor(remoteDialogReady);
   await type("remote-url", "https://***@127.0.0.1/other.git");
   before = config();
@@ -279,8 +276,7 @@ try {
   await closed();
 
   // Stale: the config changes after the dialog opened.
-  await selectRemote("extra");
-  await ev(`${button(".remote-details", "Edit…")}.click()`);
+  await chooseOn(remoteItem("extra"), "Edit…");
   await waitFor(remoteDialogReady);
   git("config", "remote.extra.url", origin);
   before = config();
@@ -295,7 +291,7 @@ try {
 
   // Remove backup: the dialog lists the refs and settings; bk stays, its upstream settings go.
   const backupMain = id("refs/remotes/backup/main");
-  check("remove backup opens", await selectRemote("backup") && await ev(`${button(".remote-details", "Remove…")}.click(); return true`) && await waitFor(remoteDialogReady));
+  check("remove backup opens", (await chooseOn(remoteItem("backup"), "Remove…"), true) && await waitFor(remoteDialogReady));
   const removeBody = await text("#remote-body");
   check("remove lists the ref with its id, the settings, and keeps local branches",
     removeBody.includes(`refs/remotes/backup/main (${backupMain.slice(0, 7)})`) && removeBody.includes("branch.bk.remote = backup")
@@ -313,7 +309,7 @@ try {
   // Fetch origin: prune off by default; refs updated, gone-later kept; main now behind.
   before = local();
   const oldMain = id("refs/remotes/origin/main");
-  check("fetch origin opens with Prune unticked", await selectRemote("origin") && await ev(`${button(".remote-details", "Fetch…")}.click(); return true`)
+  check("fetch origin opens with Prune unticked", (await chooseOn(remoteItem("origin"), "Fetch…"), true)
     && await waitFor(fetchDialogReady) && !(await ev("return document.getElementById('fetch-prune').checked")));
   check("fetch dialog: Cancel focused", (await active()) === "fetch-dialog-cancel");
   await ev(`${submit}.click()`);
@@ -326,7 +322,7 @@ try {
   await shot("4-fetch-result-dark");
 
   // Fetch all with prune: prune is off again, then ticked; a partial success with a failing remote, retry offered.
-  await ev(`${button(".remotes-group > .branch-actions", "Fetch all…")}.click()`);
+  await ev(`${button(".toolbar", "Fetch")}.click()`);
   check("fetch all opens with Prune unticked again (never remembered)", await waitFor(fetchDialogReady) && !(await ev("return document.getElementById('fetch-prune').checked")));
   const fetchBody = await text("#fetch-body");
   check("fetch all lists every remote", ["origin", "multi", "secret", "extra"].every((name) => fetchBody.includes(name)), fetchBody);
@@ -353,20 +349,20 @@ try {
 
   // Cancel: a remote that never answers; progress per remote, no percentage.
   git("remote", "add", "slow", `http://127.0.0.1:${silentPort}/x.git`);
-  await ev(`${button(".remotes-group > .branch-actions", "Reload")}.click()`);
+  await press("F5");
   check("slow listed after Reload", await waitFor(remoteItem("slow")));
   before = local();
-  await selectRemote("slow");
-  await ev(`${button(".remote-details", "Fetch…")}.click()`);
+  await chooseOn(remoteItem("slow"), "Fetch…");
   await waitFor(fetchDialogReady);
   await ev(`${submit}.click()`);
   check("progress: remote and 1 of 1, indeterminate", await waitFor("document.querySelector('.fetch-panel [role=status]')?.textContent === 'Fetching slow (1 of 1)…'")
     && await ev("const p=document.querySelector('.fetch-panel progress'); return !!p && !p.hasAttribute('value')"));
   check("progress panel busy, no percentage", await ev("return document.querySelector('.fetch-panel').getAttribute('aria-busy') === 'true' && !document.querySelector('.fetch-panel').textContent.includes('%')"));
   check("focus on Cancel fetch", await waitFor("document.activeElement?.id === 'fetch-cancel'"));
-  check("Add remote and remote actions blocked during the fetch", await ev(`return document.getElementById('remote-add').disabled && ${button(".remote-details", "Edit…")}.disabled`));
+  check("Add remote and remote actions blocked during the fetch", await ev("return document.getElementById('remote-add').disabled") && !!await whyNot(remoteItem("slow"), "Edit…"));
   check("staging and the commit box stay available", await ev("return !document.getElementById('commit-message').disabled"));
   await shot("6-fetch-running");
+  await ev("document.getElementById('fetch-cancel').focus()"); // the menu left it on its row
   await press("Enter");
   check("cancel requested: shown until Rust confirms", await waitFor("document.querySelector('.fetch-panel')?.textContent.includes('Cancel') && (document.getElementById('fetch-summary') || document.getElementById('fetch-cancel')?.getAttribute('aria-disabled') === 'true')"));
   check("cancelled", await fetchDone() && (await text(".fetch-panel")).includes("Fetch cancelled") && (await text(".fetch-panel")).includes("slow cancelled while running"), await text(".fetch-panel"));
@@ -374,7 +370,6 @@ try {
   check("focus moves to the result after a keyboard cancel", (await active()) === "fetch-summary", await active());
 
   // Themes: the same sidebar in the light and dark presets (preview only, nothing saved).
-  await selectRemote("secret");
   await themedShot("light", "7-light");
   await themedShot("dark", "8-dark");
   check("long URLs wrap inside the sidebar", await ev("const s=document.querySelector('.reference-sidebar'); return s.scrollWidth <= s.clientWidth + 1"));

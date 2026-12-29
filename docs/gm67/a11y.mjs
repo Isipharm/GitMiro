@@ -30,7 +30,7 @@ const note = (name, ok, detail) => { out.findings.push({ name, ok, detail }); co
 
 await send("Accessibility.enable");
 await send("Page.enable");
-await waitFor("document.body");
+await waitFor("localStorage"); // refused as long as the page is not the one of the app
 const big = join(fixtures, "big");
 await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', ${JSON.stringify(JSON.stringify([big]))}); location.reload();`);
 await sleep(600);
@@ -56,23 +56,28 @@ note("AX tree: landmarks/regions exposed", landmarks.length >= 4, landmarks.join
 
 // Tab traversal order and focus visibility
 await ev("document.activeElement.blur(); window.scrollTo(0,0)");
+// The ring may be that of the label or of ::after, the mark a color: what shows the focus is what goes away with it.
+const LOOK = `e=>[[e],[e,'::before'],[e,'::after'],[e.closest('label')??e]].map(([n,p])=>{const c=getComputedStyle(n,p); return [c.content,c.outlineStyle,c.outlineWidth,c.boxShadow,c.borderColor,c.backgroundColor]}).join()`;
 const order = [];
 const invisible = [];
 for (let i = 0; i < 40; i++) {
   await key("Tab", "Tab", 9);
-  const info = await ev(`const e=document.activeElement; const cs=getComputedStyle(e); return {tag:e.tagName.toLowerCase(), label:(e.getAttribute('aria-label')||e.id||e.textContent||'').trim().slice(0,28), outline:cs.outlineStyle!=='none'&&parseFloat(cs.outlineWidth)>0, shadow:cs.boxShadow!=='none', bg:cs.backgroundColor, ring:e.matches(':focus-visible')}`);
+  const info = await ev(`const e=document.activeElement; const focused=(${LOOK})(e); e.blur(); const left=(${LOOK})(e); e.focus({preventScroll:true}); return {tag:e.tagName.toLowerCase(), label:(e.getAttribute('aria-label')||e.id||e.textContent||'').trim().slice(0,28), shown:focused!==left}`);
   order.push(`${info.tag}:${info.label}`);
-  if (!info.outline && !info.shadow) invisible.push(`${info.tag}:${info.label}`);
+  if (!info.shown) invisible.push(`${info.tag}:${info.label}`);
 }
 console.log("tab order (first 40):\n  " + order.join("\n  "));
-note("keyboard: every tab stop shows an outline or ring", invisible.length === 0, invisible.slice(0, 8).join(" ; "));
-note("keyboard: the history list scroller is not trapped (focus leaves .commit-history)", !(await ev("return !!document.activeElement.closest('.commit-history')")));
+note("keyboard: every tab stop shows that it has the focus", invisible.length === 0, invisible.slice(0, 8).join(" ; "));
+// Every commit is a stop: F6 is the way out of a long list.
+await ev("document.querySelector('.commit-history .commit-list button').focus()");
+await key("F6", "F6", 117);
+note("keyboard: the history list scroller is not trapped (F6 leaves .commit-history)", !(await ev("return !!document.activeElement.closest('.commit-history')")));
 
 // Contrast of key text colors against their effective background
 const contrast = await ev(`
-  const parse=c=>c.match(/[\\d.]+/g).map(Number);
+  const context=new OffscreenCanvas(1,1).getContext('2d',{willReadFrequently:true}),parse=c=>{context.clearRect(0,0,1,1);context.fillStyle=c;context.fillRect(0,0,1,1);const [r,g,b,a]=context.getImageData(0,0,1,1).data;return [r,g,b,a/255]};
   const lum=([r,g,b])=>{const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b)};
-  const bgOf=e=>{while(e){const c=getComputedStyle(e).backgroundColor; const p=parse(c); if(p.length<4||p[3]>0.5) return p.slice(0,3); e=e.parentElement} return [255,255,255]};
+  const bgOf=e=>{while(e){const c=getComputedStyle(e).backgroundColor; const p=parse(c); if(p[3]>0.5) return p.slice(0,3); e=e.parentElement} return [255,255,255]};
   const rows=[];
   for(const [name,sel] of [['commit subject','.commit-subject'],['commit meta','.commit-meta'],['repo path','.repository-path'],['status kind','.status-kind'],['branch label','.branch-label'],['status count','.status-count'],['ref item','.reference-item'],['heading h2','.reference-group h2']]){
     const e=document.querySelector(sel); if(!e) continue;
@@ -90,9 +95,9 @@ for (const scheme of ["light", "dark"]) {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
   await sleep(200);
   const c = await ev(`
-    const parse=c=>c.match(/[\\d.]+/g).map(Number);
+    const context=new OffscreenCanvas(1,1).getContext('2d',{willReadFrequently:true}),parse=c=>{context.clearRect(0,0,1,1);context.fillStyle=c;context.fillRect(0,0,1,1);const [r,g,b,a]=context.getImageData(0,0,1,1).data;return [r,g,b,a/255]};
     const lum=([r,g,b])=>{const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b)};
-    const bgOf=e=>{while(e){const c=getComputedStyle(e).backgroundColor; const p=parse(c); if(p.length<4||p[3]>0.5) return p.slice(0,3); e=e.parentElement} return [255,255,255]};
+    const bgOf=e=>{while(e){const c=getComputedStyle(e).backgroundColor; const p=parse(c); if(p[3]>0.5) return p.slice(0,3); e=e.parentElement} return [255,255,255]};
     const worst=[]; for(const e of document.querySelectorAll('.commit-meta,.repository-path,.status-kind,.muted,.reference-item,.commit-subject,.status-action,.branch-label,.ref-chip,.button-primary')){const fg=parse(getComputedStyle(e).color).slice(0,3),bg=bgOf(e);const l1=lum(fg),l2=lum(bg);worst.push((Math.max(l1,l2)+0.05)/(Math.min(l1,l2)+0.05))}
     return Math.round(Math.min(...worst)*100)/100`);
   note(`contrast (${scheme} scheme): lowest ratio over common text classes >= 4.5`, c >= 4.5, `${c}:1`);

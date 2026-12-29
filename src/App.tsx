@@ -26,7 +26,7 @@ import { Credentials } from "./CredentialDialog";
 import { showModal } from "./dialog";
 import { DialogHeader } from "./DialogHeader";
 import { type ConflictVersion, type FileDiff, CommitFileDiff, DiffHeader, FileDiffContent } from "./DiffView";
-import { type BranchPrompt, BranchDetails, BranchDialog } from "./BranchActions";
+import { type BranchPrompt, BranchDialog } from "./BranchActions";
 import {
   type Branch,
   type BranchAction,
@@ -39,8 +39,8 @@ import {
   branchAt,
   branchBadges,
   branchMutation,
+  branchText,
   commitBlocker,
-  commitLabels,
   createRequestGuard,
   defaultUpstream,
   headMoved,
@@ -50,6 +50,7 @@ import {
   runBranchMutation,
   startedBy,
   trackingName,
+  trackingState,
 } from "./branches";
 import { Icon } from "./icons";
 import { Commit, OperationBanner, OperationDialog, OperationResult } from "./OperationActions";
@@ -74,8 +75,8 @@ import {
   runOperation,
   sidesText,
 } from "./operations";
-import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, NO_REMOTE, RemoteDetails, RemoteDialog, remoteActions } from "./RemoteActions";
-import { Chevron, PaneEdge, Section, usePaneWidths } from "./SidePanel";
+import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, NO_REMOTE, RemoteDialog, remoteActions } from "./RemoteActions";
+import { PaneEdge, Section, usePaneWidths } from "./SidePanel";
 import { type Stash, type StashAction, StashDialog, StashList } from "./StashActions";
 import { SubmoduleActions, useSubmodules } from "./SubmoduleActions";
 import { type SyncHandle, SyncActions } from "./SyncActions";
@@ -106,6 +107,7 @@ import {
   readRemoteSnapshot,
   remoteBadges,
   remoteMutation,
+  remoteText,
   runFetch,
 } from "./remotes";
 import { planned } from "./rebase-steps";
@@ -132,14 +134,14 @@ import {
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
 import { moved } from "./drag";
 import { FileHistory } from "./FileHistory";
-import { reachableCommitIds } from "./history-filter";
-import { HistorySearch, useHistorySearch } from "./HistorySearch";
+import { type HistoryFilter, keptCommits } from "./history-filter";
+import { type HistoryCommit, CommitHistory, byName, referenceKey } from "./History";
+import { useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
 import { startReading } from "./reading";
-import { isNearEnd } from "./scroll";
 import { SettingsDialog } from "./SettingsDialog";
-import { RowDay, useSettings, useWindowSettings } from "./SettingsProvider";
-import { shortcutOf, shortcutText } from "./shortcuts";
+import { useWindowSettings } from "./SettingsProvider";
+import { shortcutOf, shortcutText, withShortcut } from "./shortcuts";
 import { WelcomeLinks } from "./WelcomeLinks";
 
 type GraphState = Record<string, string>;
@@ -151,7 +153,7 @@ type RepositorySummary = {
   history_head: string | null;
   history_refs: { tips: string[]; references: GitReference[]; stashes: Stash[] };
   commit: CommitMetadata;
-  commits: Commit[];
+  commits: HistoryCommit[];
   has_more_commits: boolean;
   /** Where the next page starts: some commits of a stash are not shown. */
   next_skip: number;
@@ -198,104 +200,14 @@ type RepositoryStatus = {
 };
 /** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
 type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string };
-type Commit = {
-  id: string;
-  subject: string;
-  author: string;
-  date: string;
-  parents: string[];
-  lane: number;
-  passing_lanes: number[];
-  merging_lanes: number[];
-  forking_off_lanes: number[];
-  child_count: number;
-  references: GitReference[];
-};
+
+/** They have a row of the history, and a lane of its graph. */
+const hasChanges = ({ staged, unstaged }: RepositoryStatus) => staged.length + unstaged.length > 0;
 
 type CommitPage = Pick<RepositorySummary, "commits" | "has_more_commits" | "next_skip" | "graph_state">;
 
-const GRAPH_LANE_WIDTH = 18;
-const COMMIT_ROW_HEIGHT = { spaced: 50, compact: 40 };
 /** To show a commit, all those before it are loaded: up to this many, as in lib.rs. */
 const MAX_LISTED_COMMITS = 20_000;
-const byName = new Intl.Collator(undefined, { sensitivity: "base" });
-
-function referenceKey(reference: GitReference) {
-  return `${reference.kind}:${reference.name}`;
-}
-
-function CommitGraph({ commit, stash, colors, height }: { commit: Commit; stash: boolean; colors: string[]; height: number }) {
-  const laneX = (lane: number) => GRAPH_LANE_WIDTH * (lane + 1);
-  const centerY = height / 2;
-  const color = (lane: number) => colors[lane % colors.length];
-
-  return (
-    <svg className="commit-graph" aria-hidden="true">
-      {commit.child_count > 0 && (
-        <line x1={laneX(commit.lane)} y1="0" x2={laneX(commit.lane)} y2={centerY} stroke={color(commit.lane)} />
-      )}
-      {commit.passing_lanes.map((lane) => (
-        <line key={`pass-${lane}`} x1={laneX(lane)} y1="0" x2={laneX(lane)} y2={height} stroke={color(lane)} />
-      ))}
-      {commit.parents.length > 0 && (
-        <line x1={laneX(commit.lane)} y1={centerY} x2={laneX(commit.lane)} y2={height} stroke={color(commit.lane)} />
-      )}
-      {commit.forking_off_lanes.map((lane) => (
-        <path
-          key={`fork-${lane}`}
-          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY - 14}, ${laneX(lane)} 14, ${laneX(lane)} 0`}
-          stroke={color(lane)}
-        />
-      ))}
-      {commit.merging_lanes.map((lane) => (
-        <path
-          key={`merge-${lane}`}
-          d={`M ${laneX(commit.lane)} ${centerY} C ${laneX(commit.lane)} ${centerY + 14}, ${laneX(lane)} ${height - 14}, ${laneX(lane)} ${height}`}
-          stroke={color(lane)}
-        />
-      ))}
-      {commit.parents.length > 1 ? (
-        <rect x={laneX(commit.lane) - 5} y={centerY - 5} width="10" height="10" rx="3" fill={color(commit.lane)} />
-      ) : stash ? (
-        <circle className="graph-stash" cx={laneX(commit.lane)} cy={centerY} r="4" stroke={color(commit.lane)} />
-      ) : (
-        <circle cx={laneX(commit.lane)} cy={centerY} r="5" fill={color(commit.lane)} />
-      )}
-    </svg>
-  );
-}
-
-/** Drawn again only when something in it changes: otherwise each letter typed anywhere draws all the commits loaded. */
-const CommitRow = memo(function CommitRow({ commit, className, selected, stash, colors, onSelect }: { commit: Commit; className: string; selected: boolean; stash: boolean; colors: string[]; onSelect: (id: string) => void }) {
-  const settings = useSettings();
-  return (
-    <li id={`history-commit-${commit.id}`} aria-current={selected ? "true" : undefined} className={className || undefined}>
-      <CommitGraph commit={commit} stash={stash} colors={colors} height={COMMIT_ROW_HEIGHT[settings.lines_height]} />
-      <code>{commit.id.slice(0, 7)}</code>
-      <span className="commit-refs">
-        {stash && <span className="ref-chip ref-stash">stash</span>}
-        {commitLabels(commit.references, settings.merge_tracked_branches_in_log).map((reference) => (
-          <span
-            className={`ref-chip ref-${reference.kind}${reference.followed ? " row-tip" : ""}`}
-            data-reference={referenceKey(reference)}
-            title={reference.followed ? `${reference.name} is up to date with ${reference.upstream}` : undefined}
-            onClick={reference.followed ? () => onSelect(commit.id) : undefined}
-            key={`${reference.kind}-${reference.name}`}
-          >
-            {reference.name}
-            {reference.followed && (
-              <svg role="img" aria-label={`and ${reference.upstream}`} viewBox="0 0 24 24" width="11" height="11" fill="currentColor">
-                <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4a7.5 7.5 0 0 0-6.65 4.04A6 6 0 0 0 6 20h13a5 5 0 0 0 .35-9.96" />
-              </svg>
-            )}
-          </span>
-        ))}
-      </span>
-      <button type="button" className="commit-subject commit-target-button" aria-pressed={selected} onClick={() => onSelect(commit.id)}>{commit.subject}</button>
-      <span className="commit-meta">{commit.author} · <RowDay date={commit.date} onPress={() => onSelect(commit.id)} /></span>
-    </li>
-  );
-});
 
 /** What each action on whole files runs, the list the files come from, the one an open diff follows them to, its words. */
 const FILE_ACTIONS = {
@@ -317,10 +229,8 @@ const STASH_WORDS = {
 type FileOfCommit = { path: string; pathBytes: number[]; commitId: string | null };
 
 const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
-/** Where the focus goes once the remotes have changed: the title of the section when it is folded. */
-function remotesButton() {
-  return document.querySelector<HTMLElement>("#remote-add") ?? document.querySelector<HTMLElement>(".remotes-group .reference-title");
-}
+/** Where the focus goes once the remotes have changed. */
+const remotesButton = () => document.getElementById("remote-add");
 
 const RECENT_REPOSITORIES_KEY = "gitmiro.recentRepositories";
 const held = trackHold(window);
@@ -373,7 +283,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   setRecentRepositories: (change: (paths: string[]) => string[]) => void;
   tabs: TabHost;
 }) {
-  const { settings, theme, follow } = useWindowSettings();
+  const { settings, follow } = useWindowSettings();
   const [repository, setRepository] = useState<RepositorySummary | null>(null);
   const [starting, setStarting] = useState(start !== null);
   const [recentFilter, setRecentFilter] = useState("");
@@ -382,6 +292,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [revealError, setRevealError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const [historyFilter, setHistoryFilter] = useState("");
+  const [otherFilters, setOtherFilters] = useState<Omit<HistoryFilter, "tip">>({});
   // The commit whose details replace the local changes, also the default target of a new tag; then its file being read.
   const [historyTargetCommit, setHistoryTargetCommit] = useState<string | null>(null);
   const [commitFile, setCommitFile] = useState<ChangedFile | null>(null);
@@ -487,7 +398,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // remote or fetch dialog, and the running or last fetch (one at a time, kept across views until dismissed).
   const [remotes, setRemotes] = useState<Remotes | null>(null);
   const [remotesError, setRemotesError] = useState<string | null>(null);
-  const [selectedRemote, setSelectedRemote] = useState<string | null>(null);
   const [remotePrompt, setRemotePrompt] = useState<RemotePrompt | null>(null);
   const [fetchPrompt, setFetchPrompt] = useState<FetchPrompt | null>(null);
   const [fetchRun, setFetchRun] = useState<FetchRun | null>(null);
@@ -1236,7 +1146,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // a stash or a remote, or started, moved or ended an operation.
   function outdated(shown: RepositorySummary, status: RepositoryStatus) {
     const read = readStatusRef.current;
-    return headMoved(shown, status.head) || !read || operationKey(read.operation) !== operationKey(status.operation) || read.refs !== status.refs;
+    return headMoved(shown, status.head) || !read || operationKey(read.operation) !== operationKey(status.operation) || read.refs !== status.refs
+      // The graph keeps a lane for the local changes, down to the last commit of the branch when it is not the first one.
+      || (shown.commits[0]?.id !== shown.history_head && hasChanges(read) !== hasChanges(status));
   }
 
   // Shows what was read again without an action of the user: the rows in sight and the focus stay where they are.
@@ -1336,8 +1248,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     }
     setActivity(typeof done === "string" ? done : mutation.done);
     setRemotePrompt(null);
-    if (prompt.action === "add") setSelectedRemote(String(mutation.args.name));
-    if (prompt.action === "remove") setSelectedRemote(null);
     const opener = remoteOpenerRef.current;
     focusTargetRef.current = () => [opener, remotesButton()]
       .find((element) => element?.isConnected && !element.matches(":disabled"));
@@ -1500,8 +1410,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const branchesOf = (remote: Remote) => remoteReferences
     .filter(({ name }) => ownsRef(remote, `refs/remotes/${name}`) && holds(name.slice(remote.name.length + 1), refFilter));
 
-  // A sidebar reference: a click filters the history, the selected branch shows its details and actions.
-  function referenceItem(reference: GitReference) {
+  /** A sidebar reference: a click filters the history, its menu has its actions. `prefix`: what the row above it already says. */
+  function referenceItem(reference: GitReference, prefix = "") {
     const key = referenceKey(reference);
     const branch = branchByKey.get(key);
     // A double click opens the switch (or create-from-remote) confirmation; a click only filters.
@@ -1511,6 +1421,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         <button
           className={["reference-item", key === historyFilter && "reference-item-selected", branch?.current && "reference-item-current"].filter(Boolean).join(" ")}
           aria-pressed={key === historyFilter}
+          title={branch ? branchText(branch) : reference.name}
           onClick={() => setHistoryFilter(historyFilter === key ? "" : key)}
           onDoubleClick={(event) => {
             setHistoryFilter(key);
@@ -1519,19 +1430,16 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             }
           }}
         >
-          <span className="reference-dot" aria-hidden="true" />
-          <span className="reference-name">{reference.name}</span>
-          {branch && branchBadges(branch).map((badge) => <span className="branch-badge" key={badge}>{badge}</span>)}
+          <Icon name="branch" size={14} />
+          <span className="reference-name">
+            {prefix && <span className="visually-hidden">{prefix}</span>}
+            {reference.name.slice(prefix.length)}
+          </span>
+          {branch && branchBadges(branch).map((badge) => (
+            <span className={badge === "current" ? "branch-badge branch-badge-current" : "branch-badge"} key={badge}>{badge}</span>
+          ))}
+          {branch?.current && trackingState(branch) === "none" && !!remotes?.remotes.length && <span className="branch-badge">no upstream</span>}
         </button>
-        {key === historyFilter && branch && branches && (
-          <BranchDetails
-            branch={branch}
-            head={branches.head}
-            busy={branchBusy}
-            fetching={fetching}
-            onAction={(action, event) => openBranchDialog(action, branch, event.currentTarget)}
-          />
-        )}
       </li>
     );
   }
@@ -1561,10 +1469,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     (reference) => referenceKey(reference) === historyFilter,
   );
   const selectedHistoryCommit = repository?.commits.find((commit) => commit.id === historyTargetCommit) ?? null;
-  const reachableCommits = useMemo(() => {
-    if (!repository || !historyFilter || !branchReference) return null;
-    return reachableCommitIds(repository.commits, branchReference.id);
-  }, [repository?.commits, branchReference, historyFilter]);
+  const shownCommits = useMemo(() => repository && keptCommits(repository.commits, { tip: branchReference?.id, ...otherFilters }),
+    [repository?.commits, branchReference, otherFilters]);
 
   // When the commit is selected, when older commits bring its row, and when the history comes back after one of its diffs;
   // not when more commits load below it, which would pull the list back while the user scrolls.
@@ -1647,7 +1553,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   function openMenu(event: MouseEvent, label: string, groups: MenuGroups) {
     event.preventDefault();
     event.stopPropagation(); // the branches of a remote are in its row
-    (event.target as Element).closest("li")?.querySelector("button")?.focus({ preventScroll: true });
+    const pressed = event.target as Element;
+    (pressed.closest("li")?.querySelector("button") ?? pressed.closest("button"))?.focus({ preventScroll: true });
     if (groups.flat().some(Boolean)) setMenu({ label, groups, x: event.clientX, y: event.clientY });
   }
 
@@ -1717,11 +1624,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     });
   }
 
-  const actionsOfRemote = (remote: Remote) =>
-    remoteActions(remote, fetching, (action, opener) => openRemoteDialog(action, remote.name, opener), (opener) => openFetchDialog(remote.name, opener));
-
   function remoteMenu(remote: Remote): MenuGroups {
-    const [fetch, edit, remove] = actionsOfRemote(remote).map((action) => ({ ...action, blocked: action.blocked ?? branchBusy }));
+    const [fetch, edit, remove] = remoteActions(remote, fetching, (action, opener) => openRemoteDialog(action, remote.name, opener), (opener) => openFetchDialog(remote.name, opener))
+      .map((action) => ({ ...action, blocked: action.blocked ?? branchBusy }));
     return [[{ ...edit, icon: "edit" }, { ...remove, icon: "delete", danger: true }], [fetch]];
   }
 
@@ -1729,6 +1634,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     { label: "Apply", icon: "apply_stash", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("apply", opener, stash) },
     { label: "Pop", icon: "apply_stash", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, stash) },
     { label: "Delete…", icon: "delete", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, stash) },
+  ]];
+
+  const changesMenu = (): MenuGroups => [[
+    { label: "Stash all changes", icon: "stash", ...commands.stash },
+    { label: "Stash with message…", icon: "message", blocked: nothingToStash ?? branchBusy, run: (opener) => openStashDialog(opener) },
   ]];
 
   /** Nothing until the branches or the tags are read. */
@@ -1776,8 +1686,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const row = (event.target as Element).closest("li");
     const commit = repository?.commits.find(({ id }) => row?.id === `history-commit-${id}`);
     if (!repository || !commit) return;
-    // The button of a commit covers its whole row, the names of the branches too.
-    const chip = document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.matches("[data-reference]"));
+    // The button of a commit covers its whole row, the names of the branches too. The keyboard, which has no button, is on the commit.
+    const chip = event.button < 0 ? undefined : document.elementsFromPoint(event.clientX, event.clientY).find((element) => element.matches("[data-reference]"));
     const reference = commit.references.find((reference) => referenceKey(reference) === chip?.getAttribute("data-reference"));
     const stash = stashes.find(({ id }) => id === commit.id);
     if (reference) openMenu(event, reference.name, referenceMenu(reference));
@@ -1983,6 +1893,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     selectCommit(id);
     setActivity({ quiet: `Showing commit ${id.slice(0, 7)}` });
   }, []);
+
+  function showChanges() {
+    selectCommit(null);
+    setActivity({ quiet: "Showing the local changes" });
+  }
 
   function backToHistory() {
     const selection = selectedDiffRef.current;
@@ -2369,40 +2284,24 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           >
             <aside className="reference-sidebar" aria-label="Repository references">
               <div className="reference-filter">
-                <input
-                  id="reference-filter"
-                  type="search"
-                  aria-label="Filter refs"
-                  placeholder="Filter refs"
-                  value={refFilter}
-                  onChange={(event) => setRefFilter(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Escape") return;
-                    event.stopPropagation(); // the page would close the diff or the commit as well
-                    setRefFilter("");
-                    event.currentTarget.blur();
-                  }}
-                />
+                <label className="search-field">
+                  <Icon name="search" size={14} />
+                  <input
+                    id="reference-filter"
+                    type="search"
+                    aria-label="Filter refs"
+                    placeholder="Filter refs"
+                    value={refFilter}
+                    onChange={(event) => setRefFilter(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape") return;
+                      event.stopPropagation(); // the page would close the diff or the commit as well
+                      setRefFilter("");
+                      event.currentTarget.blur();
+                    }}
+                  />
+                </label>
               </div>
-              <section className="reference-group branch-head" aria-label="HEAD">
-                <h2>HEAD</h2>
-                {branches ? <p>{headText(branches.head)}</p> : !branchesError && <p className="muted">Reading the branches…</p>}
-                {branchesError && <>
-                  <p className="error-message" role="alert">Could not read the branches: {branchesError}</p>
-                  <button className="status-action" type="button" onClick={() => void loadBranches(repository.path)}>Reload branches</button>
-                </>}
-                {branches && (
-                  <button
-                    className="status-action"
-                    type="button"
-                    title={actionBlocker("create", null, branches.head) ?? undefined}
-                    disabled={branchBusy || actionBlocker("create", null, branches.head) !== null}
-                    onClick={(event) => openBranchDialog("create", null, event.currentTarget)}
-                  >
-                    New branch…
-                  </button>
-                )}
-              </section>
               <SyncActions
                 ref={syncRef}
                 path={repository.path}
@@ -2412,10 +2311,25 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 locked={opening || changingStatus || committing || !shown}
                 onNetwork={syncNetwork}
                 onFinished={syncFinished}
-                onPull={(branch, opener) => openBranchDialog("pull", branch, opener)}
               />
-              <Section label="Local branches" count={localReferences.length}>
-                <ul>{localReferences.map(referenceItem)}</ul>
+              <Section
+                className="branches-group"
+                label="Local branches"
+                count={localReferences.length}
+                action={{ label: "New branch…", title: withShortcut("Create a new branch", "branch"), ...commands.branch }}
+                always={
+                  <div className="branch-head">
+                    {/* The row of the current branch says it; there is none when HEAD is detached, or without any commit. */}
+                    {branches ? <p className={branches.head.state === "attached" ? "visually-hidden" : "muted"}>{headText(branches.head)}</p>
+                      : !branchesError && <p className="visually-hidden">Reading the branches…</p>}
+                    {branchesError && <>
+                      <p className="error-message" role="alert">Could not read the branches: {branchesError}</p>
+                      <button className="status-action" type="button" onClick={() => void loadBranches(repository.path)}>Reload branches</button>
+                    </>}
+                  </div>
+                }
+              >
+                <ul>{localReferences.map((reference) => referenceItem(reference))}</ul>
               </Section>
               <Section
                 className="remotes-group"
@@ -2423,6 +2337,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 // The filter keeps branches, which do not show as long as this is folded.
                 count={refFilter.trim() ? orphanReferences.length + (remotes?.remotes ?? []).flatMap(branchesOf).length : remotes?.remotes.length}
                 folded
+                action={{ id: "remote-add", label: "Add remote…", blocked: fetching ? FETCH_RUNNING : branchBusy || !remotes, run: (opener) => openRemoteDialog("add", null, opener) }}
                 always={<>
                   {fetchRun?.path === repository.path && (
                     <FetchPanel
@@ -2441,76 +2356,24 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   </>}
                 </>}
               >
-                <div className="branch-actions">
-                  <button
-                    id="remote-add"
-                    className="status-action"
-                    type="button"
-                    title={fetching ? FETCH_RUNNING : undefined}
-                    disabled={branchBusy || fetching || !remotes}
-                    onClick={(event) => openRemoteDialog("add", null, event.currentTarget)}
-                  >
-                    Add remote…
-                  </button>
-                  <button
-                    className="status-action"
-                    type="button"
-                    title={fetching ? FETCH_RUNNING : undefined}
-                    disabled={branchBusy || fetching || !remotes?.remotes.length}
-                    onClick={(event) => openFetchDialog(null, event.currentTarget)}
-                  >
-                    Fetch all…
-                  </button>
-                  <button
-                    className="status-action"
-                    type="button"
-                    title={fetching ? FETCH_RUNNING : "Fetch, then delete the local branches whose remote branch is gone"}
-                    disabled={branchBusy || fetching || !remotes?.remotes.length}
-                    onClick={(event) => void pruneBranches(event.currentTarget)}
-                  >
-                    Prune…
-                  </button>
-                  <button
-                    className="status-action"
-                    type="button"
-                    onClick={() => {
-                      void loadRemotes(repository.path);
-                      void loadBranches(repository.path);
-                    }}
-                  >
-                    Reload
-                  </button>
-                </div>
                 {!remotes && !remotesError && <p className="muted">Reading the remotes…</p>}
-                {remotes && !remotes.remotes.length && <p className="muted">No remote. Add one to fetch from it.</p>}
+                {remotes && !remotes.remotes.length && <p className="visually-hidden">No remote. Add one to fetch from it.</p>}
                 <ul>
                   {remotes?.remotes.map((remote) => (
                     <li key={remote.name} onContextMenu={(event) => openMenu(event, remote.name, remoteMenu(remote))}>
-                      <div className="reference-row">
-                        <button
-                          className={remote.name === selectedRemote ? "reference-item reference-item-selected" : "reference-item"}
-                          aria-expanded={remote.name === selectedRemote}
-                          onClick={() => setSelectedRemote(selectedRemote === remote.name ? null : remote.name)}
-                        >
-                          <span className="reference-name remote-name">{remote.name}</span>
-                          {remoteBadges(remote).map((badge) => <span className="branch-badge" key={badge}>{badge}</span>)}
-                        </button>
-                        <button
-                          className="reference-fold"
-                          type="button"
-                          aria-label={`Branches of ${remote.name}`}
-                          aria-expanded={!foldedRemotes.includes(remote.name)}
-                          onClick={() => setFoldedRemotes((folded) => folded.includes(remote.name) ? folded.filter((name) => name !== remote.name) : [...folded, remote.name])}
-                        >
-                          <Chevron open={!foldedRemotes.includes(remote.name)} />
-                        </button>
-                      </div>
-                      {remote.name === selectedRemote && (
-                        <RemoteDetails remote={remote} busy={branchBusy} actions={actionsOfRemote(remote)} />
-                      )}
+                      <button
+                        className="reference-item"
+                        aria-expanded={!foldedRemotes.includes(remote.name)}
+                        title={remoteText(remote)}
+                        onClick={() => setFoldedRemotes((folded) => folded.includes(remote.name) ? folded.filter((name) => name !== remote.name) : [...folded, remote.name])}
+                      >
+                        <Icon name="cloud" size={14} />
+                        <span className="reference-name remote-name">{remote.name}</span>
+                        {remoteBadges(remote).map((badge) => <span className="branch-badge" key={badge}>{badge}</span>)}
+                      </button>
                       {!foldedRemotes.includes(remote.name) && (
                         <ul className="remote-branches">
-                          {branchesOf(remote).map(referenceItem)}
+                          {branchesOf(remote).map((reference) => referenceItem(reference, `${remote.name}/`))}
                         </ul>
                       )}
                     </li>
@@ -2518,7 +2381,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 </ul>
                 {orphanReferences.length > 0 && <>
                   {remotes && <p className="muted">Remote-tracking branches of no listed remote:</p>}
-                  <ul>{orphanReferences.map(referenceItem)}</ul>
+                  <ul>{orphanReferences.map((reference) => referenceItem(reference))}</ul>
                 </>}
               </Section>
               <TagActions
@@ -2527,12 +2390,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 onCopy={(name) => void copy(name)}
                 path={repository.path}
                 filter={refFilter}
-                target={(!selectedStash && historyTargetCommit) || repository.history_head || ""}
                 refreshKey={repository.history_refs.references.filter((reference) => reference.kind === "tag").map((reference) => `${reference.name}:${reference.id}`).join("\n")}
                 selectedCommit={selectedHistoryCommit}
                 busy={branchBusy || fetching}
                 onNavigate={(_refname, commitId) => {
                   setHistoryFilter("");
+                  setOtherFilters({});
                   selectCommit(commitId);
                   if (repository.commits.some((commit) => commit.id === commitId)) {
                     setActivity({ quiet: `Showing tag target commit ${commitId}` });
@@ -2551,13 +2414,10 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 stashes={stashes}
                 filter={refFilter}
                 selected={selectedStash}
-                busy={branchBusy}
-                blocked={nothingToStash}
                 onSelect={(stash) => {
                   selectCommit(stash?.id ?? null);
                   setActivity(stash ? { quiet: `Showing stash ${stash.message}` } : "");
                 }}
-                onStash={openStashDialog}
                 onMenu={(event, stash) => openMenu(event, stash.message, stashMenu(stash))}
               />
               <SubmoduleActions
@@ -2576,6 +2436,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 onFocus={(target) => { focusTargetRef.current = target; }}
                 onOpen={openSubmodule}
                 onMenu={openMenu}
+                onMenuUnder={openMenuUnder}
               />
             </aside>
             <PaneEdge side="left" widths={paneWidths} setWidths={setPaneWidths} />
@@ -2726,44 +2587,32 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   )}
                 </div>
               ) : (
-                <>
-                  <div className="commit-history-heading">
-                    <h2>Commit history</h2>
-                    <HistorySearch search={search} subject={repository.commits.find(({ id }) => id === search.search?.results[search.search.current]?.id)?.subject} />
-                  </div>
-                  {repository.commits.length ? (
-                    <div className="commit-history" onScroll={(event) => {
-                      // The list scrolls here, not the window. After a failed page the button retries.
-                      if (!loadMoreFailedRef.current && isNearEnd(event.currentTarget)) void loadMoreCommits();
-                    }} style={{ "--graph-width": `${Math.max(40, repository.commits.reduce((widest, { lane }) => Math.max(widest, lane), 0) * GRAPH_LANE_WIDTH + 36)}px`, "--commit-row": `${COMMIT_ROW_HEIGHT[settings.lines_height]}px` } as CSSProperties}>
-                      <ol className="commit-list" onContextMenu={openHistoryMenu}>
-                        {repository.commits.map((commit) => (
-                          <CommitRow
-                            commit={commit}
-                            className={[reachableCommits && !reachableCommits.has(commit.id) ? "commit-dimmed" : "", search.mark(commit.id), historyTargetCommit === commit.id ? "commit-selected" : ""].filter(Boolean).join(" ")}
-                            selected={historyTargetCommit === commit.id}
-                            stash={stashIds.has(commit.id)}
-                            colors={theme.graphColors}
-                            onSelect={showCommit}
-                            key={commit.id}
-                          />
-                        ))}
-                      </ol>
-                    </div>
-                  ) : <p className="muted">No commits yet.</p>}
-                  {repository.has_more_commits && (
-                    <button
-                      className="button button-secondary load-more"
-                      onClick={() => {
-                        loadMoreFailedRef.current = false;
-                        void loadMoreCommits();
-                      }}
-                      disabled={loadingMore}
-                    >
-                      {loadingMore ? "Loading…" : "Load older commits"}
-                    </button>
-                  )}
-                </>
+                <CommitHistory
+                  repository={repository}
+                  selected={historyTargetCommit}
+                  stashes={stashIds}
+                  kept={shownCommits}
+                  filters={{ branch: branchReference, ...otherFilters }}
+                  onFilter={(change) => {
+                    if ("branch" in change) setHistoryFilter(change.branch ? referenceKey(change.branch) : "");
+                    else setOtherFilters((filters) => ({ ...filters, ...change }));
+                  }}
+                  search={search}
+                  widths={paneWidths}
+                  setWidths={setPaneWidths}
+                  loadingMore={loadingMore}
+                  onSelect={showCommit}
+                  onChanges={showChanges}
+                  onMenu={openHistoryMenu}
+                  onChangesMenu={(event) => openMenu(event, "Uncommitted changes", changesMenu())}
+                  onMenuUnder={openMenuUnder}
+                  // After a failed page the button retries: scrolling must not hammer Git.
+                  onEnd={() => { if (!loadMoreFailedRef.current) void loadMoreCommits(); }}
+                  onMore={() => {
+                    loadMoreFailedRef.current = false;
+                    void loadMoreCommits();
+                  }}
+                />
               )}
               {blamed && (
                 <BlameView

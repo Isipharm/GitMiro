@@ -101,7 +101,7 @@ async function interfaceGroup() {
   const system = (date, options) => plain(new Intl.DateTimeFormat(region, options).format(date));
   const day = (subject) => ev(`return ${row(subject)}.querySelector('.commit-meta .row-tip').textContent`).then(plain);
   const tip = (subject) => ev(`return ${row(subject)}.querySelector('.commit-meta .row-tip').title`).then(plain);
-  const labels = () => ev(`return [...${row("Today's")}.querySelectorAll('.ref-chip')].map((e)=>e.textContent.trim()+(e.querySelector('svg')?'+'+e.title:'')).join()`);
+  const labels = () => ev(`return [...${row("Today's")}.querySelectorAll('.ref-chip')].map((e)=>e.textContent.trim()+(e.querySelector('[role=img]')?'+'+e.title:'')).join()`);
   check("the history says the days as the system does", await day("Old") === system(old, { dateStyle: "medium" }), await day("Old"));
   check("Today and Yesterday", await day("Today's") === "Today" && await day("Yesterday's") === "Yesterday");
   check("the whole date is a tooltip", await tip("Today's") === `${system(now, { dateStyle: "medium" })} ${system(now, { timeStyle: "short" })}`, await tip("Today's"));
@@ -121,10 +121,10 @@ async function interfaceGroup() {
   check("the staged changes come first", await order() === "Staged changes,Unstaged changes");
   await openSettings("Appearance"); await set("lines_height", "compact"); await page("Layout"); await set("swap_status_panes", true); await set("merge_tracked_branches_in_log", false);
   await page("Date/Time"); await set("date_format_use_default", false); await type("date_format_custom_format", "yyyy-MM-dd"); await set("date_format_is_24h", false); await set("date_format_use_relative", false);
-  check("nothing but a theme changes before Save", await height(".commit-graph") === 50 && await day("Today's") === "Today");
+  check("nothing but a theme changes before Save", await height(".commit-graph") === 40 && await day("Today's") === "Today");
   await save();
   const compact = [await height(".commit-list li"), await height(".commit-graph"), await height(".reference-item"), await height(".status-pane li")];
-  check("the compact rows are lower, and the graph follows", compact.every((size, index) => size < spaced[index]) && compact[1] === 40 && compact[0] >= 40, `${spaced} -> ${compact}`);
+  check("the compact rows are lower, and the graph follows", compact.every((size, index) => size < spaced[index]) && compact[1] === 34 && compact[0] >= 34, `${spaced} -> ${compact}`);
   check("the unstaged changes come first", await order() === "Unstaged changes,Staged changes");
   check("each branch has its label", await labels() === "main,origin/main,topic,v1", await labels());
   check("the dates have the format that was asked for", await day("Old") === "2026-03-05" && await tip("Old") === "2026-03-05 02:07 PM" && /^\d{4}-\d\d-\d\d$/.test(await day("Today's")), await tip("Old"));
@@ -186,7 +186,7 @@ async function avatarsGroup() {
 async function gitGroup() {
   const { repo } = withRemote({ "f.txt": "one\n", "g.txt": "g\n" });
   git(repo, "switch", "-qc", "topic"); commit(repo, "Theirs", { "t.txt": "t\n" }); git(repo, "switch", "-q", "main"); write(repo, "g.txt", "changed\n");
-  const checked = (label) => ev(`return ${box(label)}?.checked`), MERGE = button(".branch-details", "Merge into current…"), PUSH = button(".sync-group", "Push…");
+  const checked = (label) => ev(`return ${box(label)}?.checked`), MERGE = "Merge into current…", PUSH = button(".toolbar", "Push");
   await openRepository(repo); await askBranch("topic", MERGE, "Merge");
   check("a merge proposes a fast-forward and to put the changes aside", await checked("Fast-forward") === true && await checked("autostash") === true); await escape();
   await clickOn(PUSH); check("a push is a normal one", await wait(`document.querySelector('${DIALOG} h2')?.innerText==='Push branch'`)); await escape();
@@ -198,7 +198,7 @@ async function gitGroup() {
   check("then what the settings say", await checked("Fast-forward") === false && await checked("autostash") === false); await shot("merge");
   await click(button(DIALOG, "Merge")); await closed();
   check("which is what the merge does", last(repo) === "Merge branch 'topic' into main < Base < Theirs" && content(repo, "g.txt") === "changed\n", last(repo));
-  await clickOn(button(".sync-group", "Pull…")); await wait(box("Pull with rebase"));
+  await clickOn(button(".toolbar", "Pull")); await wait(box("Pull with rebase"));
   check("a pull proposes the rebase", await checked("Pull with rebase") === true && await checked("autostash") === false); await escape();
   await clickOn(PUSH); await wait(`document.querySelector('${DIALOG} h2')`);
   check("a push is a force-with-lease", await text(`${DIALOG} h2`) === "Force push with lease", await text(`${DIALOG} h2`));
@@ -262,7 +262,7 @@ async function networkGroup() {
   const ASK = "dialog[aria-labelledby=credential-title]";
   const question = async () => { if (!await wait(`document.querySelector('${ASK}:not([data-seen])')`)) throw Error(`no question; ${await text("dialog[open]") || await text(".fetch-panel")}`); return flat(await ev(`const dialog=document.querySelector('${ASK}');dialog.dataset.seen='';return dialog.innerText`)); };
   const say = async (value) => { await cdp("Input.insertText", { text: value }); await key("Enter", "Enter", 13, { text: "\r" }); };
-  const SUMMARY = "document.getElementById('fetch-summary')", start = async () => { await clickOn(button(".remotes-group > .branch-actions", "Fetch all…")); await clickOn(button(DIALOG, "Fetch")); await wait(`!${SUMMARY}`); };
+  const SUMMARY = "document.getElementById('fetch-summary')", start = async () => { await clickOn(button(".toolbar", "Fetch")); await clickOn(button(DIALOG, "Fetch")); await wait(`!${SUMMARY}`); };
   const fetched = async () => { await wait(SUMMARY); return flat(await text(".fetch-panel")); };
   const has = (commit) => git(repo, "rev-parse", "origin/main") === commit;
   const asks = (proxy) => `Sign in to the proxy The proxy of the settings asks for a user name and a password: ${proxy} User name Password Cancel Continue`;

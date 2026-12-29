@@ -4,6 +4,7 @@ import type { MenuGroups } from "./menus";
 import { type CheckoutPreparation, checkoutConfirmable, checkoutHeadLabel, deleteSnapshotMatches } from "./tag-actions";
 import { holds } from "./changed-files";
 import { DialogHeader } from "./DialogHeader";
+import { Icon } from "./icons";
 import { useDates } from "./SettingsProvider";
 import { Section } from "./SidePanel";
 import { TagPublish } from "./TagPublish";
@@ -24,10 +25,9 @@ export type TagHandle = {
   /** That of a tag; empty until the tags are read. */
   menu: (name: string) => MenuGroups;
 };
-/** `target`: the commit a new tag starts from. */
 type Props = { ref: Ref<TagHandle>; onMenu: (event: MouseEvent, label: string, groups: MenuGroups) => void; onCopy: (name: string) => void; path: string;
   /** Of the side panel. */
-  filter: string; target: string; refreshKey: string; selectedCommit: { id: string; subject: string; author: string; date: string } | null; busy: boolean; onNavigate: (refname: string, commitId: string) => void; onChanged: () => void;
+  filter: string; refreshKey: string; selectedCommit: { id: string; subject: string; author: string; date: string } | null; busy: boolean; onNavigate: (refname: string, commitId: string) => void; onChanged: () => void;
   /** Runs the confirmed detached checkout and refreshes the repository; resolves to the error, if any. */
   onCheckout: (preparation: CheckoutPreparation) => Promise<string | null>;
   /** GM-103 publication: remote names and the token of the remote list they come from; the sync network callbacks. */
@@ -35,14 +35,14 @@ type Props = { ref: Ref<TagHandle>; onMenu: (event: MouseEvent, label: string, g
 
 const NO_COMMIT = "This tag does not resolve to a commit";
 
-export function TagActions({ ref, onMenu, onCopy, path, filter, target, refreshKey, selectedCommit, busy, onNavigate, onChanged, onCheckout, remotes, remotesToken, onNetwork, onFinished }: Props) {
+export function TagActions({ ref, onMenu, onCopy, path, filter, refreshKey, selectedCommit, busy, onNavigate, onChanged, onCheckout, remotes, remotesToken, onNetwork, onFinished }: Props) {
   const write = useDates();
   const [list, setList] = useState<TagList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [selected, setSelected] = useState<Tag | null>(null);
   const [name, setName] = useState("");
-  const [commitId, setCommitId] = useState(target);
+  const [commitId, setCommitId] = useState("");
   const [mode, setMode] = useState<TagMode>("lightweight");
   const [message, setMessage] = useState("");
   const [sign, setSign] = useState(false);
@@ -186,7 +186,10 @@ export function TagActions({ ref, onMenu, onCopy, path, filter, target, refreshK
   const kept = list?.tags.filter((tag) => holds(tag.name ?? "", filter)) ?? [];
   const always = <>
     {notice && <p className="muted" role="status">{notice}</p>}
-    {error && !createOpen && !selected && <p className="error-message" role="alert">{error}</p>}
+    {error && !createOpen && !selected && <>
+      <p className="error-message" role="alert">{error}</p>
+      <button className="status-action" type="button" onClick={() => void reload()}>Reload tags</button>
+    </>}
     {checkoutFailure && !selected && <p className="error-message" role="alert">{checkoutFailure}</p>}
     <dialog ref={createDialog} className="dialog branch-dialog" aria-labelledby="tag-create-title" onCancel={(e) => { e.preventDefault(); if (!working) closeCreate(); }}>
       <form method="dialog" onSubmit={(e) => { e.preventDefault(); void create(); }}>
@@ -232,15 +235,11 @@ export function TagActions({ ref, onMenu, onCopy, path, filter, target, refreshK
     </dialog>
   </>;
   return <Section className="tag-group" label="Tags" count={list ? kept.length : undefined} folded always={always}>
-    <div className="branch-actions">
-      <button className="status-action" type="button" disabled={busy || working} onClick={(e) => openCreate(target, e.currentTarget)}>New tag…</button>
-      <button className="status-action" type="button" disabled={working} onClick={() => void reload()}>Reload</button>
-    </div>
     {!list && !error && <p className="muted">Reading tags…</p>}
-    {list && list.tags.length === 0 && <p className="muted">No local tags.</p>}
+    {list && list.tags.length === 0 && <p className="visually-hidden">No local tags.</p>}
     <ul>{kept.map((tag, i) => <li key={tag.refname ?? `invalid-${i}`} onContextMenu={(event) => onMenu(event, tag.name ?? "Tag", menuOf(tag))}>
-      <button className="reference-item" type="button" onClick={(e) => show(tag, e.currentTarget)}>
-        <span className="reference-dot" aria-hidden="true" /><span className="reference-name">{tag.name ?? "Unrepresentable tag"}</span>
+      <button className="reference-item" type="button" title={tag.name ?? undefined} onClick={(e) => show(tag, e.currentTarget)}>
+        <Icon name="tag" size={14} /><span className="reference-name">{tag.name ?? "Unrepresentable tag"}</span>
       </button>
     </li>)}</ul>
   </Section>;

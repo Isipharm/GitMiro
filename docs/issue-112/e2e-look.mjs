@@ -25,7 +25,7 @@ async function menusGroup() {
   check("they are aligned, with an icon or not", await ev(`const lefts=[...${MENU}.querySelectorAll('button')].map((entry)=>{const range=document.createRange();range.selectNodeContents(entry.lastChild);return Math.round(range.getBoundingClientRect().left)});return new Set(lefts).size`) === 1);
   await shot("menu"); await key("Escape", "Escape", 27); await closed();
   await openMenu(branch("topic")); const ofBranch = await entries(); await key("Escape", "Escape", 27); await closed();
-  check("so do those for a branch", ofBranch === "*Switch to…, Merge into current…, Rebase current onto it…, *Rename…, Set upstream…, *Delete…, *Copy branch name", ofBranch);
+  check("so do those for a branch", ofBranch === "*Switch to…, *New branch from here…, Merge into current…, Rebase current onto it…, *Rename…, Set upstream…, *Delete…, *Copy branch name", ofBranch);
 }
 
 async function dialogsGroup() {

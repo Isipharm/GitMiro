@@ -57,7 +57,7 @@
 .welcome-links > button,
 .projects button,
 .reference-title,
-.reference-fold {
+.reference-add {
   border: 0;
   color: inherit;
   background: none;
@@ -206,6 +206,44 @@
 ::placeholder {
   color: var(--ink-muted);
   opacity: 1;
+}
+
+/* What filters or searches: an icon, the field, and the cross that empties it. */
+.search-field {
+  display: flex;
+  height: 34px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--ink-muted);
+  background: var(--surface-window);
+}
+
+.search-field:has(input:focus) {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: -1px;
+}
+
+.search-field input {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  outline: none;
+}
+
+.search-field ::-webkit-search-cancel-button {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  appearance: none;
+  background: var(--ink);
+  cursor: pointer;
+  mask: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>');
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* A box and its words. */

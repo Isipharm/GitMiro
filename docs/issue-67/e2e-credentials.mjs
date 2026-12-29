@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGitServer } from "../gm112/git-server.mjs";
-import { DIALOG, UNFOLD, askBranch, button, cdp, check, clickOn as click, commit, content, create, env, ev, flat, focusOn, git, gitConfig, head, id, key, main, openDialog, openRepository, press, quit, refusal, run, said, shot, sleep, state, text, type, wait, work, write } from "../gm112/harness.mjs";
+import { DIALOG, UNFOLD, askBranch, button, cdp, check, chooseOn, clickOn as click, commit, content, create, env, ev, flat, focusOn, git, gitConfig, head, id, key, main, openDialog, openRepository, press, quit, refusal, run, said, shot, sleep, state, text, type, wait, work, write } from "../gm112/harness.mjs";
 
 const WRONG = "wrong-7c2e", RIGHT = "right-4b1d é", NEWER = "newer-9f3a";
 const slashed = (path) => path.replaceAll("\\", "/");
@@ -36,7 +36,7 @@ const none = () => ev(`return !document.querySelector('${ASK}')`);
 async function say(...texts) {
   for (const value of texts) { await cdp("Input.insertText", { text: value }); await key("Enter", "Enter", 13, { text: "\r" }); }
 }
-const FETCH = button(".remotes-group > .branch-actions", "Fetch all…"), SUMMARY = "document.getElementById('fetch-summary')";
+const FETCH = button(".toolbar", "Fetch"), SUMMARY = "document.getElementById('fetch-summary')";
 const fetchAll = async () => { await ev(UNFOLD); await click(FETCH); await click(button(DIALOG, "Fetch")); await wait(`!${SUMMARY}`); };
 const fetched = async () => { await wait(SUMMARY); return flat(await text(".fetch-panel")); };
 const sign = async (message) => { await type("commit-message", message); await click(button(".commit-composer", "Commit staged changes")); };
@@ -115,7 +115,7 @@ async function httpGroup() {
   await shot("http-cancelled");
 
   push("Three", { "f.txt": "three\n" });
-  await click(button(".sync-group", "Pull…")); await click(button(DIALOG, "Pull branch"));
+  await click(button(".toolbar", "Pull")); await click(button(DIALOG, "Pull branch"));
   const pulled = await question();
   check("the refused one is forgotten: a pull asks as the first time", pulled === asks(host), pulled);
   await say("tester", NEWER); await answered();
@@ -173,7 +173,7 @@ async function pushGroup() {
   // What Git LFS does in this hook: it asks Git for a password, here told by its digest.
   write(repo, ".git/hooks/pre-push", `#!/bin/sh\ncat > /dev/null\nprintf 'protocol=http\\nhost=${new URL(url).host}\\n\\n' | git credential fill | sed -n 's/^password=//p' | sha256sum > "$(git rev-parse --absolute-git-dir)/lfs"\n`);
   await openRepository(repo);
-  await click(button(".sync-group", "Push…")); await click(button(DIALOG, "Prepare preview")); await click(button(DIALOG, "Observe remote…"));
+  await click(button(".toolbar", "Push")); await click(button(DIALOG, "Prepare preview")); await click(button(DIALOG, "Observe remote…"));
   const observed = await question();
   check("reading the remote before a push asks", observed === asks(host), observed);
   await shot("push"); await say("tester", RIGHT);
@@ -196,7 +196,7 @@ async function pushGroup() {
 
   git(bare, "branch", "old", "main"); git(repo, "update-ref", "refs/remotes/origin/old", "HEAD"); await openRepository(repo); door.password = NEWER;
   const erase = async () => { await click(`document.querySelector('${DIALOG} footer [type=submit]')`); return question(); };
-  await askBranch("origin/old", button(".branch-details", "Delete remote branch…"), "Delete remote branch");
+  await askBranch("origin/old", "Delete remote branch…", "Delete remote branch");
   const erased = await erase();
   check("the deletion of a remote branch asks", erased === asks(host, REFUSED), erased); await key("Escape", "Escape", 27);
   const kept = await refusal();
@@ -322,7 +322,7 @@ async function gpgGroup() {
 
 async function gpgMoreGroup() {
   const { repo, forget, asks } = await gpgProject();
-  await openRepository(repo); await askBranch("other", button(".branch-details", "Merge into current…"), "Merge"); await click(button(DIALOG, "Merge"));
+  await openRepository(repo); await askBranch("other", "Merge into current…", "Merge"); await click(button(DIALOG, "Merge"));
   check("a merge asks", await question() === asks); await say(RIGHT); await answered();
   check("and is signed", last(repo) === "Merge branch 'other' into main G", last(repo));
 
@@ -334,7 +334,7 @@ async function gpgMoreGroup() {
   await wait("document.querySelector('.operation-result')");
   check("which is signed", last(repo) === "Merge branch 'topic' G", last(repo));
 
-  forget(); await click(button(".tag-group", "New tag")); await wait(`document.querySelector('${DIALOG} #tag-create-title')`);
+  forget(); await chooseOn("document.querySelector('.commit-list .commit-subject')", "New tag…"); await wait(`document.querySelector('${DIALOG} #tag-create-title')`);
   await ev("document.querySelector('dialog[open] input[required]').focus()"); await cdp("Input.insertText", { text: "v1" });
   await ev(`const s=document.querySelector('${DIALOG} select');s.value='annotated';s.dispatchEvent(new Event('change',{bubbles:true}))`);
   await wait(`document.querySelector('${DIALOG} textarea')`); await ev(`document.querySelector('${DIALOG} textarea').focus()`); await cdp("Input.insertText", { text: "First" });

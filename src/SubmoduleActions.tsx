@@ -1,4 +1,4 @@
-// Issue #69: the submodules in the sidebar, what the selected one offers, and the dialogs that add or delete one.
+// Issue #69: the submodules in the sidebar, what the menu of each one offers, and the dialogs that add or delete one.
 import { invoke } from "@tauri-apps/api/core";
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { holds } from "./changed-files";
@@ -6,17 +6,19 @@ import { cloneFolderName } from "./clone";
 import { showModal, showOnCancel } from "./dialog";
 import { DialogHeader } from "./DialogHeader";
 import type { StatusEntry } from "./diff-selection";
+import { Icon } from "./icons";
 import type { MenuGroups } from "./menus";
-import { newOperationId, shortId } from "./remotes";
+import { newOperationId } from "./remotes";
 import { Section } from "./SidePanel";
 import {
   type Losses,
   type Submodule,
   type SubmoduleAction,
-  STATES,
+  LETTERS,
   lossesText,
   missing,
   submoduleStates,
+  submoduleText,
 } from "./submodules";
 
 /** The submodules of the repository at `path`, read again with each new `status`; null until they are. */
@@ -42,7 +44,7 @@ type Run = { text: string; cancelling: boolean };
 /** The sections above may push the panel out of sight. Stable, so React calls it only when the panel mounts. */
 const bringIntoView = (panel: HTMLElement | null) => panel?.scrollIntoView({ block: "nearest" });
 
-export function SubmoduleActions({ path, filter, submodules: { read, reload }, changes, busy, bring, onNetwork, onStep, onFinished, onFocus, onOpen, onMenu }: {
+export function SubmoduleActions({ path, filter, submodules: { read, reload }, changes, busy, bring, onNetwork, onStep, onFinished, onFocus, onOpen, onMenu, onMenuUnder }: {
   path: string;
   /** Of the side panel. */
   filter: string;
@@ -60,8 +62,8 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
   onFocus: (target: () => HTMLElement | null | undefined) => void;
   onOpen: (submodule: string) => void;
   onMenu: (event: MouseEvent, label: string, groups: MenuGroups) => void;
+  onMenuUnder: (button: HTMLElement, label: string, groups: MenuGroups) => void;
 }) {
-  const [selected, setSelected] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"add" | Submodule | null>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [failures, setFailures] = useState<string[]>([]);
@@ -97,7 +99,6 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
     onFocus(() => [
       document.querySelector<HTMLElement>("dialog[open] input, dialog[open] [data-cancel]"),
       opener.current,
-      document.querySelector<HTMLElement>("#submodules .reference-item-selected"),
       document.getElementById("submodule-add"),
     ].find((element) => element?.isConnected && !element.matches(":disabled")));
     onNetwork(false);
@@ -147,19 +148,16 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
       () => void change([{ text: `${doing} ${place}…`, action }], `Submodule ${place} ${done}`);
     return [
       ...initialized ? [
-        { label: "Open", icon: "open" as const, title: "Show it in another tab", start: () => onOpen(place) },
-        { label: "Update", icon: "update" as const, title: "Go back to the recorded commit, with the submodules inside it", blocker: conflict, start: step("Updating", { update: { path: path_bytes } }, "updated") },
-        {
-          label: "Synchronize",
-          icon: "sync" as const,
-          title: "Take the address of .gitmodules again",
-          blocker: noAddress,
-          start: step("Synchronizing", { sync: { path: path_bytes } }, "synchronized"),
-        },
+        { label: "Open", icon: "open" as const, start: () => onOpen(place) },
+        // Goes back to the recorded commit, with the submodules inside it.
+        { label: "Update", icon: "update" as const, blocker: conflict, start: step("Updating", { update: { path: path_bytes } }, "updated") },
+        // Takes the address of .gitmodules again.
+        { label: "Synchronize", icon: "sync" as const, blocker: noAddress, start: step("Synchronizing", { sync: { path: path_bytes } }, "synchronized") },
       ] : [
-        { label: "Initialize", title: "Download it, with the submodules inside it", blocker: conflict ?? noAddress, start: () => initialize([submodule]) },
+        { label: "Initialize", blocker: conflict ?? noAddress, start: () => initialize([submodule]) },
+        ...absent.length > 1 ? [{ label: `Initialize all ${absent.length}`, start: () => initialize(absent) }] : [],
       ],
-      { label: "Delete…", icon: "delete" as const, title: undefined, blocker: conflict, start: () => openDialog(submodule) },
+      { label: "Delete…", icon: "delete" as const, blocker: conflict, start: () => openDialog(submodule) },
     ];
   }
   /** Remembers the button, which gets the focus back. */
@@ -220,51 +218,30 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
     </>
   );
   return (
-    <Section id="submodules" label="Submodules" count={read ? kept.length : undefined} always={always}>
-      <div className="branch-actions">
-        <button id="submodule-add" className="status-action" type="button" disabled={busy} onClick={from(() => openDialog("add"))}>
-          Add submodule…
-        </button>
-        {absent.length > 1 && (
-          <button className="status-action" type="button" disabled={busy} onClick={from(() => initialize(absent))}>
-            Initialize all {absent.length}
-          </button>
-        )}
-      </div>
-      {read && !read.error && !list.length && <p className="muted">No submodule.</p>}
+    <Section
+      id="submodules"
+      label="Submodules"
+      count={read ? kept.length : undefined}
+      action={{ id: "submodule-add", label: "Add submodule…", blocked: busy, run: (opener) => from(() => openDialog("add"))({ currentTarget: opener }) }}
+      always={always}
+    >
+      {read && !read.error && !list.length && <p className="visually-hidden">No submodule.</p>}
       <ul>
         {kept.map((submodule) => {
           const states = submoduleStates(submodule, changed);
-          const shown = submodule.path === selected;
           return (
             <li key={submodule.path} onContextMenu={(event) => onMenu(event, submodule.path, menuOf(submodule))}>
               <button
-                className={shown ? "reference-item reference-item-selected" : "reference-item"}
+                className="reference-item"
                 type="button"
-                aria-expanded={shown}
-                title={[submodule.path, ...states].join("\n")}
-                onClick={() => setSelected(shown ? null : submodule.path)}
-                onDoubleClick={() => { if (submodule.initialized && !busy) onOpen(submodule.path); }}
+                title={submoduleText(submodule, states)}
+                // One that is not here cannot be opened: its menu says what can be done.
+                onClick={(event) => submodule.initialized ? !busy && onOpen(submodule.path) : onMenuUnder(event.currentTarget, submodule.path, menuOf(submodule))}
               >
-                <span className="reference-dot" aria-hidden="true" />
+                <Icon name="topic" size={14} />
                 <span className="reference-name">{submodule.path}</span>
-                {states.length > 0 && <span className="branch-badge">{states[0]}</span>}
+                <span className="submodule-state" data-letter={states.length ? LETTERS[states[0]] : "I"}>{states[0]}</span>
               </button>
-              {shown && (
-                <div className="branch-details remote-details" role="group" aria-label={`Submodule ${submodule.path}`}>
-                  {/* What Git shows: `.gitmodules` can ask it to ignore the changes of a submodule. */}
-                  {states.length ? states.map((state) => <p key={state}>{STATES[state]}</p>) : <p>Git shows no change in it.</p>}
-                  {submodule.url && <p>URL <code>{submodule.url}</code></p>}
-                  {submodule.commit && <p>Recorded commit <code title={submodule.commit}>{shortId(submodule.commit)}</code></p>}
-                  <div className="branch-actions">
-                    {actionsOf(submodule).map(({ label, title, blocker, start }) => (
-                      <button key={label} className="status-action" type="button" title={blocker ?? title} disabled={busy || !!blocker} onClick={from(start)}>
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
             </li>
           );
         })}

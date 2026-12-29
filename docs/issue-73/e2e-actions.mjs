@@ -21,7 +21,7 @@ async function openMenu(expression, place) { await mouse(expression, "right", pl
 async function choose(label) { await wait(item(label), 5000); await ev(`${item(label)}.click()`); }
 const gone = () => wait(`!document.querySelector('${MENU}')`, 5000);
 const row = (id) => `document.querySelector('#history-commit-${id} button')`;
-const chip = (name) => `[...document.querySelectorAll('.ref-chip')].find((e)=>e.firstChild.textContent===${JSON.stringify(name)})`;
+const chip = (name) => `[...document.querySelectorAll('.ref-chip')].find((e)=>e.textContent===${JSON.stringify(name)})`;
 const reference = (scope, name) => `[...document.querySelectorAll(${JSON.stringify(`[aria-label='${scope}'] .reference-item`)})].find((e)=>e.querySelector('.reference-name').textContent===${JSON.stringify(name)})`;
 const focused = (expression) => wait(`document.activeElement===${expression}`, 3000);
 const heading = async () => { await wait(`document.querySelector('${DIALOG} h2')`, 15000); return text(`${DIALOG} h2`); };
@@ -38,13 +38,14 @@ async function branches() {
   await fakeClipboard();
   const kept = (selector) => ev(`const e=document.querySelector(${JSON.stringify(selector)});const event=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});e.dispatchEvent(event);return !event.defaultPrevented`);
   const webview = [];
-  for (const selector of [".titlebar", "h1", ".history-panel h2", ".commit-graph", ".status-heading", "#commit-message"]) webview.push(await kept(selector));
+  for (const selector of [".titlebar", "h1", ".commit-history-heading", ".commit-graph", ".status-heading", "#commit-message"]) webview.push(await kept(selector));
   check("the menu of the WebView only shows on a text field", webview.join() === "false,false,false,false,false,true", webview.join());
   if (webview.slice(0, 5).some(Boolean)) return; // a real right click would open it on the screen
+  await key("Escape", "Escape", 27); await gone(); // the graph is in the row of its commit, which has a menu
 
   const topic = reference("Local branches", "topic");
   await openMenu(topic);
-  await offers("a right click on a branch: what applies to it", "Switch to…, Merge into current…, Rebase current onto it… | Rename…, Set upstream… | !Delete… | Copy branch name");
+  await offers("a right click on a branch: what applies to it", "Switch to…, New branch from here…, Merge into current…, Rebase current onto it… | Rename…, Set upstream… | !Delete… | Copy branch name");
   check("the first entry has the focus", await focused(item("Switch to…")));
   check("the row is not selected by it", await ev(`return ${topic}.getAttribute('aria-pressed')`) === "false");
   await shot("menu-branch");
@@ -70,7 +71,7 @@ async function branches() {
     check(`${name} closes the menu`, await gone());
   }
   await openMenu(reference("Local branches", "main"));
-  await offers("the current branch is neither switched to, merged nor deleted", "Rename…, Set upstream… | Copy branch name");
+  await offers("the current branch is neither switched to, merged nor deleted", "New branch from here… | Rename…, Set upstream…, Remove upstream… | Copy branch name");
   await key("Escape", "Escape", 27); await gone();
 
   // The keyboard, on the row that has the focus.
@@ -147,7 +148,7 @@ async function commits() {
   check("a new tag starts from it", await heading() === "Create local tag" && await ev(`return [...document.querySelectorAll('${DIALOG} input')].some((e)=>e.value===${JSON.stringify(base)})`));
   await escape();
   await openMenu(chip("topic"));
-  check("the name of a branch in the history has the menu of that branch", (await menu()).startsWith("Switch to…, Merge into current…"), await menu());
+  check("the name of a branch in the history has the menu of that branch", (await menu()).startsWith("Switch to…, New branch from here…, Merge into current…"), await menu());
   await key("Escape", "Escape", 27); await gone();
   await openMenu(chip("v1"));
   await offers("and that of a tag, the menu of the tag", "Checkout tag…, !Delete… | Copy tag name");
@@ -274,7 +275,7 @@ async function toolbar() {
   await openRepository(alone);
   const none = "(Not available without a remote repository)";
   check("without a remote, the network says why it is off", await tools() === `Fetch ${none}, Pull ${none}, Push ${none}, Prune ${none}`, await tools());
-  check("nor do their menus open, nor does the button of the side panel", await ev(`return ${arrow("Pull")}.disabled&&${arrow("Push")}.disabled&&${button(SIDE, "Push…")}.disabled`));
+  check("nor do their menus open", await ev(`return ${arrow("Pull")}.disabled&&${arrow("Push")}.disabled`));
 
   const { repo, push } = withRemote({ "f.txt": "1\n" });
   push("Theirs", { "theirs.txt": "1\n" }); git(repo, "fetch", "-q"); git(repo, "tag", "v1");
@@ -320,6 +321,7 @@ async function toolbar() {
 const title = (label) => `[...document.querySelectorAll('.reference-title')].find((e)=>e.innerText.trim().toLowerCase().startsWith(${JSON.stringify(label.toLowerCase())}))`;
 /** The titles of the side panel: "-" before an open section, "+" before a folded one, then how many it holds. */
 const sections = () => ev("return [...document.querySelectorAll('.reference-title')].map((e)=>(e.getAttribute('aria-expanded')==='true'?'- ':'+ ')+e.innerText.replace(/\\s+/g,' ').trim().toLowerCase()).join(', ')");
+const ORIGIN = "document.querySelector('.remote-name').closest('button')"; // its row, which folds its branches
 const names = (scope) => ev(`return [...document.querySelectorAll(${JSON.stringify(`[aria-label='${scope}'] .reference-name`)})].map((e)=>e.textContent).join()`);
 const EDGE = { left: "document.querySelector('.pane-edge-left')", right: "document.querySelector('.pane-edge-right')" };
 const width = (selector) => ev(`return Math.round(document.querySelector('${selector}').getBoundingClientRect().width)`);
@@ -347,9 +349,9 @@ async function panel() {
   check("a title unfolds its section, a second click folds it", await names("Tags") === "v1,v2" && await ev(`${title("Tags")}.click()`) === undefined && await wait(`${title("Tags")}.getAttribute('aria-expanded')==='false'`) && await names("Tags") === "");
   await click(title("Remotes"));
   check("the branches of a remote", await names("Remotes") === "origin,origin/HEAD,origin/feature/remote,origin/fix,origin/main", await names("Remotes"));
-  await click("document.querySelector('[aria-label=\"Branches of origin\"]')");
+  await click(ORIGIN);
   check("which fold under it", await wait("!document.querySelector('.remote-branches')") && await names("Remotes") === "origin");
-  await click("document.querySelector('[aria-label=\"Branches of origin\"]')");
+  await click(ORIGIN);
 
   await ev("document.getElementById('reference-filter').focus()"); await cdp("Input.insertText", { text: "FIX" });
   check("the filter keeps what holds its text, whatever the case; a remote always shows", await wait(`${title("Local branches")}.innerText.endsWith('0')`)

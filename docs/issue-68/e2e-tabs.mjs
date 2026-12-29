@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, alerted, app, button, cdp, check, clickOn as click, closed, commit, content, create, env, escape, ev, flat, focusOn, git, head, id, ipc, key, launch, listed, main, openRepository, quit, run, said, shot, sleep, state, subjects, text, type, wait, work, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, alerted, app, button, cdp, check, chooseOn, clickOn as click, closed, commit, content, create, env, escape, ev, flat, focusOn, git, head, id, ipc, key, launch, listed, main, openRepository, quit, run, said, shot, sleep, state, subjects, text, type, wait, work, write } from "../gm112/harness.mjs";
 
 const slashed = (path) => path.replaceAll("\\", "/");
 const make = (name, files = { "f.txt": "1\n" }) => slashed(create(name, files));
@@ -264,7 +264,7 @@ async function submoduleGroup() {
   const lib = make("lib"), repo = make("project");
   run(repo, ["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "libs/lib"]); git(repo, "commit", "-q", "-m", "Add lib");
   await openRepository(repo);
-  await click("document.querySelector('#submodules .reference-item')"); await click(button("#submodules", "Open"));
+  const SUBMODULE = "document.querySelector('#submodules .reference-item')"; await click(SUBMODULE);
   check("a submodule opens in a tab of its own", await shows("project [lib]") && await title("lib"), await tabs());
   await shot("submodule");
   write(`${repo}/libs/lib`, "f.txt", "2\n"); await wait(`document.querySelector("[aria-label='Stage f.txt']")`); await click(`document.querySelector("[aria-label='Stage f.txt']")`); await said("Staged f.txt");
@@ -276,12 +276,12 @@ async function submoduleGroup() {
 
   // Its deletion, while it is open.
   git(`${repo}/libs/lib`, "push", "-q", "origin", "HEAD:refs/heads/other");
-  await clickAt(tab("project")); await click(button("#submodules .branch-details", "Delete…"));
+  await clickAt(tab("project")); await chooseOn(SUBMODULE, "Delete…");
   const erase = `${DIALOG} footer [type=submit]:not(:disabled)`;
   await wait(`document.querySelector('${erase}')`); await click(`document.querySelector('${erase}')`); await wait(`document.querySelector('${DIALOG} [role=alert]')`);
   check("a submodule that is open is not deleted", await text(`${DIALOG} [role=alert]`) === `${repo}/libs/lib is open in a tab: close it first. Nothing was changed` && content(repo, "libs/lib/f.txt") === "2\n", await alerted());
   await escape(); await closed(); await clickAt(`${tab("lib")}.nextElementSibling`); await shows("[project]");
-  await click(button("#submodules .branch-details", "Delete…")); await wait(`document.querySelector('${erase}')`); await click(`document.querySelector('${erase}')`);
+  await chooseOn(SUBMODULE, "Delete…"); await wait(`document.querySelector('${erase}')`); await click(`document.querySelector('${erase}')`);
   check("it is once its tab is closed", await said("Submodule libs/lib deleted") && /D {2}libs\/lib/.test(state(repo)), `${await alerted()} / ${state(repo)}`);
 }
 
