@@ -17,7 +17,7 @@ export function nextActivity(last: Activity, next: Words | ((text: string) => st
   return { ...said, turn: last.turn + 1 };
 }
 
-/** What ends with « … » shows for as long as it is said, the rest for the time to read it. The words then stay for who hears them. */
+/** What ends with “…” shows for as long as it is said, the rest for the time to read it. The words then stay for who hears them. */
 export function Notice({ activity: { text, quiet, turn }, place }: { activity: Activity; place: HTMLElement | null }) {
   const [over, setOver] = useState(0);
   const running = text.endsWith("…");

@@ -494,8 +494,6 @@
   white-space: pre-wrap;
 }
 
-/* GM-99: sync stays in the existing reference sidebar and uses the existing dialog language. */
-.sync-group > dl,
 .sync-dialog dl,
 .tag-publish-review dl {
   display: grid;
@@ -504,11 +502,9 @@
   margin: 0;
 }
 
-.sync-group dt,
 .sync-dialog dt,
 .tag-publish-review dt { color: var(--ink-muted); }
 
-.sync-group dd,
 .sync-dialog dd,
 .tag-publish-review dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 
@@ -520,7 +516,6 @@
 .tag-publish-review code,
 .sync-id { overflow-wrap: anywhere; }
 
-.remote-details code,
 .fetch-panel code,
 .branch-dialog li code {
   overflow-wrap: anywhere;
