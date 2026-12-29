@@ -1,9 +1,10 @@
 // The diff of one file: a status file, whose lines can be staged, unstaged or discarded, or a file of a commit, only read.
 import { invoke } from "@tauri-apps/api/core";
-import { type ReactNode, Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, type ReactNode, Fragment, memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { changedParts, markChanged } from "./changed-parts";
 import { type ChangedFile, origin } from "./CommitDetails";
-import { type DiffLayout, keepLayout, parts, readLayout, sideBySide, unchangedLines, versionIds } from "./diff-layout";
+import { changeLayout, digits, parts, sideBySide, unchangedLines, useLayout, versionIds } from "./diff-layout";
 import {
   type Hunk,
   type HunkSelection,
@@ -14,6 +15,7 @@ import {
   toSelection,
   wholeHunk,
 } from "./diff-selection";
+import { Icon } from "./icons";
 import { submoduleChange } from "./submodules";
 import { type Token, highlight } from "./syntax";
 
@@ -67,49 +69,105 @@ type LineControls = {
   /** Absent when the lines have no earlier version to go back to in the working tree. */
   onDiscard?: (selection: HunkSelection[], noun: string) => void;
   discardBlocked?: string;
+  /** Opens the menu of a changed line, whose only entry runs `discard`. */
+  onMenu: (event: MouseEvent, discard: () => void) => void;
 };
 
-function DiffToolbar({ hunks, group, keys, busy, unstagesAll, onClear, onApply, onDiscard, discardBlocked }: LineControls & { hunks: Hunk[] }) {
+/** Under the diff, as long as lines are selected: nothing moves when it comes. */
+function DiffToolbar({ group, keys, busy, unstagesAll, onClear, onApply, onDiscard, discardBlocked }: LineControls) {
   const verb = group === "unstaged" ? "Stage" : "Unstage";
   const selection = toSelection(keys);
   const noun = keys.size === 1 ? "1 line" : `${keys.size} lines`;
-  const allSelected = keys.size > 0 && unstagesAll(selection);
   // A staged new file is diffed against /dev/null: always one hunk.
-  const wholeFileOnly = unstagesAll(wholeHunk(hunks, 0));
+  const allSelected = unstagesAll(selection);
   return (
-    <div className="diff-toolbar">
+    <div className="diff-toolbar" hidden={!keys.size}>
       <button
         className="button button-primary"
         type="button"
-        disabled={busy || !keys.size || allSelected}
+        disabled={busy || allSelected}
         onClick={() => onApply(selection, noun)}
       >
-        {verb} selected lines{keys.size ? ` (${keys.size})` : ""}
+        {verb} selected lines ({keys.size})
       </button>
       {onDiscard && (
-        <button className="button button-danger" type="button" disabled={busy || !keys.size || !!discardBlocked} title={discardBlocked} onClick={() => onDiscard(selection, noun)}>
+        <button className="button button-danger" type="button" disabled={busy || !!discardBlocked} title={discardBlocked} onClick={() => onDiscard(selection, noun)}>
           Discard…
         </button>
       )}
-      <button className="button button-secondary" type="button" disabled={busy || !keys.size} onClick={onClear}>
+      <button className="button button-secondary" type="button" disabled={busy} onClick={onClear}>
         Clear selection
       </button>
-      {wholeFileOnly && <p className="muted" role="status">Use Unstage on the whole file to remove a new file from the index.</p>}
+      {allSelected && <p className="muted" role="status">Use Unstage file to remove a new file from the index.</p>}
     </div>
   );
 }
 
-/** A choice between two ways to show the diff. */
-function Choice({ label, options, second, onChange }: { label: string; options: [string, string]; second: boolean; onChange: (second: boolean) => void }) {
-  return (
-    <div className="diff-choice" role="radiogroup" aria-label={label}>
+const CHOICES = [
+  { key: "split", label: "Layout", options: ["Unified", "Split"] },
+  { key: "whole", label: "Lines shown", options: ["Changes only", "Whole file"] },
+] as const;
+
+/** The ways to show the diff that is under them. */
+function LayoutChoices() {
+  const layout = useLayout();
+  const id = useId(); // two diffs can be on the page, one over the other
+  return CHOICES.map(({ key, label, options }) => (
+    <div className="diff-choice" role="radiogroup" aria-label={label} key={key}>
       {options.map((option, index) => (
         <label key={option}>
-          <input type="radio" name={label} checked={second === (index === 1)} onChange={() => onChange(index === 1)} />
+          <input
+            type="radio"
+            name={`${id}${key}`}
+            checked={layout[key] === (index === 1)}
+            onChange={({ currentTarget }) => keepInPlace(currentTarget.closest(".file-diff-view")!.querySelector(".diff-hunks"), () => changeLayout({ [key]: index === 1 }))}
+          />
           {option}
         </label>
       ))}
     </div>
+  ));
+}
+
+/** A new or a deleted file has a single version, which its diff shows whole. */
+const isSingle = (header: string | null) => /^(new|deleted) file mode /m.test(header ?? "");
+
+/** Above the diff of the file `path`, once there is one: `source` says in words which one it is, `origin` where the file comes
+ * from, and `children` are what can be done with it. */
+export function DiffHeader({ path, source, origin, diff, onBack, children }: { path: string; source: string; origin?: string; diff: FileDiff | null; onBack?: () => void; children?: ReactNode }) {
+  const name = path.lastIndexOf("/", path.length - 2) + 1; // a nested repository ends with a slash
+  const count = (kind: "added" | "removed") => diff!.hunks.reduce((sum, { lines }) => sum + lines.filter((line) => line.kind === kind).length, 0);
+  return (
+    <header className="file-diff-heading">
+      {onBack && <button id="diff-back" className="button" type="button" onClick={onBack}><Icon name="arrow_back" size={15} />Back to log</button>}
+      <div>
+        <h2 title={path}><small>{path.slice(0, name)}</small><b>{path.slice(name)}</b></h2>
+        <span className="visually-hidden">{source}</span>
+        {origin && <span className="muted">{origin}</span>}
+        {!!diff?.hunks.length && <><code className="diff-count-added">+{count("added")}</code><code className="diff-count-removed">-{count("removed")}</code></>}
+      </div>
+      <div className="diff-tools">
+        {!!diff?.hunks.length && !isSingle(diff.snapshot) && <LayoutChoices />}
+        {children}
+      </div>
+    </header>
+  );
+}
+
+export function CloseButton({ id, name, onClick }: { id?: string; name: string; onClick: () => void }) {
+  return <button id={id} className="file-close" type="button" onClick={onClick}><Icon name="close" size={24} /><span className="visually-hidden">{name}</span></button>;
+}
+
+/** Above the blame or the versions of the file `path`: `children` say more about them, and the button `id` closes them. */
+export function FileHeading({ path, id, close, onClose, children }: { path: string; id: string; close: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <header className="file-heading">
+      <div>
+        <h2 title={path}>{path}</h2>
+        {children}
+      </div>
+      <CloseButton id={id} name={close} onClick={onClose} />
+    </header>
   );
 }
 
@@ -117,7 +175,10 @@ function Choice({ label, options, second, onChange }: { label: string; options: 
  * native checkbox, and the whole line is its label. */
 function Lines({ hunk, hunkIndex = 0, path, split, controls }: { hunk: Hunk; hunkIndex?: number; path: string; split: boolean; controls?: LineControls }) {
   const numbers = useMemo(() => numberLines(hunk), [hunk]);
-  const tokens = useMemo(() => highlight(hunk, path), [hunk, path]);
+  const tokens = useMemo(() => {
+    const changed = changedParts(hunk.lines);
+    return highlight(hunk, path).map((line, index) => (changed[index] ? markChanged(line, changed[index]) : line));
+  }, [hunk, path]);
 
   function line(index: number | null, side?: "old" | "new") {
     if (index === null) return <div className="diff-line diff-blank" />;
@@ -137,7 +198,14 @@ function Lines({ hunk, hunkIndex = 0, path, split, controls }: { hunk: Hunk; hun
     const key = lineKey(hunkIndex, index);
     const checked = controls.keys.has(key);
     return (
-      <label className={`diff-line diff-${kind}${checked ? " diff-line-selected" : ""}`}>
+      <label
+        className={`diff-line diff-${kind}${checked ? " diff-line-selected" : ""}`}
+        onContextMenu={(event) => {
+          if (!controls.onDiscard) return;
+          event.currentTarget.querySelector("input")!.focus({ preventScroll: true });
+          controls.onMenu(event, () => controls.onDiscard!(toSelection(new Set([key])), "1 line"));
+        }}
+      >
         <input
           type="checkbox"
           checked={checked}
@@ -169,13 +237,12 @@ function Lines({ hunk, hunkIndex = 0, path, split, controls }: { hunk: Hunk; hun
   ));
 }
 
-/** The height of `.diff-line`, and how many lines of a long file are rendered together. */
-export const LINE_HEIGHT = 11 * 1.7;
+/** How many lines of a long file are rendered together. */
 export const PART = 200;
 
-/** `count` lines, rendered by `children`. They only hold their place until they come near the view: a long file opens as
- * fast as a short one. */
-export function LinesNearView({ count, children }: { count: number; children: () => ReactNode }) {
+/** `count` lines, rendered by `children`. They only hold their place until they come near the view, with the height that a
+ * line has when it does not wrap: a long file opens as fast as a short one. */
+export function LinesNearView({ count, height = 26, children }: { count: number; height?: number; children: () => ReactNode }) {
   const place = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
   useEffect(() => {
@@ -187,7 +254,7 @@ export function LinesNearView({ count, children }: { count: number; children: ()
     observer.observe(place.current!);
     return () => observer.disconnect();
   }, []);
-  return near ? children() : <div ref={place} style={{ height: count * LINE_HEIGHT }} />;
+  return near ? children() : <div ref={place} style={{ height: count * height }} />;
 }
 
 const UnchangedLines = memo(function UnchangedLines({ hunk, path, split }: { hunk: Hunk; path: string; split: boolean }) {
@@ -211,9 +278,8 @@ function keepInPlace(view: HTMLElement | null, update: () => void) {
 function DiffHunks({ file, hunks, header, controls }: { file: DiffFile; hunks: Hunk[]; header: string | null; controls?: LineControls }) {
   const verb = controls?.group === "unstaged" ? "Stage" : "Unstage";
   const view = useRef<HTMLDivElement>(null);
-  const [layout, setLayout] = useState(readLayout);
-  // A new or a deleted file has a single version, which its diff shows whole.
-  const single = /^(new|deleted) file mode /m.test(header ?? "");
+  const layout = useLayout();
+  const single = isSingle(header);
   const split = layout.split && !single;
   const wholeId = layout.whole && !single ? versionIds(header).old : null;
   const [old, setOld] = useState<{ id: string; text?: string; error?: string } | null>(null);
@@ -237,29 +303,18 @@ function DiffHunks({ file, hunks, header, controls }: { file: DiffFile; hunks: H
     <UnchangedLines hunk={part} path={file.path} split={split} key={part.old_start} />
   ));
 
-  function change(choice: Partial<DiffLayout>) {
-    const next = { ...layout, ...choice };
-    keepLayout(next);
-    keepInPlace(view.current, () => setLayout(next));
-  }
+  // The width of the numbers: that of each hunk, or of the whole file, whose text is in one column.
+  const width = (hunk: Hunk) => ({ "--digits": digits(hunk) }) as CSSProperties;
+  const end = unchanged[hunks.length];
 
   return (
     <>
-      {(controls || !single) && (
-        <div className="diff-bar">
-          {controls && <DiffToolbar hunks={hunks} {...controls} />}
-          {!single && (
-            <div className="diff-layout">
-              {wholeId && old?.id !== wholeId && <span className="muted" role="status">Loading the whole file…</span>}
-              <Choice label="Layout" options={["Unified", "Split"]} second={layout.split} onChange={(split) => change({ split })} />
-              <Choice label="Lines shown" options={["Changes only", "Whole file"]} second={layout.whole} onChange={(whole) => change({ whole })} />
-            </div>
-          )}
-        </div>
-      )}
+      {wholeId && old?.id !== wholeId && <p className="diff-loading" role="status">Loading the whole file…</p>}
       {whole?.error && <p className="muted diff-note" role="status">{whole.error}: only its changes are shown.</p>}
       <div
         className={`diff-hunks${split ? " diff-split" : ""}`}
+        data-group={controls?.group}
+        style={end && width(end[end.length - 1] ?? hunks[hunks.length - 1])}
         ref={view}
         onPointerDown={({ currentTarget, target }) => {
           // The text selected on one side leaves out the other one.
@@ -273,30 +328,30 @@ function DiffHunks({ file, hunks, header, controls }: { file: DiffFile; hunks: H
             const position = `${hunkIndex + 1} of ${hunks.length}`;
             return [
               ...around(hunkIndex),
-              <section className="diff-hunk" aria-label={`Hunk ${position}, ${range}`} key={`hunk ${hunk.old_start}`}>
+              <section className="diff-hunk" aria-label={`Hunk ${position}, ${range}`} style={end ? undefined : width(hunk)} key={`hunk ${hunk.old_start}`}>
                 <header className="diff-hunk-header">
                   <code>{range}</code>
-                  {controls && (
-                    <button
-                      className="status-action diff-hunk-action"
-                      type="button"
-                      aria-label={`${verb} hunk ${position}`}
-                      disabled={controls.busy || controls.unstagesAll(wholeHunk(hunks, hunkIndex))}
-                      onClick={() => controls.onApply(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
-                    >
-                      {verb} hunk
-                    </button>
-                  )}
                   {controls?.onDiscard && (
                     <button
-                      className="status-action"
+                      className="button button-danger"
                       type="button"
                       aria-label={`Discard hunk ${position}`}
                       title={controls.discardBlocked}
                       disabled={controls.busy || !!controls.discardBlocked}
                       onClick={() => controls.onDiscard?.(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
                     >
-                      Discard hunk…
+                      Discard hunk
+                    </button>
+                  )}
+                  {controls && !single && ( // the only hunk of a new file is the file: it has its button in the header
+                    <button
+                      className={`button diff-hunk-action${controls.group === "staged" ? " button-danger" : ""}`}
+                      type="button"
+                      aria-label={`${verb} hunk ${position}`}
+                      disabled={controls.busy}
+                      onClick={() => controls.onApply(wholeHunk(hunks, hunkIndex), `hunk ${hunkIndex + 1}`)}
+                    >
+                      {verb} hunk
                     </button>
                   )}
                 </header>
@@ -304,9 +359,21 @@ function DiffHunks({ file, hunks, header, controls }: { file: DiffFile; hunks: H
               </section>,
             ];
           }), ...around(hunks.length)]}
+          <GitHeader text={header} />
         </div>
       </div>
+      {controls && <DiffToolbar {...controls} />}
     </>
+  );
+}
+
+/** What Git says of the versions: their ids, and the modes, which can be all that changed. */
+function GitHeader({ text }: { text: string | null }) {
+  return text && (
+    <details className="file-diff-header">
+      <summary>Git diff header</summary>
+      <pre>{text}</pre>
+    </details>
   );
 }
 
@@ -358,15 +425,14 @@ function ImageVersion({ file, title, id }: { file: DiffFile; title: "Old" | "New
       )}
       {image?.url && (
         <>
-          {!image.error && (
-            <img
-              src={image.url}
-              alt={`${title} version of ${file.path}`}
-              onError={() => setImage({ ...image, error: "This version cannot be shown: it is damaged, or not an image." })}
-            />
-          )}
-          <button className="button button-secondary" type="button" aria-label={`Open the ${title.toLowerCase()} version in another application`} onClick={() => void open()}>
-            Open in another application
+          <button className={image.error ? "button" : "diff-image"} type="button" aria-label={`Open the ${title.toLowerCase()} version in another application`} title="Open in another application" onClick={() => void open()}>
+            {image.error ? "Open in another application" : (
+              <img
+                src={image.url}
+                alt={`${title} version of ${file.path}`}
+                onError={() => setImage({ ...image, error: "This version cannot be shown: it is damaged, or not an image." })}
+              />
+            )}
           </button>
           {opened && <p className="muted" role="status">{opened}</p>}
         </>
@@ -376,34 +442,46 @@ function ImageVersion({ file, title, id }: { file: DiffFile; title: "Old" | "New
 }
 
 // The content of a diff other than a conflict. `blocker` says why the lines of a status diff have no controls; a commit's
-// diff, which is only read, has neither.
-export function FileDiffContent({ file, diff, blocker, controls }: { file: DiffFile; diff: FileDiff; blocker?: string | null; controls?: LineControls }) {
+// diff, which is only read, has neither. `openSubmodule`: the button that does it, when it can be done.
+export function FileDiffContent({ file, diff, blocker, controls, openSubmodule }: { file: DiffFile; diff: FileDiff; blocker?: string | null; controls?: LineControls; openSubmodule?: ReactNode }) {
   const versions = versionIds(diff.snapshot);
-  const body = diff.patch?.slice(diff.snapshot?.length ?? 0); // the patch without its header
+  const body = diff.patch?.slice(diff.snapshot?.length ?? 0) ?? ""; // the patch without its header
   return (
     <>
-      {diff.kind === "binary" && <p className="muted" role="status">Binary file preview is not available.</p>}
+      {diff.kind === "binary" && (
+        <>
+          <p className="muted visually-hidden" role="status">Binary file preview is not available.</p>
+          <div className="diff-images" title="Binary file preview is not available.">
+            {versions.old && <figure><figcaption>Old</figcaption><Icon name="binary" size={400} /></figure>}
+            {versions.new && <figure><figcaption>New</figcaption><Icon name="binary" size={400} /></figure>}
+          </div>
+        </>
+      )}
       {diff.kind === "image" && (
         <div className="diff-images">
           {versions.old && <ImageVersion key={`old ${versions.old}`} file={file} title="Old" id={versions.old} />}
           {versions.new && <ImageVersion key={`new ${versions.new}`} file={file} title="New" id={file.onDisk ? null : versions.new} />}
         </div>
       )}
-      {diff.kind === "tooLarge" && <p className="muted" role="status">This diff exceeds the 512 KiB preview limit.</p>}
-      {diff.kind === "submodule" && <p className="muted diff-note" role="status">{submoduleChange(body ?? "")}</p>}
-      {(diff.kind === "text" || diff.kind === "submodule") && (
+      {diff.kind === "tooLarge" && <p className="muted diff-note" role="status">This diff exceeds the 512 KiB preview limit.</p>}
+      {diff.kind === "submodule" && (
+        <div className="diff-submodule">
+          <h3>Submodule {file.path}</h3>
+          {[...body.matchAll(/^([-+])Subproject commit ([0-9a-f]+)/gm)].map(([, sign, id]) => <p key={sign}><b>{sign === "-" ? "Old" : "New"} ID: </b>{id}</p>)}
+          <p className="muted" role="status">{submoduleChange(body)}</p>
+          {openSubmodule}
+        </div>
+      )}
+      {diff.kind === "text" && (
         <>
-          {diff.snapshot && (
-            <details className="file-diff-header">
-              <summary>Git diff header</summary>
-              <pre>{diff.snapshot}</pre>
-            </details>
+          {blocker && <p className="visually-hidden" role="status">{blocker}</p>}
+          {diff.hunks.length ? <DiffHunks file={file} hunks={diff.hunks} header={diff.snapshot} controls={blocker ? undefined : controls} /> : (
+            // A symlink, a mode-only change or an empty file: nothing to select.
+            <>
+              {body ? <pre className="file-diff-patch">{body}</pre> : <p className="muted diff-note">No content change.</p>}
+              <GitHeader text={diff.snapshot} />
+            </>
           )}
-          {diff.kind === "text" && blocker && <p className="muted diff-note" role="status">{blocker}</p>}
-          {diff.hunks.length ? <DiffHunks file={file} hunks={diff.hunks} header={diff.snapshot} controls={blocker ? undefined : controls} />
-            // A symlink, a mode-only change or an empty file: shown without the header, nothing to select.
-            : body ? <pre className="file-diff-patch">{body}</pre>
-            : <p className="muted diff-note">No content change.</p>}
         </>
       )}
     </>
@@ -411,7 +489,7 @@ export function FileDiffContent({ file, diff, blocker, controls }: { file: DiffF
 }
 
 /** What a commit (`source`, in words) changed in one file. Mounted with the file as its `key`: it reads that diff once. */
-export function CommitFileDiff({ path, commitId, source, file, actions, onBack }: { path: string; commitId: string; source: string; file: ChangedFile; actions?: ReactNode; onBack?: () => void }) {
+export function CommitFileDiff({ path, commitId, source, file, openSubmodule, onBack }: { path: string; commitId: string; source: string; file: ChangedFile; openSubmodule?: ReactNode; onBack?: () => void }) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -419,17 +497,10 @@ export function CommitFileDiff({ path, commitId, source, file, actions, onBack }
   }, []);
   return (
     <div className="file-diff-view" aria-label="File diff">
-      <header className="file-diff-heading">
-        {onBack && <button id="diff-back" className="button button-secondary" onClick={onBack}>Back to history</button>}
-        <div>
-          <h2 title={file.path}>{file.path}</h2>
-          <span>{source} {commitId.slice(0, 7)}{file.original && ` · ${origin(file)}`}</span>
-        </div>
-        {actions}
-      </header>
-      {error ? <p className="error-message" role="alert">{error}</p>
-        : diff ? <FileDiffContent file={{ repository: path, path: file.path, pathBytes: file.path_bytes }} diff={diff} />
-        : <p className="muted" role="status">Loading diff…</p>}
+      <DiffHeader path={file.path} source={`${source} ${commitId.slice(0, 7)}`} origin={origin(file) ?? undefined} diff={diff} onBack={onBack} />
+      {error ? <p className="error-message diff-note" role="alert">{error}</p>
+        : diff ? <FileDiffContent file={{ repository: path, path: file.path, pathBytes: file.path_bytes }} diff={diff} openSubmodule={openSubmodule} />
+        : <p className="diff-loading" role="status">Loading diff…</p>}
     </div>
   );
 }

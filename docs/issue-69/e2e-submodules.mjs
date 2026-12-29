@@ -92,7 +92,7 @@ async function statesGroup() {
   await gainFocus();
   check("another commit and changes inside are told", await lists(`${LIB},tool other commit`) && /It is not at the recorded commit.*It has changes of its own/.test(await details("tool")) && await listed(UNSTAGED) === "Modified tool", `${await items()} / ${await details("tool")}`);
   await click(name("View diff for tool"));
-  check("the diff says it in words, and opens the submodule", await wait(`/The submodule goes from commit ${short(recorded)} to ${short(mine)}\\. It also has changes of its own, which are not recorded here\\./.test(document.querySelector('.file-diff-view').innerText)`) && await ev(`return !!${button(".file-diff-heading", "Open submodule")}`), flat(await text(".file-diff-view")));
+  check("the diff says it in words, and opens the submodule", await wait(`/The submodule goes from commit ${short(recorded)} to ${short(mine)}\\. It also has changes of its own, which are not recorded here\\./.test(document.querySelector('.file-diff-view').innerText)`) && await ev(`return !!${button(".file-diff-view", "Open submodule")}`), flat(await text(".file-diff-view")));
   await shot("states-diff");
   await escape();
   await act("tool", "Update");
@@ -145,7 +145,7 @@ async function insideGroup() {
 
   await click(button(".tab-bar", "project"));
   check("one click comes back to the parent, which shows what changed", await opened("project") && await lists(`${LIB} not initialized,tool other commit`) && await listed(UNSTAGED) === "Modified tool", `${await items()} / ${await listed(UNSTAGED)}`);
-  await click(name("View diff for tool")); await click(button(".file-diff-heading", "Open submodule"));
+  await click(name("View diff for tool")); await click(button(".file-diff-view", "Open submodule"));
   check("its diff opens it too", await opened("tool"));
   server.close();
 }

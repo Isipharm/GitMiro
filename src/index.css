@@ -67,8 +67,12 @@
   --status-removed: var(--error);
   --status-modified: #f0c06a;
   --status-conflicting: #f0b44c;
+  /* The lines of a diff, what changed in them, and the header of a hunk. */
   --diff-added: #34d39921;
   --diff-removed: #f8717121;
+  --diff-content-added: #34d39955;
+  --diff-content-removed: #f8717155;
+  --diff-hunk: #8b7cff;
   --diff-keyword: #b6acff;
   --diff-annotation: #e5c07b;
   --diff-comment: #6f9d86;
@@ -105,6 +109,9 @@
   --status-conflicting: #8a5a00;
   --diff-added: #12a16b1f;
   --diff-removed: #d9363e1a;
+  --diff-content-added: #12a16b4d;
+  --diff-content-removed: #d9363e47;
+  --diff-hunk: #5a47d6;
   --diff-keyword: #4c3bbf;
   --diff-annotation: #7a4f00;
   --diff-comment: #12633a;

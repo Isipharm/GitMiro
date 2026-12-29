@@ -13,6 +13,11 @@ const listed = (list) => ev(`return [...document.querySelectorAll(${JSON.stringi
 /** All the files of a list are discarded from the "…" of its heading, those selected from the menu of one of them. */
 const ALL = "Discard all changes…";
 const discardAll = async (list) => { await openMore(list); await choose(ALL); };
+/** An unstaged file is discarded or deleted from the menu of its row. */
+const DISCARD = "Discard file changes…", DELETE = "Delete file…";
+const fromRow = async (path, label) => { await openMenu(file(UNSTAGED, path)); await choose(label); };
+const rowOffers = async (path) => { await openMenu(file(UNSTAGED, path)); const found = await menu(); await escape(); return found; };
+const onRow = (path) => focusOn(`View diff for ${path}`);
 /** What this "…" says of it: nothing when no file can be discarded. */
 const offered = async (list) => {
   if (!await has(`${list} [aria-label="More actions"]`)) return "";
@@ -43,29 +48,31 @@ async function filesGroup() {
   await openRepository(repo);
 
   await click(file(UNSTAGED, "a.txt")); await shows("a.txt");
-  await click(button(".file-diff-heading", "Discard changes…"));
+  await fromRow("a.txt", DISCARD);
   check("one file: the dialog says what is lost, and opens on Cancel", await dialog() === "Discard unstaged changes? The files go back to what is staged, or to the last commit when nothing is. Staged changes stay. 1 file. This cannot be undone. Reverted a.txt Cancel Discard" && await focused() === "Cancel", await dialog());
   await escape();
-  check("Escape changes nothing and gives the focus back", state(repo) === before && content(repo, "a.txt") === "changed\n" && await focusOn("Discard changes…"), await focused());
-  await click(button(".file-diff-heading", "Discard changes…")); await asked(); await click(button("dialog[open]", "Cancel")); await closed();
-  check("so does Cancel", state(repo) === before && await focusOn("Discard changes…"), await focused());
-  await click(button(".file-diff-heading", "Discard changes…")); await asked(); await confirm();
+  check("Escape changes nothing and gives the focus back", state(repo) === before && content(repo, "a.txt") === "changed\n" && await onRow("a.txt"), await focused());
+  await fromRow("a.txt", DISCARD); await asked(); await click(button("dialog[open]", "Cancel")); await closed();
+  check("so does Cancel", state(repo) === before && await onRow("a.txt"), await focused());
+  await fromRow("a.txt", DISCARD); await asked(); await confirm();
   check("confirmed, the file is back to its version and its diff closes", await said("Discarded the changes of a.txt") && content(repo, "a.txt") === "a.txt\n" && await has(".commit-list") && await listed(UNSTAGED) === "b.txt,both.txt,folder/new é.txt,gone.txt", await listed(UNSTAGED));
 
   await click(file(UNSTAGED, "both.txt")); await shows("both.txt");
-  await click(button(".file-diff-heading", "Discard changes…")); await asked(); await confirm();
+  await fromRow("both.txt", DISCARD); await asked(); await confirm();
   check("a file with staged changes goes back to them, and its diff shows them", await said("Discarded the changes of both.txt") && content(repo, "both.txt") === "changed\n" && await wait("/Staged changes/.test(document.querySelector('.file-diff-heading')?.innerText)") && git(repo, "show", ":both.txt") === "changed");
 
   await click(file(UNSTAGED, "b.txt")); await shows("b.txt");
-  await click(button(".file-diff-heading", "Delete file…"));
+  await fromRow("b.txt", DELETE);
   check("a file can be deleted: the dialog says what Git keeps", await dialog() === "Delete this file? Its unstaged changes are lost. Git keeps its staged or committed version. 1 file. This cannot be undone. Deleted b.txt Cancel Delete", await dialog());
   await confirm("Delete");
   check("confirmed, it leaves the folder and shows as removed", await said("Deleted b.txt") && content(repo, "b.txt") === null && / D b\.txt/.test(state(repo)) && await wait(`/^removed/i.test(${row(UNSTAGED, "b.txt")}?.innerText)`), state(repo));
-  check("a removed file can come back, and not be deleted again", await wait(button(".file-diff-heading", "Discard changes…")) && !await ev(`return !!${button(".file-diff-heading", "Delete file…")}`));
+  const removed = await rowOffers("b.txt");
+  check("a removed file can come back, and not be deleted again", removed.includes(DISCARD) && !removed.includes(DELETE), removed);
 
   await click(file(UNSTAGED, "folder/new é.txt")); await shows("folder/new é.txt");
-  check("a new file has nothing to go back to: it can only be deleted", !await ev(`return !!${button(".file-diff-heading", "Discard changes…")}`) && !await has(".diff-hunk-header [aria-label^='Discard']"));
-  await click(button(".file-diff-heading", "Delete file…"));
+  const fresh = await rowOffers("folder/new é.txt");
+  check("a new file has nothing to go back to: it can only be deleted", fresh.includes(DELETE) && !fresh.includes("Discard") && !await has(".diff-hunk-header [aria-label^='Discard']"), fresh);
+  await fromRow("folder/new é.txt", DELETE);
   check("and the dialog says that nothing keeps it", /It is not in Git: nothing else keeps its content\./.test(await dialog()), await dialog());
   await escape();
   await escape(); // back to the history
@@ -153,11 +160,11 @@ async function operationsGroup() {
   const off = (expression) => ev(`const b=${expression};return b.disabled&&b.title`);
   await openRepository(repo);
   await click(file(UNSTAGED, "local.txt")); await shows("local.txt");
-  const controls = [button(".file-diff-heading", "Discard changes…"), button(".file-diff-heading", "Delete file…"), named("Discard hunk 1 of 1"), button(".diff-toolbar", "Discard…")];
-  const reasons = await Promise.all(controls.map(off));
-  check("during a merge every discard is off, and says why", reasons.every((reason) => reason === "Finish or abort the merge before discarding changes"), reasons.join(" | "));
+  const WHY = "Finish or abort the merge before discarding changes", local = await rowOffers("local.txt");
+  const reasons = await Promise.all([named("Discard hunk 1 of 1"), button(".diff-toolbar", "Discard…")].map(off));
+  check("during a merge every discard is off, and says why", reasons.every((reason) => reason === WHY) && [DISCARD, DELETE].every((label) => local.includes(`${label} (${WHY})`)), `${reasons.join(" | ")} / ${local}`);
   const all = [await offered(STAGED), await offered(UNSTAGED)];
-  check("those of a whole list too", all.every((entry) => entry === `${ALL} (Finish or abort the merge before discarding changes)`), all.join(" | "));
+  check("those of a whole list too", all.every((entry) => entry === `${ALL} (${WHY})`), all.join(" | "));
   await shot("discard-merge");
   git(repo, "checkout", "-q", "--", "local.txt"); git(repo, "merge", "--abort");
 
@@ -179,7 +186,8 @@ async function operationsGroup() {
   await confirm();
   check("the conflict stays as it was", await said("Discarded the changes of local.txt") && content(repo, "local.txt") === "base\n" && conflict() === before && await listed(UNSTAGED) === "conflict.txt");
   await click(file(UNSTAGED, "conflict.txt")); await shows("conflict.txt");
-  check("a conflict has its own actions: no discard on it", !await ev(`return !!${button(".file-diff-heading", "Discard changes…")}`) && await offered(UNSTAGED) === "");
+  const conflicted = await rowOffers("conflict.txt");
+  check("a conflict has its own actions: no discard on it", conflicted.includes("Stage resolution") && !/Discard|Delete/.test(conflicted) && await offered(UNSTAGED) === "", conflicted);
 
   // A submodule and a repository inside the folder.
   const library = create("library", { "lib.txt": "one\n" });
@@ -203,7 +211,7 @@ async function operationsGroup() {
   await click(file(UNSTAGED, "a.txt")); await shows("a.txt");
   await shot("discard-narrow");
   check("narrow window: nothing out of it", await ev("return document.documentElement.scrollWidth<=innerWidth"));
-  await click(button(".file-diff-heading", "Discard changes…")); await asked();
+  await fromRow("a.txt", DISCARD); await asked();
   await key("Tab", "Tab", 9);
   const next = await focused();
   await key("Enter", "Enter", 13, { text: "\r" }); await closed();

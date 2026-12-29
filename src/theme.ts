@@ -183,7 +183,7 @@ const TEXT_TOKENS: Array<[string, ColorKey, number]> = [
 ];
 
 /** Maps a Kotlin scheme onto the CSS tokens, nudging colors that would make text unreadable. Kotlin keys without a
- * token (onSecondary, onError, diffContent*) have no matching element in GitMiro Rust. */
+ * token (onSecondary, onError) have no matching element in GitMiro Rust. */
 export function kotlinTokens(theme: KotlinTheme): ResolvedTheme {
   const color = (key: ColorKey) => rgba(theme[key]);
   const canvas = theme.isLight ? WHITE : BLACK;
@@ -237,29 +237,38 @@ export function kotlinTokens(theme: KotlinTheme): ResolvedTheme {
   }
   tokens["--accent-hover"] = css(mix(accent, awayFrom(onAccent), 0.15));
 
-  // Backgrounds under ordinary text: selected rows and diff lines. Faded toward what is under them until the text reads.
-  const diffLines = [frame];
-  for (const [token, key] of [["--accent-soft", "backgroundSelected"], ["--diff-added", "diffLineAdded"], ["--diff-removed", "diffLineRemoved"]] as const) {
-    const background = over(color(key), frame);
+  // Backgrounds under ordinary text: selected rows, the lines of a diff and what changed in them. Faded toward what is under
+  // them until the text reads.
+  const behindText = (token: string, key: ColorKey, under: Rgba) => {
+    const background = over(color(key), under);
     const ratio = contrast(ink, background);
-    if (ratio < 4.5) {
-      const shown = nudge(background, frame, (candidate) => contrast(ink, candidate) >= 4.5);
-      adjustments.push(`Text is hard to read on ${key} (${ratio.toFixed(1)}:1); GitMiro shows ${css(shown)} instead.`);
-      tokens[token] = css(shown);
-      diffLines.push(shown);
-    } else {
+    if (ratio >= 4.5) {
       tokens[token] = css(color(key));
-      diffLines.push(background);
+      return background;
     }
-  }
+    const shown = nudge(background, under, (candidate) => contrast(ink, candidate) >= 4.5);
+    adjustments.push(`Text is hard to read on ${key} (${ratio.toFixed(1)}:1); GitMiro shows ${css(shown)} instead.`);
+    tokens[token] = css(shown);
+    return shown;
+  };
+  behindText("--accent-soft", "backgroundSelected", frame);
+  const added = behindText("--diff-added", "diffLineAdded", window);
+  const removed = behindText("--diff-removed", "diffLineRemoved", window);
+  behindText("--diff-content-added", "diffContentAdded", added);
+  behindText("--diff-content-removed", "diffContentRemoved", removed);
 
-  // Syntax colors, on every kind of line of a diff.
-  const worstOnLines = (candidate: Rgba) => Math.min(...diffLines.map((line) => contrast(candidate, line)));
-  const target = worstOnLines(BLACK) > worstOnLines(WHITE) ? BLACK : WHITE;
-  for (const [token, key] of [["--diff-keyword", "diffKeyword"], ["--diff-annotation", "diffAnnotation"], ["--diff-comment", "diffComment"]] as const) {
-    const asked = over(color(key), frame);
-    const shown = nudge(asked, target, (candidate) => worstOnLines(candidate) >= 4.5);
-    if (worstOnLines(asked) < 4.5) report(key, worstOnLines(asked), shown, "the lines of a diff");
+  // Syntax colors, on every kind of line of a diff, and the accent as the text of a hunk header.
+  const lines = [window, added, removed];
+  for (const [token, key, grounds, on] of [
+    ["--diff-keyword", "diffKeyword", lines, "the lines of a diff"],
+    ["--diff-annotation", "diffAnnotation", lines, "the lines of a diff"],
+    ["--diff-comment", "diffComment", lines, "the lines of a diff"],
+    ["--diff-hunk", "primary", [side], "the header of a hunk"],
+  ] as const) {
+    const worst = (candidate: Rgba) => Math.min(...grounds.map((ground) => contrast(candidate, ground)));
+    const asked = over(color(key), grounds[0]);
+    const shown = nudge(asked, worst(BLACK) > worst(WHITE) ? BLACK : WHITE, (candidate) => worst(candidate) >= 4.5);
+    if (worst(asked) < 4.5) report(key, worst(asked), shown, on);
     tokens[token] = css(shown);
   }
 
