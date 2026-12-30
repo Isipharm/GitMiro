@@ -139,9 +139,9 @@ async function commitGroup() {
   // What can be done with it.
   const more = labelled(".commit-actions", "More actions");
   await ev(`${more}.focus()`); await enter(); await wait("document.querySelector('.context-menu')");
-  check("its other actions are under the \"…\"", await menu() === "New branch from here…, New tag… | Interactive rebase…, Revert…, Reset to it… | Copy hash", await menu());
-  await shot("commit-menu"); await choose("New tag…"); await wait(`document.querySelector('${DIALOG} #tag-create-title')`);
-  check("a tag starts there", (await text(DIALOG)).includes(long) || await ev(`return [...document.querySelectorAll('${DIALOG} input')].some((e)=>e.value===${JSON.stringify(long)})`), flat(await text(DIALOG))); await escape();
+  check("its other actions are under the \"…\"", await menu() === "New branch from here…, New tag… | Interactive rebase…, Revert, Reset to it… | Copy hash", await menu());
+  await shot("commit-menu"); await choose("New tag…"); await wait(`document.querySelector('${DIALOG} #tag-title')`);
+  check("a tag starts there", (await text(DIALOG)).includes(`on “${long.slice(0, 7)} `), flat(await text(DIALOG))); await escape();
   check("and the focus comes back to it", await ev(`return document.activeElement===${more}`));
 
   for (const [width, height, name] of [[1280, 560, "low"], [800, 560, "small"], [533, 373, "small-150"]]) {
@@ -151,7 +151,7 @@ async function commitGroup() {
   await size(1280, 720);
 
   await click("document.querySelector('[aria-label=Stashes] .reference-item')"); await wait("document.querySelector('.commit-details h2')?.textContent==='On main: Aside'");
-  check("a stash is applied or popped, and deleted from the menu", await ev("return [...document.querySelectorAll('.commit-actions button')].map((e)=>e.textContent).join()") === "Apply stash,Pop stash," && await (async () => { await openMore(".commit-actions"); const found = await menu(); await escape(); return found; })() === "Copy hash, Delete…");
+  check("a stash is applied or popped, and deleted from the menu", await ev("return [...document.querySelectorAll('.commit-actions button')].map((e)=>e.textContent).join()") === "Apply stash,Pop stash," && await (async () => { await openMore(".commit-actions"); const found = await menu(); await escape(); return found; })() === "Copy hash, Delete");
   await shot("stash");
   await click(button(".commit-actions", "Pop stash"));
   check("popped, the local changes show", await said("Applied the stash, then deleted it") && await listed(UNSTAGED) === "Modified f.txt" && run(repo, ["stash", "list"]).stdout === "", await alerted());

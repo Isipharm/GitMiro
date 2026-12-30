@@ -1,5 +1,9 @@
 # GM-112: global validation of US5.2, final fixes and reviews
 
+> Since issue #130, an action runs at the click: what is below on the preparation and the acknowledgements is history.
+> `docs/gm112/e2e-recovery.mjs` checks the same recoveries with today's page, and no longer takes the focus of the
+> desktop.
+
 T5.2.5 of US5.2 (GM-39), F5.2 (GM-19). Closes the work of GM-108 (audit), GM-109 (detection), GM-110 (Continue, Skip,
 Abort) and GM-111 (UI) before the pull request. Windows 11 is the reference; WSL and Debian run the Rust suite. Nothing
 here comes from a Mac.

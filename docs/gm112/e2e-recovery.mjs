@@ -1,18 +1,16 @@
 // GM-112 Windows E2E: the recovery scenarios the GM-111 driver (docs/gm111/e2e-operations.mjs) does not cover, on a real
 // Tauri Release executable and real Git repositories. HEAD moved in a terminal, restart in the middle of a conflict, both
 // rebase backends, sequences, refusals, partial results, a real timeout, and what US5.1 does during an operation.
-// Every refusal is checked against a full snapshot of the Git state (harness.mjs, `snapshot`).
+// Every refusal is checked against a full snapshot of the Git state (harness.mjs, `snapshot`). Since issue #130, an action runs
+// at the click; the return of the focus is a synthetic event, so the desktop keeps its own.
 // Usage: node docs/gm112/e2e-recovery.mjs <release-exe> <out-dir> [head|commits|forged|forged-sequences|owners|late|answers|merge|rebase|rebase-stops|sequences|states|keyboard|timeout|sync]
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startGitServer } from "./git-server.mjs";
 import * as h from "./harness.mjs";
-import { act, actions, banner, button, cdp, changed, check, chooseOn, click, closed, commit, create, enabled, escape, ev, git, gitPath, has, head, id, ipc, openDialog,
-  openRepository, press, refocus, run, shot, sleep, snapshot, text, type, wait, work, write } from "./harness.mjs";
+import { DIALOG, act, actions, banner, branch, button, cdp, changed, check, chooseOn, click, closed, commit, create, enabled, escape, ev, failure, flat, gainFocus, git,
+  gitPath, has, head, id, ipc, openRepository, press, run, said, shot, sleep, snapshot, text, type, wait, withRemote, work, write } from "./harness.mjs";
 
-const flat = (value) => value.replace(/\s+/g, " ").trim();
-const dialog = () => text(".operation-dialog").then(flat);
 const history = () => text(".history-panel");
 const called = (name) => ipc.filter((call) => call.name === name).length;
 const labelled = (name) => `document.querySelector(${JSON.stringify(`[aria-label="${name}"]`)})`;
@@ -33,15 +31,17 @@ function fixture(name) {
   write(repo, "build.log", "ignored\n");
   return repo;
 }
+/** What a terminal does next stays unknown to the page, which would find it by itself (issue #66), until `noticed`. */
+const unnoticed = () => ev("const real=window.fetch,noticed=new Promise((resolve)=>window.noticed=()=>{window.fetch=real;resolve()});window.fetch=async(url,...rest)=>{if(String(url).endsWith('/refresh_repository_status'))await noticed;return real(url,...rest)}");
+const noticed = () => ev("window.noticed()");
+/** Git's own facts, among them the commit of the step. */
+async function facts() { await click(labelled("Details")); const shown = flat(await text("#operation-details")); await click(labelled("Details")); return shown; }
 const resolve = (repo, path) => { write(repo, path, "resolved\n"); git(repo, "add", path); };
-/** Opens an action Rust refuses: its reason, nothing to confirm, and not one byte of Git state changed. */
+/** An action that cannot be done: its reason, and not one byte of Git state changed. */
 async function refused(name, repo, action, reason) {
-  const before = snapshot(repo);
-  await openDialog(action);
-  const said = await dialog();
-  check(`${name}: ${action} is refused with its reason, nothing to confirm`, reason.test(said) && !await has("#operation-confirm"), said.slice(0, 220));
+  const before = snapshot(repo), told = await act(action);
+  check(`${name}: ${action} is refused with its reason`, reason.test(told), told.slice(0, 260));
   check(`${name}: the refusal changed nothing in Git`, changed(before, snapshot(repo)) === "", changed(before, snapshot(repo)));
-  await escape();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -55,23 +55,23 @@ async function headGroup() {
   const draft = () => ev(`return ${id("commit-message")}?.value`);
 
   const made = commit(repo, "Made in a terminal", { "a.txt": "one\n" });
-  ipc.length = 0; refocus();
+  ipc.length = 0; await gainFocus();
   check("commit in a terminal: the history shows it when the window gets the focus back", await wait("/Made in a terminal/.test(document.querySelector('.history-panel').innerText)", 8000));
   check("commit in a terminal: HEAD of the sidebar follows", await wait(`document.querySelector('.branch-head p')?.innerText.includes(${JSON.stringify(made.slice(0, 7))})`), flat(await headLine()));
   await sleep(500);
-  check("commit in a terminal: read again once", called("read_repository") === 1 && called("list_branches") === 1, `read_repository ${called("read_repository")}, list_branches ${called("list_branches")}`);
+  check("commit in a terminal: read again once", called("read_repository") === 1, `read_repository ${called("read_repository")}`);
   check("commit in a terminal: the message being typed is kept", await draft() === "My draft");
 
-  ipc.length = 0; refocus(); await sleep(2000);
-  check("focus with nothing new: one status, no reload", called("refresh_repository_status") >= 1 && called("read_repository") === 0 && called("list_branches") === 0, JSON.stringify(ipc.map((call) => call.name)));
+  ipc.length = 0; await gainFocus(); await sleep(2000);
+  check("focus with nothing new: one status, no reload", called("refresh_repository_status") >= 1 && called("read_repository") === 0, JSON.stringify(ipc.map((call) => call.name)));
 
-  git(repo, "branch", "-f", "same"); git(repo, "switch", "-q", "same"); refocus();
+  git(repo, "branch", "-f", "same"); git(repo, "switch", "-q", "same"); await gainFocus();
   check("another branch on the same commit is noticed", await onBranch("same") && await wait("/On same/.test(document.querySelector('.branch-head p')?.innerText)"), flat(await headLine()));
-  git(repo, "switch", "-q", "--detach"); refocus();
+  git(repo, "switch", "-q", "--detach"); await gainFocus();
   check("HEAD detached on the same commit is noticed", await onBranch("Detached HEAD") && await wait("/[Dd]etached/.test(document.querySelector('.branch-head p')?.innerText)"), flat(await headLine()));
-  git(repo, "switch", "-q", "--orphan", "empty"); refocus();
+  git(repo, "switch", "-q", "--orphan", "empty"); await gainFocus();
   check("a branch without commit is noticed, its history is empty", await onBranch("empty") && await wait("/no commit yet/.test(document.querySelector('.branch-head p')?.innerText)") && !/Made in a terminal[^]*Base/.test(await text(".branch-head")), flat(await headLine()));
-  git(repo, "switch", "-q", "main"); refocus();
+  git(repo, "switch", "-q", "main"); await gainFocus();
   check("back on main", await onBranch("main") && await wait("/Made in a terminal/.test(document.querySelector('.history-panel').innerText)"));
   check("the message is kept through every move", await draft() === "My draft");
   await shot("head-followed");
@@ -97,35 +97,35 @@ async function headGroup() {
     && git(repo, "log", "-1", "--format=%s", "elsewhere") === "My draft" && git(repo, "rev-parse", "main") === terminal && await draft() === "");
   await ev(`${amendBox}.click()`);
   const copied = await draft();
-  commit(repo, "Third one from a terminal", { "a.txt": "three\n" }); refocus();
+  commit(repo, "Third one from a terminal", { "a.txt": "three\n" }); await gainFocus();
   check("amend ticked, then HEAD moved: unticked, and the message copied from the old commit goes", await wait("/Third one from a terminal/.test(document.querySelector('.history-panel').innerText)")
     && copied.trim() === "My draft" && await ev(`return ${amendBox}.checked`) === false && await draft() === "", `${JSON.stringify(copied)} then ${JSON.stringify(await draft())}`);
 
   // A HEAD Git cannot read is an error, never an empty repository.
   const ref = join(repo, ".git/refs/heads/elsewhere"); const good = readFileSync(ref, "utf8");
-  writeFileSync(ref, "garbage\n"); refocus();
+  writeFileSync(ref, "garbage\n"); await gainFocus();
   check("unreadable HEAD: an error is shown, not an empty repository", await wait("[...document.querySelectorAll('[role=alert]')].some((e)=>/status|HEAD|elsewhere/i.test(e.innerText))", 8000)
     && !/no commit yet/.test(await text(".branch-head")) && /Third one/.test(await history()), flat(await ev("return [...document.querySelectorAll('[role=alert]')].map((e)=>e.innerText).join(' | ')")).slice(0, 200));
   await shot("head-unreadable");
-  writeFileSync(ref, good); refocus();
+  writeFileSync(ref, good); await gainFocus();
   check("unreadable HEAD: readable again, the error goes", await wait("![...document.querySelectorAll('[role=alert]')].length", 8000));
 
   // A merge started in a terminal between the Amend box and its button: Git refuses the amend, the merge keeps its message.
-  git(repo, "switch", "-q", "-c", "merged", "HEAD~1"); commit(repo, "Other side", { "a.txt": "other side\n" }); git(repo, "switch", "-q", "elsewhere"); refocus();
+  git(repo, "switch", "-q", "-c", "merged", "HEAD~1"); commit(repo, "Other side", { "a.txt": "other side\n" }); git(repo, "switch", "-q", "elsewhere"); await gainFocus();
   await onBranch("elsewhere"); await sleep(1500);
   await type("commit-message", "Amended text"); await ev(`${amendBox}.click()`);
   const beforeMerge = head(repo);
   run(repo, ["merge", "merged"]); const message = readFileSync(join(repo, ".git/MERGE_MSG"), "utf8");
   await ev(`${composerButton}.click()`);
   check("amend during a merge the page had not seen: refused, the merge keeps the message Git gave it", await wait("/Merge in progress/.test(document.querySelector('.operation-banner')?.innerText)") && head(repo) === beforeMerge && readFileSync(join(repo, ".git/MERGE_MSG"), "utf8") === message);
-  git(repo, "merge", "--abort"); refocus();
+  git(repo, "merge", "--abort"); await gainFocus();
   await wait(`!document.querySelector('.operation-banner')&&${amendBox}`);
 
   // The author dialog of an amend, open while a terminal commits.
   const globals = readFileSync(h.gitConfig, "utf8"); writeFileSync(h.gitConfig, globals.replace(/\[user\][^[]*/, "[user]\n\tuseConfigOnly = true\n"));
   await openRepository(repo); await type("commit-message", "Amend with an author"); await ev(`${amendBox}.click()`);
   await ev(`${composerButton}.click()`); const asked = await wait(id("author-name"));
-  const behind = commit(repo, "Behind the author dialog", { "a.txt": "six\n" }); refocus();
+  const behind = commit(repo, "Behind the author dialog", { "a.txt": "six\n" }); await gainFocus();
   check("author asked for an amend, then HEAD moved: the dialog closes, nothing is committed, the message stays", asked && await wait(`!${id("author-name")}`) && await wait("/Behind the author dialog/.test(document.querySelector('.history-panel').innerText)")
     && head(repo) === behind && await ev(`return ${amendBox}.checked`) === false && await draft() === "Amend with an author");
   writeFileSync(h.gitConfig, globals);
@@ -133,9 +133,9 @@ async function headGroup() {
   // Linked worktrees: each one has its own HEAD.
   const linked = join(work, "head-linked"); git(repo, "worktree", "add", "-q", "-b", "linked", linked);
   await openRepository(linked);
-  commit(repo, "In the main worktree", { "a.txt": "four\n" }); ipc.length = 0; refocus(); await sleep(1500);
-  check("linked worktree: a commit in the main one does not move its HEAD", called("refresh_repository_status") >= 1 && called("read_repository") === 0 && await text(".branch-label") === "linked");
-  commit(linked, "In the linked worktree", { "a.txt": "five\n" }); refocus();
+  const there = await headLine(); commit(repo, "In the main worktree", { "a.txt": "four\n" }); await gainFocus();
+  check("linked worktree: a commit in the main one shows, and does not move its HEAD", await wait("/In the main worktree/.test(document.querySelector('.history-panel').innerText)") && await text(".branch-label") === "linked" && await headLine() === there, flat(await headLine()));
+  commit(linked, "In the linked worktree", { "a.txt": "five\n" }); await gainFocus();
   check("linked worktree: its own commit is noticed", await wait("/In the linked worktree/.test(document.querySelector('.history-panel').innerText)"));
 }
 
@@ -151,13 +151,14 @@ async function commitsGroup() {
   // HEAD does not move: what the page shows staged is replaced by a merge ready to be committed.
   const repo = fixture("commits"); const base = head(repo);
   write(repo, "b.txt", "staged\n"); git(repo, "add", "b.txt");
-  await openRepository(repo); await type("commit-message", "Prepared before the merge"); await sleep(1300); await wait(canCommit);
+  await openRepository(repo); await type("commit-message", "Prepared before the merge"); await sleep(1300); await wait(canCommit); await unnoticed();
   git(repo, "reset", "-q", "--hard"); git(repo, "switch", "-q", "-c", "other", "side"); commit(repo, "Other adds o", { "o.txt": "o\n" }); git(repo, "switch", "-q", "main");
   git(repo, "merge", "-q", "--no-ff", "--no-commit", "other");
   const ready = files(repo);
   await ev(`${composerButton}.click()`);
   check("commit prepared, then a merge started in a terminal on the same HEAD: refused, with its reason", await wait("/merge is in progress/i.test(document.querySelector('.commit-composer')?.innerText)") && head(repo) === base, await composerAlert());
   check("that refusal changed nothing: HEAD, refs, reflog, index, files, markers, messages, configuration", same(ready, repo), changed(ready[0], snapshot(repo)));
+  await noticed();
   check("the page then shows the merge and its Continue", await wait("/Merge in progress/.test(document.querySelector('.operation-banner')?.innerText)") && await wait(enabled("operation-continue")));
   await shot("commit-refused-merge-unseen");
   check("Continue still makes the merge commit", /Merge completed/.test(await act("continue")) && git(repo, "rev-list", "--parents", "-n", "1", "HEAD").split(" ").length === 3);
@@ -222,16 +223,16 @@ async function ownersGroup() {
   const edit = fixture("commits-edit"); git(edit, "switch", "-q", "topic"); run(edit, ["rebase", "-i", "side"], { GIT_SEQUENCE_EDITOR: "sed -i 1s/pick/edit/" });
   await openRepository(edit);
   const stopped = head(edit); await type("commit-message", "Amended for the rebase"); await sleep(1300);
-  ipc.length = 0; git(edit, "rebase", "--quit"); const left = files(edit);
-  const unseen = !called("refresh_repository_status"); // a focus given back by another window would show it before the click
+  await unnoticed(); git(edit, "rebase", "--quit"); const left = files(edit);
   await ev(`${composerButton}.click()`);
-  check("edit stop shown, rebase left in a terminal on the same HEAD: the amend is refused", await wait("/operation in progress changed/.test(document.querySelector('.commit-composer')?.innerText)") && head(edit) === stopped && same(left, edit), unseen ? await composerAlert() : "the page read the status before the click: run this group with no other window opening or closing");
+  check("edit stop shown, rebase left in a terminal on the same HEAD: the amend is refused", await wait("/operation in progress changed/.test(document.querySelector('.commit-composer')?.innerText)") && head(edit) === stopped && same(left, edit), await composerAlert());
+  await noticed();
   check("the page then shows that no rebase runs any more", await wait("!document.querySelector('.operation-banner')"));
   git(edit, "switch", "-q", "topic"); run(edit, ["rebase", "-i", "side"], { GIT_SEQUENCE_EDITOR: "sed -i 1s/pick/edit/" });
   await openRepository(edit);
   check("edit stop on the same commit again: the message typed for it is given back", await ev(`return ${id("commit-message")}.value`) === "Amended for the rebase");
-  await ev(`${composerButton}.click()`);
-  check("edit stop: the amend goes through", await wait("/Amended for the rebase/.test(document.querySelector('.history-panel').innerText)") && git(edit, "log", "-1", "--format=%s") === "Amended for the rebase" && git(edit, "rev-parse", "HEAD~1") === git(edit, "rev-parse", "side"));
+  await click(composerButton);
+  check("edit stop: the amend goes through", await wait("/^Amended /.test(document.querySelector('.activity').innerText)") && git(edit, "log", "-1", "--format=%s") === "Amended for the rebase" && git(edit, "rev-parse", "HEAD~1") === git(edit, "rev-parse", "side"));
 
   // The message of an amend belongs to its commit; the draft another tool left stays.
   const drafts = create("drafts", { "a.txt": "one\n" }); const first = head(drafts); const editmsg = join(drafts, ".git/COMMIT_EDITMSG");
@@ -253,11 +254,11 @@ async function ownersGroup() {
   await openRepository(named);
   check("a branch named (detached) is shown as a branch", await onBranch("(detached)") && /On \(detached\)/.test(flat(await headLine())), flat(await headLine()));
   const merged = await act("continue");
-  check("a branch named (detached): Continue is confirmed and moves it", /Merge completed/.test(merged) && git(named, "symbolic-ref", "HEAD") === "refs/heads/(detached)" && git(named, "rev-list", "--parents", "-n", "1", "(detached)").split(" ").length === 3, merged.slice(0, 160));
-  run(named, ["reset", "-q", "--hard", "HEAD~1"]); run(named, ["merge", "topic"]); refocus(); await wait("document.querySelector('.operation-banner')");
+  check("a branch named (detached): Continue moves it", /Merge completed/.test(merged) && git(named, "symbolic-ref", "HEAD") === "refs/heads/(detached)" && git(named, "rev-list", "--parents", "-n", "1", "(detached)").split(" ").length === 3, merged.slice(0, 160));
+  run(named, ["reset", "-q", "--hard", "HEAD~1"]); run(named, ["merge", "topic"]); await gainFocus(); await wait("document.querySelector('.operation-banner')");
   const dropped = await act("abort");
   check("a branch named (detached): Abort works", /Merge aborted/.test(dropped) && !existsSync(gitPath(named, "MERGE_HEAD")), dropped.slice(0, 160));
-  git(named, "switch", "-q", "--detach"); refocus();
+  git(named, "switch", "-q", "--detach"); await gainFocus();
   check("really detached on the same commit: told apart", await onBranch("Detached HEAD"));
 }
 
@@ -271,7 +272,7 @@ async function lateGroup() {
     window.fetch = async (url, ...rest) => { const answer = await real(url, ...rest); if (String(url).endsWith("/read_repository")) { window.heldReads++; await released; } return answer; };`);
   commit(late, "Moved from a terminal", { "a.txt": "two\n" }); write(late, "b.txt", "changed again\n");
   // `commit` stages everything: b.txt is changed again above, so that there is something to stage.
-  refocus();
+  await gainFocus();
   const reading = await wait("window.heldReads===1") && !/Moved from a terminal/.test(await history());
   writeFileSync(join(late, ".git/index.lock"), "");
   await click(button(".status-column", "Stage"));
@@ -284,22 +285,18 @@ async function lateGroup() {
   check("Commit works again", await wait("/After the failure/.test(document.querySelector('.history-panel').innerText)") && git(late, "log", "-1", "--format=%s") === "After the failure");
 }
 
-/** Answers that come late, and a preparation made on another HEAD. */
+/** Answers that come late, and a HEAD that moved while a message was typed. */
 async function answersGroup() {
   const merge = fixture("stale"); run(merge, ["merge", "topic"]); resolve(merge, "a.txt"); resolve(merge, "c.txt");
   await openRepository(merge);
-  await openDialog("continue");
-  await type("operation-message", "A message of mine");
-  git(merge, "branch", "twin"); git(merge, "symbolic-ref", "HEAD", "refs/heads/twin");
-  const moved = snapshot(merge); refocus();
-  check("HEAD on another branch of the same commit: the open confirmation is dropped", await wait("document.querySelector('.operation-dialog [role=alert]')") && /The repository has changed/.test(await dialog()) && !await has("#operation-confirm"));
-  check("HEAD on another branch: nothing ran", changed(moved, snapshot(merge)) === "");
-  await press("operation-reload"); await wait(enabled("operation-confirm"));
-  check("HEAD on another branch: Check again names it and keeps the message typed", /HEAD twin at/.test(await dialog()) && await ev(`return ${id("operation-message")}.value`) === "A message of mine", (await dialog()).slice(0, 160));
-  const back = snapshot(merge); // before HEAD moves back: the click follows at once, ahead of any focus refresh
-  git(merge, "symbolic-ref", "HEAD", "refs/heads/main"); await press("operation-confirm");
-  check("HEAD moved between the preview and the confirmation: Rust refuses, nothing ran", await wait("document.querySelector('.operation-dialog [role=alert]')") && /did not apply this action/.test(await dialog()) && changed(back, snapshot(merge)) === "headRef reflog", `only the symbolic-ref of this test: ${changed(back, snapshot(merge))}`);
-  await escape();
+  await wait(enabled("operation-continue")); await type("operation-message", "A message of mine");
+  git(merge, "branch", "twin"); git(merge, "symbolic-ref", "HEAD", "refs/heads/twin"); await gainFocus();
+  check("HEAD on another branch of the same commit: the page shows it, and keeps the message typed", await onBranch("twin") && await ev(`return ${id("operation-message")}.value`) === "A message of mine");
+  const main = git(merge, "rev-parse", "main"), merged = await act("continue");
+  check("Continue commits there, with that message", /Merge completed/.test(merged) && git(merge, "log", "-1", "--format=%s", "twin") === "A message of mine" && git(merge, "rev-parse", "main") === main, merged);
+  git(merge, "switch", "-q", "main"); run(merge, ["merge", "topic"]); await openRepository(merge);
+  await unnoticed(); git(merge, "merge", "--abort"); const over = snapshot(merge), late = await act("abort"); await noticed();
+  check("an operation ended in a terminal, unknown to the page: its Abort runs nothing", /Nothing was run/.test(late) && changed(over, snapshot(merge)) === "" && await wait("!document.querySelector('.operation-banner')"), late);
 
   // A status that takes seconds, answered once another repository is on screen.
   const slow = create("slow", { "slow.txt": "slow\n", ".gitattributes": "slow.txt filter=slow\n" });
@@ -307,7 +304,7 @@ async function answersGroup() {
   const other = create("other", { "other.txt": "other\n" });
   await openRepository(slow);
   write(slow, "slow.txt", "slOw\n"); write(slow, "only-in-slow.txt", "x\n");
-  ipc.length = 0; refocus();
+  ipc.length = 0; await gainFocus();
   for (const end = Date.now() + 5000; !called("refresh_repository_status") && Date.now() < end; await sleep(20));
   await click("document.querySelector('.tab-new')"); await click(button(".welcome-panel", "Clone"));
   await type("clone-source", other); await type("clone-parent", work); await type("clone-folder", "other-clone");
@@ -316,9 +313,9 @@ async function answersGroup() {
   const answered = ipc.find((call) => call.name === "refresh_repository_status")?.end;
   const openedAt = Date.now();
   await sleep(6000);
-  const late = ipc.filter((call) => call.name === "refresh_repository_status")[0];
-  check("late status answer: the other repository stays on screen, with its own status", shown && !answered && (!late?.end || late.end > openedAt) && await text(".repository-heading h1") === "other-clone" && !/only-in-slow/.test(await text(".status-column"))
-    && /Base/.test(await history()) && !await has(".error-message"), `status asked before the switch, answered ${answered ? "before" : late?.end ? `${late.end - openedAt} ms after` : "never (dropped)"} the other repository was shown`);
+  const slowest = ipc.filter((call) => call.name === "refresh_repository_status")[0];
+  check("late status answer: the other repository stays on screen, with its own status", shown && !answered && (!slowest?.end || slowest.end > openedAt) && await text(".repository-heading h1") === "other-clone" && !/only-in-slow/.test(await text(".status-column"))
+    && /Base/.test(await history()) && !await has(".error-message"), `status asked before the switch, answered ${answered ? "before" : slowest?.end ? `${slowest.end - openedAt} ms after` : "never (dropped)"} the other repository was shown`);
 }
 
 async function mergeGroup() {
@@ -329,7 +326,6 @@ async function mergeGroup() {
   check("merge started in a terminal: recognised", /Merge in progress/.test(await banner()) && /2 conflicts/.test(await banner()));
   const before = snapshot(repo);
   await h.quit(); await h.launch();
-  await wait("document.querySelector('.recent-repository')"); await ev("document.querySelector('.recent-repository').click()");
   check("restart during the conflict: the same operation, conflicts and actions", await wait("document.querySelector('.operation-banner')") && /Merge in progress/.test(await banner()) && /2 conflicts/.test(await banner()) && await actions() === "abort", `${flat(await banner()).slice(0, 120)}; actions: ${await actions()}`);
   check("restart: opening and reopening changed nothing in Git", changed(before, snapshot(repo)) === "", changed(before, snapshot(repo)));
 
@@ -340,7 +336,8 @@ async function mergeGroup() {
   await click(button("dialog[open]", "Write and stage"));
   check("ConflictResolver: the file is written and staged, the count follows, HEAD stays", await wait("/1 conflict\\b/.test(document.querySelector('.operation-banner').innerText)")
     && readFileSync(join(repo, "a.txt"), "utf8") === "topic\n" && git(repo, "diff", "--name-only", "--diff-filter=U") === "c.txt" && head(repo) === before.head);
-  write(repo, "c.txt", "resolved in an editor\n"); refocus();
+  await cdp("Page.reload"); await sleep(200); await wait("document.querySelector('.operation-banner')"); // `gainFocus` needs a page loaded since the launch
+  write(repo, "c.txt", "resolved in an editor\n"); await gainFocus();
   await click(labelled("Stage resolution for c.txt"));
   check("file resolved in an editor, staged in GitMiro: Continue becomes available", await wait(enabled("operation-continue")));
 
@@ -348,9 +345,6 @@ async function mergeGroup() {
   const gpg = join(repo, ".git/fake-gpg"); writeFileSync(gpg, "#!/bin/sh\nexit 2\n");
   git(repo, "config", "gpg.program", gpg.replaceAll("\\", "/")); git(repo, "config", "commit.gpgsign", "true");
   const unsigned = snapshot(repo);
-  await openDialog("continue");
-  check("signature: the dialog says the commit will be signed", /will be signed/.test(await dialog()));
-  await escape();
   const failed = await act("continue");
   check("signature: the refusal is told as such, no success", /Merge could not continue/.test(failed) && /could not be signed/.test(failed) && !/completed/.test(failed), failed.slice(0, 200));
   check("signature: HEAD, index, files, stash and operation are untouched", changed(unsigned, snapshot(repo)) === "", changed(unsigned, snapshot(repo)));
@@ -358,10 +352,8 @@ async function mergeGroup() {
   git(repo, "config", "commit.gpgsign", "false");
 
   const ready = snapshot(repo);
-  await openDialog("continue"); await type("operation-message", "Merge topic by hand\n\n# a comment line\nWith a body");
-  await press("operation-confirm");
-  await wait("/Merge completed/.test(document.querySelector('.operation-result')?.innerText)", 30000);
-  check("Continue: the merge commit has the message typed, both parents", git(repo, "log", "-1", "--format=%B") === "Merge topic by hand\n\nWith a body" && git(repo, "log", "-1", "--format=%P") === `${before.head} ${git(repo, "rev-parse", "topic")}`, flat(git(repo, "log", "-1", "--format=%B|%P")));
+  await type("operation-message", "Merge topic by hand\n\n# a comment line\nWith a body"); await act("continue");
+  check("Continue: the merge commit has the message typed, both parents", git(repo, "log", "-1", "--format=%B") === "Merge topic by hand\n\n# a comment line\nWith a body" && git(repo, "log", "-1", "--format=%P") === `${before.head} ${git(repo, "rev-parse", "topic")}`, flat(git(repo, "log", "-1", "--format=%B|%P")));
   check("Continue: only HEAD's branch, the reflog and the operation's files changed; the local edit, untracked and ignored files stay", changed(ready, snapshot(repo)) === "head refs reflog markers", changed(ready, snapshot(repo)));
 
   // Abort with local work at risk.
@@ -370,10 +362,10 @@ async function mergeGroup() {
   run(risky, ["merge", "topic"]); write(risky, "new.txt", "staged during the merge\n"); git(risky, "add", "new.txt");
   await openRepository(risky);
   const during = snapshot(risky);
-  await openDialog("abort");
-  const said = await dialog();
-  check("risky Abort: the staged file is a certain loss, the conflicted ones possible losses", /Certain loss: changes that will be lost \(\d+ files?\)/.test(said) && /new\.txt/.test(said) && /Possible loss: conflicted files \(2 files\)/.test(said) && await ev(`return ${id("operation-confirm")}.disabled`), said.slice(0, 260));
-  check("risky Abort: an unstaged edit Git keeps is not announced as lost", !/b\.txt/.test(said));
+  await press("operation-abort"); await wait(id("losses-confirm"));
+  const lost = () => ev(`return [...document.querySelectorAll('${DIALOG} li')].map((e)=>e.textContent).join()`);
+  check("risky Abort: the file staged since is told as lost, not the unstaged edit Git keeps, nor what the merge wrote", await lost() === "new.txt" && await wait("document.activeElement?.textContent==='Cancel'"), await lost());
+  await shot("merge-abort-losses");
   await escape();
   check("risky Abort: cancelled, nothing changed", changed(during, snapshot(risky)) === "");
   const aborted = await act("abort");
@@ -394,17 +386,17 @@ async function rebaseGroup() {
     const go = () => run(repo, ["rebase", `--${backend}`, "main"]);
     go(); await openRepository(repo);
     const first = flat(await banner());
-    check(`${backend} backend: progress, commit and one conflict`, /Rebase in progress topic Step 2 of 4 1 conflict/.test(first) && /Topic changes a/.test(first) && await actions() === "skip abort", `${first.slice(0, 150)}; actions: ${await actions()}`);
+    check(`${backend} backend: progress, commit and one conflict`, /Rebase in progress topic Step 2 of 4 1 conflict/.test(first) && /Topic changes a/.test(await facts()) && await actions() === "skip abort", `${first.slice(0, 150)}; actions: ${await actions()}`);
     if (backend === "apply") await shot("rebase-apply");
-    resolve(repo, "a.txt"); refocus(); await wait(enabled("operation-continue"));
+    resolve(repo, "a.txt"); await gainFocus(); await wait(enabled("operation-continue"));
     const stopped = await act("continue");
-    check(`${backend} backend: Continue reaches the next conflict and says so`, /conflicts detected/.test(stopped) && /Step 3 of 4/.test(await banner()) && /Topic changes c/.test(await banner()), stopped.slice(0, 160));
+    check(`${backend} backend: Continue reaches the next conflict and says so`, /conflicts detected/.test(stopped) && /Step 3 of 4/.test(await banner()) && /Topic changes c/.test(await facts()), stopped.slice(0, 160));
     check(`${backend} backend: the branch has not moved yet`, git(repo, "rev-parse", "topic") === start.head);
     const skipped = await act("skip");
     check(`${backend} backend: Skip leaves that commit out and ends the rebase`, /Rebase completed/.test(skipped) && git(repo, "log", "--format=%s", "main..topic") === "Topic adds y\nTopic changes a\nTopic adds x" && readFileSync(join(repo, "c.txt"), "utf8") === "main\n", skipped.slice(0, 120));
     check(`${backend} backend: the page shows the rewritten branch without any refresh`, await onBranch("topic") && await wait(`document.querySelector('.branch-head p')?.innerText.includes(${JSON.stringify(head(repo).slice(0, 7))})`));
 
-    git(repo, "reset", "-q", "--hard", start.head); go(); resolve(repo, "a.txt"); run(repo, ["-c", "core.editor=true", "rebase", "--continue"]); refocus();
+    git(repo, "reset", "-q", "--hard", start.head); go(); resolve(repo, "a.txt"); run(repo, ["-c", "core.editor=true", "rebase", "--continue"]); await gainFocus();
     await wait("/Step 3 of 4/.test(document.querySelector('.operation-banner')?.innerText)");
     const aborted = await act("abort"); const end = snapshot(repo);
     check(`${backend} backend: Abort after a replayed step puts back the branch, index and files`, /Rebase aborted/.test(aborted) && /^(origHead)?( ?reflog)?$/.test(changed(start, end)) && end.headRef === "refs/heads/topic", `changed: ${changed(start, end)}`);
@@ -417,9 +409,9 @@ async function stopsGroup() {
   // An edit stop whose HEAD moved.
   const edit = fixture("edit"); git(edit, "switch", "-q", "topic");
   await openRepository(edit); await type("commit-message", "A draft typed before the rebase");
-  run(edit, ["rebase", "-i", "side"], editor); refocus();
+  run(edit, ["rebase", "-i", "side"], editor); await gainFocus();
   const stopped = await wait(`${id("commit-message")}?.value.trim()==='Topic adds x'`);
-  git(edit, "rebase", "--abort"); refocus();
+  git(edit, "rebase", "--abort"); await gainFocus();
   check("edit stop: the draft typed before the rebase comes back once the stop is over", stopped && await wait(`${id("commit-message")}?.value==='A draft typed before the rebase'`), await ev(`return ${id("commit-message")}?.value`));
   await type("commit-message", ""); await h.key("Delete", "Delete", 46); await sleep(1300);
   run(edit, ["rebase", "-i", "side"], editor);
@@ -429,12 +421,12 @@ async function stopsGroup() {
   const own = commit(edit, "Committed at the edit stop", { "extra.txt": "x\n" });
   await ev(`${composerButton}.click()`);
   check("edit stop: an amend clicked after a terminal commit is refused, that commit stays", await wait("/HEAD moved/.test(document.querySelector('.commit-composer').innerText)") && head(edit) === own, flat(await text(".commit-composer")).slice(0, 200));
-  refocus(); await wait("/HEAD has moved since/.test(document.querySelector('.operation-banner').innerText)");
+  await gainFocus(); await wait("/HEAD has moved since/.test(document.querySelector('.operation-banner').innerText)");
   check("edit stop: no commit is offered once HEAD moved", !await has("#commit-message") && /HEAD moved since the rebase stopped/.test(await text(".commit-composer")));
   await shot("edit-head-moved");
-  write(edit, "extra.txt", "staged\n"); git(edit, "add", "extra.txt"); refocus(); await sleep(1500);
+  write(edit, "extra.txt", "staged\n"); git(edit, "add", "extra.txt"); await gainFocus(); await sleep(1500);
   await refused("edit stop, HEAD moved, staged changes", edit, "continue", /HEAD moved|staged/i);
-  git(edit, "reset", "-q", "--hard"); refocus(); await sleep(1500);
+  git(edit, "reset", "-q", "--hard"); await gainFocus(); await sleep(1500);
   const went = await act("continue");
   check("edit stop: with nothing staged, Continue keeps the commit made by hand", /Rebase completed/.test(went) && git(edit, "log", "--format=%s", "side..topic").split("\n").includes("Committed at the edit stop"), went.slice(0, 120));
 
@@ -452,8 +444,8 @@ async function stopsGroup() {
     run(twice, ["rebase", "--skip"]);
     const second = "/second/.test(document.querySelector('.conflict-chunks')?.innerText)";
     if (reload) { await h.openMore(".conflict-heading"); await h.choose("Reload conflict"); await wait(second); }
-    refocus(); await wait("/Step 2 of 2/.test(document.querySelector('.operation-banner')?.innerText)");
-    if (again) refocus();
+    await gainFocus(); await wait("/Step 2 of 2/.test(document.querySelector('.operation-banner')?.innerText)");
+    if (again) await gainFocus();
     check(`a hand-edited resolution is not carried to the next step on the same file${name}`,
       typed && await wait(`${second}&&!/Edited by hand|typed for the first step/.test(document.querySelector('.conflict-view').innerText)`), flat(await text(".conflict-result")).slice(0, 120));
   }
@@ -461,10 +453,8 @@ async function stopsGroup() {
   // A resolution equal to HEAD: the commit becomes empty.
   const empty = fixture("empty"); git(empty, "switch", "-q", "topic"); run(empty, ["rebase", "main"]);
   write(empty, "a.txt", "main\n"); git(empty, "add", "a.txt");
-  await openRepository(empty); await openDialog("continue");
-  check("empty commit: the dialog says it may disappear and asks for an acknowledgement", /Topic changes a\) may disappear/.test(await dialog()) && await has("#operation-acknowledge"), (await dialog()).slice(0, 220));
-  await escape(); await act("continue");
-  check("empty commit: Git dropped it, as announced", !git(empty, "log", "--format=%s", "main..HEAD").includes("Topic changes a") && /Step 3 of 4/.test(await banner()));
+  await openRepository(empty); await act("continue");
+  check("empty commit: Git drops it", !git(empty, "log", "--format=%s", "main..HEAD").includes("Topic changes a") && /Step 3 of 4/.test(await banner()));
 
   // exec instructions are never run by GitMiro.
   const exec = fixture("exec"); git(exec, "switch", "-q", "topic");
@@ -500,7 +490,7 @@ async function stopsGroup() {
   const part = fixture("partial"); git(part, "switch", "-q", "topic"); run(part, ["rebase", "main"]); resolve(part, "a.txt");
   write(part, ".git/hooks/prepare-commit-msg", "#!/bin/sh\ngrep -q '^Topic adds y' \"$1\" && { echo 'no y today' >&2; exit 1; }\nexit 0\n");
   await openRepository(part);
-  await act("continue"); write(part, "c.txt", "resolved\n"); git(part, "add", "c.txt"); refocus(); await wait(enabled("operation-continue"));
+  await act("continue"); write(part, "c.txt", "resolved\n"); git(part, "add", "c.txt"); await gainFocus(); await wait(enabled("operation-continue"));
   const beforePart = head(part); const half = await act("continue");
   check("partial result: said as such, with what changed and no rollback claimed", /did not end as expected\. Part of the action may be done/.test(half) && /prepare-commit-msg hook failed/.test(half) && /Nothing was rolled back/.test(half) && /HEAD moved from/.test(half), half.slice(0, 320));
   check("partial result: HEAD is one step further, the banner shows the stop", head(part) !== beforePart && git(part, "log", "-1", "--format=%s") === "Topic changes c" && /Rebase in progress/.test(await banner()), flat(await banner()).slice(0, 160));
@@ -511,9 +501,8 @@ async function sequencesGroup() {
   const single = fixture("pick-single"); const tip = head(single);
   run(single, ["cherry-pick", "topic~2"]); await openRepository(single);
   check("single pick: no sequence is invented", /Cherry-pick in progress/.test(await banner()) && !/left, this one/.test(await banner()) && await actions() === "skip abort");
-  resolve(single, "a.txt"); refocus(); await wait(enabled("operation-continue"));
-  await openDialog("continue"); await type("operation-message", "Picked with my words"); await press("operation-confirm");
-  await wait("/Cherry-pick completed/.test(document.querySelector('.operation-result')?.innerText)");
+  resolve(single, "a.txt"); await gainFocus(); await wait(enabled("operation-continue"));
+  await type("operation-message", "Picked with my words"); await act("continue");
   check("single pick: Continue commits once with the message typed", git(single, "log", "-1", "--format=%s|%P") === `Picked with my words|${tip}`);
 
   const seq = fixture("pick-sequence"); const start = snapshot(seq);
@@ -522,10 +511,10 @@ async function sequencesGroup() {
   check("sequence: 3 commits left at the first conflict", /3 commits left, this one included/.test(await banner()), flat(await banner()).slice(0, 160));
   const aborted = await act("abort");
   check("sequence: Abort takes back the commit already picked", /Cherry-pick aborted/.test(aborted) && /^(origHead)?( ?reflog)?$/.test(changed(start, snapshot(seq))), changed(start, snapshot(seq)));
-  go(); resolve(seq, "a.txt"); refocus(); await wait(enabled("operation-continue"));
+  go(); resolve(seq, "a.txt"); await gainFocus(); await wait(enabled("operation-continue"));
   const next = await act("continue");
-  check("sequence: Continue goes on to the next conflict", /conflicts detected/.test(next) && /2 commits left/.test(await banner()) && /Topic changes c/.test(await banner()), next.slice(0, 160));
-  resolve(seq, "c.txt"); git(seq, "commit", "-q", "-m", "Committed by hand"); refocus();
+  check("sequence: Continue goes on to the next conflict", /conflicts detected/.test(next) && /2 commits left/.test(await banner()) && /Topic changes c/.test(await facts()), next.slice(0, 160));
+  resolve(seq, "c.txt"); git(seq, "commit", "-q", "-m", "Committed by hand"); await gainFocus();
   check("manual commit in the sequence: Continue only, Abort refused with its reason", await wait("/committed by hand/.test(document.querySelector('.operation-banner')?.innerText)") && await actions() === "continue" && /Abort unavailable: a commit was made by hand/.test(flat(await banner())), flat(await banner()).slice(0, 300));
   await shot("sequence-manual-commit");
   const last = await act("continue");
@@ -536,10 +525,10 @@ async function sequencesGroup() {
   const reverted = snapshot(revert);
   run(revert, ["revert", "--no-edit", one, two]); await openRepository(revert);
   check("revert sequence: Continue exists", /Revert in progress/.test(await banner()) && /2 commits left/.test(await banner()) && await has("#operation-continue"));
-  resolve(revert, "a.txt"); refocus(); await wait(enabled("operation-continue"));
+  resolve(revert, "a.txt"); await gainFocus(); await wait(enabled("operation-continue"));
   const done = await act("continue");
   check("revert sequence: Continue commits and goes on to its end", /Revert completed/.test(done) && git(revert, "log", "-2", "--format=%s") === 'Revert "Two"\nRevert "One"', flat(git(revert, "log", "-2", "--format=%s")));
-  git(revert, "reset", "-q", "--hard", reverted.head); run(revert, ["revert", "--no-edit", one]); refocus();
+  git(revert, "reset", "-q", "--hard", reverted.head); run(revert, ["revert", "--no-edit", one]); await gainFocus();
   await wait("/GitMiro cannot determine|Resolve and stage/.test(document.querySelector('.operation-banner')?.innerText)");
   const skipped = await act("skip");
   check("single revert: Skip leaves it out, HEAD does not move", /Revert completed/.test(skipped) && head(revert) === reverted.head && git(revert, "status", "--porcelain") === "", skipped.slice(0, 120));
@@ -563,12 +552,11 @@ async function statesGroup() {
   check("index.lock: still there", existsSync(join(locked, ".git/index.lock")));
   rmSync(join(locked, ".git/index.lock"));
 
-  // A file edited between the preview and the confirmation.
-  refocus(); await wait("!/index\\.lock/.test(document.querySelector('.operation-banner').innerText)");
-  await openDialog("abort"); await ev(`${id("operation-acknowledge")}.click()`);
-  write(locked, "a.txt", "an hour of work in an editor\n"); const edited = snapshot(locked);
-  await press("operation-confirm");
-  check("file edited after the preview: Abort refused, the edit is safe", await wait("document.querySelector('.operation-dialog [role=alert]')") && /The repository has changed/.test(await dialog()) && changed(edited, snapshot(locked)) === "", (await dialog()).slice(0, 160));
+  await gainFocus(); await wait("!/index\\.lock/.test(document.querySelector('.operation-banner').innerText)");
+  const stage = (path) => { write(locked, path, "not of the merge\n"); git(locked, "add", path); };
+  stage("one.txt"); await press("operation-abort"); await wait(id("losses-confirm")); stage("two.txt"); const staged = snapshot(locked);
+  await press("losses-confirm");
+  check("a file staged while Abort asks about another one: asked again with both, nothing is lost", await wait(`[...document.querySelectorAll('${DIALOG} li')].map((e)=>e.textContent).join()==='one.txt,two.txt'`) && changed(staged, snapshot(locked)) === "", flat(await text(DIALOG)));
   await escape();
 
   const main = fixture("worktrees"); const linked = join(work, "worktrees-linked"); git(main, "worktree", "add", "-q", linked, "topic");
@@ -589,11 +577,11 @@ async function statesGroup() {
   // Started and ended outside while the page is open: am, bisect, conflicts from a stash.
   const am = fixture("am"); const patch = join(work, "topic.patch"); writeFileSync(patch, `${git(am, "format-patch", "-1", "--stdout", "topic~2")}\n`);
   await openRepository(am);
-  run(am, ["am", patch]); refocus();
+  run(am, ["am", patch]); await gainFocus();
   check("git am started in a terminal: noticed on focus, no action", await wait("/[Gg]it am session in progress/.test(document.querySelector('.operation-banner')?.innerText)") && await actions() === "" && !await has("#commit-message"));
-  git(am, "am", "--abort"); git(am, "bisect", "start", "HEAD", "HEAD~1"); refocus();
+  git(am, "am", "--abort"); git(am, "bisect", "start", "HEAD", "HEAD~1"); await gainFocus();
   check("then a bisect: noticed on focus, commits stay possible", await wait("/Bisect in progress/.test(document.querySelector('.operation-banner')?.innerText)") && await actions() === "" && await has("#commit-message"));
-  git(am, "bisect", "reset"); write(am, "a.txt", "stashed\n"); git(am, "stash"); commit(am, "Moved", { "a.txt": "moved\n" }); run(am, ["stash", "pop"]); refocus();
+  git(am, "bisect", "reset"); write(am, "a.txt", "stashed\n"); git(am, "stash"); commit(am, "Moved", { "a.txt": "moved\n" }); run(am, ["stash", "pop"]); await gainFocus();
   check("then conflicts of a stash pop: resolution only", await wait("/Conflicts without an operation/.test(document.querySelector('.operation-banner')?.innerText)") && await actions() === "" && git(am, "stash", "list") !== "");
 }
 
@@ -612,34 +600,27 @@ async function keyboardGroup() {
 
   let nodes = await tree();
   check("accessibility: the banner is a named region, its instruction a live status", !!find(nodes, "region", /^Merge in progress$/) && nodes.some((node) => node.role === "status" && node.live === "polite"));
-  const waiting = find(nodes, "button", /^Continue…$/);
+  const waiting = find(nodes, "button", /^Continue merge$/);
   check("accessibility: the disabled Continue is exposed with its reason", waiting?.disabled && /2 conflicts left to resolve and stage/.test(waiting.description), JSON.stringify(waiting));
 
-  await ev(`${id("operation-resolve")}.focus()`);
+  await ev(`${labelled("Details")}.focus()`);
   for (let i = 0; i < 4 && await at() !== "operation-abort"; i++) await tab();
-  check("keyboard: Tab goes from Resolve to Abort, past the disabled Continue", await at() === "operation-abort", await at());
-  await h.key("Enter", "Enter", 13, { text: "\r" }); await wait(enabled("operation-acknowledge")); await wait("document.activeElement?.id==='operation-cancel'");
+  check("keyboard: Tab goes from Details to Abort, past the disabled Continue", await at() === "operation-abort", await at());
+  const enter = () => h.key("Enter", "Enter", 13, { text: "\r" });
+  await enter(); await wait(id("losses-confirm")); await wait("document.activeElement?.textContent==='Cancel'");
   nodes = await tree();
-  const dialogNode = find(nodes, "dialog", /^Abort the merge\?$/);
-  check("accessibility: the dialog has its title as name and what the action does as description, and is modal", !!dialogNode && /HEAD stays where it is/.test(dialogNode.description) && dialogNode.modal, JSON.stringify(dialogNode));
-  check("accessibility: the risk lists are lists named with their count", !!find(nodes, "list", /^Changes that will be lost, 1$/) && !!find(nodes, "list", /^Conflicted files, 2$/), nodes.filter((node) => node.role === "list").map((node) => node.name).filter(Boolean).join(" | "));
-  check("accessibility: the no-backup warning and the counts are text the tree exposes", nodes.some((node) => /does not create a backup/.test(node.name)) && nodes.some((node) => /Certain loss: changes that will be lost \(1 file\)/.test(node.name)));
-  check("accessibility: the acknowledgement is a named checkbox, not ticked; the confirmation is disabled", find(nodes, "checkbox", /I have read what this action affects/)?.checked === "false" && find(nodes, "button", /^Abort merge$/)?.disabled);
-
-  await tab(true); const box = await at();
-  await h.key(" ", "Space", 32, { text: " " }); await wait(enabled("operation-confirm"));
-  await tab(); await tab();
-  check("keyboard: Shift+Tab reaches the acknowledgement, Space ticks it, Tab reaches the confirmation", box === "operation-acknowledge" && await at() === "operation-confirm", `${box}, ${await at()}`);
+  const dialogNode = find(nodes, "dialog", /^Abort merge and lose changes\?$/);
+  check("accessibility: the question has its title as name and what is at stake as description, and is modal", !!dialogNode && /nothing else keeps it.*cannot be undone/.test(dialogNode.description) && dialogNode.modal, JSON.stringify(dialogNode));
+  check("accessibility: what is lost is a list with its name", !!find(nodes, "list", /^Files that are lost$/), nodes.filter((node) => node.role === "list").map((node) => node.name).filter(Boolean).join(" | "));
+  await tab(); check("keyboard: Tab goes from Cancel to the action", await at() === "losses-confirm", await at());
   await tab();
   check("keyboard: Tab never leaves the open dialog for the page behind it", await ev("return document.activeElement===document.body||!!document.activeElement.closest('dialog')"), await at());
-  await ev(`${id("operation-confirm")}.focus()`); await h.key("Enter", "Enter", 13, { text: "\r" });
-  check("keyboard: Enter confirms, the focus goes to the result", await wait("document.activeElement?.id==='operation-result-title'", 30000) && /Merge aborted/.test(await h.result()) && git(repo, "status", "--porcelain") === "", await at());
+  await ev(`${id("losses-confirm")}.focus()`); await enter();
+  check("keyboard: Enter agrees, the focus goes to the commit message", await said("Merge aborted") && await wait("document.activeElement?.id==='commit-message'", 5000) && git(repo, "status", "--porcelain") === "", await at());
 
-  run(repo, ["merge", "topic"]); write(repo, ".git/index.lock", ""); refocus(); await wait(enabled("operation-abort"));
-  await openDialog("abort"); nodes = await tree();
-  check("accessibility: a refusal is an alert, and Close has the focus", nodes.some((node) => node.role === "alert" && node.live === "assertive") && await at() === "operation-cancel" && /^Close$/.test(await text("#operation-cancel")));
-  await h.key("Escape", "Escape", 27);
-  check("keyboard: Escape closes the refusal and gives the focus back to Abort", await closed() && await wait("document.activeElement?.id==='operation-abort'"), await at());
+  run(repo, ["merge", "topic"]); write(repo, ".git/index.lock", ""); await gainFocus(); await wait(enabled("operation-abort"));
+  await ev(`${id("operation-abort")}.focus()`); await enter();
+  check("keyboard: a refusal has the focus, to be read", await wait("document.activeElement?.id==='operation-result-title'", 30000) && /Nothing was run.*index\.lock/.test(flat(await h.result())), `${await at()}: ${flat(await h.result())}`);
   rmSync(join(repo, ".git/index.lock"));
 }
 
@@ -653,64 +634,40 @@ async function timeoutGroup() {
   const before = snapshot(repo); ipc.length = 0;
   await act("skip"); // "Topic changes c" conflicts: a normal stop, no hook run
   check("timeout: set up on the last conflict, a commit left to pick after it", /2 commits left/.test(await banner()), flat(await banner()).slice(0, 120));
-  await openDialog("skip"); if (await has("#operation-acknowledge")) await ev(`${id("operation-acknowledge")}.click()`);
-  const started = Date.now(); await press("operation-confirm"); await sleep(3000);
-  check("timeout: while Git runs, the dialog says it cannot be cancelled and Escape does not close it", /cannot be cancelled/.test(await dialog()) && await ev(`return ${id("operation-cancel")}.disabled`));
-  await h.key("Escape", "Escape", 27); await sleep(300);
-  check("timeout: Escape during the run closes nothing", await has(".operation-dialog"));
-  const told = await wait("!document.querySelector('.operation-dialog')&&document.querySelector('.operation-result')", 150000);
-  const said = flat(await h.result()); const seconds = Math.round((Date.now() - started) / 1000);
-  check("timeout: after 120 s the result is unknown, never a success", told && /The result of the skip is unknown/.test(said) && /Git was stopped before it finished/.test(said) && !/completed/.test(said) && seconds >= 119 && seconds < 140, `${seconds} s; ${said.slice(0, 260)}`);
-  check("timeout: it was run once and the page shows what is really there", called("confirm_operation_action") === 2 && /Cherry-pick in progress/.test(await banner()) && before.refs === snapshot(repo).refs, flat(await banner()).slice(0, 160));
+  const started = Date.now(); await press("operation-skip"); await sleep(3000);
+  check("timeout: while Git runs, the page says so and offers no other action", /^Skipping .*…$/.test(await text(".activity")) && await actions() === "", `${await text(".activity")} / ${await actions()}`);
+  const told = await wait("document.querySelector('.operation-result')", 150000);
+  const outcome = flat(await h.result()), seconds = Math.round((Date.now() - started) / 1000);
+  check("timeout: after 120 s the result is unknown, never a success", told && /The result of the skip is unknown/.test(outcome) && /Git was stopped before it finished/.test(outcome) && !/completed/.test(outcome) && seconds >= 119 && seconds < 140, `${seconds} s; ${outcome.slice(0, 260)}`);
+  check("timeout: it was run once and the page shows what is really there", called("run_operation_action") === 2 && /Cherry-pick in progress/.test(await banner()) && before.refs === snapshot(repo).refs, flat(await banner()).slice(0, 160));
   await shot("timeout-unknown");
   rmSync(join(repo, ".git/hooks/prepare-commit-msg"));
   console.log(`INFO timeout: index.lock left by the stopped Git: ${existsSync(join(repo, ".git/index.lock"))}`);
 }
 
-/** US5.1 during and after an operation: push, branches, checkout. */
+/** A push and a checkout during an operation, then after it. */
 async function syncGroup() {
-  const server = await startGitServer(work, h.env);
-  try {
-    const seed = fixture("seed"); git(work, "clone", "-q", "--bare", seed, join(work, "remote.git")); git(join(work, "remote.git"), "config", "http.receivepack", "true");
-    const repo = join(work, "pushed"); git(work, "clone", "-q", join(work, "remote.git"), repo);
-    git(repo, "remote", "set-url", "origin", server.url("remote.git"));
-    git(repo, "switch", "-q", "topic"); commit(repo, "Not pushed yet", { "local.txt": "x\n" });
-    const remote = () => git(join(work, "remote.git"), "for-each-ref", "--format=%(refname) %(objectname)"); const published = remote();
-    await openRepository(repo);
-    const push = ".sync-dialog";
-    const preparePush = async () => {
-      await click(button(".toolbar", "Push")); await click(button(push, "Prepare preview")); await click(button(push, "Observe remote…"));
-      await click(button(push, "Validate confirmation")); await wait(`${button(push, "Confirm push")}`);
-    };
-    await preparePush();
-    run(repo, ["rebase", "main"]);
-    check("push prepared before a rebase: the rebase is stopped on its conflict", existsSync(gitPath(repo, "rebase-merge")));
-    const during = snapshot(repo);
-    await click(button(push, "Confirm push"));
-    check("push prepared before a rebase: refused, the remote is untouched", await wait(`/rewriting this branch|stale|changed/i.test(document.querySelector('${push}')?.innerText)`) && remote() === published, flat(await text(`${push}`)).slice(-420));
-    check("push prepared before a rebase: the rebase is untouched", changed(during, snapshot(repo)) === "", changed(during, snapshot(repo)));
-    await shot("push-refused-during-rebase");
-    await escape(); refocus(); await wait("document.querySelector('.operation-banner')");
-    check("during a rebase: HEAD is detached, no push of the rebased branch is offered", await ev(`return ${button(".toolbar", "Push")}.disabled`), await ev(`return ${button(".toolbar", "Push")}.title`));
-
-    // A checkout during the rebase.
-    const main = "[...document.querySelectorAll('.reference-item')].find((b)=>b.innerText.startsWith('main'))";
-    await chooseOn(main, "Switch to…");
-    const confirmIt = `[...document.querySelectorAll('dialog[open] footer button')].find((b)=>b.textContent.trim()==='Switch branch')`;
-    await click(confirmIt);
-    await wait("document.querySelector('dialog[open] [role=alert], dialog[open] .error-message')");
-    check("checkout during a rebase: refused with its reason, nothing changed", /rebase/i.test(await text("dialog[open]")) && changed(during, snapshot(repo)) === "", flat(await text("dialog[open]")).slice(-260));
-    await shot("checkout-refused-during-rebase");
-    await escape();
-
-    const aborted = await act("abort");
-    check("after Abort: the branch is back", /Rebase aborted/.test(aborted) && git(repo, "rev-parse", "topic") === during.refs.match(/refs\/heads\/topic (\S+)/)[1]);
-    await preparePush(); await click(button(push, "Confirm push"));
-    check("after Abort: a normal push works again", await wait(`/fast_forwarded/.test(document.querySelector('${push}')?.innerText)`, 30000) && remote().includes(`refs/heads/topic ${head(repo)}`));
-    await click(button(push, "Done")); await closed();
-    await chooseOn(main, "Switch to…"); await click(confirmIt);
-    check("after recovery: a checkout works again", await onBranch("main") && git(repo, "branch", "--show-current") === "main");
-  } finally { server.close(); }
+  const { repo, bare } = withRemote({ "a.txt": "base\n" }), at = (cwd, name) => git(cwd, "rev-parse", name);
+  git(repo, "switch", "-q", "-c", "topic"); commit(repo, "Topic", { "a.txt": "topic\n" }); git(repo, "push", "-q", "-u", "origin", "topic");
+  const pushed = commit(repo, "Not pushed yet", { "local.txt": "x\n" }), published = at(bare, "topic");
+  git(repo, "switch", "-q", "main"); commit(repo, "Main", { "a.txt": "main\n" }); git(repo, "switch", "-q", "topic");
+  await openRepository(repo); const push = button(".toolbar", "Push");
+  await unnoticed(); run(repo, ["rebase", "main"]); const during = snapshot(repo);
+  await click(push); const told = await failure(); await noticed();
+  check("a push during a rebase that a terminal started, unknown to the page: refused, nothing moved", /on no branch/.test(told) && at(bare, "topic") === published && changed(during, snapshot(repo)) === "", told);
+  await gainFocus(); await wait("document.querySelector('.operation-banner')");
+  check("during a rebase: HEAD is detached, no push is offered", await ev(`return ${push}.disabled`), await ev(`return ${push}.title`));
+  await shot("push-refused-during-rebase");
+  await click(button(".repository-layout", "Show the history"));
+  await chooseOn(branch("main"), "Checkout branch"); const kept = await failure();
+  check("a checkout during a rebase: refused with its reason, nothing changed", /rebas/i.test(kept) && changed(during, snapshot(repo)) === "", kept);
+  await shot("checkout-refused-during-rebase");
+  const aborted = await act("abort");
+  check("after Abort: the branch is back", /Rebase aborted/.test(aborted) && head(repo) === pushed, aborted);
+  await click(push);
+  check("after Abort: a push works again", await said("Pushed 'topic' to 'origin/topic'") && at(bare, "topic") === pushed, await text(".activity"));
+  await chooseOn(branch("main"), "Checkout branch");
+  check("and so does a checkout", await onBranch("main") && git(repo, "branch", "--show-current") === "main");
 }
 
 await h.main(fileURLToPath(import.meta.url), { head: headGroup, commits: commitsGroup, forged: forgedGroup, "forged-sequences": () => forgeAll(FORGED.slice(4)), owners: ownersGroup, late: lateGroup, answers: answersGroup, merge: mergeGroup, rebase: rebaseGroup, "rebase-stops": stopsGroup, sequences: sequencesGroup, states: statesGroup, keyboard: keyboardGroup, timeout: timeoutGroup, sync: syncGroup });

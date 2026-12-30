@@ -1,5 +1,8 @@
 # GM-87: branch listing, creation and checkout backend (T5.3.2)
 
+> Changed by issue #130: an action on a branch runs at the click, as in the original app. The token and the confirmation
+> are gone, and the branches come with `read_repository`; `branches.rs` is the reference.
+
 Task GM-87 (US5.3 / GM-82), following the GM-86 parity audit (Notion, v1.0). Ports the Kotlin branch reading,
 "create branch" (create and checkout), local checkout and remote checkout (create local + upstream) from
 `data/git/branches/*GitAction.kt` on `Isipharm/GitMiro@17ebdde5`. Code: `src-tauri/src/branches.rs`, commands in

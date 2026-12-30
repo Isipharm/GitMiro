@@ -3,7 +3,7 @@
 // are in `docs/gm111/e2e-operations.mjs`: the banner, the files in conflict, the steps of a rebase, the small windows.
 // Usage: node docs/issue-111/e2e-conflicts.mjs <exe> <out-dir> [sides|deleted]
 import { fileURLToPath } from "node:url";
-import { DIALOG, button, check, click, commit, content, create, ev, flat, focusOn, git, id, key, main, openRepository, press, run, shot, sleep, state, text, wait } from "../gm112/harness.mjs";
+import { DIALOG, button, check, click, commit, content, create, ev, flat, focusOn, git, has, id, key, main, openRepository, press, run, shot, sleep, state, text, wait } from "../gm112/harness.mjs";
 
 const BASE = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
 const lines = (second, sixth) => BASE.replace("two\n", second).replace("six\n", sixth);
@@ -60,9 +60,9 @@ async function sides() {
 }
 
 async function deleted() {
-  const repo = create("deleted", { "kept.txt": "base\n", "dropped.txt": "base\n" });
-  git(repo, "switch", "-qc", "topic"); git(repo, "rm", "-q", "kept.txt"); commit(repo, "Theirs", { "dropped.txt": "theirs\n" });
-  git(repo, "switch", "-q", "main"); git(repo, "rm", "-q", "dropped.txt"); commit(repo, "Ours", { "kept.txt": "ours\n" });
+  const repo = create("deleted", { "kept.txt": "base\n", "dropped.txt": "base\n", "button.txt": "base\n" });
+  git(repo, "switch", "-qc", "topic"); git(repo, "rm", "-q", "kept.txt", "button.txt"); commit(repo, "Theirs", { "dropped.txt": "theirs\n" });
+  git(repo, "switch", "-q", "main"); git(repo, "rm", "-q", "dropped.txt"); commit(repo, "Ours", { "kept.txt": "ours\n", "button.txt": "ours\n" });
   run(repo, ["merge", "topic"]);
   const before = state(repo);
   await openRepository(repo);
@@ -76,9 +76,11 @@ async function deleted() {
   await key("Escape", "Escape", 27);
   check("Escape changes nothing, and leaves the two versions to look at", await wait(`!document.querySelector('${DIALOG}')&&/File is deleted on this side/.test(document.querySelector('.conflict-preview')?.innerText??'')`, 5000)
     && state(repo) === before, state(repo));
-  await click(button(".conflict-side-current", "Keep current")); await wait(`document.querySelector('${DIALOG}')`);
-  await key("Escape", "Escape", 27); await wait(`!document.querySelector('${DIALOG}')`);
-  await click("document.getElementById('diff-back')"); await click(row("kept.txt")); await asked();
+  await click("document.getElementById('diff-back')"); await click(row("button.txt")); await asked(); await key("Escape", "Escape", 27);
+  await click(button(".conflict-side-current", "Keep current"));
+  check("the button of a side keeps it at once", await wait("/^Conflict of button.txt resolved with the current side and staged/.test(document.querySelector('.activity').innerText)", 5000) && content(repo, "button.txt") === "ours\n"
+    && !/button\.txt/.test(git(repo, "ls-files", "-u")) && !await has(DIALOG), state(repo));
+  await click(row("kept.txt")); await asked();
   await click(button(DIALOG, "Keep modified file"));
   check("Keep modified file: the file stays as it was changed, and its conflict is resolved", await wait(`!document.querySelector('${DIALOG}')&&![...document.querySelectorAll('.attention-card li, .conflicted-files li:not(.conflict-resolved)')].some((li)=>li.textContent.includes('kept.txt'))`)
     && content(repo, "kept.txt") === "ours\n" && !/kept\.txt/.test(git(repo, "ls-files", "-u")), state(repo));

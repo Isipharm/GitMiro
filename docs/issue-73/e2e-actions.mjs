@@ -45,12 +45,12 @@ async function branches() {
 
   const topic = reference("Local branches", "topic");
   await openMenu(topic);
-  await offers("a right click on a branch: what applies to it", "Switch to…, New branch from here…, Merge into current…, Rebase current onto it… | Rename…, Set upstream… | !Delete… | Copy branch name");
-  check("the first entry has the focus", await focused(item("Switch to…")));
+  await offers("a right click on a branch: what applies to it", "Checkout branch, New branch from here…, Merge into current, Rebase current onto it | Rename…, Set upstream… | !Delete | Copy branch name");
+  check("the first entry has the focus", await focused(item("Checkout branch")));
   check("the row is not selected by it", await ev(`return ${topic}.getAttribute('aria-pressed')`) === "false");
   await shot("menu-branch");
   await key("End", "End", 35);
-  check("End goes to the last entry, the arrow to the first one again", await focused(item("Copy branch name")) && await key("ArrowDown", "ArrowDown", 40) === undefined && await focused(item("Switch to…")));
+  check("End goes to the last entry, the arrow to the first one again", await focused(item("Copy branch name")) && await key("ArrowDown", "ArrowDown", 40) === undefined && await focused(item("Checkout branch")));
   await key("ArrowUp", "ArrowUp", 38);
   check("and back", await focused(item("Copy branch name")));
   await key("Escape", "Escape", 27);
@@ -58,8 +58,8 @@ async function branches() {
 
   await openMenu(topic); await choose("Copy branch name");
   check("the name is copied, and the page says so", await said('"topic" copied to clipboard') && await copied() === "topic" && await gone(), await copied());
-  await openMenu(topic); await choose("Switch to…");
-  check("an entry opens the dialog of the button", await heading() === "Switch to topic?", await heading());
+  await openMenu(topic); await choose("Rename…");
+  check("an entry that asks for something opens its dialog", await heading() === "Rename topic", await heading());
   await escape();
   check("which gives the focus back to the row", await focused(topic));
 
@@ -71,7 +71,7 @@ async function branches() {
     check(`${name} closes the menu`, await gone());
   }
   await openMenu(reference("Local branches", "main"));
-  await offers("the current branch is neither switched to, merged nor deleted", "New branch from here… | Rename…, Set upstream…, Remove upstream… | Copy branch name");
+  await offers("the current branch is neither switched to, merged nor deleted", "New branch from here… | Rename…, Set upstream…, Remove upstream | Copy branch name");
   await key("Escape", "Escape", 27); await gone();
 
   // The keyboard, on the row that has the focus.
@@ -80,20 +80,17 @@ async function branches() {
     ["the menu key", [["rawKeyDown", { key: "ContextMenu", code: "ContextMenu", windowsVirtualKeyCode: 93 }], ["keyUp", { key: "ContextMenu", code: "ContextMenu", windowsVirtualKeyCode: 93 }]]]]) {
     for (const [type, event] of events) await cdp("Input.dispatchKeyEvent", { type, ...event });
     const place = await wait(`document.querySelector('${MENU}')`, 3000) && await ev(`const menu=document.querySelector('${MENU}').getBoundingClientRect(),row=${topic}.getBoundingClientRect();return (menu.top>=row.top-1&&menu.top<=row.bottom||Math.abs(menu.bottom-innerHeight)<1)&&menu.left>=row.left&&menu.left<=row.right`);
-    check(`${name} opens the menu of the row, on it, or as low as the window has room for it`, place && (await menu()).startsWith("Switch to…"), await menu());
+    check(`${name} opens the menu of the row, on it, or as low as the window has room for it`, place && (await menu()).startsWith("Checkout branch"), await menu());
     await key("Escape", "Escape", 27); await gone();
   }
 
   const theirs = reference("Remotes", "origin/feature/x");
   await openMenu(theirs);
-  await offers("a remote branch", "Create local branch…, Merge into current…, Rebase current onto it… | Push current to it…, Pull into current… | !Delete remote branch… | Copy branch name");
-  await choose("Push current to it…");
-  check("the push dialog starts with this branch as its destination", await heading() === "Push branch" && await ev("return document.getElementById('sync-remote').value+' '+document.getElementById('sync-destination').value") === "origin feature/x");
-  await escape();
-  await openMenu(theirs); await choose("Copy branch name");
+  await offers("a remote branch", "Checkout branch, Merge into current, Rebase current onto it | Push current to it, Pull into current | !Delete remote branch… | Copy branch name");
+  await choose("Copy branch name");
   check("the name of a remote branch is copied without its remote", await said('"feature/x" copied to clipboard') && await copied() === "topic\n---\nfeature/x", await copied());
   await openMenu("document.querySelector('.remote-name')");
-  await offers("a remote", "Edit…, !Remove… | Fetch…");
+  await offers("a remote", "Edit…, !Remove | Fetch");
   await choose("Edit…");
   check("its dialog", await heading() === "Edit the remote origin", await heading());
   await escape();
@@ -113,7 +110,7 @@ async function commits() {
   await openRepository(repo);
   await fakeClipboard();
   await openMenu(row(tip));
-  await offers("the last commit can be amended, when nothing else is to commit", "Show status to amend this commit | Check out…, New branch from here…, New tag… | Revert…, Cherry-pick…, !Reset to it… | Copy hash");
+  await offers("the last commit can be amended, when nothing else is to commit", "Show status to amend this commit | Checkout commit, New branch from here…, New tag… | Revert, Cherry-pick, !Reset to it… | Copy hash");
   await shot("menu-commit");
   await choose("Show status to amend this commit");
   check("the message box is ready to amend it", await focused("document.getElementById('commit-message')") && await ev("return document.getElementById('commit-message').value.trim()") === "Tip\n\nBody" && await ev("return document.querySelector('.amend-option input').checked"));
@@ -143,20 +140,18 @@ async function commits() {
   await escape();
   await ev(`${row(base)}.scrollIntoView()`);
   await openMenu(row(base));
-  await offers("the first commit has no changes of its own to take", "Check out…, New branch from here…, New tag… | Interactive rebase…, ×Revert…, ×Cherry-pick…, !Reset to it… | Copy hash");
+  await offers("the first commit has no changes of its own to take", "Checkout commit, New branch from here…, New tag… | Interactive rebase…, ×Revert, ×Cherry-pick, !Reset to it… | Copy hash");
   await choose("New tag…");
-  check("a new tag starts from it", await heading() === "Create local tag" && await ev(`return [...document.querySelectorAll('${DIALOG} input')].some((e)=>e.value===${JSON.stringify(base)})`));
+  check("a new tag starts from it", await heading() === "New tag" && flat(await text(`${DIALOG} #tag-body`)) === `Create a new tag on “${base.slice(0, 7)} Base”`, flat(await text(DIALOG)));
   await escape();
   await openMenu(chip("topic"));
-  check("the name of a branch in the history has the menu of that branch", (await menu()).startsWith("Switch to…, New branch from here…, Merge into current…"), await menu());
+  check("the name of a branch in the history has the menu of that branch", (await menu()).startsWith("Checkout branch, New branch from here…, Merge into current,"), await menu());
   await key("Escape", "Escape", 27); await gone();
   await openMenu(chip("v1"));
-  await offers("and that of a tag, the menu of the tag", "Checkout tag…, !Delete… | Copy tag name");
-  await choose("Checkout tag…");
-  check("its dialog asks before anything", await wait("document.getElementById('tag-checkout-confirm')") && head(repo) === moved);
-  await key("Escape", "Escape", 27); await wait("!document.getElementById('tag-checkout-confirm')"); await escape();
-  await openMenu(chip("v1")); await choose("Delete…");
-  await click(button(DIALOG, "Confirm delete"));
+  await offers("and that of a tag, the menu of the tag", "Checkout tag's commit | Push to origin | !Delete tag | Copy tag name");
+  await choose("Checkout tag's commit");
+  check("it goes there", await said("Checked out v1") && head(repo) === base && git(repo, "branch", "--show-current") === "", await text(".activity"));
+  await openMenu(chip("v1")); await choose("Delete tag");
   check("a tag deleted from its menu", await wait(`!${chip("v1")}`) && git(repo, "tag") === "");
   check("no error", await alerted() === "", await alerted());
 }
@@ -169,18 +164,17 @@ async function others() {
   await fakeClipboard();
   const stash = reference("Stashes", "On main: First");
   await openMenu(stash);
-  await offers("a stash", "Apply, Pop, !Delete…");
+  await offers("a stash", "Apply, Pop, !Delete");
   await shot("menu-stash");
   await choose("Pop");
   check("popped from its menu", await said("Applied the stash, then deleted it") && content(repo, "f.txt") === "First\n" && run(repo, ["stash", "list"]).stdout.split("\n").length === 2, state(repo));
   const second = git(repo, "rev-parse", "stash@{0}");
   await openMenu(row(second));
-  await offers("its row in the history has the same menu", "Apply, Pop, !Delete…");
-  await choose("Delete…");
-  check("and the same dialog", await heading() === "Delete this stash?");
-  await escape();
+  await offers("its row in the history has the same menu", "Apply, Pop, !Delete");
+  await choose("Delete");
+  check("and does the same", await said("Deleted the stash") && run(repo, ["stash", "list"]).stdout === "", await text(".activity"));
   await openMenu(reference("Submodules", "libs/one"));
-  await offers("a submodule", "Open, Update, Synchronize | !Delete…");
+  await offers("a submodule", "Open, Update, Synchronize | !Delete");
   await choose("Synchronize");
   check("its action runs", await said("Submodule libs/one synchronized"));
   await openMenu(reference("Submodules", "libs/one")); await choose("Open");
@@ -257,11 +251,9 @@ async function versions() {
   run(repo, ["merge", "-q", "side"]);
   await gainFocus(); await wait(file(UNSTAGED, "clash.txt"));
   await openMenu(file(UNSTAGED, "clash.txt"));
-  await offers("a file in conflict", "Stage resolution | Resolve conflict: keep current…, Resolve conflict: keep incoming… | Blame file, File history, Show in file explorer | Copy path, Copy relative path");
-  await choose("Resolve conflict: keep incoming…");
-  check("the side is shown and confirmed first", await heading() === "Keep the incoming side?" && await wait("document.querySelector('.conflict-view')") && /<<<<<<</.test(content(repo, "clash.txt")), await heading());
-  await click(`document.querySelector('${DIALOG} .button:not([data-cancel])')`);
-  check("the incoming side is kept", await wait(`!${file(UNSTAGED, "clash.txt")}`) && content(repo, "clash.txt") === "side\n", content(repo, "clash.txt"));
+  await offers("a file in conflict", "Stage resolution | Resolve conflict: keep current, Resolve conflict: keep incoming | Blame file, File history, Show in file explorer | Copy path, Copy relative path");
+  await choose("Resolve conflict: keep incoming");
+  check("the incoming side is kept", await wait(`!${file(UNSTAGED, "clash.txt")}`) && content(repo, "clash.txt") === "side\n" && !await has(".conflict-view"), content(repo, "clash.txt"));
   check("no error", await alerted() === "", await alerted());
 }
 
@@ -284,29 +276,17 @@ async function toolbar() {
   await openRepository(repo);
   check("with one: every tool, and how many commits are ahead", await wait(`${tool("Push")}?.innerText.replace(/\\s+/g,' ')==='Push 2'`) && await tools() === "Fetch, Pull, Push 2, Prune", await tools());
   await shot("toolbar");
-  await click(tool("Fetch")); check("Fetch asks as before", await heading() === "Fetch every remote", await heading()); await escape();
-  check("and gives the focus back", await focused(tool("Fetch")));
-  await click(tool("Pull"));
-  check("Pull", /^Pull origin\/main/.test(await heading()) && await wait(`${box("Pull with merge")}?.checked`), await heading());
-  await escape();
+  await click(tool("Fetch"));
+  check("Fetch starts at once, and gives the focus back", await said("Fetched origin") && await focused(tool("Fetch")), await text(".activity"));
   await click(arrow("Pull"));
-  await offers("the other way to pull", "Pull with rebase…");
+  await offers("the other way to pull", "Pull with rebase");
   check("the menu opens under its button", await ev(`const m=document.querySelector('${MENU}').getBoundingClientRect(),b=${arrow("Pull")}.getBoundingClientRect();return m.top>=b.bottom&&m.top<b.bottom+8&&Math.abs(m.left-b.left)<2`));
   await shot("toolbar-menu");
-  await choose("Pull with rebase…");
-  check("rebase is chosen in the dialog", await wait(`${box("Pull with rebase")}?.checked`));
-  await escape();
-  check("the focus is back on the arrow", await focused(arrow("Pull")));
-  // Between the render that shows what was read and its effects.
-  await ev(`new MutationObserver((_, watch)=>{if(!${box("Pull with rebase")}?.checked)return;watch.disconnect();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))}).observe(document.body,{subtree:true,childList:true,attributes:true})`);
-  await click(arrow("Pull")); await choose("Pull with rebase…");
-  check("also when it closes at the very moment it is ready", await wait(`!document.querySelector('${DIALOG}')`) && await focused(arrow("Pull")), await ev("return document.activeElement.outerHTML.slice(0,80)"));
+  await choose("Pull with rebase");
+  check("it starts at once, and the focus is back on the arrow", await said("Pulled origin/main into main") && git(repo, "log", "--format=%s") === "Two\nOne\nTheirs\nBase" && await focused(arrow("Pull")), `${await text(".activity")} / ${git(repo, "log", "--format=%s")}`);
   await click(arrow("Push"));
-  await offers("the other ways to push", "Push including tags…, !Force push…");
-  await choose("Push including tags…");
-  check("with the tags", await heading() === "Push branch" && await ev(`return ${box("Push the tags too")}.checked`)); await escape();
-  await click(arrow("Push")); await choose("Force push…");
-  check("forced", await heading() === "Force push with lease"); await escape();
+  await offers("the other ways to push", "Push including tags, !Force push");
+  await key("Escape", "Escape", 27); await gone();
 
   await cdp("Emulation.setDeviceMetricsOverride", { width: 800, height: 560, deviceScaleFactor: 1, mobile: false }); await sleep(200);
   check("at the smallest size of the window the toolbar is one line, with nothing cut", await ev("const bar=document.querySelector('.repository-toolbar'),r=document.querySelector('.toolbar').getBoundingClientRect();return bar.scrollWidth<=bar.clientWidth&&r.right<=document.getElementById('open-settings').getBoundingClientRect().left&&r.height<=40"));
@@ -317,7 +297,7 @@ async function toolbar() {
   await cdp("Emulation.clearDeviceMetricsOverride");
   git(repo, "switch", "-q", "-c", "local"); await press("F5"); await wait("document.querySelector('.reference-item-current .reference-name')?.textContent==='local'");
   await click(arrow("Push"));
-  await offers("a branch that was never pushed has nothing to force", "Push including tags…, !×Force push…");
+  await offers("a branch that was never pushed has nothing to force", "Push including tags, !×Force push");
   await key("Escape", "Escape", 27); await gone();
   check("no error", await alerted() === "", await alerted());
 }
@@ -345,7 +325,7 @@ async function panel() {
   push("Theirs", { "theirs.txt": "1\n" }, "feature/remote"); push("More", { "theirs.txt": "2\n" }, "fix"); git(repo, "fetch", "-q");
   for (const name of ["Fix of one", "Other"]) { write(repo, "f.txt", `${name}\n`); git(repo, "stash", "push", "-q", "-m", name); }
   await openRepository(repo, { unfold: false });
-  await wait("/tags\\s+2/i.test(document.querySelector('.tag-group').innerText)&&/submodules\\s+0/i.test(document.querySelector('#submodules').innerText)");
+  await wait("/remotes\\s+1/i.test(document.querySelector('.remotes-group').innerText)&&/submodules\\s+0/i.test(document.querySelector('#submodules').innerText)");
   check("the sections, with how many they hold; the remotes and the tags start folded", await sections() === "- local branches 5, + remotes 1, + tags 2, - stashes 2, - submodules 0", await sections());
   check("the current branch is first and marked, the others by name", await names("Local branches") === "feature/two,Alpha,feature/one,main,zeta" && await ev("return document.querySelector('.reference-item-current .reference-name').textContent") === "feature/two", await names("Local branches"));
   await shot("panel");
@@ -369,11 +349,6 @@ async function panel() {
   await ev("document.getElementById('reference-filter').focus()"); await cdp("Input.insertText", { text: "e" });
   check("the count of the remotes is then that of their branches", await wait(`${title("Local branches")}.innerText.endsWith('3')`) && await sections() === "- local branches 3, - remotes 2, + tags 0, - stashes 2, - submodules 0", await sections());
   await key("Escape", "Escape", 27); await wait(`${title("Local branches")}.innerText.endsWith('5')`);
-
-  // A fetch asked for in the toolbar shows even with its section folded.
-  await click(title("Remotes")); await click(tool("Fetch")); await click(button(DIALOG, "Fetch"));
-  check("what a fetch did shows above a folded section", await wait("document.querySelector('.remotes-group .fetch-panel #fetch-summary')") && (await sections()).includes("+ remotes 1"), await text(".remotes-group"));
-  await click(button(".remotes-group .fetch-panel", "Dismiss"));
 
   check("the panes start as they were", await widths() === "240 330", await widths());
   await drag(EDGE.left, 0);
@@ -432,15 +407,16 @@ async function shortcuts() {
   check("which goes once it can", await said("Repository read again") && await wait("!document.querySelector('[role=alert]')"), await alerted());
 
   await ev("document.getElementById('commit-message').focus()"); await cdp("Input.insertText", { text: "Draft" });
+  const typed = async () => await focused("document.getElementById('commit-message')") && await ev("return document.getElementById('commit-message').value") === "Draft";
   await press("Ctrl+U");
-  check("Ctrl+U asks to pull, also from a text field", await wait("document.querySelector('dialog[open] #branch-title')") && /^Pull origin\/main/.test(await heading()), await heading());
+  check("Ctrl+U pulls, also from a text field, which keeps the focus", await said("Nothing to pull: every commit is already there") && await typed(), await text(".activity"));
+  await press("Ctrl+P"); check("Ctrl+P pushes", await said("'origin/main' already has 'main'") && await typed(), await text(".activity"));
+  await press("Ctrl+B"); check("Ctrl+B asks for a branch", /branch/i.test(await heading()) && await wait("document.getElementById('branch-name')"), await heading());
   const calls = ipc.length;
   check("with a dialog open they do nothing, and the WebView neither", await left([...WEBVIEW, "Ctrl+B", "Ctrl+O", "Ctrl+Shift+S", "Ctrl+Alt+S"]) === "" && await ev("return document.querySelectorAll('dialog[open]').length") === 1
-    && !ipc.slice(calls).some(({ name }) => /stash|(open|read)_repository/.test(name)) && state(repo) !== "", ipc.slice(calls).map(({ name }) => name).join());
+    && !ipc.slice(calls).some(({ name }) => /stash|pull|push|(open|read)_repository/.test(name)) && state(repo) !== "", ipc.slice(calls).map(({ name }) => name).join());
   await escape();
-  check("the focus and the text are back", await focused("document.getElementById('commit-message')") && await ev("return document.getElementById('commit-message').value") === "Draft");
-  await press("Ctrl+P"); check("Ctrl+P asks to push", await heading() === "Push branch", await heading()); await escape();
-  await press("Ctrl+B"); check("Ctrl+B asks for a branch", /branch/i.test(await heading()) && await wait("document.getElementById('branch-name')"), await heading()); await escape();
+  check("the focus and the text are back", await typed());
   await press("Ctrl+Alt+S"); check("Ctrl+Alt+S opens the settings", await wait("document.getElementById('theme-mode')")); await escape();
   await press("Ctrl+Shift+P"); await press("Ctrl+Shift+U"); await press("Ctrl+Shift+B"); await sleep(300);
   check("another modifier is another shortcut", !await has(DIALOG));

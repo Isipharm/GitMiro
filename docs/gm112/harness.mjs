@@ -1,6 +1,6 @@
 // GM-112: what the Windows E2E drivers of the Story share: an isolated folder of throwaway Git repositories, a real Tauri
-// Release executable driven through its WebView2 DevTools port (loopback only), and the checks. Nothing is mocked. The same
-// helpers as docs/gm111/e2e-operations.mjs, which stays as the GM-111 evidence was made with. Imported, never run alone.
+// Release executable driven through its WebView2 DevTools port (loopback only), and the checks. Nothing is mocked. Imported,
+// never run alone. docs/gm111/e2e-operations.mjs has its own copy of the first helpers.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, statSync, writeFileSync } from "node:fs";
@@ -191,17 +191,19 @@ function refocus() {
 async function gainFocus() {
   await ev("const id=window.focusListener,event={event:'tauri://focus',id:0,payload:null},tauri=window.__TAURI_INTERNALS__;if(tauri.runCallback)tauri.runCallback(id,event);else window['_'+id](event)");
 }
-const prepared = () => wait("document.querySelector('.operation-dialog #operation-dialog-text:not([role=status])')");
-async function openDialog(action) { await press(`operation-${action}`); await prepared(); }
 const banner = () => text(".operation-banner");
-/** Runs an action through its dialog, acknowledged when the dialog asks for it, and returns the text of its result. */
+/** Runs an action, agreeing to what it loses if it asks, and returns the text of its result, or what the page said of it. */
 async function act(action, timeout = 120000) {
-  await openDialog(action);
-  if (await ev(`return !!${id("operation-acknowledge")}`)) await ev(`${id("operation-acknowledge")}.click()`);
-  await press("operation-confirm");
-  if (!await wait("!document.querySelector('.operation-dialog')&&document.querySelector('.operation-result')", timeout)) throw Error(`${action}: no result; dialog says ${await text(".operation-dialog")}`);
-  return (await result()).replace(/\s+/g, " ");
+  await press(`operation-${action}`);
+  if (!await wait(`document.querySelector('#losses-confirm,.operation-result')||${ENDED}`, timeout)) throw Error(`${action}: no result`);
+  if (await has("#losses-confirm")) {
+    await press("losses-confirm");
+    if (!await wait(`!document.querySelector('#losses-confirm')&&(document.querySelector('.operation-result')||${ENDED})`, timeout)) throw Error(`${action}: no result once agreed`);
+  }
+  return flat(await result() || await text(".activity"));
 }
+/** What the page said last is no longer that something runs. */
+const ENDED = "/[^…]$/.test(document.querySelector('.activity').innerText)";
 const result = () => text(".operation-result");
 const has = (selector) => ev(`return !!document.querySelector(${JSON.stringify(selector)})`);
 /** The actions the banner lets the user start now. */
@@ -222,8 +224,7 @@ async function quit() {
 // What the scripts of the issues share.
 const STAGED = "[aria-label='Staged changes']", UNSTAGED = "[aria-label='Unstaged changes']", DIALOG = "dialog[open]";
 const flat = (string) => string.replace(/\s+/g, " ").trim();
-/** The files of a list as the page shows them, like `Modified f.txt`. */
-/** The files of a list and their states, for `wait`. The parts of a path have room of their own: `innerText` breaks the line between them. */
+/** The files of a list and their states, like `Modified f.txt`, for `wait`. The parts of a path have room of their own: `innerText` breaks the line between them. */
 const listing = (list) => `[...document.querySelectorAll(${JSON.stringify(`${list} li`)})].map((li)=>li.querySelector('.status-kind').innerText+' '+li.querySelector('code').textContent).join()`;
 /** The box that keeps a whole side of the first conflict of the open file. */
 const keeps = (side) => `document.querySelector('.conflict-side-${side} .conflict-whole')`;
@@ -243,7 +244,7 @@ const subjects = () => ev("return [...document.querySelectorAll('.commit-list .c
 /** A reference of the side panel, and a box of the dialog. */
 const branch = (name) => `[...document.querySelectorAll('.reference-item')].find((item)=>item.querySelector('.reference-name').textContent===${JSON.stringify(name)})`;
 const box = (label) => `[...document.querySelectorAll('${DIALOG} label')].find((e)=>e.textContent.includes(${JSON.stringify(label)}))?.querySelector('input')`;
-/** Opens the dialog of an action on a branch, from the menu of its row, once it has read the repository. */
+/** Opens the dialog of an action on a branch, from the menu of its row, once it has read what it says. Most have none (issue #130). */
 async function askBranch(name, action, confirm) {
   await chooseOn(branch(name), action);
   await wait(`${button(DIALOG, confirm)}&&!${button(DIALOG, confirm)}.disabled`);
@@ -264,8 +265,14 @@ async function choose(label) {
   if (!await wait(`${entry(label)}?.getAttribute('aria-disabled')==='false'`, 10000)) throw Error(`cannot choose ${label}: ${await menu()}`);
   await ev(`${entry(label)}.click()`);
 }
-/** Why the dialog could not do it. */
+/** Why the dialog could not do it, and why an action without a dialog could not. */
 const refusal = async () => { await wait(`document.querySelector('${DIALOG} [role=alert]')`); return flat(await text(`${DIALOG} [role=alert]`)); };
+const failure = async () => { await wait("document.querySelector('.repository-error')"); return flat(await text(".repository-error span")); };
+/** Changes some settings, then opens the repository: the page reads them when it loads. */
+async function openWith(settings, repo) {
+  await ev(`const {invoke}=window.__TAURI_INTERNALS__,loaded=await invoke('load_settings');await invoke('save_settings',{settings:{...loaded.settings,...${JSON.stringify(settings)}}})`);
+  await openRepository(repo);
+}
 
-export { DIALOG, STAGED, UNFOLD, UNSTAGED, UP_TO_DATE, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, choose, chooseOn, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, flat, focusOn, gainFocus, git, gitConfig, gitPath,
-  has, head, id, ipc, keeps, key, last, launch, listed, listing, menu, on, openDialog, openMenu, openMore, openRepository, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, whyNot, withRemote, work, write };
+export { DIALOG, STAGED, UNFOLD, UNSTAGED, UP_TO_DATE, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, choose, chooseOn, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, failure, flat, focusOn, gainFocus, git, gitConfig, gitPath,
+  has, head, id, ipc, keeps, key, last, launch, listed, listing, menu, on, openMenu, openMore, openRepository, openWith, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, whyNot, withRemote, work, write };

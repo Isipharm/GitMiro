@@ -1,5 +1,8 @@
 # GM-102 — Backend Rust des tags locaux
 
+> Modifié par l'issue #130 : `create_tag`, toujours annoté, et `delete_tag` partent au clic, comme dans l'application
+> d'origine, sans préparation, empreinte ni confirmation ; `tags.rs` est la référence.
+
 ## État et portée
 
 GM-102 ajoute des commandes backend locales dans `src-tauri/src/tags.rs`, DTO snake_case et fixtures éphémères dans `tags_tests.rs`. Aucun écran React, checkout ni transport de tag distant n’est ajouté. La navigation reste fondée sur `commit_id` uniquement lorsqu’un tag se résout réellement vers un commit.

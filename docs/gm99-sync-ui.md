@@ -1,7 +1,8 @@
 # GM-99 · Interface de synchronisation confirmée
 
-> La partie Pull est remplacée par l'issue #59 : `Ctrl+U` ouvre le dialogue des branches, avec le choix entre merge et
-> rebase, et `pull_branch` fait le fetch puis l'intégration sans seconde confirmation. La partie Push reste valable.
+> Remplacé par les issues #59 (pull) et #130 (push), gardé comme historique : les deux partent au clic, comme dans
+> l'application d'origine. `src/SyncActions.tsx`, `src/sync.ts`, leurs tests et le script `docs/gm99/e2e-sync.mjs`
+> n'existent plus ; `docs/issue-130/e2e-actions.mjs` prend la suite.
 
 ## Architecture React
 

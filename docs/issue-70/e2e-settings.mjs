@@ -12,7 +12,7 @@ import { connect, createServer as createTcpServer } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGitServer } from "../gm112/git-server.mjs";
-import { DIALOG, askBranch, box, button, cdp, check, choose, click, clickOn, closed, commit, content, create, env, escape, ev, flat, focusOn, git, gitConfig, head, id, key, last, launch, main, on, openMenu, openRepository, quit, run, said, shot, sleep, text, theme, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
+import { DIALOG, alerted, branch, button, cdp, check, choose, chooseOn, click, clickOn, closed, commit, content, create, env, escape, ev, failure, flat, focusOn, git, gitConfig, head, id, key, last, launch, main, on, openMenu, openRepository, quit, run, said, shot, sleep, text, theme, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
 const DATA = env.GITMIRO_DATA_DIR, FILE = join(DATA, "settings.json");
 const stored = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : null;
@@ -184,27 +184,30 @@ async function avatarsGroup() {
 }
 
 async function gitGroup() {
-  const { repo } = withRemote({ "f.txt": "one\n", "g.txt": "g\n" });
-  git(repo, "switch", "-qc", "topic"); commit(repo, "Theirs", { "t.txt": "t\n" }); git(repo, "switch", "-q", "main"); write(repo, "g.txt", "changed\n");
-  const checked = (label) => ev(`return ${box(label)}?.checked`), MERGE = "Merge into current…", PUSH = button(".toolbar", "Push");
-  await openRepository(repo); await askBranch("topic", MERGE, "Merge");
-  check("a merge proposes a fast-forward and to put the changes aside", await checked("Fast-forward") === true && await checked("autostash") === true); await escape();
-  await clickOn(PUSH); check("a push is a normal one", await wait(`document.querySelector('${DIALOG} h2')?.innerText==='Push branch'`)); await escape();
+  const lines = (first, last) => `${first}\n2\n3\n4\n5\n6\n7\n8\n${last}\n`, MERGE = "Merge into current";
+  const { repo, bare } = withRemote({ "f.txt": "one\n", "g.txt": lines("1", "9") }), other = join(work, "elsewhere");
+  git(repo, "switch", "-qc", "topic"); commit(repo, "Topic", { "g.txt": lines("one", "9") });
+  git(repo, "switch", "-qc", "later"); commit(repo, "Later", { "g.txt": lines("first", "9") });
+  git(repo, "switch", "-q", "main"); write(repo, "g.txt", lines("1", "mine"));
+  await openRepository(repo); await chooseOn(branch("topic"), MERGE);
+  check("a merge is a fast-forward, with the changes put aside meanwhile", await said("Merged topic into main") && last(repo) === "Topic < Base" && content(repo, "g.txt") === lines("one", "mine"), `${last(repo)} / ${await alerted()}`);
 
   await openSettings("Environment"); await type("clone_default_directory", work);
   await page("Branches"); await set("fast_forward_merge", false); await set("auto_stash_on_merge", false);
-  await page("Remote actions"); await set("pull_with_rebase", true); await set("push_mode", "force_with_lease"); await save();
-  await askBranch("topic", MERGE, "Merge");
-  check("then what the settings say", await checked("Fast-forward") === false && await checked("autostash") === false); await shot("merge");
-  await click(button(DIALOG, "Merge")); await closed();
-  check("which is what the merge does", last(repo) === "Merge branch 'topic' into main < Base < Theirs" && content(repo, "g.txt") === "changed\n", last(repo));
-  await clickOn(button(".toolbar", "Pull")); await wait(box("Pull with rebase"));
-  check("a pull proposes the rebase", await checked("Pull with rebase") === true && await checked("autostash") === false); await escape();
-  await clickOn(PUSH); await wait(`document.querySelector('${DIALOG} h2')`);
-  check("a push is a force-with-lease", await text(`${DIALOG} h2`) === "Force push with lease", await text(`${DIALOG} h2`));
-  await clickOn(button(DIALOG, "Normal push")); check("unless it is changed", await text(`${DIALOG} h2`) === "Push branch"); await escape();
-  git(repo, "switch", "-qc", "new"); await openRepository(repo); await clickOn(PUSH); await wait(`document.querySelector('${DIALOG} h2')`);
-  check("a branch that the remote does not have starts with a normal one", await text(`${DIALOG} h2`) === "Push branch"); await escape();
+  await page("Remote actions"); await set("pull_with_rebase", true); await set("push_with_lease", false); await save();
+  await chooseOn(branch("later"), MERGE);
+  const refused = await failure();
+  check("without that, a merge over a changed file is refused", /g\.txt/.test(refused) && last(repo) === "Topic < Base" && content(repo, "g.txt") === lines("one", "mine"), refused);
+  git(repo, "restore", "g.txt"); await openRepository(repo); await chooseOn(branch("later"), MERGE);
+  check("and a merge makes its commit when the settings say so", await said("Merged later into main") && last(repo) === "Merge branch 'later' into main < Topic < Later", last(repo));
+
+  git(repo, "switch", "-qc", "mine", "--track", "origin/main"); commit(repo, "Mine", { "f.txt": "mine\n" });
+  git(work, "clone", "-q", bare, other); commit(other, "Theirs", { "t.txt": "t\n" }); git(other, "push", "-q");
+  await openRepository(repo); await clickOn(button(".toolbar", "Pull"));
+  check("a pull rebases", await said("Pulled origin/main into mine") && last(repo) === "Mine < Theirs", `${last(repo)} / ${await alerted()}`);
+  commit(other, "Newer", { "t.txt": "newer\n" }); git(other, "push", "-q");
+  await click(`document.querySelector('.toolbar [aria-label="Push: other ways"]')`); await choose("Force push");
+  check("without the lease, a forced push takes the place of what was never fetched", await said("Pushed 'mine' to 'origin/main'") && git(bare, "rev-parse", "main") === head(repo), `${await text(".activity")} / ${await alerted()}`);
   await clickOn("document.querySelector('.tab-new')"); await clickOn(button(".welcome-panel", "Clone"));
   check("a clone goes to the folder of the settings", await ev(`return ${id("clone-parent")}.value`) === work); await escape();
 }
@@ -260,10 +263,11 @@ async function networkGroup() {
   const before = [readFileSync(gitConfig, "utf8"), content(repo, ".git/config")].join();
 
   const ASK = "dialog[aria-labelledby=credential-title]";
-  const question = async () => { if (!await wait(`document.querySelector('${ASK}:not([data-seen])')`)) throw Error(`no question; ${await text("dialog[open]") || await text(".fetch-panel")}`); return flat(await ev(`const dialog=document.querySelector('${ASK}');dialog.dataset.seen='';return dialog.innerText`)); };
+  const question = async () => { if (!await wait(`document.querySelector('${ASK}:not([data-seen])')`)) throw Error(`no question; ${await text("dialog[open]") || await text(".repository-error")}`); return flat(await ev(`const dialog=document.querySelector('${ASK}');dialog.dataset.seen='';return dialog.innerText`)); };
   const say = async (value) => { await cdp("Input.insertText", { text: value }); await key("Enter", "Enter", 13, { text: "\r" }); };
-  const SUMMARY = "document.getElementById('fetch-summary')", start = async () => { await clickOn(button(".toolbar", "Fetch")); await clickOn(button(DIALOG, "Fetch")); await wait(`!${SUMMARY}`); };
-  const fetched = async () => { await wait(SUMMARY); return flat(await text(".fetch-panel")); };
+  const start = () => clickOn(button(".toolbar", "Fetch"));
+  /** What the page says of the fetch once it has ended. */
+  const fetched = async () => { await wait("!document.getElementById('network-cancel')"); return flat(await text(".repository-error") || await text(".activity")); };
   const has = (commit) => git(repo, "rev-parse", "origin/main") === commit;
   const asks = (proxy) => `Sign in to the proxy The proxy of the settings asks for a user name and a password: ${proxy} User name Password Cancel Continue`;
   await openRepository(repo);

@@ -1,5 +1,8 @@
 # GM-103 — contrats backend publication et checkout
 
+> Remplacé par l'issue #130, gardé comme historique : `push_tag` (`push.rs`) publie un tag et `commit_action` va à son
+> commit, tous deux au clic. L'aperçu, l'observation et les jetons n'existent plus.
+
 ## État
 
 Les deux parties sont implémentées: checkout détaché (session A) et publication distante d’un tag par le transport GM-98 (session B). L’ancien `push_local_tag` / `tags::publish`, qui contournait les confirmations, a été supprimé et n’est pas réintroduit.

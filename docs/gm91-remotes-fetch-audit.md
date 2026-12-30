@@ -1,5 +1,8 @@
 # GM-91: remotes and fetch audit, network policy (T5.4.1)
 
+> Changed by issue #130: a fetch follows the tags and prunes, as in the original app (section 8.1 had decided
+> otherwise), and gives its errors in one text instead of a report with its progress.
+
 Task GM-91 (US5.4 / GM-83). Audit only: no product code. It compares the Kotlin remotes and fetch code with what the
 Rust backend already has, records Git CLI behaviour measured on throwaway repositories, and fixes the contracts that
 T5.4.2 (remote CRUD), T5.4.3 (fetch and prune), T5.4.4 (UI) and T5.4.5 (validation) implement.

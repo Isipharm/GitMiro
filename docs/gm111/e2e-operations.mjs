@@ -1,9 +1,9 @@
-// GM-111 Windows E2E of the operation banner, its confirmations and its results, on a real Tauri Release executable and
+// GM-111 Windows E2E of the operation banner, its actions and their results, on a real Tauri Release executable and
 // real Git repositories made in an isolated temporary folder. Nothing is mocked and no network is used but the loopback
 // DevTools port. The six groups are independent: without a group name they run side by side, each in its own process.
 // Usage: node docs/gm111/e2e-operations.mjs <release-exe> <shotsDir> [merge|rebase|recovery|others|layout|identity]
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,9 +51,6 @@ const commit = (repo, message, files) => {
 };
 const create = (name, files) => { const repo = join(work, name); mkdirSync(repo); git(repo, "init", "-q"); commit(repo, "Base", files); return repo; };
 const head = (repo) => git(repo, "rev-parse", "HEAD");
-/** Everything a preview must leave alone: HEAD, refs, index and worktree, operation files. */
-const state = (repo) => JSON.stringify([head(repo), git(repo, "for-each-ref"), git(repo, "ls-files", "-s"), git(repo, "status", "--porcelain=v2"),
-  readdirSync(join(repo, ".git")).filter((name) => name !== "index").sort(), existsSync(join(repo, ".git/MERGE_MSG")) && readFileSync(join(repo, ".git/MERGE_MSG"), "utf8")]);
 
 const port = await new Promise((resolve) => { const server = createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -128,24 +125,21 @@ async function openRepository(repo) {
 async function refocus() {
   await ev("const id=window.focusListener,event={event:'tauri://focus',id:0,payload:null},tauri=window.__TAURI_INTERNALS__;if(tauri.runCallback)tauri.runCallback(id,event);else window['_'+id](event)");
 }
-const prepared = () => wait("document.querySelector('.operation-dialog #operation-dialog-text:not([role=status])')");
-async function openDialog(action) { await press(`operation-${action}`); await prepared(); }
-async function confirm({ acknowledge = false } = {}) {
-  if (acknowledge) await ev(`${id("operation-acknowledge")}.click()`);
-  await press("operation-confirm");
-  return wait(`!document.querySelector('.operation-dialog')&&document.querySelector('.operation-result')`, 30000);
+/** Runs an action, agreeing to what it would lose if it asks, and returns what the page says of it: its result, else its words. */
+async function act(action) {
+  await press(`operation-${action}`);
+  const over = "/[^…]$/.test(document.querySelector('.activity').innerText)";
+  if (!await wait(`document.querySelector('#losses-confirm,.operation-result')||${over}`)) throw Error(`${action}: no result`);
+  if (await ev(`return !!${id("losses-confirm")}`)) { await press("losses-confirm"); await wait(`!${id("losses-confirm")}&&(document.querySelector('.operation-result')||${over})`); }
+  return flat(await result() || await text(".activity"));
 }
 const banner = () => text(".operation-banner");
-/** The dialog as laid out: footer, buttons and acknowledgement in view without scrolling, which elements scroll, and
- * whether anything is wider than the dialog. */
-const dialogLayout = () => ev(`const d=document.querySelector('.operation-dialog'),b=d.querySelector('.operation-dialog-body'),dr=d.getBoundingClientRect();
-  const inView=(e)=>{if(!e)return null;const r=e.getBoundingClientRect();return r.height>0&&r.top>=dr.top&&r.bottom<=Math.min(dr.bottom,innerHeight)&&r.left>=dr.left&&r.right<=Math.min(dr.right,innerWidth)};
+/** The dialog of what would be lost, as laid out: its buttons in view without scrolling, which elements scroll, and whether anything is
+ * wider than it. */
+const dialogLayout = () => ev(`const d=document.querySelector('dialog[open]'),dr=d.getBoundingClientRect();
+  const inView=(e)=>{const r=e.getBoundingClientRect();return r.height>0&&r.top>=dr.top&&r.bottom<=Math.min(dr.bottom,innerHeight)&&r.left>=dr.left&&r.right<=Math.min(dr.right,innerWidth)};
   const scrollers=[...d.querySelectorAll('*'),d].filter((e)=>{const o=getComputedStyle(e).overflowY;return (o==='auto'||o==='scroll')&&e.scrollHeight>e.clientHeight+1}).map((e)=>e.className||e.tagName);
-  return {footer:inView(d.querySelector('footer')),cancel:inView(d.querySelector('#operation-cancel')),confirm:inView(d.querySelector('#operation-confirm')),
-    ack:inView(d.querySelector('#operation-acknowledge')),bodyTop:b.scrollTop,scrollers,wide:d.scrollWidth>d.clientWidth||b.scrollWidth>b.clientWidth}`);
-/** Footer, Cancel, confirmation and (when reinforced) acknowledgement in view at the top of the body; one scroller at most. */
-const dialogFits = (m, reinforced = true) => m.footer && m.cancel && m.confirm && (!reinforced || m.ack) && m.bodyTop === 0 && !m.wide
-  && m.scrollers.every((name) => name === "operation-dialog-body");
+  return {buttons:[...d.querySelectorAll('footer button')].every(inView),scrollers,wide:d.scrollWidth>d.clientWidth}`);
 const result = () => text(".operation-result");
 const LONG = `src/${"a-rather-long-folder-name/".repeat(5)}component-with-a-very-long-file-name-that-has-to-stay-readable.config.txt`;
 
@@ -167,7 +161,7 @@ async function mergeGroup() {
     && await ev(`return ${id("operation-continue")}.getAttribute('aria-describedby')==='operation-continue-reason'`));
   check("merge: the banner takes two lines while its details are folded", await ev("return document.querySelector('.operation-banner').getBoundingClientRect().height") <= 70 && !/MERGE_HEAD/.test(shown),
     `${await ev("return Math.round(document.querySelector('.operation-banner').getBoundingClientRect().height)")}px`);
-  check("merge: no commit is offered", !await ev(`return !!document.querySelector('#commit-message,.commit-composer')`));
+  check("merge: no commit is offered", await ev("return !document.querySelector('#commit-message,.commit-composer .button-primary')"));
   const card = flat(await text(".attention-card"));
   check("merge: what is left to do is beside the history: the files in conflict, and how to go on", /^2 files in conflict/.test(card) && /readme\.txt/.test(card) && /Resolve conflicts/.test(card)
     && /Then Continue finishes the operation\./.test(await text("[aria-label='Unstaged changes']")) && await ev("return document.querySelector('.commit-history').checkVisibility()"), card);
@@ -188,42 +182,23 @@ async function mergeGroup() {
   check("merge: the files in conflict are listed beside the open one, in the place of the side panel", await ev("return document.querySelectorAll('.conflicted-files li').length===2&&!document.querySelector('.reference-sidebar').checkVisibility()&&!document.querySelector('.status-column').checkVisibility()"));
   await shot("merge-resolver");
 
-  const before = state(repo);
   ipc.length = 0;
-  await openDialog("abort");
-  check("abort: Cancel has the first focus", await focused() === "operation-cancel", await focused());
-  check("abort: reinforced, off until acknowledged", await ev(`return ${id("operation-confirm")}.disabled&&!!${id("operation-acknowledge")}`));
-  check("abort: the conflicted files are possible losses, long path whole", await ev(`const s=document.querySelector('.operation-effects-possible');return s.innerText.includes(${JSON.stringify(LONG)})&&s.innerText.includes('Possible loss')`));
-  check("abort, 2 files: summary with the no-backup warning, footer and acknowledgement in view, one scroller", /Possible loss: conflicted files \(2 files\)\./.test(await text(".operation-risks"))
-    && /GitMiro does not create a backup\. Discarded changes may be unrecoverable\./.test(await text(".operation-risks")) && dialogFits(await dialogLayout()), JSON.stringify(await dialogLayout()));
-  await shot("merge-abort");
-  await key("Tab", "Tab", 9, { modifiers: 8 });
-  const back = await focused();
-  await key("Tab", "Tab", 9);
-  check("abort: Shift+Tab and Tab move inside the dialog", await ev("return !!document.activeElement.closest('dialog')") && back !== "operation-cancel" && await focused() === "operation-cancel", `${back}, ${await focused()}`);
-  await key("F6", "F6", 117);
-  check("abort: F6 does not leave the dialog", await ev("return !!document.activeElement.closest('dialog')"));
-  await key("Escape", "Escape", 27);
-  check("abort: Escape cancels and the focus returns to its button", await wait("!document.querySelector('dialog[open]')&&document.activeElement?.id==='operation-abort'"), await focused());
-  check("abort: a preview changes nothing", state(repo) === before && ipc.includes("prepare_operation_action") && !ipc.includes("confirm_operation_action"));
-
   for (const path of ["readme.txt", LONG]) {
     write(repo, path, "resolved in an editor\n");
     await ev(`document.querySelector(${JSON.stringify(`[aria-label="Stage resolution for ${path}"]`)}).click()`);
-    await wait(`!document.querySelector(${JSON.stringify(`[aria-label="Stage resolution for ${path}"]`)})&&!document.querySelector('.status-action:disabled')`);
+    await wait(`!document.querySelector(${JSON.stringify(`[aria-label="Stage resolution for ${path}"]`)})`);
   }
-  check("merge: files resolved outside enable Continue without running it", await wait(enabled("operation-continue")) && head(repo) === main && !ipc.includes("confirm_operation_action"));
+  check("merge: files resolved outside enable Continue without running it", await wait(enabled("operation-continue")) && head(repo) === main && !ipc.includes("run_operation_action"));
 
   write(repo, ".git/hooks/pre-commit", "#!/bin/sh\necho 'rejected by https://bob:gm111-secret@example.invalid/policy' >&2\nexit 1\n");
-  await openDialog("continue");
-  check("continue: Cancel has the first focus, the message can be edited", await focused() === "operation-cancel" && /Merge branch 'topic'/.test(await ev(`return ${id("operation-message")}.value`)));
+  await key("Escape", "Escape", 27); await wait(`${id("operation-message")}?.checkVisibility()`); // back from the resolver
+  check("continue: the message of the merge is there to edit", /Merge branch 'topic'/.test(await ev(`return ${id("operation-message")}.value`)));
   await shot("merge-continue");
   await ev(`${id("operation-message")}.focus();${id("operation-message")}.select()`);
   await cdp("Input.insertText", { text: "Merge the introduction" });
-  await key("Enter", "Enter", 13, { text: "\r" });
-  await key("Enter", "Enter", 13, { modifiers: 2 });
-  check("continue: Enter and Ctrl+Enter in the message confirm nothing", await ev(`return !!${id("operation-confirm")}`) && !ipc.includes("confirm_operation_action"));
-  await confirm();
+  await key("Enter", "Enter", 13, { modifiers: 2 }); await sleep(300);
+  check("continue: Ctrl+Enter in the message runs nothing", !ipc.includes("run_operation_action"));
+  await act("continue");
   check("hook: the failure is told, HEAD did not move", /hook/i.test(await result()) && !/completed/.test(await result()) && head(repo) === main, (await result()).replace(/\s+/g, " ").slice(0, 160));
 
   check("hook: the title says the merge could not continue, the cause is the hook", /Merge could not continue/.test(await result()) && /The pre-commit hook failed\./.test(await result()) && !/author name/.test(await result()));
@@ -233,18 +208,16 @@ async function mergeGroup() {
   await shot("merge-hook-failed");
   const opened = ipc.filter((name) => name === "read_repository").length;
   await press("operation-refresh"); await wait(enabled("operation-refresh")); await sleep(1500);
-  check("hook: the result survives a refresh, which runs nothing again", ipc.filter((name) => name === "read_repository").length > opened && /hook/i.test(await result()) && ipc.filter((name) => name === "confirm_operation_action").length === 1);
+  check("hook: the result survives a refresh, which runs nothing again", ipc.filter((name) => name === "read_repository").length > opened && /hook/i.test(await result()) && ipc.filter((name) => name === "run_operation_action").length === 1);
 
   rmSync(join(repo, ".git/hooks/pre-commit"));
-  await openDialog("continue");
-  await ev(`${id("operation-message")}.focus();${id("operation-message")}.select()`);
-  await cdp("Input.insertText", { text: "Merge the introduction" });
+  check("continue: the message typed is still there", await ev(`return ${id("operation-message")}.value`) === "Merge the introduction");
   ipc.length = 0;
-  await ev(`const b=${id("operation-confirm")};b.click();b.click()`);
-  await wait("!document.querySelector('.operation-dialog')&&document.querySelector('.operation-result')", 30000);
-  check("continue: a double click confirms once", ipc.filter((name) => name === "confirm_operation_action").length === 1);
+  await ev(`const b=${id("operation-continue")};b.click();b.click()`);
+  await wait("document.querySelector('.activity').innerText==='Merge completed'", 30000);
+  check("continue: a double click runs it once", ipc.filter((name) => name === "run_operation_action").length === 1);
   check("continue: one merge commit with the edited message", git(repo, "log", "-1", "--format=%P|%s") === `${main} ${topic}|Merge the introduction`, git(repo, "log", "-1", "--format=%P|%s"));
-  check("continue: result shown and focused, banner gone, commit panel back, history read again", /Merge completed/.test(await result()) && await focused() === "operation-result-title"
+  check("continue: it is said, without a result to read, the banner is gone, the commit panel is back and the history read again", await result() === "" && await focused() === "commit-message"
     && await banner() === "" && await ev(`return !!${id("commit-message")}`) && /Merge the introduction/.test(await text(".history-panel")));
   await shot("merge-completed");
 }
@@ -272,58 +245,35 @@ async function rebaseGroup() {
   check("rebase: the history and the side panel are one click away, and the steps too", await ev("return document.querySelector('.commit-history').checkVisibility()&&document.querySelector('.reference-sidebar').checkVisibility()&&!document.querySelector('.rebase-progress li')")
     && await focused() === "rebase-history" && /^Show the steps$/.test(await text("#rebase-history")));
   await press("rebase-history");
-  check("rebase: committing is off", !await ev(`return !!document.querySelector('#commit-message,.commit-composer')`));
+  check("rebase: committing is off", await ev("return !document.querySelector('#commit-message,.commit-composer .button-primary')"));
   await shot("rebase-banner");
 
   write(repo, "a.txt", "resolved\n"); git(repo, "add", "a.txt"); await refocus();
   check("rebase: a resolution made in a terminal shows when the window gets the focus back", await wait(enabled("operation-continue")) && /All conflicts are resolved\. Continue the rebase\./.test(await banner()) && !/\d conflict/.test(await banner()));
 
-  await openDialog("continue");
-  write(repo, "extra.txt", "staged meanwhile\n"); git(repo, "add", "extra.txt");
-  const before = state(repo);
-  await press("operation-confirm");
-  check("stale: the confirmation is refused, the dialog says so and has nothing to confirm", await wait("document.querySelector('.operation-dialog [role=alert]')") && !await ev(`return !!${id("operation-confirm")}`), (await text(".operation-dialog [role=alert]")).replace(/\s+/g, " ").slice(0, 160));
-  check("stale: nothing ran", state(repo) === before);
-  check("stale: Close has the focus", await wait("document.activeElement?.id==='operation-cancel'"), await focused());
-  const stale = await text(".operation-dialog [role=alert]");
-  check("stale: it says the repository changed, the preview is no longer valid, the action was not applied", /^The repository has changed\./.test(stale)
-    && /previous preview is no longer valid/.test(stale) && /GitMiro did not apply this action\./.test(stale) && /^Close$/.test(await text("#operation-cancel")) && await ev(`return !!${id("operation-reload")}`), stale.replace(/\s+/g, " "));
-  await shot("rebase-stale");
-  await press("operation-reload"); await wait(enabled("operation-confirm") + `||${id("operation-acknowledge")}`);
-  check("stale: Check again shows the new state, for a new confirmation", /extra\.txt/.test(await text(".operation-dialog")));
-  await confirm({ acknowledge: await ev(`return !!${id("operation-acknowledge")}`) });
+  await act("continue");
   shown = await banner();
-  check("next step: stopped on the conflicts of step 3", /Rebase paused: conflicts detected/.test(await result()) && /Step 3 of 4/.test(shown) && /1 conflict/.test(shown) && /^! Third change Stopped here/.test((await steps())[2]) && /^First change Applied$/.test((await steps())[0]), (await result()).replace(/\s+/g, " ").slice(0, 160));
+  check("next step: stopped on the conflicts of step 3", /^Rebase paused: conflicts detected$/.test(await text(".activity")) && await result() === "" && /Step 3 of 4/.test(shown) && /1 conflict/.test(shown) && /^! Third change Stopped here/.test((await steps())[2]) && /^First change Applied$/.test((await steps())[0]), await text(".activity"));
   await shot("rebase-next-conflict");
 
   for (const path of Object.keys(bulk)) write(repo, path, "edited\n");
-  await openDialog("skip");
-  const risks = await text(".operation-risks");
-  check("skip, 300 files and two groups: full counts and certainties in the summary", /Certain loss: changes that will be lost \(300 files\)\./.test(risks) && /Possible loss: conflicted files \(1 file\)\./.test(risks)
-    && /\(300\)/.test(await text(".operation-effects-certain h3")) && /Uncommitted edits and conflict resolutions in these files may be lost\./.test(await text(".operation-effects-possible"))
-    && /will not be part of the result/.test(risks) && /GitMiro does not create a backup/.test(risks), risks.replace(/\s+/g, " "));
-  check("skip: a preview of the paths, the rest one click away", await ev("return document.querySelectorAll('.operation-effects-certain li').length") === 5 && /Show all 300 files \(295 more\)/.test(await text(".operation-effects-certain .operation-toggle")));
-  check("skip: Cancel first, off until acknowledged", await focused() === "operation-cancel" && await ev(`return ${id("operation-confirm")}.disabled`));
-  check("skip: acknowledgement, Cancel and confirmation in view without scrolling, one scroller", dialogFits(await dialogLayout()), JSON.stringify(await dialogLayout()));
+  await press("operation-skip"); await wait(id("losses-confirm"));
+  check("skip, 300 files changed that the rebase did not bring: it asks, on Cancel, and names them all", await ev("return document.activeElement.hasAttribute('data-cancel')&&document.querySelectorAll('dialog[open] li').length") === 300
+    && /It is lost\. This cannot be undone\./.test(await text("dialog[open]")) && !/c\.txt/.test(await text("dialog[open]")), flat(await text("dialog[open]")).slice(0, 200));
   await shot("rebase-skip");
+  await key("Tab", "Tab", 9, { modifiers: 8 }); await key("F6", "F6", 117);
+  check("skip: the keyboard stays inside the dialog", await ev("return !!document.activeElement.closest('dialog')"));
   await cdp("Emulation.setDeviceMetricsOverride", { width: 800, height: 560, deviceScaleFactor: 1, mobile: false }); await sleep(200);
   const small = await dialogLayout();
-  check("skip at 800x560: acknowledgement and buttons in view, the body is the only scroller, nothing wider", dialogFits(small) && small.scrollers.length === 1, JSON.stringify(small));
+  check("skip at 800x560: its buttons in view, one scroller, nothing wider", small.buttons && small.scrollers.length === 1 && !small.wide, JSON.stringify(small));
   await shot("rebase-skip-small");
-  await ev("document.querySelector('.operation-effects-certain .operation-toggle').click()");
-  const all = await dialogLayout();
-  check("skip at 800x560: all 300 paths shown on demand, still one scroller and the footer in view", await ev("return document.querySelectorAll('.operation-effects-certain li').length") === 300
-    && dialogFits(all) && all.scrollers.length === 1 && await ev("return document.querySelector('.operation-effects-certain .operation-toggle').getAttribute('aria-expanded')==='true'"), JSON.stringify(all));
-  await cdp("Emulation.clearDeviceMetricsOverride"); await sleep(200);
-  await shot("rebase-skip-all");
-  await cdp("Emulation.setDeviceMetricsOverride", { width: 800, height: 560, deviceScaleFactor: 1, mobile: false }); await sleep(200);
   await key("Escape", "Escape", 27);
   check("skip: Escape cancels and the focus returns to its button", await wait("!document.querySelector('dialog[open]')&&document.activeElement?.id==='operation-skip'"), await focused());
   check("small window: the banner leaves the history in view", await ev("const h=document.querySelector('.history-panel').getBoundingClientRect(),b=document.querySelector('.operation-banner').getBoundingClientRect();return b.width<=innerWidth&&h.height>=80&&h.top>=b.bottom&&h.bottom<=innerHeight"), await ev("return Math.round(document.querySelector('.history-panel').getBoundingClientRect().height)+'px'"));
   await shot("rebase-banner-small");
   await cdp("Emulation.clearDeviceMetricsOverride");
-  await openDialog("skip"); await confirm({ acknowledge: true });
-  check("skip: the rebase ended without the skipped commit", /Rebase completed/.test(await result()) && git(repo, "log", "--format=%s", "main..topic") === "Fourth change\nSecond change\nFirst change", git(repo, "log", "--format=%s", "main..topic").replace(/\n/g, ", "));
+  const skipped = await act("skip");
+  check("skip: the rebase ended without the skipped commit", skipped === "Rebase completed" && git(repo, "log", "--format=%s", "main..topic") === "Fourth change\nSecond change\nFirst change", git(repo, "log", "--format=%s", "main..topic").replace(/\n/g, ", "));
   check("skip: what was announced as lost is lost", git(repo, "status", "--porcelain", "--untracked-files=no") === "");
 
 }
@@ -335,18 +285,14 @@ async function recoveryGroup() {
   write(second.repo, "b.txt", "local work\n");
   run(second.repo, ["rebase", "--autostash", "main"]);
   await openRepository(second.repo);
-  await openDialog("abort");
-  check("abort: the autostash risk is told", /autostash/.test(await text(".operation-risks")));
-  check("abort, 1 file: footer and acknowledgement in view", dialogFits(await dialogLayout()) && await ev("return document.querySelectorAll('.operation-effects li').length") === 1, JSON.stringify(await dialogLayout()));
-  await shot("rebase-abort");
+  await wait(enabled("operation-abort")); await ev(`${id("operation-abort")}.focus()`);
   git(second.repo, "rebase", "--abort"); await refocus();
-  check("external end: the open preview is dropped and the banner goes", await wait("document.querySelector('.operation-dialog [role=alert]')&&!document.querySelector('.operation-banner')") && !await ev(`return !!${id("operation-confirm")}`));
-  await key("Escape", "Escape", 27);
+  check("external end: the banner goes", await wait("!document.querySelector('.operation-banner')"));
   check("external end: the commit panel is back with the focus", await wait("document.activeElement?.id==='commit-message'"), await focused());
   run(second.repo, ["rebase", "--autostash", "main"]); await refocus();
   check("external start: the banner appears", await wait(enabled("operation-abort")));
-  await openDialog("abort"); await confirm({ acknowledge: true });
-  check("abort: the branch is back where it was, the local change too", /Rebase aborted/.test(await result()) && head(second.repo) === tip && git(second.repo, "branch", "--show-current") === "topic" && readFileSync(join(second.repo, "b.txt"), "utf8") === "local work\n");
+  const aborted = await act("abort");
+  check("abort: the branch is back where it was, the local change too", aborted === "Rebase aborted" && head(second.repo) === tip && git(second.repo, "branch", "--show-current") === "topic" && readFileSync(join(second.repo, "b.txt"), "utf8") === "local work\n");
 
   // Edit stop: only an amend, then neither once HEAD moved.
   const edit = create("edit", { "a.txt": "base\n" });
@@ -363,18 +309,10 @@ async function recoveryGroup() {
   await refocus();
   check("edit stop: the message typed is kept through a status refresh", await wait(`${id("commit-message")}?.value==='Edited'`, 3000) && await ev(`return ${id("commit-message")}.value`) === "Edited", await ev(`return ${id("commit-message")}?.value`));
   await shot("rebase-edit");
-  await openDialog("abort");
-  check("abort, 0 file: no file group, the summary still warns there is no backup", await ev("return document.querySelectorAll('.operation-effects').length") === 0
-    && /GitMiro does not create a backup/.test(await text(".operation-risks")) && dialogFits(await dialogLayout(), await ev(`return !!${id("operation-acknowledge")}`)), JSON.stringify(await dialogLayout()));
-  await key("Escape", "Escape", 27); await wait("!document.querySelector('dialog[open]')");
-  check("edit stop: the message typed is still there after a dialog", await ev(`return ${id("commit-message")}.value`) === "Edited");
-  await openDialog("skip");
-  check("edit stop: Skip says the commit stays", /already made: it stays/.test(await text(".operation-dialog")));
-  await key("Escape", "Escape", 27); await wait("!document.querySelector('dialog[open]')");
   await ev(`${commitButton}.click()`);
   check("edit stop: once amended, HEAD moved and no second amend is offered", await wait(`!${id("commit-message")}`) && git(edit, "log", "-1", "--format=%s") === "Edited" && /HEAD moved/.test(await text(".commit-composer")));
-  await openDialog("continue"); await confirm({ acknowledge: await ev(`return !!${id("operation-acknowledge")}`) });
-  check("edit stop: Continue ends the rebase", /Rebase completed/.test(await result()) && git(edit, "log", "--format=%s") === "After\nEdited\nBase");
+  const ended = await act("continue");
+  check("edit stop: Continue ends the rebase", ended === "Rebase completed" && git(edit, "log", "--format=%s") === "After\nEdited\nBase");
   check("edit stop: the amended message is not carried to the next ordinary commit", await ev(`return ${id("commit-message")}.value`) === "", await ev(`return ${id("commit-message")}.value`));
 }
 
@@ -387,14 +325,16 @@ const SIZES = [[800, 560], [1024, 640], [1100, 720], [1366, 768], [1920, 1080]];
 /** A Windows scale above 100 % leaves fewer CSS pixels on the same screen: 1366x768 at 125 % and 1920x1080 at 150 %. */
 const SCALED = [[1093, 614, 1.25], [1280, 720, 1.5]];
 
-/** UX2: a rebase stopped again after a Continue, so that its banner and the result of that Continue are both shown. */
+/** UX2: a Continue that Git refuses, so that the banner of the rebase and the result of that Continue are both shown. */
 async function layoutGroup() {
   const { repo } = setUp("layout");
   run(repo, ["rebase", "main"]);
   write(repo, "a.txt", "resolved\n"); git(repo, "add", "a.txt");
   await openRepository(repo);
-  await openDialog("continue"); await confirm({ acknowledge: await ev(`return !!${id("operation-acknowledge")}`) });
-  await wait("/Step 3 of 4/.test(document.querySelector('.operation-banner')?.innerText??'')");
+  await act("continue"); await wait("/Step 3 of 4/.test(document.querySelector('.operation-banner')?.innerText??'')");
+  write(repo, "c.txt", "resolved\n"); git(repo, "add", "c.txt"); write(repo, ".git/index.lock", ""); await refocus();
+  await act("continue");
+  check("the banner and a result are both shown", /index\.lock/.test(await result()) && /Step 3 of 4/.test(await banner()), flat(await result()));
   const sizes = {};
   // The commits: those of the rebase, then the history that takes their place.
   const histories = [];
@@ -425,29 +365,22 @@ async function identityGroup() {
   const globalBefore = readFileSync(gitConfig, "utf8");
   await openRepository(repo);
   ipc.length = 0;
-  await openDialog("continue");
-  check("identity: the Continue dialog says no author is set, how to set it, and offers Check again", /No author name and email are set/.test(await text(".operation-identity"))
-    && /git config user\.name/.test(await text(".operation-identity")) && await ev(`return ${enabled("operation-identity-reload")}`));
-  await shot("merge-identity");
-  await confirm();
+  await act("continue");
   const refused = await result();
   check("identity: Git's refusal is shown as a missing author, not a hook or signature, and nothing changed", /Merge could not continue/.test(refused) && /No author name and email are set/.test(refused)
     && !/hook|signed/.test(refused) && head(repo) === main && existsSync(join(repo, ".git/MERGE_HEAD")), refused.replace(/\s+/g, " ").slice(0, 200));
   await ev("document.querySelector('.operation-result .operation-toggle')?.click()"); await shot("merge-identity-refused");
   check("identity: GitMiro wrote no configuration, local or global", readFileSync(gitConfig, "utf8") === globalBefore && run(repo, ["config", "--local", "--get", "user.name"]).status === 1);
 
-  // The user sets an identity in a terminal; nothing runs again until a new preparation is confirmed.
+  // The user sets an identity in a terminal; nothing runs again by itself.
   git(repo, "config", "user.name", "Terminal User"); git(repo, "config", "user.email", "terminal@example.invalid");
   await sleep(1000);
-  check("identity: nothing is retried on its own", ipc.filter((name) => name === "confirm_operation_action").length === 1);
-  await openDialog("continue");
-  check("identity: a new preparation reads the identity again, the warning goes", await wait(`!document.querySelector('.operation-identity')`));
-  await confirm();
-  check("identity: the merge is concluded with the identity the user set", /Merge completed/.test(await result()) && git(repo, "log", "-1", "--format=%an|%P") === `Terminal User|${main} ${git(repo, "rev-parse", "topic")}`
-    && ipc.filter((name) => name === "confirm_operation_action").length === 2, git(repo, "log", "-1", "--format=%an|%P"));
+  check("identity: nothing is retried on its own", ipc.filter((name) => name === "run_operation_action").length === 1);
+  const completed = await act("continue");
+  check("identity: the merge is concluded with the identity the user set", completed === "Merge completed" && git(repo, "log", "-1", "--format=%an|%P") === `Terminal User|${main} ${git(repo, "rev-parse", "topic")}`
+    && ipc.filter((name) => name === "run_operation_action").length === 2, git(repo, "log", "-1", "--format=%an|%P"));
 
   // A commit made in a terminal with no operation in progress, then the window gets the focus back.
-  await ev("document.querySelector('.operation-result button:last-child').click()");
   git(repo, "commit", "-q", "--allow-empty", "-m", "Made in a terminal"); await refocus(); await sleep(2000);
   const seen = /Made in a terminal/.test(await text(".history-panel"));
   console.log(`INFO focus return after an external commit without operation: history ${seen ? "shows" : "does not show"} it; HEAD shown ${await ev("return document.querySelector('.branch-head')?.innerText.replace(/\\s+/g,' ')")}; HEAD is ${head(repo).slice(0, 7)}`);
@@ -461,24 +394,21 @@ async function othersGroup() {
   run(pick, ["cherry-pick", "topic~3..topic"]);
   await openRepository(pick);
   check("cherry-pick: what is left of the sequence", /Cherry-pick in progress/.test(await banner()) && /3 commits left, this one included/.test(await banner()) && /1 file still has conflicts/.test(await banner()), flat(await banner()));
-  check("cherry-pick: no ordinary commit, Continue goes through its confirmation", await ev(`return !document.querySelector('#commit-message,.commit-composer')&&!!${id("operation-continue")}`));
+  check("cherry-pick: no ordinary commit, Continue makes it", await ev(`return !document.querySelector('#commit-message,.commit-composer .button-primary')&&!!${id("operation-continue")}`));
   await shot("cherry-pick-banner");
-  await openDialog("skip"); await confirm({ acknowledge: await ev(`return !!${id("operation-acknowledge")}`) });
-  check("cherry-pick: Skip goes on to the end of the sequence", /Cherry-pick completed/.test(await result()) && git(pick, "log", "-3", "--format=%s") === "Pick three\nPick two\nMain moved");
+  const picked = await act("skip");
+  check("cherry-pick: Skip goes on to the end of the sequence", picked === "Cherry-pick completed" && git(pick, "log", "-3", "--format=%s") === "Pick three\nPick two\nMain moved");
 
   const revert = create("revert", { "a.txt": "base\n" });
   const target = commit(revert, "To revert", { "a.txt": "one\n" }); const tip = commit(revert, "Later", { "a.txt": "two\n" });
   run(revert, ["revert", "--no-edit", target]);
   write(revert, "a.txt", "resolved\n"); git(revert, "add", "a.txt");
   await openRepository(revert);
-  check("revert: Continue goes through its confirmation, as a cherry-pick", (await text(".operation-banner [role=status]")) === "All conflicts are resolved. Continue the revert."
+  check("revert: Continue makes it, as for a cherry-pick", (await text(".operation-banner [role=status]")) === "All conflicts are resolved. Continue the revert."
     && await ev(`return !!${id("operation-continue")}&&!${id("commit-message")}`));
   await shot("revert-banner");
-  await openDialog("abort");
-  check("revert abort: its staged resolution is a certain loss, the summary warns there is no backup", /Certain loss: changes that will be lost \(1 file\)\./.test(await text(".operation-risks"))
-    && /GitMiro does not create a backup/.test(await text(".operation-risks")) && dialogFits(await dialogLayout(), await ev(`return !!${id("operation-acknowledge")}`)), JSON.stringify(await dialogLayout()));
-  await confirm({ acknowledge: await ev(`return !!${id("operation-acknowledge")}`) });
-  check("revert: Abort", /Revert aborted/.test(await result()) && head(revert) === tip && git(revert, "status", "--porcelain") === "");
+  const reverted = await act("abort");
+  check("revert: Abort", reverted === "Revert aborted" && head(revert) === tip && git(revert, "status", "--porcelain") === "");
 
   const noticeOnly = async (name, repo, title, commitPanel) => {
     await openRepository(repo);

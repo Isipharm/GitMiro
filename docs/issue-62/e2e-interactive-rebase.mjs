@@ -2,7 +2,7 @@
 // and real Git repositories (harness of GM-112). The mouse is the one of the WebView's DevTools, never that of the desktop.
 // Usage: node docs/issue-62/e2e-interactive-rebase.mjs <exe> <out-dir> [steps|stops]
 import { fileURLToPath } from "node:url";
-import { DIALOG, UNSTAGED, UP_TO_DATE, act, alerted, banner, box, button, cdp, check, choose as pick, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, id, key, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, UNSTAGED, UP_TO_DATE, act, alerted, banner, button, cdp, check, choose as pick, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, id, key, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
 
 const ACTIONS = ".commit-actions", LIST = `${DIALOG} .rebase-steps`, ACTION = "Interactive rebase…", CONFIRM = button(DIALOG, "Rebase commits");
 const short = (id) => id.slice(0, 7);
@@ -40,11 +40,11 @@ async function stepsGroup() {
   await openRepository(repo);
   await select(before);
   await openMore(ACTIONS); const last = await menu(); await escape();
-  check("nothing comes after HEAD: the last commit does not offer it", last.includes("Revert…") && !last.includes(ACTION), last);
+  check("nothing comes after HEAD: the last commit does not offer it", last.includes("Revert") && !last.includes(ACTION), last);
 
   await ask(base);
   const asked = flat(await text(`${DIALOG} h2`) + " " + await text(`${DIALOG} #branch-body`));
-  check("the dialog says what is made again, and where", asked === `Rebase the commits after ${short(base)} Reorder the commits by dragging, and pick what happens to each one. They are made again on top of “${short(base)} Base”, the first of the list first, without the merge commits. At a commit to edit, or if one conflicts, the rebase stops: change the commit or resolve the conflicts here, then continue it, skip the commit, or abort it. The commits get new ids: those that were already pushed then need a force push. Refused, with nothing changed, if the repository changes before you confirm.`, asked);
+  check("the dialog says what is made again, and where", asked === `Rebase the commits after ${short(base)} Reorder the commits by dragging, and pick what happens to each one. They are made again on top of “${short(base)} Base”, the first of the list first, without the merge commits. At a commit to edit, or if one conflicts, the rebase stops: change the commit or resolve the conflicts here, then continue it, skip the commit, or abort it. The commits get new ids: those that were already pushed then need a force push.`, asked);
   check("it lists the commits, the oldest first, all picked", await steps() === "pick One,pick Two,pick Three,pick #4 Four", await steps());
   check("it opens on Cancel, and their whole message is there to read", await focusOn("branch-cancel") && await ev(`return document.querySelector('${LIST} span').title`) === "One\n\nWhy one\n");
   await escape();
@@ -78,18 +78,17 @@ async function stepsGroup() {
 
   commit(repo, "Five", { "five.txt": "five\n" }); commit(repo, "Six", { "six.txt": "six\n" }); write(repo, "f.txt", "mine\n");
   await openRepository(repo); await ask(base);
-  check("with local changes, they are put aside unless one says otherwise", await ev(`return ${box("Put the local changes aside during the rebase (autostash)")}.checked`), flat(await text(DIALOG)));
   await choose("Five", "drop"); await ev(`${handle("Six")}.focus()`); await key("ArrowUp", "ArrowUp", 38);
-  write(repo, "six.txt", "changed since\n"); await click(CONFIRM);
+  write(repo, "seven.txt", "seven\n"); git(repo, "add", "seven.txt"); git(repo, "commit", "-qm", "Seven"); await click(CONFIRM);
   const stale = await refusal();
-  check("a repository changed since is refused", /changed since/.test(stale) && messages(repo, base).endsWith("| Five | Six"), stale);
-  await click(button(DIALOG, "Reload")); await wait(`document.querySelector('${LIST}')&&!document.querySelector('${DIALOG} [role=alert]')`);
-  check("read again, the choices about the same commits stay", await steps() === "pick #2 Second,pick Six,drop Five", await steps());
-  await confirm();
-  check("the local changes are back", await said(`Rebased main onto ${short(base)}`) && await subjects() === "Six,#2 Second,Base" && state(repo) === " M f.txt, M six.txt" && content(repo, "f.txt") === "mine\n", `${await subjects()} / ${state(repo)}`);
+  check("a commit made since is refused", stale === "The commits to make again are not those shown. Nothing was changed" && messages(repo, base).endsWith("| Five | Six | Seven"), stale);
+  await wait(`${handle("Seven")}`);
+  check("the list is read again", await steps() === "pick #2 Second,pick Five,pick Six,pick Seven", await steps());
+  await choose("Five", "drop"); await confirm();
+  check("the local changes were put aside, and are back", await said(`Rebased main onto ${short(base)}`) && await subjects() === "Seven,Six,#2 Second,Base" && state(repo) === " M f.txt" && content(repo, "f.txt") === "mine\n", `${await subjects()} / ${state(repo)}`);
 
   git(repo, "checkout", "-q", "."); await openRepository(repo);
-  await ask(base); await choose("#2 Second", "drop"); await choose("Six", "drop"); await confirm();
+  await ask(base); await choose("#2 Second", "drop"); await choose("Six", "drop"); await choose("Seven", "drop"); await confirm();
   check("every commit can be dropped", await said(`Rebased main onto ${short(base)}`) && head(repo) === base && await subjects() === "Base", await subjects());
 }
 
@@ -116,7 +115,7 @@ async function stopsGroup() {
   check("a commit that conflicts stops it", await conflicting() && await listed(UNSTAGED) === "Conflicting f.txt" && await alerted() === "", await listed(UNSTAGED));
   await shot("conflict");
   await click(id("operation-resolve")); await wait("document.querySelector('.conflict-blocks')");
-  await click(button("[aria-label='Incoming side']", "Keep incoming")); await wait(`document.querySelector('${DIALOG}')`); await click(button(`${DIALOG} footer`, "Keep incoming")); await closed();
+  await click(button("[aria-label='Incoming side']", "Keep incoming"));
   const resolved = await act("continue");
   check("resolved and continued, the rest follows", messages(repo, base) === "Five | Two\n\nWhy two" && content(repo, "f.txt") === "five\n" && content(repo, "one.txt") === "One\n" && content(repo, "three.txt") === null, `${messages(repo, base)} / ${resolved}`);
 

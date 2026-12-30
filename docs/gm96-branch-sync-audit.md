@@ -1,5 +1,9 @@
 # GM-96: safe branch sync contract, Kotlin vs Rust, fixtures (T5.5.1)
 
+> Changed by issue #59 for the pull and by issue #130 for the push: both run at the click, as in the original app,
+> without preview nor confirmation. The server refuses a push that is behind, its lease a forced one; `pull.rs` and
+> `push.rs` are the reference.
+
 Task GM-96 (US5.5 / GM-84). Audit only: no product code. It compares the Kotlin pull and push code with what the Rust
 backend already has, records Git CLI behaviour measured on throwaway repositories, and fixes the contracts that T5.5.2
 (GM-97, pull fast-forward only), T5.5.3 (GM-98, push and force-with-lease), T5.5.4 (GM-99, UX) and T5.5.5 (GM-100,

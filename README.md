@@ -9,8 +9,8 @@ It looked at so many Git repositories that it went *miro* (French slang for shor
   each commit, the blame of a file, and its history through its renames.
 - **Changes**: stage, unstage or discard files, folders, blocks or lines; as a list or as a tree of folders. Diffs in one column
   or side by side, with syntax colors, and images before and after. Commit, amend, sign off, stash.
-- **Branches, tags and remotes**: merge, rebase (interactive too), cherry-pick, revert, reset, fetch, pull and push. What would be
-  lost shows before it is.
+- **Branches, tags and remotes**: merge, rebase (interactive too), cherry-pick, revert, reset, fetch, pull and push. They run
+  at the click; only the deletion of a remote branch asks first.
 - **Conflicts**: keep a whole side, or pick blocks with checkboxes, preview and edit the result.
 - Light and dark themes, plus custom themes in JSON; context menus and keyboard shortcuts; Git asks for its passwords and
   passphrases in the app; a log keeps the operations that failed.

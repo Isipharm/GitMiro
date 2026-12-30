@@ -76,14 +76,14 @@ async function statesGroup() {
 
   await click(item(LIB)); await wait("document.querySelector('.context-menu')");
   const shown = await details(LIB), offered = await menu();
-  check("its row says what it is, and a click what can be done", shown === `${LIB} Its files are not here: initialize it to download them. URL ../lib.git Recorded commit ${short(head(all.lib.repo))}` && offered === "Initialize, Initialize all 2 | Delete…", `${shown} / ${offered}`);
+  check("its row says what it is, and a click what can be done", shown === `${LIB} Its files are not here: initialize it to download them. URL ../lib.git Recorded commit ${short(head(all.lib.repo))}` && offered === "Initialize, Initialize all 2 | Delete", `${shown} / ${offered}`);
   await shot("states-not-here"); await escape();
   await act(LIB, "Initialize");
   check("it is downloaded from an address relative to the one of the project, with the submodule inside it", await said(`Submodule ${LIB} initialized`) && content(repo, `${LIB}/lib.txt`) === "one\n" && content(repo, `${LIB}/deep/deep.txt`) === "deep\n" && await lists(`${LIB},tool not initialized`), `${await items()} / ${await alerted()}`);
   check("nothing changed in the project, and the repository is where Git puts it", state(repo) === "" && modules(repo) === "odd/name,odd/name/modules/deep", `${state(repo)} / ${modules(repo)}`);
   check("the focus is not lost", await ev(`return document.querySelector('${SIDE}').contains(document.activeElement)`), await ev("return document.activeElement.outerHTML.slice(0,200)"));
   await openMenu(item(LIB)); const settled = `${await details(LIB)} / ${await menu()}`; await escape();
-  check("the row follows", settled === `${LIB} Git shows no change in it. URL ../lib.git Recorded commit ${short(head(all.lib.repo))} / Open, Update, Synchronize | Delete…`, settled);
+  check("the row follows", settled === `${LIB} Git shows no change in it. URL ../lib.git Recorded commit ${short(head(all.lib.repo))} / Open, Update, Synchronize | Delete`, settled);
 
   // Another commit, that only the HEAD of the submodule holds.
   const inside = join(repo, "tool");
@@ -120,7 +120,7 @@ async function statesGroup() {
   git(repo, "switch", "-qc", "theirs"); link(mine); git(repo, "switch", "-q", "main"); link(git(inside, "rev-parse", "HEAD~1"));
   run(repo, ["merge", "theirs"]); await openRepository(repo);
   check("a conflict is told, and nothing but opening it is offered", await lists(`${LIB},tool conflict`), await items());
-  const refusals = [await whyNot(item("tool"), "Update"), await whyNot(item("tool"), "Delete…")];
+  const refusals = [await whyNot(item("tool"), "Update"), await whyNot(item("tool"), "Delete")];
   check("each refused action says why", refusals.every((why) => why === "Resolve its conflict first"), refusals.join());
   server.close();
 }
@@ -186,13 +186,9 @@ async function changeGroup() {
   check("Cancel stops it and leaves nothing", cancelled === "Cancelled. Nothing was changed" && !existsSync(join(repo, "slow")) && modules(repo) === "third party/deep", `${cancelled} / ${modules(repo)}`);
   await escape(); silent.closeAllConnections(); silent.close();
 
-  // Nothing would be lost: no question but the confirmation.
+  // Nothing would be lost: no question.
   git(repo, "commit", "-q", "-m", "Add deep"); await gainFocus();
-  await act("third party/deep", "Delete…");
-  await wait(`/Its files are unchanged/.test(document.querySelector('${DIALOG}')?.innerText)`);
-  const asked = flat(await text(DIALOG));
-  check("a deletion says what goes away, on Cancel", asked === "Delete the submodule third party/deep? It is removed from the index and from .gitmodules, which is staged. A branch that still uses it can download it again. Its folder and its repository are deleted, with the ignored files they hold. Its files are unchanged, and its remote has all its commits. Cancel Delete submodule" && await focusOn("Cancel"), asked);
-  await confirm(); await closed();
+  await act("third party/deep", "Delete");
   check("deleted, it leaves no trace and the change is staged", await said("Submodule third party/deep deleted") && await staged("Modified .gitmodules,Removed third party/deep") && !existsSync(join(repo, "third party/deep")) && modules(repo) === "" && settings(repo) === "", `${state(repo)} / ${modules(repo)} / ${settings(repo)}`);
 
   // Something would be lost.
@@ -200,7 +196,7 @@ async function changeGroup() {
   const folder = join(repo, "tool");
   write(folder, "tool.txt", "stashed\n"); git(folder, "stash", "push", "-q"); commit(folder, "Mine", { "mine.txt": "mine\n" }); write(folder, "new é.txt", "new\n"); await gainFocus();
   const before = state(repo);
-  await act("tool", "Delete…"); await wait(`document.querySelector('${DIALOG} .discard-files')`);
+  await act("tool", "Delete"); await wait(`document.querySelector('${DIALOG} .discard-files')`);
   const lost = flat(await text(DIALOG));
   check("what is nowhere else is named, and has to be confirmed", lost.includes("Lost for good: 1 changed or new file, 1 commit that no remote branch has, 1 stash. tool/new é.txt Type tool to delete it anyway.") && await ev(`return document.querySelector('${DIALOG} footer [type=submit]').disabled`), lost);
   await ev(`document.querySelector('${DIALOG} input').focus()`); await cdp("Input.insertText", { text: "tool" });
@@ -211,9 +207,7 @@ async function changeGroup() {
   await wait(`!document.querySelector('${DIALOG} footer [type=submit]').disabled`); await confirm(); await closed();
   check("confirmed again, it is gone", await said("Submodule tool deleted") && !existsSync(folder) && modules(repo) === "" && await lists(`${LIB} not initialized`), `${await items()} / ${modules(repo)}`);
 
-  await act(LIB, "Delete…"); await wait(`document.querySelector('${DIALOG} footer [type=submit]:not(:disabled)')`);
-  check("one that is not here says so", /Its files are not here\. If its repository was downloaded before, it stays in \.git\/modules\./.test(flat(await text(DIALOG))), flat(await text(DIALOG)));
-  await confirm(); await closed();
+  await act(LIB, "Delete");
   check("the last one is gone", await said(`Submodule ${LIB} deleted`) && await wait(`/No submodule/.test(document.querySelector('${SIDE}').innerText)`) && await focusOn("submodule-add"), flat(await text(SIDE)));
   server.close();
 }

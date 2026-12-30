@@ -1,5 +1,9 @@
 # GM-98 · Push confirmé dans le backend Rust
 
+> Remplacé par l'issue #130, gardé comme historique. Un push part au clic, comme dans l'application d'origine :
+> `push_branch`, `push_tag` et `delete_remote_branch`, dans `push.rs`. L'aperçu, l'observation, la validation, les
+> jetons et le transport figé n'existent plus.
+
 L’opération concerne la branche locale courante et une seule ref distante
 `refs/heads/…`. Le frontend choisit les paramètres avant l’observation.
 Rust conserve ensuite l’intention, l’OID source, la ref distante observée

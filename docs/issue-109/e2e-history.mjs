@@ -5,7 +5,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, UNSTAGED, alerted, branch, button, cdp, check, choose, chooseOn, clickOn as click, commit, create, escape, ev, flat, gainFocus, git, has, head, key, main, menu, openMenu, openRepository, run, said, shot, sleep, text, theme, wait, work, write } from "../gm112/harness.mjs";
+import { UNSTAGED, alerted, branch, button, cdp, check, choose, chooseOn, clickOn as click, commit, create, escape, ev, flat, gainFocus, git, has, head, key, main, menu, openMenu, openRepository, run, said, shot, sleep, text, theme, wait, work, write } from "../gm112/harness.mjs";
 import { rowMenu } from "../gm112/row-menu.mjs";
 
 const PENDING = "document.querySelector('.pending-row')", LIST = "document.querySelector('.commit-history')";
@@ -120,7 +120,7 @@ async function filters() {
   await filtered("Filter by author", "Any author"); await filtered("Filter by date", "Any date");
   check("and go one after the other", await kept() === all, await kept());
   await filtered("Filter by author", "Bob"); await filtered("Filter by date", "Last 7 days");
-  await click("document.querySelector('.tag-group .reference-item')"); await click(button(DIALOG, "Show commit in history"));
+  await click("document.querySelector('.tag-group .reference-item')");
   check("the commit of a tag shows whatever the filters were", await wait("document.querySelector('.commit-details h2')?.textContent==='Long ago'") && await kept() === all, await kept());
   await filtered("Filter by author", "Ann"); await openRepository(repo);
   check("a repository that is opened again has none", await kept() === all, await kept());
@@ -209,10 +209,10 @@ async function sizes() {
   const { openRowMenu, closeRowMenu } = rowMenu(cdp, ev, wait), long = "A message that is long enough to be cut when the window has no room for the whole of it";
   const inside = await ev(`const r=${row(long)}.closest('li').getBoundingClientRect();return document.elementsFromPoint(r.left+r.width/2,r.top+r.height/2).some((e)=>e.matches('.ref-chip'))`);
   await openRowMenu(row(long));
-  check("a long name in the middle of a row does not take the menu of its commit", inside && /Check out…/.test(await menu()) && !/Switch to…/.test(await menu()), `${inside}, ${await menu()}`);
+  check("a long name in the middle of a row does not take the menu of its commit", inside && /Checkout commit/.test(await menu()) && !/Checkout branch/.test(await menu()), `${inside}, ${await menu()}`);
   await closeRowMenu();
   await openMenu(`${li(long)}.querySelector('.ref-chip')`);
-  check("a right click on the name has the menu of the branch", /^Switch to…/.test(await menu()), await menu());
+  check("a right click on the name has the menu of the branch", /^Checkout branch/.test(await menu()), await menu());
   await escape(); await wait("!document.querySelector('.context-menu')");
 
   const beside = "feature/beside-the-others";

@@ -15,7 +15,7 @@ const items = () => ev(`return [...document.querySelectorAll(${JSON.stringify(`$
 const item = (number) => `document.querySelectorAll(${JSON.stringify(`${SIDE} .reference-item`)})[${number}]`;
 /** The details of a stash, once read. */
 const details = async () => { await wait(`document.querySelector("${DETAILS} .status-pane")`); return flat(await text(DETAILS)); };
-const askDelete = async () => { await openMore(DETAILS); await choose("Delete…"); };
+const drop = async () => { await openMore(DETAILS); await choose("Delete"); };
 const asked = () => wait("document.querySelector('dialog[open] #stash-title')");
 const dialog = async () => { await asked(); return flat(await text("dialog[open]")); };
 const focused = () => ev("const e=document.activeElement;return e?.getAttribute('aria-label')||e?.id||e?.textContent");
@@ -79,14 +79,9 @@ async function changesGroup() {
   check("the local changes take its place", await has(STAGED) && await focusOn("commit-message"), await focused());
 
   await click(item(0)); await details();
-  await askDelete();
-  check("delete asks first, on Cancel", await dialog() === `Delete this stash? ${base} Its changes are lost. This cannot be undone. Cancel Delete` && await focused() === "Cancel", await dialog());
-  await shot("stash-delete");
-  await escape();
-  check("Escape keeps it, and gives the focus back", stashes(repo).length === 1 && await focusOn("More actions"), await focused());
-  await askDelete(); await asked();
-  await key("Tab", "Tab", 9); await key("Enter", "Enter", 13, { text: "\r" }); await closed();
-  check("confirmed with the keyboard, it is gone and the local changes stay", await said("Deleted the stash") && !stashes(repo).length && state(repo) === before && /No stash\.$/.test(await text(SIDE)) && await has(STAGED) && (await rows()).join() === "Base", flat(await text(SIDE)));
+  await drop();
+  check("deleted, it is gone and the local changes stay", await said("Deleted the stash") && !stashes(repo).length && state(repo) === before && /No stash\.$/.test(await text(SIDE)) && await has(STAGED) && (await rows()).join() === "Base", flat(await text(SIDE)));
+  check("the focus is not lost", await focusOn("commit-message"), await focused());
 }
 
 async function conflictsGroup() {
@@ -101,7 +96,7 @@ async function conflictsGroup() {
   await shot("stash-conflict");
   await click(named("View diff for conflict.txt"));
   check("both sides are there to choose from", await wait("document.querySelector('.conflict-blocks')") && /ours/.test(await text(".conflict-block .conflict-side-current")) && /stashed/.test(await text(".conflict-block .conflict-side-incoming")), await text(".conflict-block"));
-  await click(button("[aria-label='Incoming side']", "Keep incoming")); await wait("document.querySelector('dialog[open]')"); await click(button("dialog[open] footer", "Keep incoming")); await closed();
+  await click(button("[aria-label='Incoming side']", "Keep incoming"));
   check("resolved, the changes are those of the stash", await wait(`document.querySelector(${JSON.stringify(`${STAGED} li`)})`) && content(repo, "conflict.txt") === "stashed\n" && await wait(`!${STASH}.disabled`), state(repo));
 
   // What stands in the way is never overwritten.
@@ -115,7 +110,8 @@ async function conflictsGroup() {
   // The stash goes in a terminal while it is shown.
   git(repo, "stash", "drop", "-q");
   await click(button(DETAILS, "Pop"));
-  check("a stash deleted since: the page says so and shows what is there now", await wait("/^This stash is no longer in the list\\. Nothing was changed$/.test(document.querySelector('.repository-error')?.innerText)") && state(repo) === before && /No stash\.$/.test(await text(SIDE)) && await has(STAGED), await alerted());
+  check("a stash deleted since: the page says so and shows what is there now", await wait("/^This stash is no longer in the list\\. Nothing was changed$/.test(document.querySelector('.repository-error')?.innerText)") && state(repo) === before
+    && await wait(`/No stash\\.$/.test(document.querySelector(${JSON.stringify(SIDE)}).innerText.trim())&&document.querySelector(${JSON.stringify(STAGED)})`), await alerted());
 
   // What Git could not give back is not taken.
   git(repo, "rm", "-q", "--cached", "free.txt");
@@ -129,6 +125,7 @@ async function conflictsGroup() {
   await click(button(DETAILS, "Pop"));
   check("what was staged cannot come back over other staged files: the stash stays, and the page says so", await wait("/^The changes are back, except what was staged of conflict\\.txt, which only the stash holds: it stays in the list$/.test(document.querySelector('.repository-error')?.innerText)") && state(repo) === " M conflict.txt,M  free.txt,?? new.txt" && content(repo, "conflict.txt") === "changed since\n" && stashes(repo).length === 1, `${await alerted()} / ${state(repo)}`);
   await escape();
+  await wait(`document.querySelector(${JSON.stringify(`${UNSTAGED} li`)})`); // read again after the error
   check("the changes are in the lists", await listed(STAGED) === "Modified free.txt" && await listed(UNSTAGED) === "Modified conflict.txt,Added new.txt", `${await listed(STAGED)} / ${await listed(UNSTAGED)}`);
   git(repo, "stash", "drop", "-q");
 
@@ -142,7 +139,7 @@ async function conflictsGroup() {
   const reasons = await Promise.all([button(DETAILS, "Apply"), button(DETAILS, "Pop")].map((expression) => ev(`const b=${expression};return b.disabled&&b.title`)));
   reasons.push(await whyNot(ROW, WITH_MESSAGE));
   check("during a merge nothing is stashed nor applied, and the page says why", reasons.every((reason) => reason === why), reasons.join(" | "));
-  await askDelete(); await asked(); await click(button("dialog[open] footer", "Delete")); await closed();
+  await drop();
   check("a stash can still be deleted", await said("Deleted the stash") && !stashes(repo).length && existsSync(join(repo, ".git", "MERGE_HEAD")), `${await text(".activity")} / ${await alerted()} / ${stashes(repo)}`);
 
   const empty = join(work, "empty");

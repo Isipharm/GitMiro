@@ -1,5 +1,10 @@
 # GM-110: secure Continue, Skip and Abort backend
 
+> Changed by issue #130: an action runs at the click, as in the original app. `run_operation_action` takes the step that
+> the page shows and, once a refusal has said what would be lost, what the user agrees to lose.
+> `prepare_operation_action`, `confirm_operation_action`, the token, the risk levels and the acknowledgements (sections
+> 4 and 6) are gone; the action matrix and the outcomes still hold.
+
 T5.2.3 of US5.2 (GM-39), F5.2 (GM-19). Backend only: no page uses these commands yet (GM-111). Sources: the GM-108
 audit (`docs/gm108-operation-audit.md`, risks A1 to A17, decisions D1 to D15), the GM-109 detector
 (`docs/gm109-operation-detection.md`) and the decisions B1 to B7 validated by the owner (section 13 of the GM-109

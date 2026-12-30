@@ -1,5 +1,8 @@
 # GM-103 — panneau Tags: checkout détaché et publication distante
 
+> Remplacé par l'issue #130, gardé comme historique : le panneau de publication et les confirmations n'existent plus, ni
+> le script qui les pilotait. `docs/issue-130/e2e-actions.mjs` et `docs/issue-60/` couvrent les tags.
+
 Branche `feat/GM-85-tag-management` (PR #14, draft). Session A: checkout détaché; session B: publication distante sécurisée. Contrats backend: `docs/gm103-tags-backend.md`.
 
 ## État des critères

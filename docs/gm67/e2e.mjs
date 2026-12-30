@@ -110,7 +110,7 @@ await send("Page.addScriptToEvaluateOnNewDocument", {
 
 try {
   // Seed recents and reload so the welcome screen lists the fixtures.
-  await waitFor("localStorage"); // refused as long as the page is not the one of the app
+  await waitFor("document.querySelector('.titlebar')"); // before that, the page would write its own list over this one
   const paths = ["big", "merge", "plain", "noid"].map((n) => join(fixtures, n));
   await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', ${JSON.stringify(JSON.stringify(paths))}); location.reload();`);
   await sleep(500);
@@ -173,9 +173,8 @@ try {
   await backToWelcome();
   check("open merge repository", await openRecent("merge"));
   await waitFor("document.getElementById('operation-continue')?.disabled===false");
+  check("the message of the merge is there to edit", await waitFor("document.getElementById('operation-message')?.value"));
   await ev("document.getElementById('operation-continue').click()");
-  check("Continue asks for the message of the merge", await waitFor("document.getElementById('operation-message')?.value && !document.getElementById('operation-confirm').disabled"));
-  await ev("document.getElementById('operation-confirm').click()");
   check("the merge is over", await waitFor("!document.querySelector('.operation-banner') && document.querySelector('.commit-composer')"));
   const parents = git(join(fixtures, "merge"), "rev-list", "--parents", "-n", "1", "HEAD").trim().split(" ").length;
   check("the merge commit really has two parents", parents === 3, `fields=${parents}`);

@@ -82,7 +82,7 @@ async function detailsGroup() {
   check("the first commit: every file added", / 4 files \+10 −0/.test(await panel()) && !/modified|removed/i.test(await panel()));
   await openMore(".commit-actions"); await choose("New tag…");
   await wait("document.querySelector('dialog[open]')");
-  check("a new tag still starts from the selected commit", (await text("dialog[open]")).includes(first));
+  check("a new tag still starts from the selected commit", (await text("dialog[open]")).includes(`on “${first.slice(0, 7)} `));
   await click(button("dialog[open]", "Cancel")); await closed();
   await openFile("kept.txt");
   await press("commit-back");
@@ -130,13 +130,13 @@ async function limitsGroup() {
   git(repo, "tag", "oldest", ids.at(-1));
   await openRepository(repo);
   await click(button(".tag-group", "oldest"));
-  await click(button("dialog[open]", "Show commit in history")); await closed();
   await wait("document.querySelector('.commit-details h2')");
   await openMore(".commit-actions"); await choose("New tag…");
   await wait("document.querySelector('dialog[open]')");
-  check("a commit out of the loaded history: its details, and a new tag starts from it", (await panel()).includes("Many files")
-    && !await has(`#history-commit-${ids.at(-1)}`) && await ev("return document.querySelector('dialog[open] input[spellcheck=false]').value") === ids.at(-1));
+  check("a commit out of the loaded history: its details at once, and a new tag starts from it", (await panel()).includes("Many files")
+    && (await text("dialog[open]")).includes(`on “${ids.at(-1).slice(0, 7)} Many files”`), flat(await text("dialog[open]")));
   await click(button("dialog[open]", "Cancel")); await closed();
+  check("then the history goes down to it", await wait(`document.getElementById('history-commit-${ids.at(-1)}')`));
 
   const list = "document.querySelector('.commit-history')";
   await select(ids[1]);
