@@ -220,12 +220,12 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
       )}
       {dialog && dialog !== "add" && (
         <DeleteDialog
-          path={path}
           {...dialog}
-          run={run}
-          errors={errors}
           onCancel={closeDialog}
-          onDelete={(losses) => remove(dialog.submodule, losses)}
+          onDelete={() => {
+            setDialog(null);
+            remove(dialog.submodule, dialog.losses);
+          }}
         />
       )}
     </>
@@ -263,10 +263,8 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
   );
 }
 
-type DialogProps = { run: Run | null; errors: ReactNode; onCancel: () => void };
-
 /** While Git downloads, Cancel stops it: only a click does that, never Escape. */
-function AddDialog({ run, errors, onCancel, onAdd }: DialogProps & { onAdd: (url: string, folder: string) => void }) {
+function AddDialog({ run, errors, onCancel, onAdd }: { run: Run | null; errors: ReactNode; onCancel: () => void; onAdd: (url: string, folder: string) => void }) {
   const [url, setUrl] = useState("");
   const [folder, setFolder] = useState("");
   return (
@@ -301,54 +299,30 @@ function AddDialog({ run, errors, onCancel, onAdd }: DialogProps & { onAdd: (url
 }
 
 /** Opened on Cancel, when something is lost with the submodule: that has to be confirmed by typing the path. */
-function DeleteDialog({ path, submodule, losses: read, run, errors, onCancel, onDelete }: DialogProps & {
-  path: string;
-  submodule: Submodule;
-  losses: Losses;
-  onDelete: (losses: Losses) => void;
-}) {
-  const [losses, setLosses] = useState<Losses | null>(read);
-  const [readError, setReadError] = useState<string | null>(null);
+function DeleteDialog({ submodule, losses, onCancel, onDelete }: { submodule: Submodule; losses: Losses; onCancel: () => void; onDelete: () => void }) {
   const [typed, setTyped] = useState("");
-  const tried = useRef(false);
-  // Read again after a deletion that failed: it is refused when something else would be lost than what was shown.
-  useEffect(() => {
-    tried.current ||= !!run;
-    if (run || !tried.current) return;
-    setLosses(null);
-    invoke<Losses>("submodule_losses", { path, submodule: submodule.path_bytes }).then(setLosses, (error) => setReadError(String(error)));
-  }, [!run]);
-  const lost = losses && lossesText(losses);
-  const confirmed = losses && (!lost || typed === submodule.path);
+  const confirmed = typed === submodule.path;
   return (
     <dialog className="dialog branch-dialog" aria-labelledby="submodule-title" aria-describedby="submodule-body" ref={showOnCancel}>
       <form onSubmit={(event) => {
         event.preventDefault();
-        if (confirmed && !run) onDelete(losses);
+        if (confirmed) onDelete();
       }}>
         <DialogHeader name="submodule" icon="delete" tone="danger" title={`Delete the submodule ${submodule.path}?`}>
           <p>It is removed from the index and from <code>.gitmodules</code>, which is staged. A branch that still uses it can download it again.</p>
-          <p>{submodule.initialized ? "Its folder and its repository are deleted, with the ignored files they hold."
-            : <>Its files are not here. If its repository was downloaded before, it stays in <code>.git/modules</code>.</>}</p>
-          {readError ? <p className="error-message" role="alert">{readError}</p>
-            : !losses ? <p className="muted" role="status">Reading what would be lost…</p>
-            : lost ? <p className="error-message">Lost for good: {lost}.</p>
-            : submodule.initialized && <p>Its files are unchanged, and its remote has all its commits.</p>}
-          {losses && losses.files.length > 0 && (
+          <p>Its folder and its repository are deleted, with the ignored files they hold.</p>
+          <p className="error-message">Lost for good: {lossesText(losses)}.</p>
+          {losses.files.length > 0 && (
             <ul className="operation-list discard-files" aria-label="Files that are lost" tabIndex={0}>
               {losses.files.map((file) => <li key={file}><code>{file}</code></li>)}
             </ul>
           )}
-          {lost && <p id="submodule-confirm">Type <code>{submodule.path}</code> to delete it anyway.</p>}
+          <p id="submodule-confirm">Type <code>{submodule.path}</code> to delete it anyway.</p>
         </DialogHeader>
-        {lost && (
-          <input aria-labelledby="submodule-confirm" value={typed} disabled={!!run} spellCheck={false} autoComplete="off" onChange={({ target }) => setTyped(target.value)} />
-        )}
-        {errors}
+        <input aria-labelledby="submodule-confirm" value={typed} spellCheck={false} autoComplete="off" onChange={({ target }) => setTyped(target.value)} />
         <footer>
-          <p className="clone-progress" role="status">{run?.text}</p>
-          <button className="button button-secondary" type="button" data-cancel disabled={!!run} onClick={onCancel}>Cancel</button>
-          <button className="button button-danger" type="submit" disabled={!!run || !confirmed}>Delete submodule</button>
+          <button className="button button-secondary" type="button" data-cancel onClick={onCancel}>Cancel</button>
+          <button className="button button-danger" type="submit" disabled={!confirmed}>Delete submodule</button>
         </footer>
       </form>
     </dialog>

@@ -216,10 +216,6 @@ export type BranchInput = {
 export const inputOf = ({ fast_forward_merge: fastForward, pull_with_rebase: rebase, auto_stash_on_merge: autostash }: Settings): BranchInput =>
   ({ name: "", target: "", fastForward, rebase, autostash, reset: "mixed", kept: [], steps: [] });
 
-/** The operation that an action starts, under its name in Git: a pull ends as a merge or a rebase. */
-export const startedBy = (action: BranchAction, { rebase }: Pick<BranchInput, "rebase">) =>
-  action === "interactive-rebase" || (action === "pull" && rebase) ? "rebase" : action === "pull" ? "merge" : action;
-
 /** The command of an action, on the repository that the page shows. */
 export function branchMutation(action: BranchAction, { head, branches, branch, commit, lost }: Target & { head: Head; branches: Branches }, input: BranchInput): Mutation {
   const current = head.state === "attached" ? head.name : "HEAD";
@@ -328,8 +324,9 @@ export function branchMutation(action: BranchAction, { head, branches, branch, c
 
 /** How a merge, a rebase, a cherry-pick or a revert ended, when its `done` words would be wrong: it `stopped`, or HEAD is where it
  * was, at `head`. */
-export function endingOf(action: BranchAction, { head, commit }: { head: Head; commit?: Commit }, input: Pick<BranchInput, "rebase">, after: { head: string | null; operation: OperationState }) {
-  const way = startedBy(action, input);
+export function endingOf(action: BranchAction, { head, commit }: { head: Head; commit?: Commit }, { rebase }: Pick<BranchInput, "rebase">, after: { head: string | null; operation: OperationState }) {
+  // Under its name in Git: a pull ends as a merge or a rebase.
+  const way = action === "interactive-rebase" || (action === "pull" && rebase) ? "rebase" : action === "pull" ? "merge" : action;
   if (way !== "merge" && way !== "rebase" && way !== "cherry-pick" && way !== "revert") return null;
   const { operation } = after;
   if (operation.kind === way.replace("-", "_")) {

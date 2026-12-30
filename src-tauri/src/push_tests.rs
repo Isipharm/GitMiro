@@ -184,7 +184,13 @@ fn a_branch_is_pushed_to_another_one_than_its_own() {
     );
     assert_eq!(fx.id("origin/feature/x"), fx.id("main"));
     assert_eq!(fx.follows(), None);
-    for unknown in ["refs/remotes/gone/x", "refs/heads/main", "--mirror"] {
+    for unknown in [
+        "refs/remotes/gone/x",
+        "refs/remotes/origin/main:refs/heads/x",
+        "refs/remotes/origin/*",
+        "refs/heads/main",
+        "--mirror",
+    ] {
         let error = fx.refusal(|| fx.with(Some(unknown), false, Force::No));
         assert!(error.starts_with("0 remotes fetch '"), "{error}");
     }

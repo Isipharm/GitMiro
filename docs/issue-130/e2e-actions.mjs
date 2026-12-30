@@ -159,8 +159,10 @@ async function localGroup() {
   check("rebased", await said("Rebased topic onto main") && /^More < Merge/.test(last(repo)) && head(repo) !== more, last(repo));
 
   git(repo, "branch", "--set-upstream-to", "main", "topic"); await open(repo);
+  const amend = "document.querySelector('.amend-option input')"; await click(amend);
   await chooseOn(branch("topic"), "Remove upstream");
   check("its upstream is removed", await said("Removed the upstream of topic") && upstream(repo, "topic") === "", await text(".activity"));
+  check("HEAD did not move: an amend that was ticked stays so", await ev(`return ${amend}.checked`)); await click(amend);
   await chooseOn(remote("fork"), "Remove");
   check("so is a remote", await said("Removed the remote fork") && git(repo, "remote") === "" && await wait("!document.querySelector('.remote-name')"), await text(".activity"));
 

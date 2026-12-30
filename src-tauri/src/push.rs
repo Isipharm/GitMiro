@@ -160,6 +160,8 @@ pub(crate) fn delete(
 /// The remote, and its branch, that the remote-tracking branch `refname` follows.
 fn source(state: &State, refname: &str) -> Result<(String, String), String> {
     let mut sources = remotes::sources(state, refname);
+    // No branch has these in its name, and they would make another refspec of it.
+    sources.retain(|(_, branch)| !branch.contains([':', '*']));
     if sources.len() == 1 {
         return Ok(sources.remove(0));
     }

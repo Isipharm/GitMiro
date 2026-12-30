@@ -851,7 +851,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // history filter while its reference still exists, and the open diff, which follows its file. The error of the last action
   // stays until the next one. `quiet`: nobody asked for it; so do those of the lists, and the open diff only changes if it is
   // another one.
-  function showSummary(updated: RepositorySummary, headMayHaveMoved = true, quiet = false) {
+  function showSummary(updated: RepositorySummary, quiet = false) {
     const shown = repositoryRef.current;
     const read = readStatusRef.current;
     const newStep = !!read && operationKey(read.operation) !== operationKey(updated.status.operation);
@@ -860,7 +860,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     readStatusRef.current = updated.status;
     if (read?.remotes !== updated.status.remotes) void loadRemotes(updated.path);
     // An amend targets the HEAD commit it was ticked on: a branch action or a terminal may have moved HEAD to another one.
-    if (headMayHaveMoved || moved) {
+    if (moved) {
       setIsAmend(false);
       // The message Amend copied from that commit goes with it; anything the user typed stays. An edit stop fills its own.
       if (composer(updated.status.operation, []).mode !== "amend") {
@@ -934,7 +934,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   /** Runs a command once, then shows the repository as it is now, which it gives after a success. An error, said with `onError`,
    * makes nobody wait: the repository is read again after it, since a part may be done. */
-  async function run(mutation: Mutation, opener: HTMLElement | null, { headMayHaveMoved = true, onError }: { headMayHaveMoved?: boolean; onError?: (error: string) => void } = {}) {
+  async function run(mutation: Mutation, opener: HTMLElement | null, onError?: (error: string) => void) {
     const id = mutation.args.operationId as string | undefined;
     if (id && networkRef.current) return null;
     let failed = false;
@@ -943,7 +943,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       if (id) followNetwork(id, mutation.running);
       try {
         const { summary, said, reloadError } = await runMutation<RepositorySummary>(invoke as Invoke, path, mutation);
-        if (summary) showSummary(summary, headMayHaveMoved);
+        if (summary) showSummary(summary);
         else setError(reloadError);
         setActivity(said);
         return summary;
@@ -1081,7 +1081,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       return void reach(mutation, opener);
     }
     const filtered = action === "rename" && historyFilter === `local:${target.branch?.name}`;
-    const summary = await run(mutation, opener, prompt && { onError: (error) => void openDialog({ ...prompt, error }) });
+    const summary = await run(mutation, opener, prompt && ((error) => void openDialog({ ...prompt, error })));
     if (!summary) return;
     setBranchPrompt(null);
     if (filtered) setHistoryFilter(`local:${input.name}`);
@@ -1097,7 +1097,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       args: { name, commitId: prompt.commit.id, message },
       running: `Creating the tag ${name}…`,
       done: `Created the tag ${name}`,
-    }, tagOpenerRef.current, { headMayHaveMoved: false, onError: (error) => setTagPrompt({ ...prompt, error }) });
+    }, tagOpenerRef.current, (error) => setTagPrompt({ ...prompt, error }));
     if (created) setTagPrompt(null);
   }
 
@@ -1105,7 +1105,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   async function changeStash(action: StashAction, opener: HTMLElement | null, stash?: Stash, message = "") {
     const [running, done] = STASH_WORDS[action];
     const args = { action: { [action]: stash ? { id: stash.id } : { message } } };
-    const summary = await run({ command: "change_stash", args, running, done }, opener, { headMayHaveMoved: false });
+    const summary = await run({ command: "change_stash", args, running, done }, opener);
     if (!summary) return;
     if (stash) selectCommit(null);
     // A stash can be deleted during an operation, which may have conflicts of its own.
@@ -1147,9 +1147,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   }
 
   // Reads the repository again after what reached a server or a change made in a terminal, keeping the draft, filter, diff, and
-  // amend unless HEAD may have moved. Skipped while another action runs: that
-  // action reads it again itself. False when it is not shown (see `refreshStatusAndDiff`, also for `quiet`).
-  async function reloadRepository(path: string, headMayHaveMoved = false, quiet = false) {
+  // amend unless HEAD moved. Skipped while another action runs: that action reads it again itself. False when it is not shown
+  // (see `refreshStatusAndDiff`, also for `quiet`).
+  async function reloadRepository(path: string, quiet = false) {
     if (changingStatusRef.current || committingRef.current || openingRef.current) return false;
     const refreshId = ++statusRefreshRef.current;
     const current = () => refreshId === statusRefreshRef.current && repositoryPathRef.current === path;
@@ -1164,7 +1164,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         updated = withPage(updated, page);
       }
       if (!current() || (quiet && busy())) return false;
-      showInPlace(() => showSummary(updated, headMayHaveMoved, quiet));
+      showInPlace(() => showSummary(updated, quiet));
       return true;
     } catch (error) {
       const why = `Could not read the repository again: ${error}. Open it again to see its state.`;
@@ -1204,7 +1204,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // As in the original app: fetches every remote, then offers to delete the local branches whose remote branch is gone, unless
   // the user went to another tab meanwhile.
   async function prune(opener: HTMLElement) {
-    const summary = await run({ ...fetchEveryRemote(), done: "Nothing to prune" }, opener, { headMayHaveMoved: false });
+    const summary = await run({ ...fetchEveryRemote(), done: "Nothing to prune" }, opener);
     if (!summary?.branches.local.some(({ prunable }) => prunable)) return;
     setActivity("");
     if (shownRef.current && !document.querySelector("dialog[open]")) act("prune", { branch: null }, opener);
@@ -1406,7 +1406,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     setStashPrompt(true);
   };
 
-
   /** On a row, which gets the focus: it comes back there, and what is chosen goes on from there. */
   function openMenu(event: MouseEvent, label: string, groups: MenuGroups) {
     event.preventDefault();
@@ -1497,7 +1496,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     busy: branchBusy,
     network: networkBusy,
     onEdit: (opener) => openRemoteDialog(remote, opener),
-    onRemove: (opener) => void run(removal(remote.name), opener, { headMayHaveMoved: false }),
+    onRemove: (opener) => void run(removal(remote.name), opener),
     onFetch: (opener) => void reach(fetchOf(remote.name), opener),
   });
 
@@ -1523,7 +1522,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           args: { refname: `refs/tags/${name}` },
           running: `Deleting the tag ${name}…`,
           done: `Deleted the tag ${name}`,
-        }, opener, { headMayHaveMoved: false }),
+        }, opener),
         onCopy: () => void copy(name),
       });
     }
@@ -1940,7 +1939,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       if (refreshId !== statusRefreshRef.current || shown?.path !== targetPath || (!onError && busy())) return false;
       if (onError) setStatusError(null);
       showInPlace(() => setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo));
-      if (outdated(shown, status)) return await reloadRepository(targetPath, false, !onError);
+      if (outdated(shown, status)) return await reloadRepository(targetPath, !onError);
       refreshOpenDiff(status);
       return true;
     } catch (error) {
@@ -2203,7 +2202,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             <OperationResult
               view={operationResult}
               busy={branchBusy}
-              onRefresh={() => void reloadRepository(repository.path, true)}
+              onRefresh={() => void reloadRepository(repository.path)}
               onDismiss={() => {
                 setOperationResult(null);
                 focusTargetRef.current = () => null; // what is left to do, which the effect finds

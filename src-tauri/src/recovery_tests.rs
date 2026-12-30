@@ -1112,21 +1112,6 @@ fn trace_events_name_failed_hooks_and_signing_programs() {
 }
 
 #[test]
-fn a_message_git_cannot_use_is_put_back() {
-    // Review finding 9: Git did not start after the edited message was written.
-    let repo = start_merge();
-    let observed = observe(&repo.path).unwrap();
-    let path = observed.snapshot.paths.get("MERGE_MSG").to_owned();
-    let original = fs::read(&path).unwrap();
-    fs::write(&path, "edited\n").unwrap();
-    let reason = refusal(RefusalCode::GitNotStarted, "Could not start Git");
-    let written = Some((path.clone(), Some(original.clone())));
-    let refusal = message_not_used(Action::Continue, written, reason, &observed).unwrap_err();
-    assert_eq!(refusal.code, RefusalCode::GitNotStarted);
-    assert_eq!(fs::read(&path).unwrap(), original);
-}
-
-#[test]
 fn status_records_are_split_by_kind_of_change() {
     let status =
         b"1 M. N... 100644 100644 100644 a a s.txt\x001 .M N... 100644 100644 100644 a a u.txt\x00\

@@ -1208,27 +1208,22 @@ fn checked_message(message: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Writes the message of an operation, or removes it for `None`, only if it is a regular file or absent (never a link).
-fn write_message(path: &Path, message: Option<&[u8]>) -> Result<(), String> {
+/// Writes the message of an operation, only if it is a regular file or absent (never a link).
+fn write_message(path: &Path, message: &str) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if !metadata.is_file() => {
             return Err("The saved message is not a regular file".to_owned());
         }
-        Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound && message.is_none() => return Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
             return Err(format!(
                 "The saved message cannot be read ({})",
                 error.kind()
             ));
         }
+        _ => {}
     }
-    match message {
-        Some(message) => fs::write(path, message),
-        None => fs::remove_file(path),
-    }
-    .map_err(|error| format!("The saved message cannot be written ({})", error.kind()))
+    fs::write(path, message)
+        .map_err(|error| format!("The saved message cannot be written ({})", error.kind()))
 }
 
 /// What Git's trace2 events say about the hooks and signing programs it ran.
@@ -1533,29 +1528,6 @@ fn classify(
     (OutcomeKind::Unknown, details)
 }
 
-/// Git did not run after GitMiro wrote the message: puts it back as it was. Refused when that worked (nothing changed);
-/// otherwise the written message is the one change, reported as such.
-fn message_not_used(
-    action: Action,
-    written: Option<(PathBuf, Option<Vec<u8>>)>,
-    reason: Refusal,
-    before: &Observed,
-) -> Result<Outcome, Refusal> {
-    let restored = written
-        .as_ref()
-        .is_none_or(|(path, original)| write_message(path, original.as_deref()).is_ok());
-    if restored {
-        let message = format!("{}. Nothing was changed", reason.message);
-        return Err(refusal(reason.code, message));
-    }
-    Ok(Outcome {
-        kind: OutcomeKind::FailedPartway,
-        details: vec![Detail::MessageWritten],
-        before: Some(summary(before)),
-        ..refused(action, reason)
-    })
-}
-
 /// Whether the page showed this step of this operation. The conflicts do not count: they are there to be solved.
 fn same_step(state: &OperationState, shown: &serde_json::Value) -> bool {
     let state = serde_json::to_value(state).unwrap_or_default();
@@ -1664,33 +1636,33 @@ fn attempt(
         (own || hashes) && !text.contains('\u{FFFD}')
     });
     let hashes = own || kept.is_some();
-    // The message as it was, put back if Git cannot run after GitMiro wrote another one.
-    let mut written: Option<(PathBuf, Option<Vec<u8>>)> = None;
-    if let Some(text) = message.or(kept) {
-        let original = before.snapshot.files.bytes(file);
-        let original = original.map_err(|error| unread(format!("{file} {error}")))?;
-        let original = original.map(<[u8]>::to_vec);
-        let text = if kept.is_some() && commented {
+    let text = message.or(kept).map(|text| {
+        if kept.is_some() && commented {
             format!("{}{OURS}", text.trim_end_matches('\n'))
         } else {
             text.to_owned()
-        };
-        write_message(&path, Some(text.as_bytes())).map_err(unread)?;
-        written = Some((path, original));
+        }
+    });
+    if let Some(text) = &text {
+        // One that could not be read is not replaced.
+        let saved = before.snapshot.files.bytes(file);
+        saved.map_err(|error| unread(format!("{file} {error}")))?;
         // So that "Git refused, nothing changed" stays visible.
-        before.snapshot.files.wrote(file, text.into_bytes());
+        before.snapshot.files.wrote(file, text.clone().into_bytes());
         if message.is_some() {
             details.push(Detail::MessageWritten);
         }
     }
     let mut ran = None;
     let kept = hidden::kept(root, |_| {
+        if let Some(text) = &text {
+            write_message(&path, text)?;
+        }
         ran = Some(run(root, kind, action, hashes, timeout)?);
         Ok(())
     });
     let Some(run) = ran else {
-        let error = kept.err().unwrap_or_default();
-        return message_not_used(action, written, refusal(C::GitNotStarted, error), &before);
+        return Err(refusal(C::GitNotStarted, kept.err().unwrap_or_default()));
     };
     if let Err(message) = kept {
         details.push(Detail::NotPutBack { message });

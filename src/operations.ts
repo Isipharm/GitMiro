@@ -70,14 +70,8 @@ export type OperationState = Operation & {
 };
 
 export type Action = "continue" | "skip" | "abort";
-export type RefusalCode =
-  | "no_operation" | "ambiguous" | "unknown" | "conflicts_only" | "am" | "bisect" | "rebase_merge_step"
-  | "no_commit_sequence" | "not_offered" | "index_locked" | "unresolved_conflicts" | "nothing_to_continue"
-  | "manual_commit_in_sequence" | "head_moved_since_sequence" | "exec_pending"
-  | "todo_not_analyzable" | "unstaged_changes" | "staged_changes_at_stop" | "edit_head_moved_with_staged_changes"
-  | "staged_and_modified" | "directory_collision" | "unverifiable" | "stale" | "would_lose" | "invalid_message" | "git_not_started";
-/** `losses`, for `would_lose`: the paths of what the action loses once they are sent back as accepted. */
-export type Refusal = { code: RefusalCode; message: string; losses: string[] };
+/** `losses`, for the code `would_lose`: the paths of what the action loses once they are sent back as accepted. */
+export type Refusal = { code: string; message: string; losses: string[] };
 export type Detail =
   | { kind: "new_conflict" | "advanced_partially" | "signature_failed" | "commit_became_empty" | "timeout"
       | "no_expected_effect" | "message_written" | "git_refused" }

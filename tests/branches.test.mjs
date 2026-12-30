@@ -20,7 +20,6 @@ import {
   pushBlocker,
   readTarget,
   runMutation,
-  startedBy,
   trackingName,
   trackingText,
   upstreamTargets,
@@ -271,8 +270,6 @@ test("an interactive rebase sends the steps chosen", async () => {
     running: "Rebasing onto bbbbbbb…",
     done: "Rebased main onto bbbbbbb",
   });
-  const started = (action, rebase = false) => startedBy(action, { rebase });
-  assert.deepEqual([started("interactive-rebase"), started("pull"), started("pull", true), started("revert")], ["rebase", "merge", "rebase", "revert"]);
 });
 
 test("a commit offers what applies to it, and a reset agrees to all that its dialog said was lost", async () => {

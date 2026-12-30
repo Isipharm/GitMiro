@@ -1,7 +1,7 @@
 //! Making and deleting tags (GM-102), at the click as in the Kotlin application (issue #130). The page has them from the
 //! references of the history, goes to one as to a commit (`branches::detach`), and pushes one with `push::tag`.
 
-use crate::{branches, execute_asking, git_in, stash::slow, succeeded};
+use crate::branches;
 use std::path::Path;
 
 pub(crate) const FOLDER: &str = "refs/tags/";
@@ -14,9 +14,7 @@ pub(crate) fn create(root: &Path, name: &str, id: &str, message: &str) -> Result
     let commit = format!("{id}^{{commit}}");
     // `whitespace`: the lines that start with `#` stay.
     let args = ["tag", &message, "--cleanup=whitespace", "--", name, &commit];
-    execute_asking(git_in(root, &args), slow())
-        .and_then(succeeded)
-        .map(drop)
+    branches::run(root, &args).map(drop)
 }
 
 /// Deletes the tag `refname`, here only. Git says where it was.

@@ -202,9 +202,11 @@ async function changeGroup() {
   await ev(`document.querySelector('${DIALOG} input').focus()`); await cdp("Input.insertText", { text: "tool" });
   await shot("delete-losses");
   write(folder, "newer.txt", "newer\n"); await confirm();
-  const changed = await refusal(DIALOG);
-  check("something else would be lost since: nothing is deleted, and it is shown", changed === "What would be lost is not what was shown. Nothing was changed" && state(repo) === before && await wait(`document.querySelectorAll('${DIALOG} .discard-files li').length===2`), changed);
-  await wait(`!document.querySelector('${DIALOG} footer [type=submit]').disabled`); await confirm(); await closed();
+  const changed = await refusal();
+  check("something else would be lost since: nothing is deleted", changed === "What would be lost is not what was shown. Nothing was changed" && state(repo) === before, changed);
+  await act("tool", "Delete");
+  check("the next time, it is shown", await wait(`document.querySelectorAll('${DIALOG} .discard-files li').length===2`), flat(await text(DIALOG)));
+  await ev(`document.querySelector('${DIALOG} input').focus()`); await cdp("Input.insertText", { text: "tool" }); await confirm(); await closed();
   check("confirmed again, it is gone", await said("Submodule tool deleted") && !existsSync(folder) && modules(repo) === "" && await lists(`${LIB} not initialized`), `${await items()} / ${modules(repo)}`);
 
   await act(LIB, "Delete");
