@@ -46,11 +46,11 @@ export function Toolbar({ commands, ahead, rebase, onMenu }: {
     <div className="toolbar" role="group" aria-label="Repository actions">
       {tool("fetch", "Fetch", "Fetch all the remotes")}
       {tool("pull", "Pull", rebase ? "Pull current branch with rebase" : "Pull current branch", [
-        { label: rebase ? "Pull with merge…" : "Pull with rebase…", ...commands.pullOther },
+        { label: rebase ? "Pull with merge" : "Pull with rebase", ...commands.pullOther },
       ])}
       {tool("push", "Push", ahead ? `Push current branch changes: ${ahead} commit${ahead === 1 ? "" : "s"} ahead` : "Push current branch changes", [
-        { label: "Push including tags…", icon: "tag", ...commands.pushTags },
-        { label: "Force push…", danger: true, ...commands.forcePush },
+        { label: "Push including tags", icon: "tag", ...commands.pushTags },
+        { label: "Force push", danger: true, ...commands.forcePush },
       ])}
       {tool("prune", "Prune", "Fetch, then delete the local branches whose remote branch was deleted")}
     </div>

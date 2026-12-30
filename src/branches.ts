@@ -1,28 +1,29 @@
-// GM-89: the page side of the branch commands of GM-87/GM-88 (docs/gm87-branches-backend.md,
-// docs/gm88-branches-backend.md). Results are snake_case, command arguments camelCase (Tauri default).
+// GM-89: the page side of the branch commands (docs/gm87-branches-backend.md, docs/gm88-branches-backend.md), which start at the
+// click since issue #130. Results are snake_case, command arguments camelCase (Tauri default).
+import type { OperationState } from "./operations";
 import { type Step, sentSteps } from "./rebase-steps.ts";
 import { newOperationId } from "./remotes.ts";
+import type { Settings } from "./settings";
 
 export type Head =
   | { state: "attached"; refname: string; name: string; id: string }
   | { state: "detached"; id: string }
   | { state: "unborn"; refname: string; name: string };
 export type Upstream = { refname: string; name: string; gone: boolean; ahead: number | null; behind: number | null };
-export type UpstreamConfig = { remote: string | null; merge: string | null };
 export type Branch = {
   refname: string;
   name: string;
   id: string;
   symbolic_target: string | null;
   current: boolean;
+  /** None either when Git cannot tell which branch its settings name. */
   upstream: Upstream | null;
-  config: UpstreamConfig;
   worktree: string | null;
   /** A prune offers to delete it: its branch on a remote is gone. */
   prunable: boolean;
 };
-/** `local_changes`: staged or unstaged changes of tracked files. */
-export type Branches = { head: Head; local: Branch[]; remote: Branch[]; local_changes: boolean; token: string };
+/** Those of a repository, read with it. */
+export type Branches = { local: Branch[]; remote: Branch[] };
 
 /** What only a commit of the history offers (issue #60): the words while it runs, then once it is done. */
 const COMMIT_WORDS = {
@@ -35,21 +36,17 @@ type CommitAction = keyof typeof COMMIT_WORDS;
 export type BranchAction = "checkout" | "create" | "track" | "pull" | "merge" | "rebase" | "rename" | "delete" | "upstream" | "unupstream"
   | "delete-remote" | "prune" | "interactive-rebase" | CommitAction;
 export type Commit = { id: string; subject: string; parents: string[] };
-/** What a dialog was opened on: a branch (`refname`, as the list showed it at `shownId`), a commit of the history, HEAD
- * (create) or every branch (prune). */
-export type BranchRequest = { action: BranchAction; refname: string | null; shownId: string | null; commit?: Commit };
+/** What an action is about: a branch, or a commit of the history; neither means HEAD (create) or every branch (prune). */
+export type Target = { branch: Branch | null; commit?: Commit; lost?: Lost };
 /** What a reset or the deletion of a remote branch loses (`commit_actions.rs`): the commits that nothing else holds, `commits`
  * being the last ones; a mixed reset, the staged version of the files `staged`; a hard one, the local changes of `files`. */
 export type Lost = { commit_count: number; commits: { id: string; subject: string }[]; staged: string[]; files: string[] };
-/** The fresh read a confirmation shows and sends back: neither `branch` nor `commit` means HEAD. `steps`: what an interactive
- * rebase makes again. */
-export type Snapshot = { branches: Branches; branch: Branch | null; commit?: Commit; lost?: Lost; steps?: Step[] };
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
 export const ACTION_LABELS: Record<BranchAction, string> = {
-  checkout: "Switch to",
+  checkout: "Checkout branch",
   create: "New branch from here",
-  track: "Create local branch",
+  track: "Checkout branch",
   pull: "Pull into current",
   merge: "Merge into current",
   rebase: "Rebase current onto it",
@@ -59,16 +56,22 @@ export const ACTION_LABELS: Record<BranchAction, string> = {
   unupstream: "Remove upstream",
   "delete-remote": "Delete remote branch",
   prune: "Prune",
-  detach: "Check out",
+  detach: "Checkout commit",
   "interactive-rebase": "Interactive rebase",
   "cherry-pick": "Cherry-pick",
   revert: "Revert",
   reset: "Reset to it",
 };
 
+/** Those that have something to choose or to type, and the one that deletes a branch for everyone. The others start at the click. */
+const ASKED = ["create", "rename", "upstream", "delete-remote", "prune", "interactive-rebase", "reset"] as const;
+export type AskedAction = typeof ASKED[number];
+export const asks = (action: BranchAction): action is AskedAction => ASKED.includes(action as AskedAction);
+/** What its button and its entry in a menu say. */
+export const labelOf = (action: BranchAction) => `${ACTION_LABELS[action]}${asks(action) ? "…" : ""}`;
+
 export const shortId = (id: string) => id.slice(0, 7);
 const isRemote = (branch: Branch) => branch.refname.startsWith("refs/remotes/");
-export const hasConfig = ({ config }: Branch) => config.remote !== null || config.merge !== null;
 
 export function headText(head: Head) {
   if (head.state === "attached") return `On ${head.name} at ${shortId(head.id)}`;
@@ -89,27 +92,13 @@ export function aheadBehindText({ ahead, behind }: Upstream) {
   return ahead === 0 && behind === 0 ? "up to date with it" : `${ahead} ahead, ${behind} behind`;
 }
 
-export function configText({ name, config }: Branch) {
-  return `branch.${name}.remote = ${config.remote ?? "(not set)"}, branch.${name}.merge = ${config.merge ?? "(not set)"}`;
-}
-
-/** The four upstream states of a local branch (GM-88): none, present, gone, set but not mappable to a ref. */
-export function trackingState(branch: Branch): "none" | "present" | "gone" | "unmapped" {
-  if (branch.upstream) return branch.upstream.gone ? "gone" : "present";
-  return hasConfig(branch) ? "unmapped" : "none";
-}
-
 /** One sentence on what the branch tracks; `null` for a remote-tracking branch. */
 export function trackingText(branch: Branch): string | null {
+  const { upstream } = branch;
   if (branch.symbolic_target) return `Points to ${branch.symbolic_target}: no action applies to it.`;
   if (isRemote(branch)) return null;
-  const { upstream } = branch;
-  switch (trackingState(branch)) {
-    case "gone": return `Tracks ${upstream!.name}, which no longer exists: ahead/behind unknown.`;
-    case "present": return `Tracks ${upstream!.name}: ${aheadBehindText(upstream!)}.`;
-    case "unmapped": return `Upstream settings Git cannot map to a branch: ${configText(branch)}.`;
-    default: return "No upstream.";
-  }
+  if (!upstream) return "No upstream.";
+  return upstream.gone ? `Tracks ${upstream.name}, which no longer exists: ahead/behind unknown.` : `Tracks ${upstream.name}: ${aheadBehindText(upstream)}.`;
 }
 
 /** What a branch of the sidebar is, in its tooltip. */
@@ -117,21 +106,18 @@ export const branchText = (branch: Branch) => [
   branch.name,
   `${branch.current ? "Current branch at" : "At"} ${shortId(branch.id)}`,
   trackingText(branch),
-  trackingState(branch) === "present" && "Ahead and behind are those of the last fetch.",
+  branch.upstream && !branch.upstream.gone && "Ahead and behind are those of the last fetch.",
   branch.worktree && `Checked out in another worktree: ${branch.worktree}`,
 ].filter(Boolean).join("\n");
 
 /** Short marks for the sidebar, that `branchText` spells out. */
-export function branchBadges(branch: Branch): string[] {
-  if (branch.symbolic_target) return [`→ ${branch.symbolic_target.replace(/^refs\/(heads|remotes)\//, "")}`];
-  const badges = branch.current ? ["current"] : [];
-  const { upstream } = branch;
-  const state = isRemote(branch) ? "none" : trackingState(branch);
-  if (state === "gone") badges.push("gone");
-  else if (state === "unmapped") badges.push("unmapped");
-  else if (state === "present" && (upstream!.ahead === null || upstream!.behind === null)) badges.push("↑? ↓?");
-  else if (state === "present" && (upstream!.ahead || upstream!.behind)) badges.push(`↑${upstream!.ahead} ↓${upstream!.behind}`);
-  if (branch.worktree) badges.push("worktree");
+export function branchBadges({ symbolic_target, current, upstream, worktree }: Branch): string[] {
+  if (symbolic_target) return [`→ ${symbolic_target.replace(/^refs\/(heads|remotes)\//, "")}`];
+  const badges = current ? ["current"] : [];
+  if (upstream?.gone) badges.push("gone");
+  else if (upstream && (upstream.ahead === null || upstream.behind === null)) badges.push("↑? ↓?");
+  else if (upstream && (upstream.ahead || upstream.behind)) badges.push(`↑${upstream.ahead} ↓${upstream.behind}`);
+  if (worktree) badges.push("worktree");
   return badges;
 }
 
@@ -158,7 +144,7 @@ export function actionBlocker(action: BranchAction, branch: Branch | null, head:
     case "delete": return branch.current
       ? `${branch.name} is the current branch: switch to another branch before deleting it.`
       : branch.worktree && elsewhere;
-    case "unupstream": return hasConfig(branch) ? null : `${branch.name} has no upstream.`;
+    case "unupstream": return branch.upstream ? null : `${branch.name} has no upstream.`;
     default: return null;
   }
 }
@@ -171,6 +157,10 @@ export function commitBlocker(action: BranchAction, commit: Commit, head: Head):
   return action === "reset" || commit.parents.length === 1 ? null
     : "Only a commit with one parent has changes of its own: not a merge, nor the first commit.";
 }
+
+/** Why the current branch cannot be pushed, or null. */
+export const pushBlocker = (head: Head) => head.state === "attached" ? null
+  : head.state === "unborn" ? "There is no commit yet: make a first one before pushing." : "No branch is checked out.";
 
 /** Upstream candidates: remote-tracking branches (never a symbolic one or `*\/HEAD`) and the other local branches. */
 export function upstreamTargets(branches: Branches, branch: Branch): Branch[] {
@@ -194,7 +184,6 @@ export function pullSource(branches: Branches): Branch | string {
   const current = branches.local.find((branch) => branch.current);
   if (!current) return "No branch is checked out.";
   if (current.upstream?.gone) return `${trackingText(current)} Fetch first, in case its remote has it again.`;
-  if (trackingState(current) === "unmapped") return trackingText(current)!;
   const refname = defaultUpstream(branches, current);
   return branches.remote.find((branch) => branch.refname === refname)
     ?? `${current.name} has no upstream on a remote: set one, or pull one of the remote branches.`;
@@ -205,79 +194,44 @@ export function trackingName(remote: Branch) {
   return remote.name.slice(remote.name.indexOf("/") + 1);
 }
 
-/** Reads the branches again when a confirmation opens, and finds what it was opened on in that read. Throws the
- * reason when it no longer exists or no longer accepts the action. */
-export async function readSnapshot(invoke: Invoke, path: string, request: BranchRequest): Promise<Snapshot> {
-  const { action, commit } = request;
-  const branches = await invoke<Branches>("list_branches", { path });
-  if (commit) {
-    const blocker = commitBlocker(action, commit, branches.head);
-    if (blocker) throw blocker;
-    // After the branches: with their token, Rust then refuses a reset that would lose anything else.
-    const lost = action === "reset" ? await invoke<Lost>("reset_losses", { path, commitId: commit.id }) : undefined;
-    const steps = action === "interactive-rebase" ? await invoke<Step[]>("interactive_rebase_steps", { path, commitId: commit.id }) : undefined;
-    return { branches, branch: null, commit, lost, steps };
-  }
-  if (request.refname === null) {
-    const blocker = actionBlocker(request.action, null, branches.head);
-    if (blocker) throw blocker;
-    return { branches, branch: null };
-  }
-  const branch = [...branches.local, ...branches.remote].find((candidate) => candidate.refname === request.refname);
-  if (!branch) throw `${request.refname.replace(/^refs\/(heads|remotes)\//, "")} no longer exists. Nothing was changed.`;
-  const blocker = actionBlocker(request.action, branch, branches.head);
-  if (blocker) throw blocker;
-  const { refname, id: expectedId } = branch;
-  const lost = action === "delete-remote" ? await invoke<Lost>("remote_branch_losses", { path, refname, expectedId }) : undefined;
-  return { branches, branch, lost };
+/** What a dialog says that the page does not know: what is lost with a reset or with a remote branch, the commits that an
+ * interactive rebase makes again. Null when it is nothing. */
+export function readTarget(invoke: Invoke, path: string, action: BranchAction, { branch, commit }: Target): Promise<{ lost?: Lost; steps?: Step[] }> | null {
+  const commitId = commit?.id;
+  if (action === "reset") return invoke<Lost>("reset_losses", { path, commitId }).then((lost) => ({ lost }));
+  if (action === "delete-remote") return invoke<Lost>("remote_branch_losses", { path, refname: branch?.refname, expectedId: branch?.id }).then((lost) => ({ lost }));
+  return action === "interactive-rebase" ? invoke<Step[]>("interactive_rebase_steps", { path, commitId }).then((steps) => ({ steps })) : null;
 }
 
-export type Mutation = { command: string; args: Record<string, unknown>; running: string; done: string };
+/** A command to run once, and the words while it runs, then once it is done unless Rust has its own. With an `operationId`, it
+ * reaches a server and can be cancelled. `aside`: it changes no file, and the rest of the page goes on meanwhile. */
+export type Mutation = { command: string; args: Record<string, unknown>; running: string; done: string; aside?: boolean };
 
-/** What the user typed or chose in a dialog. `rebase`: how to pull; `kept`: the branches that a prune leaves; `steps`: those of
- * an interactive rebase. */
+/** What the user typed or chose. `kept`: the branches that a prune leaves; `steps`: those of an interactive rebase. */
 export type BranchInput = {
   name: string; target: string; fastForward: boolean; rebase: boolean; autostash: boolean; reset: "soft" | "mixed" | "hard";
   kept: string[]; steps: Step[];
 };
+/** What the settings say, for what has not been typed nor chosen. */
+export const inputOf = ({ fast_forward_merge: fastForward, pull_with_rebase: rebase, auto_stash_on_merge: autostash }: Settings): BranchInput =>
+  ({ name: "", target: "", fastForward, rebase, autostash, reset: "mixed", kept: [], steps: [] });
 
 /** The operation that an action starts, under its name in Git: a pull ends as a merge or a rebase. */
 export const startedBy = (action: BranchAction, { rebase }: Pick<BranchInput, "rebase">) =>
   action === "interactive-rebase" || (action === "pull" && rebase) ? "rebase" : action === "pull" ? "merge" : action;
 
-/** The command for a confirmed dialog, built only from the snapshot it showed and what the user typed or chose. */
-export function branchMutation(action: BranchAction, { branches, branch, commit, lost }: Snapshot, input: BranchInput): Mutation {
-  const { token } = branches;
-  const current = branches.head.state === "attached" ? branches.head.name : "HEAD";
-  const autostash = input.autostash && branches.local_changes;
+/** The command of an action, on the repository that the page shows. */
+export function branchMutation(action: BranchAction, { head, branches, branch, commit, lost }: Target & { head: Head; branches: Branches }, input: BranchInput): Mutation {
+  const current = head.state === "attached" ? head.name : "HEAD";
+  const { autostash } = input;
   if (action === "create") {
-    const head = branches.head;
     const startId = branch?.id ?? commit?.id ?? (head.state === "unborn" ? null : head.id);
     if (!startId) throw "HEAD has no commit yet. Nothing was changed.";
     return {
       command: "create_branch",
-      args: { name: input.name, startId, token },
+      args: { name: input.name, startId },
       running: `Creating ${input.name}…`,
       done: `Created ${input.name} and switched to it`,
-    };
-  }
-  if (action === "detach" || action === "cherry-pick" || action === "revert" || action === "reset") {
-    if (!commit) throw "No commit was chosen. Nothing was changed.";
-    const [running, done] = COMMIT_WORDS[action];
-    return {
-      command: "commit_action",
-      args: { commitId: commit.id, token, action: action === "reset" ? input.reset : action, lostCommits: lost?.commit_count ?? 0 },
-      running: `${running} ${shortId(commit.id)}…`,
-      done: `${done} ${shortId(commit.id)}`,
-    };
-  }
-  if (action === "interactive-rebase") {
-    if (!commit) throw "No commit was chosen. Nothing was changed.";
-    return {
-      command: "interactive_rebase",
-      args: { commitId: commit.id, steps: sentSteps(input.steps), token, autostash },
-      running: `Rebasing onto ${shortId(commit.id)}…`,
-      done: `Rebased ${current} onto ${shortId(commit.id)}`,
     };
   }
   if (action === "prune") {
@@ -285,108 +239,123 @@ export function branchMutation(action: BranchAction, { branches, branch, commit,
     const names = pruned.length === 1 ? pruned[0].name : `${pruned.length} branches`;
     return {
       command: "delete_gone_branches",
-      args: { branches: pruned.map(({ refname, id }) => ({ refname, id })), token },
+      args: { branches: pruned.map(({ refname, id }) => ({ refname, id })) },
       running: `Deleting ${names}…`,
       done: `Deleted ${names}`,
     };
   }
+  if (action === "detach" || action === "cherry-pick" || action === "revert" || action === "reset" || action === "interactive-rebase") {
+    if (!commit) throw "No commit was chosen. Nothing was changed.";
+    if (action === "interactive-rebase") {
+      return {
+        command: "interactive_rebase",
+        args: { commitId: commit.id, steps: sentSteps(input.steps), autostash },
+        running: `Rebasing onto ${shortId(commit.id)}…`,
+        done: `Rebased ${current} onto ${shortId(commit.id)}`,
+      };
+    }
+    const [running, done] = COMMIT_WORDS[action];
+    return {
+      command: "commit_action",
+      args: { commitId: commit.id, action: action === "reset" ? input.reset : action, lost: lost ?? null },
+      running: `${running} ${shortId(commit.id)}…`,
+      done: `${done} ${shortId(commit.id)}`,
+    };
+  }
   if (!branch) throw "No branch was chosen. Nothing was changed.";
-  const target = { refname: branch.refname, expectedId: branch.id, token };
+  const { refname, name } = branch;
   switch (action) {
     case "checkout":
-      return { command: "checkout_branch", args: target, running: `Switching to ${branch.name}…`, done: `Switched to ${branch.name}` };
-    case "track":
+      return { command: "checkout_branch", args: { refname }, running: `Switching to ${name}…`, done: `${branch.current ? "Already on" : "Switched to"} ${name}` };
+    case "track": {
+      // The local branch that already follows it, if any, that of the same name first.
+      const following = branches.local.filter(({ upstream }) => upstream?.refname === refname);
+      const local = following.find(({ name }) => name === trackingName(branch)) ?? following[0];
+      if (local) return branchMutation("checkout", { head, branches, branch: local }, input);
       return {
         command: "create_tracking_branch",
-        args: { remoteRefname: branch.refname, expectedId: branch.id, name: input.name, token },
-        running: `Creating ${input.name} from ${branch.name}…`,
-        done: `Created ${input.name}, tracking ${branch.name}, and switched to it`,
+        args: { refname, name: trackingName(branch) },
+        running: `Creating ${trackingName(branch)} from ${name}…`,
+        done: `Created ${trackingName(branch)}, tracking ${name}, and switched to it`,
       };
+    }
     case "pull":
       return {
         command: "pull_branch",
-        args: { ...target, rebase: input.rebase, autostash, operationId: newOperationId() },
-        running: `Pulling ${branch.name}…`,
-        done: `Pulled ${branch.name} into ${current}`,
+        args: { refname, rebase: input.rebase, autostash, operationId: newOperationId() },
+        running: `Pulling ${name}…`,
+        done: `Pulled ${name} into ${current}`,
       };
     case "merge":
       return {
         command: "merge_branch",
-        args: { ...target, fastForward: input.fastForward, autostash },
-        running: `Merging ${branch.name}…`,
-        done: `Merged ${branch.name} into ${current}`,
+        args: { refname, fastForward: input.fastForward, autostash },
+        running: `Merging ${name}…`,
+        done: `Merged ${name} into ${current}`,
       };
     case "rebase":
-      return {
-        command: "rebase_branch",
-        args: { ...target, autostash },
-        running: `Rebasing onto ${branch.name}…`,
-        done: `Rebased ${current} onto ${branch.name}`,
-      };
+      return { command: "rebase_branch", args: { refname, autostash }, running: `Rebasing onto ${name}…`, done: `Rebased ${current} onto ${name}` };
     case "rename":
       return {
         command: "rename_branch",
-        args: { refname: branch.refname, expectedId: branch.id, newName: input.name, token },
-        running: `Renaming ${branch.name} to ${input.name}…`,
-        done: `Renamed ${branch.name} to ${input.name}`,
+        args: { refname, newName: input.name },
+        running: `Renaming ${name} to ${input.name}…`,
+        done: `Renamed ${name} to ${input.name}`,
       };
     case "delete":
-      return { command: "delete_branch", args: target, running: `Deleting ${branch.name}…`, done: `Deleted ${branch.name}` };
+      return { command: "delete_branch", args: { refname }, running: `Deleting ${name}…`, done: `Deleted ${name}` };
     case "delete-remote":
       return {
         command: "delete_remote_branch",
-        args: { refname: branch.refname, expectedId: branch.id, operationId: newOperationId() },
-        running: `Deleting ${branch.name} on its remote…`,
-        done: `Deleted ${branch.name} on its remote`,
+        args: { refname, expectedId: branch.id, operationId: newOperationId() },
+        running: `Deleting ${name} on its remote…`,
+        done: `Deleted ${name} on its remote`,
+        aside: true,
       };
     case "upstream":
     case "unupstream": {
-      const upstream = action === "upstream"
-        ? upstreamTargets(branches, branch).find((candidate) => candidate.refname === input.target)
-        : null;
-      if (action === "upstream" && !upstream) throw "Choose the upstream branch. Nothing was changed.";
+      const upstream = action === "upstream" ? input.target : null;
+      const target = upstream?.replace(/^refs\/(heads|remotes)\//, "");
       return {
         command: "set_branch_upstream",
-        args: {
-          refname: branch.refname,
-          expectedId: branch.id,
-          expectedConfig: branch.config,
-          expectedUpstream: branch.upstream?.refname ?? null,
-          upstreamRefname: upstream?.refname ?? null,
-          upstreamId: upstream?.id ?? null,
-          token,
-        },
-        running: upstream ? `Setting the upstream of ${branch.name} to ${upstream.name}…` : `Removing the upstream of ${branch.name}…`,
-        done: upstream ? `${branch.name} now tracks ${upstream.name}` : `Removed the upstream of ${branch.name}`,
+        args: { refname, upstream },
+        running: target ? `Setting the upstream of ${name} to ${target}…` : `Removing the upstream of ${name}…`,
+        done: target ? `${name} now tracks ${target}` : `Removed the upstream of ${name}`,
       };
     }
   }
 }
 
-/** Runs a confirmed mutation once (never retried), then reads the repository again: from its result on success, with
- * `read_repository` after an error (the action may have partly happened), and the branches in both cases. */
-export async function runBranchMutation<Summary>(invoke: Invoke, path: string, { command, args }: Mutation) {
-  let summary: Summary | null = null;
-  let error: string | null = null;
-  let reloadError: string | null = null;
-  try {
-    summary = await invoke<Summary>(command, { path, ...args });
-  } catch (failure) {
-    error = String(failure);
-    try {
-      summary = await invoke<Summary>("read_repository", { path });
-    } catch (failure) {
-      reloadError = String(failure);
-    }
+/** How a merge, a rebase, a cherry-pick or a revert ended, when its `done` words would be wrong: it `stopped`, or HEAD is where it
+ * was, at `head`. */
+export function endingOf(action: BranchAction, { head, commit }: { head: Head; commit?: Commit }, input: Pick<BranchInput, "rebase">, after: { head: string | null; operation: OperationState }) {
+  const way = startedBy(action, input);
+  if (way !== "merge" && way !== "rebase" && way !== "cherry-pick" && way !== "revert") return null;
+  const { operation } = after;
+  if (operation.kind === way.replace("-", "_")) {
+    const editing = operation.kind === "rebase" && operation.stop === "edit";
+    return {
+      stopped: true,
+      text: `The ${action === "pull" ? action : way} stopped ${editing ? "to edit a commit: amend it if needed" : "on conflicts: resolve them"}, then continue or abort it`,
+    };
   }
-  let branches: Branches | null = null;
-  let branchesError: string | null = null;
-  try {
-    branches = await invoke<Branches>("list_branches", { path });
-  } catch (failure) {
-    branchesError = String(failure);
-  }
-  return { summary, error, reloadError, branches, branchesError };
+  if (head.state === "unborn" || after.head !== head.id) return null;
+  const why = action === "interactive-rebase" ? "the commits are the same" : way === "revert" ? "its changes are no longer there"
+    : commit ? "its changes are already there" : "every commit is already there";
+  return { stopped: false, text: `Nothing to ${action === "interactive-rebase" ? way : action}: ${why}` };
+}
+
+/** The repository as it is now, or why it cannot be read. */
+export const readAgain = <Summary>(invoke: Invoke, path: string) => invoke<Summary>("read_repository", { path }).then(
+  (summary) => ({ summary, reloadError: null }),
+  (error) => ({ summary: null, reloadError: `Could not read the repository again: ${error}. Open it again to see its state.` }),
+);
+
+/** Runs a command once, never again, then gives the repository as it is now: its answer, else read again. */
+export async function runMutation<Summary extends object>(invoke: Invoke, path: string, { command, args, done }: Mutation) {
+  const answer = await invoke<Summary | string | null>(command, { path, ...args });
+  const read = answer && typeof answer === "object" ? { summary: answer, reloadError: null } : await readAgain<Summary>(invoke, path);
+  return { ...read, said: typeof answer === "string" ? answer : done };
 }
 
 /** `upstream`: the remote branch of the same name that a local one follows. */
@@ -407,23 +376,4 @@ export function commitLabels(references: GitReference[], merged: boolean): Array
 export function branchAt(id: string, references: GitReference[]) {
   const tips = references.filter((reference) => reference.id === id && (reference.kind === "local" || (reference.kind === "remote" && !reference.name.endsWith("/HEAD"))));
   return (tips.find(({ kind }) => kind === "local") ?? tips[0])?.name;
-}
-
-/** Drops answers that no longer apply: any request made for another (or a reopened) repository, and, for
- * `latestWins` requests, every one but the last. */
-export function createRequestGuard() {
-  let repository: string | null = null;
-  let generation = 0;
-  let latest = 0;
-  return {
-    setRepository(path: string | null) {
-      repository = path;
-      generation++;
-    },
-    begin(path: string, latestWins = false) {
-      const opened = generation;
-      const id = latestWins ? ++latest : latest;
-      return () => opened === generation && repository === path && (!latestWins || id === latest);
-    },
-  };
 }

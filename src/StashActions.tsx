@@ -1,7 +1,7 @@
 // Issue #56: the stashes in the sidebar, and their dialog.
 import { type MouseEvent, useState } from "react";
 import { holds } from "./changed-files";
-import { showModal, showOnCancel } from "./dialog";
+import { showModal } from "./dialog";
 import { DialogHeader } from "./DialogHeader";
 import { Icon } from "./icons";
 import { useDates } from "./SettingsProvider";
@@ -46,27 +46,20 @@ export function StashList({ stashes, filter, selected, onSelect, onMenu }: {
   );
 }
 
-/** Asks for the message of a new stash or, opened on Cancel, confirms the deletion of `stash`. Escape presses Cancel. */
-export function StashDialog({ stash, busy, onCancel, onConfirm }: {
-  stash?: Stash; busy: boolean; onCancel: () => void; onConfirm: (message: string) => void;
-}) {
+/** Asks for the message of a new stash. Escape presses Cancel. */
+export function StashDialog({ busy, onCancel, onConfirm }: { busy: boolean; onCancel: () => void; onConfirm: (message: string) => void }) {
   const [message, setMessage] = useState("");
   return (
-    <dialog className="dialog" aria-labelledby="stash-title" aria-describedby="stash-body" ref={stash ? showOnCancel : showModal}>
+    <dialog className="dialog" aria-labelledby="stash-title" aria-describedby="stash-body" ref={showModal}>
       <form onSubmit={(event) => { event.preventDefault(); onConfirm(message); }}>
-        <DialogHeader name="stash" icon={stash ? "delete" : "stash"} tone={stash && "danger"} title={stash ? "Delete this stash?" : "Stash all changes"}>
-          {stash ? <>
-            <p>{stash.message}</p>
-            <p className="error-message">Its changes are lost. This cannot be undone.</p>
-          </> : <p>The files go back to the last commit. Staged and unstaged changes and new files are put aside; ignored files stay.</p>}
+        <DialogHeader name="stash" icon="stash" title="Stash all changes">
+          <p>The files go back to the last commit. Staged and unstaged changes and new files are put aside; ignored files stay.</p>
         </DialogHeader>
-        {!stash && <>
-          <label htmlFor="stash-message">Message (optional)</label>
-          <input id="stash-message" value={message} onChange={(event) => setMessage(event.target.value)} />
-        </>}
+        <label htmlFor="stash-message">Message (optional)</label>
+        <input id="stash-message" value={message} onChange={(event) => setMessage(event.target.value)} />
         <footer>
           <button className="button button-secondary" type="button" data-cancel onClick={onCancel}>Cancel</button>
-          <button className={`button ${stash ? "button-danger" : "button-primary"}`} type="submit" disabled={busy}>{stash ? "Delete" : "Stash"}</button>
+          <button className="button button-primary" type="submit" disabled={busy}>Stash</button>
         </footer>
       </form>
     </dialog>

@@ -1,92 +1,78 @@
 //! Pulling a remote-tracking branch into the current branch (issue #59): a fetch of its remote (GM-93), then the merge or
-//! the rebase of `merge.rs`. Never `git pull`, whose settings may ask for something else than what the page showed.
+//! the rebase of `merge.rs`. Never `git pull`, whose settings may ask for something else than those of GitMiro.
 
 use crate::{
-    branches,
-    fetch::{self, Context, Outcome},
-    git_output, git_text, merge, optional_text, remotes,
+    CANCELLED, branches,
+    fetch::{self, Context},
+    git_output, git_text, is_object_id, log, merge,
+    operation::Paths,
+    optional_text, remotes,
+    stash::idle,
+    whole_status,
 };
 use std::{
+    fs,
     path::Path,
-    sync::{MutexGuard, PoisonError, atomic::Ordering},
+    sync::{PoisonError, atomic::Ordering},
 };
 
-/// Fetches the branch `refname`, shown at `expected_id`, then merges what its remote has now into the current branch, or
-/// rebases the current branch onto it. The rest is said by `merge.rs`. A cancel applies until the merge or the rebase starts.
+/// Fetches the branch `refname`, then merges what its remote has now into the current branch, or rebases the current branch onto
+/// it. The rest is said by `merge.rs`. A cancel applies until the merge or the rebase starts.
 pub(crate) fn pull(
     root: &Path,
     refname: &str,
-    expected_id: &str,
-    token: &str,
     rebase: bool,
     autostash: bool,
     context: &Context,
 ) -> Result<bool, String> {
-    let fetched = fetched(root, refname, expected_id, token, context)
-        .map_err(|error| format!("Not pulled: {error}"))?;
-    integrated(root, refname, &fetched, token, rebase, autostash, context).map_err(|error| {
+    let id = fetched(root, refname, context).map_err(|error| format!("Not pulled: {error}"))?;
+    let _mutation = context
+        .mutation
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let pulled = if context.cancel.load(Ordering::Relaxed) {
+        Err(CANCELLED.to_owned())
+    } else if rebase {
+        signed(root, &id).and_then(|()| merge::rebase(root, refname, Some(&id), autostash))
+    } else {
+        merge::merge(root, refname, Some(&id), true, autostash)
+    };
+    pulled.map_err(|error| {
         let error = error.replace("Nothing was", "Nothing else was");
         format!("Fetched, but not pulled: {error}")
     })
 }
 
-fn lock<'a>(context: &Context<'a>) -> MutexGuard<'a, ()> {
-    context
-        .mutation
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-}
-
 /// The commit of the branch on its remote, which a fetch just brought here.
-fn fetched(
-    root: &Path,
-    refname: &str,
-    expected_id: &str,
-    token: &str,
-    context: &Context,
-) -> Result<String, String> {
-    let (name, remotes) = {
-        let _mutation = lock(context);
-        let branches = branches::checked(root, token)?.branches;
-        let branch = branches::find(&branches.remote, refname, expected_id)?;
-        (branch.name.clone(), remotes::read(root)?)
-    };
+fn fetched(root: &Path, refname: &str, context: &Context) -> Result<String, String> {
+    let name = branches::named(refname)?;
+    // What the merge or the rebase would refuse anyway does not go to the server first.
+    let (status, state) = log::both(|| whole_status(root), || remotes::settings(root));
+    idle(&status?)?;
+    let state = state?;
     let mut error = format!("no remote fetches '{name}'");
-    for (remote, source) in remotes::sources(&remotes, refname) {
+    for (remote, source) in remotes::sources(&state, refname) {
         // Required: a branch deleted on the remote is an error, not its last known commit.
-        let fetch = fetch::fetch_one(root, &remotes, &remote, false, Some(&source), context);
-        if fetch.outcome == Outcome::Fetched {
+        match fetch::fetch_one(root, &state, &remote, Some(&source), context) {
             // Its first line: the required branch, as the remote has it.
-            return git_text(root, &["rev-parse", "--verify", "FETCH_HEAD"]);
+            Ok(()) => return first_fetched(root),
+            Err(why) if why.contains("couldn't find remote ref") => {
+                error = format!("'{name}' no longer exists on '{remote}'");
+            }
+            Err(why) => return Err(why),
         }
-        error = fetch.message.unwrap_or_default();
-        if !error.contains("couldn't find remote ref") {
-            break;
-        }
-        error = format!("'{name}' no longer exists on '{remote}'");
     }
     Err(error)
 }
 
-/// Merges the branch, fetched at `id`, or rebases onto it, unless the repository changed during the fetch.
-fn integrated(
-    root: &Path,
-    refname: &str,
-    id: &str,
-    token: &str,
-    rebase: bool,
-    autostash: bool,
-    context: &Context,
-) -> Result<bool, String> {
-    let _mutation = lock(context);
-    if context.cancel.load(Ordering::Relaxed) {
-        Err("it was cancelled".to_owned())
-    } else if rebase {
-        signed(root, id)?;
-        merge::rebase(root, refname, id, token, autostash)
-    } else {
-        merge::merge(root, refname, id, token, true, autostash)
-    }
+fn first_fetched(root: &Path) -> Result<String, String> {
+    let file = Paths::read(root)?.get("HEAD").with_file_name("FETCH_HEAD");
+    let text = fs::read(file).map_err(|error| format!("FETCH_HEAD cannot be read: {error}"))?;
+    let id = text.split(|byte| *byte == b'\t').next();
+    let id = id.and_then(|id| str::from_utf8(id).ok());
+    let id = id.filter(|id| is_object_id(id));
+    id.map(str::to_owned)
+        .ok_or_else(|| "Git did not say what it fetched".to_owned())
 }
 
 /// `merge.verifySignatures` for a rebase, where Git ignores it: what a merge refuses must not come in without a word.

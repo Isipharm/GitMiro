@@ -506,10 +506,21 @@ dialog {
 }
 
 .repository-error {
+  display: flex;
+  align-items: start;
+  gap: 12px;
   margin: 0;
   padding: 8px 16px;
   border-bottom: 1px solid var(--divider);
   border-radius: 0;
+}
+
+/* A line for each remote that failed, and what the server said. */
+.repository-error span {
+  flex: 1;
+  max-height: 30vh;
+  overflow-y: auto;
+  white-space: pre-line;
 }
 
 .repository-layout {

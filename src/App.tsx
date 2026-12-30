@@ -8,7 +8,6 @@ import "./styles/operations.css";
 import "./styles/dialogs.css";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type CSSProperties, type MouseEvent, memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -27,95 +26,86 @@ import { type ChangedFile, CommitDetails, changedFileId, readCommit } from "./Co
 import { Credentials } from "./CredentialDialog";
 import { showModal } from "./dialog";
 import { DialogHeader } from "./DialogHeader";
-import { type ConflictVersion, type FileDiff, CommitFileDiff, DiffHeader, FileDiffContent, readCommitFile, readDiff } from "./DiffView";
+import { type FileDiff, CommitFileDiff, DiffHeader, FileDiffContent, readCommitFile, readDiff } from "./DiffView";
 import { type BranchPrompt, BranchDialog } from "./BranchActions";
 import {
   type Branch,
   type BranchAction,
+  type BranchInput,
   type Branches,
   type GitReference,
   type Head,
   type Invoke,
   type Mutation,
+  type Target,
   actionBlocker,
+  asks,
   branchAt,
   branchBadges,
   branchMutation,
   branchText,
   commitBlocker,
-  createRequestGuard,
   defaultUpstream,
+  endingOf,
   headMoved,
   headText,
+  inputOf,
   pullSource,
-  readSnapshot,
-  runBranchMutation,
-  startedBy,
+  pushBlocker,
+  readAgain,
+  readTarget,
+  runMutation,
   trackingName,
 } from "./branches";
 import { Icon } from "./icons";
-import { Commit, OperationBanner, OperationDialog, OperationResult } from "./OperationActions";
+import { Commit, LossesDialog, OperationBanner, OperationResult } from "./OperationActions";
 import {
   type Action,
   type Conflict,
-  type OperationPrompt,
   type OperationState,
+  type Outcome,
   type ResultView,
+  commitMessageOf,
   composer,
-  confirmable,
-  dropStale,
   isAboutConflicts,
   isStopped,
   lostResultView,
-  matchesStatus,
-  newOperationPrompt,
   nextText,
   operationHeading,
   operationKey,
   operationName,
   outcomeView,
-  prepareOperation,
-  prepared,
-  refusalText,
-  runOperation,
+  runningText,
   sideNames,
   sidesText,
   stopText,
 } from "./operations";
-import { type RemotePrompt, FETCH_RUNNING, FetchDialog, FetchPanel, NO_REMOTE, RemoteDialog, remoteActions } from "./RemoteActions";
+import { type RemotePrompt, RemoteDialog } from "./RemoteActions";
 import { PaneEdge, Section, usePaneWidths } from "./SidePanel";
 import { type Stash, type StashAction, StashDialog, StashList } from "./StashActions";
 import { SubmoduleActions, useSubmodules } from "./SubmoduleActions";
-import { type SyncHandle, SyncActions } from "./SyncActions";
 import { TabBar, TabPage, inTabBar } from "./TabBar";
 import { type Tabs, closeTab, holdRepository, keepTabs, nameOf, openTab, readTabs, selectTab, stepTab } from "./tabs";
-import { type TagHandle, TagActions } from "./TagActions";
+import { type TagPrompt, TagDialog } from "./TagActions";
 import { type Commands, Toolbar } from "./Toolbar";
 import { Updates } from "./UpdateCheck";
 import { WindowButtons } from "./WindowButtons";
-import type { CheckoutPreparation } from "./tag-actions";
-import { Notice, SILENCE, type Words, nextActivity } from "./Notice";
-import { type MenuGroups, type MenuItem, branchMenu, commitFileMenu, commitMenu, copyPaths, fileMenu, systemPath } from "./menus";
+import { Notice, Reaching, SILENCE, type Words, nextActivity } from "./Notice";
+import { type MenuGroups, type MenuItem, branchMenu, commitFileMenu, commitMenu, copyPaths, fileMenu, remoteMenu, systemPath, tagMenu } from "./menus";
 import {
-  type FetchPrompt,
-  type FetchReport,
-  type FetchRun,
-  type Listen,
   type Remote,
-  type RemoteAction,
   type Remotes,
-  applyProgress,
+  NETWORK_BUSY,
+  NO_REMOTE,
   editFields,
-  fetchSummary,
-  isRunning,
-  newFetchPrompt,
-  newOperationId,
+  fetchOf,
   ownsRef,
-  readRemoteSnapshot,
+  pushOf,
+  pushOfTag,
+  removal,
   remoteBadges,
   remoteMutation,
   remoteText,
-  runFetch,
 } from "./remotes";
 import { planned } from "./rebase-steps";
 import { type Revealed, revealMessage } from "./reveal";
@@ -158,7 +148,9 @@ type RepositorySummary = {
   name: string;
   branch: string;
   history_head: string | null;
+  /** `tips`: also those of the tags, but for the ones that lead to no commit. */
   history_refs: { tips: string[]; references: GitReference[]; stashes: Stash[] };
+  branches: Branches;
   commit: CommitMetadata;
   commits: HistoryCommit[];
   has_more_commits: boolean;
@@ -197,7 +189,7 @@ type RepositoryStatus = {
   /** HEAD as this status read it; `branch` and `history_head` of the summary are those the history was read on. */
   head: Head;
   operation: OperationState;
-  /** The actions Rust offers for `operation`; their preparation can still refuse them. */
+  /** The actions Rust offers for `operation`; it can still refuse them once asked. */
   operation_actions: Action[];
   /** The last change on disk that this status covers (issue #66). */
   seen: number;
@@ -205,9 +197,8 @@ type RepositoryStatus = {
   refs: string;
   remotes: string;
 };
-/** A Keep current / Keep incoming waiting for its confirmation, with the token of the conflict as it was shown. */
-/** `deletion`: the file was deleted on `side`, and either one may be kept. */
-type KeepSide = { path: string; pathBytes: number[]; side: Side; version: ConflictVersion; submodule: boolean; token: string; deletion?: boolean };
+/** A conflict to settle with `side`, and its token as it was shown. */
+type KeepSide = { path: string; pathBytes: number[]; side: Side; token: string };
 
 /** They have a row of the history, and a lane of its graph. */
 const hasChanges = ({ staged, unstaged }: RepositoryStatus) => staged.length + unstaged.length > 0;
@@ -236,6 +227,7 @@ const STASH_WORDS = {
 
 type FileOfCommit = { path: string; pathBytes: number[]; commitId: string | null };
 
+const NO_BRANCHES: Branches = { local: [], remote: [] };
 const NO_OPERATION: OperationState = { kind: "none", markers: [], bisect: false, index_locked: false, conflicts: [], notice_only: null };
 /** An operation that stopped shows its conflicts apart from the other changes. */
 function splitUnstaged(status?: RepositoryStatus): { conflicts: StatusEntry[]; others: StatusEntry[] } {
@@ -391,25 +383,24 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const readingRef = useRef(0);
   const fileDiffRef = useRef<FileDiff | null>(null);
   const identityOpenerRef = useRef<HTMLElement | null>(null);
+  // A file that `side` deleted and that the other one changed: which of the two to keep is asked.
   const [keepSide, setKeepSide] = useState<KeepSide | null>(null);
   const keepSideOpenerRef = useRef<HTMLElement | null>(null);
   const [discardRequest, setDiscardRequest] = useState<DiscardRequest | null>(null);
   const discardOpenerRef = useRef<HTMLElement | null>(null);
-  // Issue #56: the open stash dialog: the message of a new stash, or the deletion of this one.
-  const [stashPrompt, setStashPrompt] = useState<{ stash?: Stash } | null>(null);
+  // Issue #56: the message of a new stash is asked.
+  const [stashPrompt, setStashPrompt] = useState<true | null>(null);
   const stashOpenerRef = useRef<HTMLElement | null>(null);
   const blameOpenerRef = useRef<HTMLElement | null>(null);
   const fileHistoryOpenerRef = useRef<HTMLElement | null>(null);
   const cloneOpenerRef = useRef<HTMLElement | null>(null);
-  // Issue #73: the open menu, and what the menus call in the sections that keep their own state.
+  // Issue #73: the open menu, and the filter of the side panel.
   const [menu, setMenu] = useState<Menu | null>(null);
   const [refFilter, setRefFilter] = useState("");
   const [foldedRemotes, setFoldedRemotes] = useState<string[]>([]);
   const [paneWidths, setPaneWidths] = usePaneWidths(shown);
   const [barWindow, setBarWindow] = useState<{ identities: Identities } | { signOff: SignOff } | "actions" | null>(null);
-  const syncRef = useRef<SyncHandle>(null);
   const commandsRef = useRef<Commands>(null);
-  const tagsRef = useRef<TagHandle>(null);
   const cloningRef = useRef(false);
   const focusTargetRef = useRef<(() => HTMLElement | null | undefined) | null>(null);
   // Escape while a file or a commit is read: it does not open.
@@ -422,33 +413,31 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const statusRefreshRef = useRef(0);
   const repositoryHeadingRef = useRef<HTMLHeadingElement>(null);
   const recentRepositoryRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  // GM-89: the branch list shown in the sidebar (each confirmation reads its own), and the open confirmation.
-  const [branches, setBranches] = useState<Branches | null>(null);
-  const [branchesError, setBranchesError] = useState<string | null>(null);
+  // GM-89: the open dialog of a branch or of a commit, and the last reading for one.
   const [branchPrompt, setBranchPrompt] = useState<BranchPrompt | null>(null);
   const branchOpenerRef = useRef<HTMLElement | null>(null);
-  // The operation of the pull, or of the deletion of a remote branch, that runs: cancel_fetch names it.
-  const branchNetworkRef = useRef<unknown>(null);
-  const [branchGuard] = useState(createRequestGuard);
-  // GM-94: the remotes shown in the sidebar (each dialog reads its own), the remote whose details are open, the open
-  // remote or fetch dialog, and the running or last fetch (one at a time, kept across views until dismissed).
+  const branchReadRef = useRef(0);
+  const [tagPrompt, setTagPrompt] = useState<TagPrompt | null>(null);
+  const tagOpenerRef = useRef<HTMLElement | null>(null);
+  // GM-94: the remotes shown in the sidebar, and the open dialog of one.
   const [remotes, setRemotes] = useState<Remotes | null>(null);
   const [remotesError, setRemotesError] = useState<string | null>(null);
+  const remotesRequestRef = useRef(0);
   const [remotePrompt, setRemotePrompt] = useState<RemotePrompt | null>(null);
-  const [fetchPrompt, setFetchPrompt] = useState<FetchPrompt | null>(null);
-  const [fetchRun, setFetchRun] = useState<FetchRun | null>(null);
-  const [syncNetworkBusy, setSyncNetworkBusy] = useState(false);
   const remoteOpenerRef = useRef<HTMLElement | null>(null);
-  const fetchOpenerRef = useRef<HTMLElement | null>(null);
-  const fetchingRef = useRef(false);
-  const pendingFetchRefreshRef = useRef<string | null>(null);
-  const [remoteGuard] = useState(createRequestGuard);
-  const fetching = isRunning(fetchRun);
-  // GM-111: the open Continue, Skip or Abort confirmation, and what the last one did (kept through refreshes).
-  const [operationPrompt, setOperationPrompt] = useState<OperationPrompt | null>(null);
+  // What reaches a server, one thing at a time, by the name that cancel_fetch takes; then what it leaves to read again.
+  const [network, setNetwork] = useState<{ id: string; text: string; cancelling: boolean } | null>(null);
+  const networkRef = useRef<string | null>(null);
+  const refreshWaitsRef = useRef(false);
+  // GM-111: what a Continue, Skip or Abort would lose, once it was refused for that, and what the last one did (kept through
+  // refreshes).
+  const [lossesPrompt, setLossesPrompt] = useState<{ action: Action; losses: string[] } | null>(null);
   const [operationResult, setOperationResult] = useState<ResultView | null>(null);
   const operationOpenerRef = useRef<HTMLElement | null>(null);
-  const [operationGuard] = useState(createRequestGuard);
+  // The commit box holds the message of an operation, as in the original app: what was typed there, and at which step.
+  const [operationMessage, setOperationMessage] = useState<{ key: string; text: string } | null>(null);
+  const proposedMessage = commitMessageOf(operation, repository?.status.operation_actions ?? []);
+  const typedMessage = operationMessage?.key === operationKey(operation) && operationMessage.text !== proposedMessage ? operationMessage.text : null;
 
   // GM-111: the commit an edit stop amends, in this repository. Its own message fills the box once; what the user types
   // then is kept through refreshes while this key holds, and never carried to another commit or repository.
@@ -743,10 +732,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       amendKeyRef.current = mode === "amend" ? JSON.stringify([opened.path, opened.history_head]) : null;
       setRepository(opened);
       readStatusRef.current = opened.status;
-      branchGuard.setRepository(opened.path);
-      operationGuard.setRepository(opened.path);
-      remoteGuard.setRepository(opened.path);
-      void loadBranches(opened.path);
       void loadRemotes(opened.path);
       setRecentRepositories((current) => [opened.path, ...current.filter((recent) => recent !== opened.path)]);
       return true;
@@ -818,6 +803,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
     committingRef.current = true;
     setCommitting(true);
+    setError(null);
     setCommitError(null);
     setIdentityError(null);
     setActivity(amending ? "Amending the last commit…" : "Committing…");
@@ -844,7 +830,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       setActivity({ quiet: `${amending ? "Amended" : "Committed"} ${updated.history_head?.slice(0, 7) ?? ""} on ${updated.branch}` });
       setCommitMessage(updated.commit.draft);
       setIdentityPrompt(null);
-      void loadBranches(targetPath); // the branch moved: its ahead/behind did too
     } catch (error) {
       failed = true;
       const message = String(error);
@@ -863,8 +848,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   }
 
   // Shows a summary read after a commit or a branch action, keeping what the user was doing: the commit draft, the
-  // history filter while its reference still exists, and the open diff, which follows its file. `quiet`: nobody asked for
-  // it; the errors stay, and the open diff only changes if it is another one.
+  // history filter while its reference still exists, and the open diff, which follows its file. The error of the last action
+  // stays until the next one. `quiet`: nobody asked for it; so do those of the lists, and the open diff only changes if it is
+  // another one.
   function showSummary(updated: RepositorySummary, headMayHaveMoved = true, quiet = false) {
     const shown = repositoryRef.current;
     const read = readStatusRef.current;
@@ -886,10 +872,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       setIdentityPrompt(null);
       focusTargetRef.current ??= () => document.getElementById("commit-message");
     }
-    // The history and status were replaced: earlier errors no longer apply either.
     resetHistoryPaging();
     if (!quiet) {
-      setError(null);
       setStatusError(updated.autostash_kept
         ? `Your local changes could not be put back as they were: they stay in the stash.${updated.status.operation.conflicts.length ? " Resolve and stage the conflicts." : ""}`
         : null);
@@ -908,77 +892,144 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     }
   }
 
-  // GM-111: opens a Continue, Skip or Abort confirmation. It only reads: the preparation it shows is the only thing that can be
-  // confirmed, once.
-  function openOperationDialog(action: Action, opener: HTMLElement | null) {
-    clearPersistTimer(); // a draft saved now could change the operation's message under the preview
-    operationOpenerRef.current = opener;
-    void readOperationPrompt(newOperationPrompt(action));
-  }
-
-  async function readOperationPrompt(prompt: OperationPrompt) {
-    if (!repository) return;
-    const path = repository.path;
-    const current = operationGuard.begin(path, true);
-    setOperationPrompt(prompt);
-    // Only while this very read is the dialog's, as for the branches.
-    const update = (next: OperationPrompt) => {
-      if (current()) setOperationPrompt((shown) => shown === prompt ? next : shown);
-    };
-    // An identity set in a terminal since the repository was read: the commit metadata comes with a full read only.
-    if (prompt.action === "continue" && !hasIdentity(repository.commit)) void reloadRepository(path);
-    try {
-      const preparation = await prepareOperation(invoke as Invoke, path, prompt.action);
-      update(prepared(prompt, preparation));
-      // The preview is newer than the page: the banner behind it follows.
-      if (current() && repositoryRef.current && !matchesStatus(preparation, repositoryRef.current.status)) void refreshStatusAndDiff(setStatusError);
-    } catch (error) {
-      update({ ...prompt, error: String(error) });
-    }
-  }
-
-  // Runs the confirmed action once. Whatever its outcome, the repository and the branches are read again and the outcome
-  // is shown apart from the errors a refresh clears. Only a refusal (nothing ran) keeps the dialog, without its
-  // preparation.
-  async function confirmOperation() {
-    const prompt = operationPrompt;
-    if (!repository || !prompt || !confirmable(prompt)
-      || changingStatusRef.current || committingRef.current || openingRef.current || fetchingRef.current) return;
-    const path = repository.path;
-    const command = prompt.preparation?.command ?? null;
-    const current = operationGuard.begin(path);
-    const latestList = branchGuard.begin(path, true);
+  /** Nothing else changes the repository while `work` does, and `running` says what it is. Null when something already does. */
+  async function hold<T>(running: Words, work: (path: string) => Promise<T>): Promise<T | null> {
+    if (!repository || changingStatusRef.current || committingRef.current || openingRef.current) return null;
     changingStatusRef.current = true;
     setChangingStatus(true);
-    statusRefreshRef.current++; // a status read begun before the action would show the old state
-    clearPersistTimer();
+    statusRefreshRef.current++; // a status read begun before would show what was there
+    setError(null);
+    setActivity(running);
+    try {
+      return await work(repository.path);
+    } finally {
+      changingStatusRef.current = false;
+      setChangingStatus(false);
+    }
+  }
+
+  /** Where the focus goes once an action is over: to the dialog that an error keeps open, else to what started it, else to
+   * another row of the side panel when it was one. */
+  function backTo(opener: HTMLElement | null) {
+    const panel = opener?.closest(".reference-sidebar");
+    return () => [
+      document.querySelector<HTMLElement>("dialog[open] [data-first]"),
+      opener,
+      panel?.querySelector<HTMLElement>(".reference-item-selected"),
+      panel?.querySelector<HTMLElement>(".reference-item"),
+    ].find((element) => element?.isConnected && !element.matches(":disabled"));
+  }
+
+  /** What the user has cancelled is no error: it is only said. */
+  function fail(error: string, show: (error: string) => void = setError) {
+    const cancelled = /^.*\bcancelled(\. Nothing was \w+)?\.?$/i.test(error);
+    setActivity(cancelled ? error : "");
+    if (!cancelled) show(error);
+  }
+
+  function followNetwork(id: string | null, text = "") {
+    networkRef.current = id;
+    setNetwork(id === null ? null : { id, text, cancelling: false });
+  }
+
+  /** Runs a command once, then shows the repository as it is now, which it gives after a success. An error, said with `onError`,
+   * makes nobody wait: the repository is read again after it, since a part may be done. */
+  async function run(mutation: Mutation, opener: HTMLElement | null, { headMayHaveMoved = true, onError }: { headMayHaveMoved?: boolean; onError?: (error: string) => void } = {}) {
+    const id = mutation.args.operationId as string | undefined;
+    if (id && networkRef.current) return null;
+    let failed = false;
+    const after = await hold(id ? "" : mutation.running, async (path) => {
+      focusTargetRef.current = backTo(opener);
+      if (id) followNetwork(id, mutation.running);
+      try {
+        const { summary, said, reloadError } = await runMutation<RepositorySummary>(invoke as Invoke, path, mutation);
+        if (summary) showSummary(summary, headMayHaveMoved);
+        else setError(reloadError);
+        setActivity(said);
+        return summary;
+      } catch (error) {
+        failed = true;
+        fail(String(error), onError);
+        return null;
+      } finally {
+        if (id) followNetwork(null);
+      }
+    });
+    if (failed) readAfterwards();
+    return after;
+  }
+
+  /** The same for what is `aside`: only a server and what is known of it change, so the page goes on meanwhile. */
+  async function reach({ command, args, running, done }: Mutation, opener: HTMLElement | null) {
+    if (!repository || networkRef.current || changingStatusRef.current || committingRef.current || openingRef.current) return;
+    setError(null);
+    followNetwork(args.operationId as string, running);
+    try {
+      setActivity(await invoke<string | null>(command, { path: repository.path, ...args }) ?? done);
+    } catch (error) {
+      fail(String(error));
+    }
+    followNetwork(null);
+    focusTargetRef.current ??= () => opener;
+    readAfterwards();
+  }
+
+  /** A submodule that is added, brought or deleted has its own words and its own Cancel. */
+  function holdForSubmodules(running: boolean) {
+    statusRefreshRef.current++; // a read that the action before started would be refused: this one has its own
+    changingStatusRef.current = running;
+    setChangingStatus(running);
+  }
+
+  function cancelNetwork() {
+    if (!network || network.cancelling) return;
+    setNetwork({ ...network, cancelling: true });
+    // One that cannot be sent leaves it running: Cancel is offered again.
+    void invoke("cancel_fetch", { operationId: network.id }).catch(() => setNetwork((shown) => shown && { ...shown, cancelling: false }));
+  }
+
+  /** Reads everything again. What an action changes at that moment is left to finish first: the effect below then does it. */
+  function readAfterwards() {
+    if (!repository) return;
+    if (changingStatusRef.current || committingRef.current || openingRef.current) refreshWaitsRef.current = true;
+    else void reloadRepository(repository.path);
+  }
+
+  // What reached a server and ended, or a HEAD found moved, while an action ran: read everything again once that action is
+  // done, whether it succeeded or not.
+  useEffect(() => {
+    if (opening || committing || changingStatus || !repository) return;
+    const waits = refreshWaitsRef.current;
+    refreshWaitsRef.current = false;
+    if (waits || headMoved(repository, repository.status.head)) void reloadRepository(repository.path);
+  }, [opening, committing, changingStatus]);
+
+  // GM-111: a Continue, Skip or Abort, on the step that is shown. Rust refuses to lose what the operation did not bring, unless
+  // the user has `accepted` it.
+  async function runOperation(action: Action, opener: HTMLElement | null, accepted: string[] = []) {
+    if (!repository) return;
+    const noIdentity = !hasIdentity(repository.commit);
+    operationOpenerRef.current = opener;
+    clearPersistTimer(); // a draft saved now would take the place of the message
+    setLossesPrompt(null);
     setOperationResult(null);
-    setOperationPrompt({ ...prompt, running: true });
-    setActivity(`Running ${command}…`);
-    document.getElementById("operation-progress")?.focus(); // every control of the dialog is about to be disabled
-    const run = await runOperation<RepositorySummary>(invoke as Invoke, path, prompt);
-    changingStatusRef.current = false;
-    setChangingStatus(false);
-    if (!current()) return;
-    if (run.summary) showSummary(run.summary);
-    else setError(`Could not read the repository again: ${run.reloadError}. Open it again to see its state.`);
-    if (latestList()) {
-      if (run.branches) setBranches(run.branches);
-      setBranchesError(run.branchesError);
-    }
-    if (run.outcome?.kind === "refused") {
-      setActivity("");
-      setOperationPrompt({ ...prompt, preparation: null, acknowledged: false, error: refusalText(run.outcome.refusal) });
-      document.getElementById("operation-progress")?.blur(); // it held the focus while Git ran
-      focusTargetRef.current = () => document.getElementById("operation-cancel");
-      return;
-    }
-    // The identity as read before the action: a reload does not set one.
-    const view = run.outcome ? outcomeView(run.outcome, { noIdentity: !hasIdentity(repository.commit) }) : lostResultView(command, run.error ?? "");
-    setOperationPrompt(null);
-    setOperationResult(view);
-    setActivity(view.title);
-    focusTargetRef.current = () => document.getElementById("operation-result-title");
+    await hold(runningText(action, operation), async (path) => {
+      const message = action === "continue" ? typedMessage : null;
+      const outcome = await invoke<Outcome>("run_operation_action", { path, action, operation, message, accepted }).catch(String);
+      if (typeof outcome === "object" && outcome.refusal?.code === "would_lose") {
+        setActivity("");
+        return setLossesPrompt({ action, losses: outcome.refusal.losses });
+      }
+      const { summary, reloadError } = await readAgain<RepositorySummary>(invoke as Invoke, path);
+      if (summary) showSummary(summary);
+      else setError(reloadError);
+      const view = typeof outcome === "object" ? outcomeView(outcome, { noIdentity }) : lostResultView(action, outcome);
+      if (view.brief) setOperationMessage(null);
+      else setOperationResult(view);
+      setActivity(view.brief ? view.title : "");
+      // Without a result to read, the effect finds what is left to do.
+      focusTargetRef.current = () => document.getElementById("operation-result-title");
+    });
   }
 
   function openConflict(conflict: Pick<Conflict, "path" | "path_bytes">) {
@@ -989,201 +1040,93 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     void viewFileDiff(conflict, "unstaged").then((diff) => askDeletion(conflict, diff));
   }
 
-  // The sidebar's branch list; the last read wins, and none applies to another repository.
-  async function loadBranches(path: string) {
-    const current = branchGuard.begin(path, true);
-    try {
-      const list = await invoke<Branches>("list_branches", { path });
-      if (!current()) return;
-      setBranches(list);
-      setBranchesError(null);
-    } catch (error) {
-      if (current()) setBranchesError(String(error));
-    }
-  }
-
-  // Opens a confirmation and reads the branches again for it: the dialog shows, and sends back, that read only.
-  function openBranchDialog(action: BranchAction, branch: Branch | null, opener: HTMLElement | null, commit?: BranchPrompt["commit"], rebase = settings.pull_with_rebase) {
+  // An action of a branch, of a commit or of HEAD: at once, as in the original app, unless it has a dialog.
+  function act(action: BranchAction, target: Target, opener: HTMLElement | null, rebase = settings.pull_with_rebase) {
+    if (!repository) return;
     branchOpenerRef.current = opener;
-    void readBranchPrompt({
+    const input = { ...inputOf(settings), rebase };
+    if (!asks(action)) return void runAction(action, target, input);
+    const { branch } = target;
+    void openDialog({
+      ...target,
+      ...input,
       action,
-      refname: branch?.refname ?? null,
-      shownId: branch?.id ?? null,
-      commit,
-      snapshot: null,
-      readError: null,
+      name: action === "rename" && branch ? branch.name : "",
+      target: action === "upstream" && branch ? defaultUpstream(repository.branches, branch) : "",
+      reading: false,
       error: null,
-      name: action === "rename" && branch ? branch.name : action === "track" && branch ? trackingName(branch) : "",
-      target: "",
-      fastForward: settings.fast_forward_merge,
-      rebase,
-      autostash: settings.auto_stash_on_merge,
-      reset: "mixed",
-      kept: [],
-      steps: [],
     });
   }
 
-  async function readBranchPrompt(prompt: BranchPrompt) {
+  // It opens at once, and what it has to read comes into it.
+  async function openDialog(prompt: BranchPrompt) {
     if (!repository) return;
-    const path = repository.path;
-    const current = branchGuard.begin(path);
-    setBranchPrompt(prompt);
-    // Only while this very read is the dialog's: a dialog closed, reopened or reloaded meanwhile is left alone.
-    const update = (change: Partial<BranchPrompt>) => {
-      if (current()) setBranchPrompt((shown) => shown === prompt ? { ...prompt, ...change } : shown);
-    };
-    try {
-      const snapshot = await readSnapshot(invoke as Invoke, path, prompt);
-      update({
-        snapshot,
-        target: prompt.target || (snapshot.branch && prompt.action === "upstream" ? defaultUpstream(snapshot.branches, snapshot.branch) : ""),
-        steps: planned(snapshot.steps ?? [], prompt.steps),
-      });
-    } catch (error) {
-      update({ readError: String(error) });
-    }
+    const request = ++branchReadRef.current;
+    const reading = readTarget(invoke as Invoke, repository.path, prompt.action, prompt);
+    setBranchPrompt({ ...prompt, lost: undefined, reading: !!reading });
+    if (!reading) return;
+    const read = await reading.catch((error) => ({ error: String(error), lost: undefined, steps: undefined }));
+    if (request !== branchReadRef.current) return;
+    setBranchPrompt((shown) => shown && { ...shown, ...read, reading: false, steps: planned(read.steps ?? [], shown.steps) });
   }
 
-  // Runs the confirmed action once, with the snapshot the dialog showed. Success or error, the repository and the
-  // branches are read again (an error may follow a change that partly happened); an error keeps the dialog open
-  // with a Reload, never a retry.
-  async function confirmBranchAction() {
-    const prompt = branchPrompt;
-    if (!repository || !prompt?.snapshot || changingStatusRef.current || committingRef.current || openingRef.current) return;
-    let mutation;
-    try {
-      mutation = branchMutation(prompt.action, prompt.snapshot, prompt);
-    } catch (error) {
-      setBranchPrompt({ ...prompt, error: String(error) });
-      return;
-    }
-    const path = repository.path;
-    const current = branchGuard.begin(path);
-    const latestList = branchGuard.begin(path, true);
-    changingStatusRef.current = true;
-    setChangingStatus(true);
-    statusRefreshRef.current++; // a status read begun before the action would show the old status
-    setActivity(mutation.running);
-    focusTargetRef.current = () => document.getElementById("branch-reload") ?? document.getElementById("branch-cancel");
-    branchNetworkRef.current = mutation.args.operationId ?? null;
-    const result = await runBranchMutation<RepositorySummary>(invoke as Invoke, path, mutation);
-    branchNetworkRef.current = null;
-    changingStatusRef.current = false;
-    setChangingStatus(false);
-    if (!current()) return;
-    const renamed = prompt.action === "rename" && prompt.snapshot.branch;
-    if (renamed && !result.error) setHistoryFilter((filter) => filter === `local:${renamed.name}` ? `local:${prompt.name}` : filter);
-    if (result.summary) showSummary(result.summary);
-    else setError(`Could not read the repository again: ${result.reloadError}. Open it again to see its state.`);
-    if (latestList()) {
-      if (result.branches) setBranches(result.branches);
-      setBranchesError(result.branchesError);
-    }
-    if (result.error) {
-      setActivity("");
-      setBranchPrompt({ ...prompt, snapshot: null, error: result.error });
-      return;
-    }
-    setOperationResult(null); // that of an operation finished before
-    setActivity(mutation.done);
-    const way = startedBy(prompt.action, prompt);
-    if ((way === "merge" || way === "rebase" || way === "cherry-pick" || way === "revert") && result.summary) {
-      const { status, history_head } = result.summary;
-      const { head } = prompt.snapshot.branches;
-      if (status.operation.kind === way.replace("-", "_")) {
-        selectCommit(null); // the conflicts take its place
-        const editing = status.operation.kind === "rebase" && status.operation.stop === "edit";
-        setActivity(`The ${prompt.action === "pull" ? "pull" : way} stopped ${editing ? "to edit a commit: amend it if needed" : "on conflicts: resolve them"}, then continue or abort it`);
-      } else if (head.state !== "unborn" && history_head === head.id) {
-        setActivity(prompt.action === "interactive-rebase" ? "Nothing to rebase: the commits are the same" : `Nothing to ${prompt.action}: ${way === "revert" ? "its changes are no longer there" : prompt.commit ? "its changes are already there" : "every commit is already there"}`);
-      }
-    }
-    setBranchPrompt(null);
+  // `prompt`: its dialog, which stays open after an error, with what is lost read again.
+  async function runAction(action: BranchAction, target: Target, input: BranchInput, prompt?: BranchPrompt) {
+    if (!repository) return;
+    const { branches, status: { head } } = repository;
     const opener = branchOpenerRef.current;
-    focusTargetRef.current = () => [opener, document.querySelector<HTMLElement>(".reference-item-selected"), document.querySelector<HTMLElement>(".reference-item")]
-      .find((element) => element?.isConnected && !element.matches(":disabled"));
-  }
-
-  // They go on until Rust answers: a cancel that comes too late changes nothing.
-  function cancelBranchAction() {
-    if (!branchNetworkRef.current) return closeDialog(setBranchPrompt, branchOpenerRef);
-    setActivity(branchPrompt?.action === "pull" ? "Cancelling the pull, unless its fetch is already over…" : "Cancelling, unless it is already deleted…");
-    void invoke("cancel_fetch", { operationId: branchNetworkRef.current });
-  }
-
-  // Runs a confirmed action once, like a branch action: success or error, the repository (HEAD, history, status) and the
-  // branches are read again; the history filter, draft and open diff stay when they still apply.
-  async function runMutation(mutation: Mutation, headMayHaveMoved = true): Promise<{ error: string | null; summary: RepositorySummary | null }> {
-    if (!repository || changingStatusRef.current || committingRef.current || openingRef.current) {
-      return { error: "Another action is running. Nothing was changed.", summary: null };
+    const mutation = branchMutation(action, { ...target, head, branches }, input);
+    if (mutation.aside) {
+      setBranchPrompt(null);
+      return void reach(mutation, opener);
     }
-    const path = repository.path;
-    const current = branchGuard.begin(path);
-    const latestList = branchGuard.begin(path, true);
-    changingStatusRef.current = true;
-    setChangingStatus(true);
-    statusRefreshRef.current++; // a status read begun before the action would show the old status
-    setActivity(mutation.running);
-    const result = await runBranchMutation<RepositorySummary>(invoke as Invoke, path, mutation);
-    changingStatusRef.current = false;
-    setChangingStatus(false);
-    if (!current()) return result;
-    if (result.summary) showSummary(result.summary, headMayHaveMoved);
-    else setError(`Could not read the repository again: ${result.reloadError}. Open it again to see its state.`);
-    if (latestList()) {
-      if (result.branches) setBranches(result.branches);
-      setBranchesError(result.branchesError);
-    }
-    setActivity(result.error ? "" : mutation.done);
-    return result;
+    const filtered = action === "rename" && historyFilter === `local:${target.branch?.name}`;
+    const summary = await run(mutation, opener, prompt && { onError: (error) => void openDialog({ ...prompt, error }) });
+    if (!summary) return;
+    setBranchPrompt(null);
+    if (filtered) setHistoryFilter(`local:${input.name}`);
+    setOperationResult(null); // that of an operation finished before
+    const ending = endingOf(action, { head, commit: target.commit }, input, { head: summary.history_head, operation: summary.status.operation });
+    if (ending?.stopped) selectCommit(null); // the conflicts take its place
+    if (ending) setActivity(ending.text);
   }
 
-  // GM-103: a confirmed detached tag checkout.
-  async function checkoutTag(preparation: CheckoutPreparation) {
-    return (await runMutation({
-      command: "checkout_tag_confirmed",
-      args: { preparation, confirmation: { token: preparation.token } },
-      running: `Checking out tag ${preparation.name}…`,
-      done: `HEAD is detached at tag ${preparation.name} (${preparation.commit_id})`,
-    })).error;
+  async function createTag(prompt: TagPrompt, name: string, message: string) {
+    const created = await run({
+      command: "create_tag",
+      args: { name, commitId: prompt.commit.id, message },
+      running: `Creating the tag ${name}…`,
+      done: `Created the tag ${name}`,
+    }, tagOpenerRef.current, { headMayHaveMoved: false, onError: (error) => setTagPrompt({ ...prompt, error }) });
+    if (created) setTagPrompt(null);
   }
 
   // Issue #56: stashes every local change, or applies, pops or deletes `stash`; the local changes then take its place.
   async function changeStash(action: StashAction, opener: HTMLElement | null, stash?: Stash, message = "") {
     const [running, done] = STASH_WORDS[action];
-    focusTargetRef.current = () => opener;
-    const { error, summary } = await runMutation({
-      command: "change_stash",
-      args: { action: { [action]: stash ? { id: stash.id } : { message } } },
-      running,
-      done,
-    }, false);
-    if (error) return setError(error);
+    const args = { action: { [action]: stash ? { id: stash.id } : { message } } };
+    const summary = await run({ command: "change_stash", args, running, done }, opener, { headMayHaveMoved: false });
+    if (!summary) return;
     if (stash) selectCommit(null);
     // A stash can be deleted during an operation, which may have conflicts of its own.
-    if (action !== "drop" && summary?.status.operation.conflicts.length) {
+    if (action !== "drop" && summary.status.operation.conflicts.length) {
       setActivity("");
       setStatusError("The stash conflicts with the current files: resolve and stage them. The stash stays in the list.");
     }
   }
 
-  // GM-94: the sidebar's remote list; the last read wins, and none applies to another repository.
+  // GM-94: the remotes of the side panel; the last read wins.
   async function loadRemotes(path: string) {
-    const current = remoteGuard.begin(path, true);
-    try {
-      const list = await invoke<Remotes>("list_remotes", { path });
-      if (!current()) return;
-      setRemotes(list);
-      setRemotesError(null);
-    } catch (error) {
-      if (current()) setRemotesError(String(error));
-    }
+    const request = ++remotesRequestRef.current;
+    const read = await invoke<Remotes>("list_remotes", { path }).then((list) => ({ list, error: null }), (error) => ({ list: null, error: String(error) }));
+    if (request !== remotesRequestRef.current) return;
+    if (read.list) setRemotes(read.list);
+    setRemotesError(read.error);
   }
 
   // Whether the user, or something they asked for, is in the middle of something: a change nobody asked for waits.
   function busy() {
-    return changingStatusRef.current || committingRef.current || openingRef.current || fetchingRef.current
+    return changingStatusRef.current || committingRef.current || openingRef.current || !!networkRef.current
       || loadingMoreRef.current || !!soughtRef.current || held() || !!document.querySelector("dialog[open]");
   }
 
@@ -1203,8 +1146,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     keepInPlace(() => flushSync(show));
   }
 
-  // Reads the repository again after a fetch or a remote removal (remote-tracking refs changed) or a change made in a
-  // terminal, keeping the draft, filter, diff, and amend unless HEAD may have moved. Skipped while another action runs: that
+  // Reads the repository again after what reached a server or a change made in a terminal, keeping the draft, filter, diff, and
+  // amend unless HEAD may have moved. Skipped while another action runs: that
   // action reads it again itself. False when it is not shown (see `refreshStatusAndDiff`, also for `quiet`).
   async function reloadRepository(path: string, headMayHaveMoved = false, quiet = false) {
     if (changingStatusRef.current || committingRef.current || openingRef.current) return false;
@@ -1224,215 +1167,62 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       showInPlace(() => showSummary(updated, headMayHaveMoved, quiet));
       return true;
     } catch (error) {
-      if (current() && !quiet) setError(`Could not read the repository again: ${error}. Open it again to see its state.`);
+      const why = `Could not read the repository again: ${error}. Open it again to see its state.`;
+      if (current() && !quiet) setError((shown) => shown ? `${shown}\n${why}` : why);
       return false;
     } finally {
       readingRef.current--;
     }
   }
 
-  function openRemoteDialog(action: RemoteAction, name: string | null, opener: HTMLElement | null) {
+  function openRemoteDialog(remote: Remote | null, opener: HTMLElement | null) {
     remoteOpenerRef.current = opener;
-    void readRemotePrompt({ action, target: name, snapshot: null, readError: null, error: null, name: "", url: "", pushUrl: "" });
+    setRemotePrompt({ action: remote ? "edit" : "add", ...(remote ? editFields(remote) : { name: "", url: "", pushUrl: "" }), error: null });
   }
 
-  // The dialog shows, and sends back, this read only; an edit starts from its redacted URLs.
-  async function readRemotePrompt(prompt: RemotePrompt) {
-    if (!repository) return;
-    const path = repository.path;
-    const current = remoteGuard.begin(path);
-    setRemotePrompt(prompt);
-    const update = (change: Partial<RemotePrompt>) => {
-      if (current()) setRemotePrompt((shown) => shown === prompt ? { ...prompt, ...change } : shown);
-    };
-    try {
-      const snapshot = await readRemoteSnapshot(invoke as Invoke, path, prompt.action, prompt.target);
-      update({ snapshot, ...(snapshot.remote && prompt.action === "edit" ? editFields(snapshot.remote) : {}) });
-    } catch (error) {
-      update({ readError: String(error) });
-    }
-  }
-
-  // Runs the confirmed add, edit or remove once, never retried. Success or error, the remotes are read again; after a
-  // remove (refs and branch settings changed) the repository and branches too. An error keeps the dialog with Reload.
-  async function confirmRemoteAction() {
-    const prompt = remotePrompt;
-    if (!repository || !prompt?.snapshot || changingStatusRef.current || committingRef.current || openingRef.current || fetchingRef.current) return;
-    let mutation;
-    try {
-      mutation = remoteMutation(prompt.action, prompt.snapshot, prompt);
-    } catch (error) {
-      setRemotePrompt({ ...prompt, error: String(error) });
-      return;
-    }
-    const path = repository.path;
-    const current = remoteGuard.begin(path);
-    changingStatusRef.current = true;
-    setChangingStatus(true);
-    setActivity(mutation.running);
-    focusTargetRef.current = () => document.getElementById("remote-reload") ?? document.getElementById("remote-cancel");
-    let error: string | null = null;
-    let done: unknown = null;
-    try {
-      done = await invoke(mutation.command, { path, ...mutation.args });
-    } catch (failure) {
-      error = String(failure);
-    }
-    changingStatusRef.current = false;
-    setChangingStatus(false);
-    if (!current()) return;
-    void loadRemotes(path);
-    if (prompt.action === "remove") {
-      void loadBranches(path);
-      void reloadRepository(path);
-    }
-    if (error) {
-      setActivity("");
-      setRemotePrompt({ ...prompt, snapshot: null, error });
-      return;
-    }
-    setActivity(typeof done === "string" ? done : mutation.done);
-    setRemotePrompt(null);
-    const opener = remoteOpenerRef.current;
-    focusTargetRef.current = () => [opener, remotesButton()]
-      .find((element) => element?.isConnected && !element.matches(":disabled"));
-  }
-
-  function openFetchDialog(remote: string | null, opener: HTMLElement | null) {
-    fetchOpenerRef.current = opener;
-    void readFetchPrompt(newFetchPrompt(remote));
-  }
-
-  // Every opening starts with Prune off: it is never remembered.
-  async function readFetchPrompt(prompt: FetchPrompt) {
-    if (!repository) return;
-    const path = repository.path;
-    const current = remoteGuard.begin(path);
-    setFetchPrompt(prompt);
-    const update = (change: Partial<FetchPrompt>) => {
-      if (current()) setFetchPrompt((shown) => shown === prompt ? { ...prompt, ...change } : shown);
-    };
-    try {
-      const snapshot = await invoke<Remotes>("list_remotes", { path });
-      if (prompt.remote !== null && !snapshot.remotes.some((remote) => remote.name === prompt.remote)) {
-        update({ readError: `The remote '${prompt.remote}' no longer exists. Nothing was fetched.` });
-      } else update({ snapshot });
-    } catch (error) {
-      update({ readError: String(error) });
-    }
-  }
-
-  // As in the Kotlin application: fetches every remote with prune, then offers to delete the local branches whose remote
-  // branch is gone, unless the user went on to something else or to another tab meanwhile.
-  async function pruneBranches(opener: HTMLElement) {
-    if (!repository) return;
-    const snapshot = await invoke<Remotes>("list_remotes", { path: repository.path }).catch((error) => setRemotesError(String(error)));
-    if (!snapshot || repositoryPathRef.current !== repository.path) return;
-    const report = await startFetch({ ...newFetchPrompt(null), snapshot, prune: true });
-    if (report?.remotes.some((remote) => remote.outcome === "fetched") && shownRef.current && !document.querySelector("dialog[open]")) {
-      openBranchDialog("prune", null, opener);
-    }
-  }
-
-  // Starts the confirmed fetch with the read the dialog showed. Progress shows in the sidebar, where it can be
-  // followed and cancelled from any view; afterwards remotes, branches and history are read again, whatever the end.
-  // Returns the report, unless another action still runs.
-  async function startFetch(prompt: FetchPrompt | null) {
-    if (!repository || !prompt?.snapshot || fetchingRef.current || changingStatusRef.current || committingRef.current) return;
-    const path = repository.path;
-    const run: FetchRun = {
-      operationId: newOperationId(),
-      path,
-      remote: prompt.remote,
-      prune: prompt.prune,
-      cancelling: false,
-      progress: null,
-      report: null,
-      error: null,
-    };
-    fetchingRef.current = true;
-    setFetchRun(run);
-    setFetchPrompt(null);
-    setActivity({ quiet: prompt.remote === null ? "Fetching every remote…" : `Fetching ${prompt.remote}…` });
-    focusTargetRef.current = () => document.getElementById("fetch-cancel");
-    const update = (change: (shown: FetchRun) => FetchRun | null) =>
-      setFetchRun((shown) => shown?.operationId === run.operationId ? change(shown) : shown);
-    let summary = "";
-    let report: FetchReport | null = null;
-    try {
-      report = await runFetch(invoke as Invoke, listen as Listen, run, prompt.snapshot.token,
-        (event) => update((shown) => applyProgress(shown, event)));
-      update((shown) => ({ ...shown, report }));
-      summary = fetchSummary(report).text;
-    } catch (error) {
-      update((shown) => ({ ...shown, error: String(error) }));
-    } finally {
-      fetchingRef.current = false;
-    }
-    // An action still running (staging, commit, branch action) keeps its status line and focus, and the refresh waits
-    // for it: a branch list read now could replace the newer one it reads, and staging reads no history refs.
-    if (changingStatusRef.current || committingRef.current || openingRef.current) {
-      pendingFetchRefreshRef.current = path;
-      return;
-    }
-    setActivity(summary);
-    focusTargetRef.current = () => document.getElementById("fetch-summary") ?? document.getElementById("fetch-retry");
-    refreshAfterFetch(path);
-    return report;
-  }
-
-  // Pull, push and tag publication (GM-99/GM-103): the network slot blocks other writers, and the refs are read
-  // again once the operation and any action it waited for are done.
-  function syncNetwork(busy: boolean) {
-    setSyncNetworkBusy(busy);
-    changingStatusRef.current = busy;
-    setChangingStatus(busy);
-  }
-
-  function syncFinished(path: string, message: string) {
-    setActivity(message);
-    pendingFetchRefreshRef.current = path;
-    if (!changingStatusRef.current && !committingRef.current && !openingRef.current) {
-      pendingFetchRefreshRef.current = null;
-      refreshAfterFetch(path);
-    }
-  }
-
-  function refreshAfterFetch(path: string) {
-    void loadBranches(path);
-    void reloadRepository(path);
-  }
-
-  // A fetch that ended, or a HEAD found moved, while another action ran: read everything again once that action is done,
-  // whether it succeeded or not.
-  useEffect(() => {
-    if (opening || committing || changingStatus || !repository) return;
-    const fetched = pendingFetchRefreshRef.current === repository.path;
-    pendingFetchRefreshRef.current = null;
-    if (fetched || headMoved(repository, repository.status.head)) refreshAfterFetch(repository.path);
-  }, [opening, committing, changingStatus]);
-
-  function cancelFetch() {
-    const run = fetchRun;
-    if (!run || !isRunning(run) || run.cancelling) return;
-    setFetchRun({ ...run, cancelling: true });
-    setActivity({ quiet: "Cancelling the fetch…" });
-    void invoke("cancel_fetch", { operationId: run.operationId }).catch(() => {
-      // A cancel that cannot be sent leaves the fetch running: Cancel is offered again.
-      setFetchRun((shown) => shown?.operationId === run.operationId ? { ...shown, cancelling: false } : shown);
+  // Refused when the remotes have changed since they were shown: after an error, they are read again for the next try.
+  async function saveRemote(prompt: RemotePrompt) {
+    if (!remotes) return;
+    const mutation = remoteMutation(prompt.action, remotes.token, prompt);
+    await hold(mutation.running, async (path) => {
+      focusTargetRef.current = backTo(remoteOpenerRef.current ?? remotesButton());
+      try {
+        const saved = await invoke<Remotes>(mutation.command, { path, ...mutation.args });
+        remotesRequestRef.current++; // one read before would show what was there
+        setRemotes(saved);
+        setRemotePrompt(null);
+        setActivity(mutation.done);
+      } catch (error) {
+        fail(String(error), (error) => setRemotePrompt({ ...prompt, error }));
+        void loadRemotes(path); // meanwhile, what was typed can be corrected
+      }
     });
+  }
+
+  const fetchEveryRemote = () => fetchOf(remotes?.remotes.length === 1 ? remotes.remotes[0].name : null);
+
+  // As in the original app: fetches every remote, then offers to delete the local branches whose remote branch is gone, unless
+  // the user went to another tab meanwhile.
+  async function prune(opener: HTMLElement) {
+    const summary = await run({ ...fetchEveryRemote(), done: "Nothing to prune" }, opener, { headMayHaveMoved: false });
+    if (!summary?.branches.local.some(({ prunable }) => prunable)) return;
+    setActivity("");
+    if (shownRef.current && !document.querySelector("dialog[open]")) act("prune", { branch: null }, opener);
   }
 
   const filteredRecentRepositories = recentRepositories.filter((path) =>
     path.toLocaleLowerCase().includes(recentFilter.toLocaleLowerCase()),
   );
 
+  const { local, remote: remoteBranches } = repository?.branches ?? NO_BRANCHES;
+  const currentBranch = local.find((branch) => branch.current);
   // The listed branch behind a sidebar reference, by the same `kind:name` key (tags have none).
   const branchByKey = useMemo(() => new Map<string, Branch>([
-    ...(branches?.local ?? []).map((branch) => [`local:${branch.name}`, branch] as const),
-    ...(branches?.remote ?? []).map((branch) => [`remote:${branch.name}`, branch] as const),
-  ]), [branches]);
-  const branchBusy = opening || changingStatus || committing || syncNetworkBusy;
+    ...local.map((branch) => [`local:${branch.name}`, branch] as const),
+    ...remoteBranches.map((branch) => [`remote:${branch.name}`, branch] as const),
+  ]), [local, remoteBranches]);
+  const branchBusy = opening || changingStatus || committing;
+  const networkBusy = network ? NETWORK_BUSY : undefined;
 
   const openSubmodule = (path: string) => tabs.open(`${repository?.path}/${path}`);
   /** For the diff of a submodule that is here: in an empty folder, Git would find this repository again. */
@@ -1442,11 +1232,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     </button>
   );
 
-  const localReferences = useMemo(() => {
-    const current = branches?.local.find((branch) => branch.current)?.name;
-    return (repository?.history_refs.references ?? []).filter(({ kind, name }) => kind === "local" && holds(name, refFilter))
-      .sort((one, other) => Number(other.name === current) - Number(one.name === current) || byName.compare(one.name, other.name));
-  }, [repository?.history_refs.references, branches, refFilter]);
+  const localReferences = useMemo(() => (repository?.history_refs.references ?? [])
+    .filter(({ kind, name }) => kind === "local" && holds(name, refFilter))
+    .sort((one, other) => Number(other.name === currentBranch?.name) - Number(one.name === currentBranch?.name) || byName.compare(one.name, other.name)),
+  [repository?.history_refs.references, currentBranch?.name, refFilter]);
+  const tagReferences = useMemo(() => (repository?.history_refs.references ?? []).filter(({ kind, name }) => kind === "tag" && holds(name, refFilter)),
+    [repository?.history_refs.references, refFilter]);
   // Remote-tracking branches go under the remote whose refs Rust listed them in; the others (no remote listed yet,
   // leftovers of a removed remote) are shown after them.
   const remoteReferences = repository?.history_refs.references.filter((reference) => reference.kind === "remote") ?? [];
@@ -1482,6 +1273,16 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         </button>
       </li>
     );
+  }
+
+  /** The commit of a tag, in the history and with its details. */
+  function showTag({ id, name }: GitReference) {
+    if (!repository?.history_refs.tips.includes(id)) return setActivity(`The tag ${name} does not lead to a commit`);
+    setHistoryFilter("");
+    setOtherFilters({});
+    showCommit(id);
+    loadMoreFailedRef.current = false;
+    setSought({ id });
   }
 
   /** For the row of a file: its blame, as it is on disk or in the commit `version`, and its history, with the one of the
@@ -1600,11 +1401,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     || [...repository.status.staged, ...repository.status.unstaged].some((entry) => isDiscardable("unstaged", entry)));
 
   const nothingToStash = stashBlocked ?? (stashable ? undefined : "There is nothing to stash");
-
-  function openStashDialog(opener: HTMLElement, stash?: Stash) {
+  const askStashMessage = (opener: HTMLElement) => {
     stashOpenerRef.current = opener;
-    setStashPrompt({ stash });
-  }
+    setStashPrompt(true);
+  };
+
 
   /** On a row, which gets the focus: it comes back there, and what is chosen goes on from there. */
   function openMenu(event: MouseEvent, label: string, groups: MenuGroups) {
@@ -1674,48 +1475,71 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       busy,
       discardBlocked,
       onChange: () => void changeFiles(action, [entry]),
-      onKeep: (side, opener) => void openFile(entry, group).then((diff) => diff && askKeepSide({ path: entry.path, pathBytes: entry.path_bytes }, diff, side, opener)),
+      onKeep: (side) => void keepUnseen(entry, side),
       onDiscard: (action) => askDiscard({ action, entries: [entry], all: false }),
       ...localFileHistory(entry),
       ...pathRuns(entry),
     });
   }
 
-  function remoteMenu(remote: Remote): MenuGroups {
-    const [fetch, edit, remove] = remoteActions(remote, fetching, (action, opener) => openRemoteDialog(action, remote.name, opener), (opener) => openFetchDialog(remote.name, opener))
-      .map((action) => ({ ...action, blocked: action.blocked ?? branchBusy }));
-    return [[{ ...edit, icon: "edit" }, { ...remove, icon: "delete", danger: true }], [fetch]];
-  }
-
   const stashMenu = (stash: Stash): MenuGroups => [[
     { label: "Apply", icon: "apply_stash", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("apply", opener, stash) },
     { label: "Pop", icon: "apply_stash", blocked: stashBlocked ?? branchBusy, run: (opener) => void changeStash("pop", opener, stash) },
-    { label: "Delete…", icon: "delete", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, stash) },
+    { label: "Delete", icon: "delete", danger: true, blocked: branchBusy, run: (opener) => void changeStash("drop", opener, stash) },
   ]];
 
   const changesMenu = (): MenuGroups => [[
     { label: "Stash all changes", icon: "stash", ...commands.stash },
-    { label: "Stash with message…", icon: "message", blocked: nothingToStash ?? branchBusy, run: (opener) => openStashDialog(opener) },
+    { label: "Stash with message…", icon: "message", blocked: nothingToStash ?? branchBusy, run: askStashMessage },
   ]];
 
-  /** Nothing until the branches or the tags are read. */
+  const menuOfRemote = (remote: Remote) => remoteMenu(remote, {
+    busy: branchBusy,
+    network: networkBusy,
+    onEdit: (opener) => openRemoteDialog(remote, opener),
+    onRemove: (opener) => void run(removal(remote.name), opener, { headMayHaveMoved: false }),
+    onFetch: (opener) => void reach(fetchOf(remote.name), opener),
+  });
+
   function referenceMenu(reference: GitReference): MenuGroups {
-    if (reference.kind === "tag") return tagsRef.current?.menu(reference.name) ?? [];
+    if (!repository) return [];
     const branch = branchByKey.get(referenceKey(reference));
-    if (!branch || !branches) return [];
+    if (!branch) {
+      const { id, name } = reference;
+      return reference.kind !== "tag" ? [] : tagMenu({
+        busy: branchBusy,
+        network: networkBusy,
+        lost: !repository.history_refs.tips.includes(id),
+        remotes: remotes?.remotes.map((remote) => remote.name) ?? [],
+        onCheckout: (opener) => void run({
+          command: "commit_action",
+          args: { commitId: id, action: "detach", lost: null },
+          running: `Checking out ${name}…`,
+          done: `Checked out ${name}`,
+        }, opener),
+        onPush: (remote, opener) => void reach(pushOfTag(name, remote), opener),
+        onDelete: (opener) => void run({
+          command: "delete_tag",
+          args: { refname: `refs/tags/${name}` },
+          running: `Deleting the tag ${name}…`,
+          done: `Deleted the tag ${name}`,
+        }, opener, { headMayHaveMoved: false }),
+        onCopy: () => void copy(name),
+      });
+    }
     const remote = remotes?.remotes.find((remote) => ownsRef(remote, branch.refname));
     // The name of a remote may hold a slash too.
     const name = remote ? branch.name.slice(remote.name.length + 1) : reference.kind === "remote" ? trackingName(branch) : branch.name;
-    return branchMenu(branch, branches.head, {
+    return branchMenu(branch, repository.status.head, {
       busy: branchBusy,
-      fetching: fetching ? FETCH_RUNNING : undefined,
-      onAction: (action, opener) => openBranchDialog(action, branch, opener),
-      onPush: (opener) => syncRef.current?.push(opener, { mode: "normal", remote: remote?.name ?? "", destination: name }),
+      network: networkBusy,
+      onAction: (action, opener) => act(action, { branch }, opener),
+      onPush: (opener) => void reach(pushOf(repository.branch, { to: branch }), opener),
       onCopy: () => void copy(name),
     });
   }
 
-  /** What a double click on a name does: what its menu has to go there, which asks first. */
+  /** What a double click on a name does: what its menu has to go there. */
   function goTo(event: MouseEvent, reference: GitReference | undefined) {
     const item = reference && referenceMenu(reference).flat().find((item) => item && item.icon === "start");
     if (item && !item.blocked) item.run((event.target as Element).closest("li")!.querySelector("button")!);
@@ -1733,7 +1557,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const { head, staged, unstaged } = repository.status;
     return commitMenu(commit, head, {
       busy: branchBusy,
-      fetching: fetching ? FETCH_RUNNING : undefined,
       shown,
       onAmend: commit.id === repository.history_head && compose.mode === "commit" && !staged.length && !unstaged.length ? () => {
         // The repository is read again by itself, also while the menu is open.
@@ -1744,8 +1567,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         });
         document.getElementById("commit-message")?.focus();
       } : undefined,
-      onAction: (action, opener) => openBranchDialog(action, null, opener, commit),
-      onTag: (opener) => tagsRef.current?.create(commit.id, opener),
+      onAction: (action, opener) => act(action, { branch: null, commit }, opener),
+      onTag: (opener) => {
+        tagOpenerRef.current = opener;
+        setTagPrompt({ commit, error: null });
+      },
       onCopy: () => void copy(commit.id),
     });
   }
@@ -1768,34 +1594,34 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     setError(null);
     setActivity(reading);
     void loadRemotes(path);
-    void loadBranches(path);
     const read = await reloadRepository(path);
     setActivity((shown) => read ? "Repository read again" : shown === reading ? "" : shown);
   }
 
   // Issue #73: what the toolbar, the shortcuts and the quick actions run, each with why it cannot be done now.
-  const currentBranch = branches?.local.find((branch) => branch.current);
-  const source = branches && pullSource(branches);
-  const network = remotes && !remotes.remotes.length ? NO_REMOTE : fetching ? FETCH_RUNNING : branchBusy || !remotes;
+  const head = repository?.status.head;
+  const offline = remotes && !remotes.remotes.length ? NO_REMOTE : networkBusy ?? (branchBusy || !remotes);
+  const source = repository && pullSource(repository.branches);
   const pull = (rebase = settings.pull_with_rebase) => ({
-    blocked: typeof network === "string" ? network : typeof source === "string" ? source : network || !source,
-    run: (opener: HTMLElement) => openBranchDialog("pull", source as Branch, opener, undefined, rebase),
+    blocked: typeof offline === "string" ? offline : typeof source === "string" ? source : offline || !source,
+    run: (opener: HTMLElement) => act("pull", { branch: source as Branch }, opener, rebase),
   });
-  const push = (change?: Parameters<SyncHandle["push"]>[1], refusal?: string | false) => ({
-    blocked: typeof network === "string" ? network : branches && !currentBranch ? "No branch is checked out." : network || !branches || refusal,
-    run: (opener: HTMLElement) => syncRef.current?.push(opener, change),
+  const push = (options?: Parameters<typeof pushOf>[1], refusal?: string | false) => ({
+    blocked: typeof offline === "string" ? offline : (head && pushBlocker(head)) ?? (offline || refusal),
+    run: (opener: HTMLElement) => void reach(pushOf(repository!.branch, options), opener),
   });
   const commands: Commands = {
-    refresh: { blocked: branchBusy || fetching, run: () => void refresh() },
-    fetch: { blocked: network, run: (opener) => openFetchDialog(null, opener) },
+    refresh: { blocked: branchBusy, run: () => void refresh() },
+    fetch: { blocked: offline, run: (opener) => void reach(fetchEveryRemote(), opener) },
     pull: pull(),
     pullOther: pull(!settings.pull_with_rebase),
     push: push(),
     pushTags: push({ tags: true }),
     // Git has no lease on a branch that the remote does not have.
-    forcePush: push({ mode: "force_with_lease" }, (!currentBranch?.upstream || currentBranch.upstream.gone) && "This branch has no upstream to overwrite: push it first"),
-    prune: { blocked: network, run: (opener) => void pruneBranches(opener) },
-    branch: { blocked: branches ? actionBlocker("create", null, branches.head) ?? branchBusy : true, run: (opener) => openBranchDialog("create", null, opener) },
+    forcePush: push({ force: settings.push_with_lease ? "with_lease" : "always" },
+      (!currentBranch?.upstream || currentBranch.upstream.gone) && "This branch has no upstream to overwrite: push it first"),
+    prune: { blocked: offline, run: (opener) => void prune(opener) },
+    branch: { blocked: head ? actionBlocker("create", null, head) ?? branchBusy : true, run: (opener) => act("create", { branch: null }, opener) },
     stash: { blocked: nothingToStash ?? branchBusy, run: (opener) => void changeStash("push", opener) },
     popStash: { blocked: stashBlocked ?? (stashes.length ? branchBusy : "There is no stash"), run: (opener) => void changeStash("pop", opener, stashes[0]) },
     terminal: { run: () => void openTerminal(repository?.path ?? "") },
@@ -2114,11 +1940,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       if (refreshId !== statusRefreshRef.current || shown?.path !== targetPath || (!onError && busy())) return false;
       if (onError) setStatusError(null);
       showInPlace(() => setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo));
-      setOperationPrompt((prompt) => dropStale(prompt, status));
-      if (outdated(shown, status)) {
-        void loadBranches(targetPath);
-        return await reloadRepository(targetPath, false, !onError);
-      }
+      if (outdated(shown, status)) return await reloadRepository(targetPath, false, !onError);
       refreshOpenDiff(status);
       return true;
     } catch (error) {
@@ -2227,25 +2049,32 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     }
   }
 
-  /** The preview says why, when a side cannot be kept. */
-  function askKeepSide({ path, pathBytes }: Pick<KeepSide, "path" | "pathBytes">, diff: FileDiff, side: Side, opener: HTMLElement | null, deletion = false) {
-    const version = diff[side];
-    if (!version || !diff.snapshot) return;
-    keepSideOpenerRef.current = opener;
-    setKeepSide({ path, pathBytes, side, version, submodule: diff.current?.kind === "submodule" || diff.incoming?.kind === "submodule", token: diff.snapshot, deletion });
+  /** False when it cannot be: its preview says why. */
+  function keep({ path, pathBytes }: Pick<KeepSide, "path" | "pathBytes">, diff: FileDiff | null, side: Side) {
+    if (!diff?.[side] || !diff.snapshot) return false;
+    resolveConflict({ path, pathBytes, side, token: diff.snapshot });
+    return true;
+  }
+
+  /** From its menu, without opening the file. */
+  async function keepUnseen(entry: StatusEntry, side: Side) {
+    if (!repository) return;
+    const diff = await invoke<FileDiff>("get_file_diff", { path: repository.path, pathBytes: entry.path_bytes, group: "unstaged" }).catch(() => null);
+    if (!keep({ path: entry.path, pathBytes: entry.path_bytes }, diff, side)) void openFile(entry, "unstaged");
   }
 
   /** A file that one side deleted is asked about as soon as it is opened, as in the original app: there is nothing to compare. */
-  function askDeletion({ path, path_bytes }: Pick<StatusEntry, "path" | "path_bytes">, diff: FileDiff | undefined) {
+  function askDeletion({ path, path_bytes: pathBytes }: Pick<StatusEntry, "path" | "path_bytes">, diff: FileDiff | undefined) {
     const [deleted, other] = SIDES.filter((side) => diff?.[side]?.kind === "deleted");
-    if (diff && deleted && !other && !SIDES.some((side) => diff[side]?.kind === "submodule")) {
-      askKeepSide({ path, pathBytes: path_bytes }, diff, deleted, document.getElementById("diff-back"), true);
+    if (diff?.snapshot && deleted && !other && !SIDES.some((side) => diff[side]?.kind === "submodule")) {
+      keepSideOpenerRef.current = document.getElementById("diff-back");
+      setKeepSide({ path, pathBytes, side: deleted, token: diff.snapshot });
     }
     return diff;
   }
 
-  // GM-81: keeps the confirmed side. Rust refuses it, changing nothing, when the conflict changed since the diff the
-  // dialog was opened on; the error stays on the diff, with Reload diff.
+  // GM-81: Rust refuses it, changing nothing, when the conflict changed since it was read; the error stays on its diff, with Reload
+  // diff, if it is open.
   function resolveConflict({ path, pathBytes, side, token }: KeepSide) {
     setKeepSide(null);
     void changeStatus(
@@ -2261,6 +2090,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       {
         onDone: () => conflictDraftsRef.current.delete(pathBytes.join(",")),
         onError: (message) => {
+          const open = selectedDiffRef.current;
+          if (!open || !samePathBytes(open.pathBytes, pathBytes)) return setStatusError(message);
           setDiffError(message);
           focusTargetRef.current = () => document.querySelector<HTMLElement>(".file-diff-error button");
         },
@@ -2296,7 +2127,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   async function leave() {
     // It could no longer be followed nor cancelled.
-    if (changingStatusRef.current || committingRef.current || fetchingRef.current) {
+    if (changingStatusRef.current || committingRef.current || networkRef.current) {
       setActivity("Something is still running here: close this tab once it is done");
       return false;
     }
@@ -2324,6 +2155,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   return (
     <>
       <Notice activity={activity} place={shown ? statusLine : null} />
+      {network && <Reaching {...network} onCancel={cancelNetwork} place={shown ? statusLine : null} />}
       {shown && bottomBar && repository && createPortal(
         <BottomBar {...identityInUse(repository.commit)} onAuthor={() => void openBarWindow("author")} onActions={() => setBarWindow("actions")} />,
         bottomBar,
@@ -2342,7 +2174,17 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           </header>
           {/* A selected commit hides the column where the last three show; so does a conflict. */}
           {[error, ...(historyTargetCommit || resolving ? [commitError, statusError, revealError] : [])].map((message, index) => message && (
-            <p className="error-message repository-error" role="alert" key={index}>{message}</p>
+            <p className="error-message repository-error" role="alert" key={index}>
+              <span>{message}</span>
+              {index === 0 && (
+                <button className="status-action" type="button" aria-label="Dismiss" title="Dismiss" onClick={() => {
+                  focusTargetRef.current = () => null; // what is left to do, which the effect finds
+                  setError(null);
+                }}>
+                  <Icon name="close" size={16} />
+                </button>
+              )}
+            </p>
           ))}
           {operation.kind !== "none" && (
             <OperationBanner
@@ -2352,9 +2194,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
               instruction={stopText(operation, { staged: repository.status.staged.length, unstaged: others.filter(({ kind }) => kind !== "added").length })}
               branch={repository.branch}
               showResolve={!attention || !!fileHistory}
-              busy={branchBusy || fetching}
-              busyReason={fetching ? FETCH_RUNNING : undefined}
-              onAction={(action, event) => openOperationDialog(action, event.currentTarget)}
+              busy={branchBusy}
+              onAction={(action, opener) => void runOperation(action, opener)}
               onResolve={openConflict}
             />
           )}
@@ -2362,10 +2203,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
             <OperationResult
               view={operationResult}
               busy={branchBusy}
-              onRefresh={() => {
-                void loadBranches(repository.path);
-                void reloadRepository(repository.path, true);
-              }}
+              onRefresh={() => void reloadRepository(repository.path, true)}
               onDismiss={() => {
                 setOperationResult(null);
                 focusTargetRef.current = () => null; // what is left to do, which the effect finds
@@ -2416,16 +2254,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   />
                 </label>
               </div>
-              <SyncActions
-                ref={syncRef}
-                path={repository.path}
-                branches={branches}
-                remotes={remotes}
-                networkBusy={fetching || syncNetworkBusy}
-                locked={opening || changingStatus || committing || !shown}
-                onNetwork={syncNetwork}
-                onFinished={syncFinished}
-              />
               <Section
                 className="branches-group"
                 label="Local branches"
@@ -2434,12 +2262,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 always={
                   <div className="branch-head">
                     {/* The row of the current branch says it; there is none when HEAD is detached, or without any commit. */}
-                    {branches ? <p className={branches.head.state === "attached" ? "visually-hidden" : "muted"}>{headText(branches.head)}</p>
-                      : !branchesError && <p className="visually-hidden">Reading the branches…</p>}
-                    {branchesError && <>
-                      <p className="error-message" role="alert">Could not read the branches: {branchesError}</p>
-                      <button className="status-action" type="button" onClick={() => void loadBranches(repository.path)}>Reload branches</button>
-                    </>}
+                    <p className={repository.status.head.state === "attached" ? "visually-hidden" : "muted"}>{headText(repository.status.head)}</p>
                   </div>
                 }
               >
@@ -2451,30 +2274,17 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 // The filter keeps branches, which do not show as long as this is folded.
                 count={refFilter.trim() ? orphanReferences.length + (remotes?.remotes ?? []).flatMap(branchesOf).length : remotes?.remotes.length}
                 folded
-                action={{ id: "remote-add", label: "Add remote…", blocked: fetching ? FETCH_RUNNING : branchBusy || !remotes, run: (opener) => openRemoteDialog("add", null, opener) }}
-                always={<>
-                  {fetchRun?.path === repository.path && (
-                    <FetchPanel
-                      run={fetchRun}
-                      onCancel={cancelFetch}
-                      onRetry={(remote) => openFetchDialog(remote, remotesButton())}
-                      onClose={() => {
-                        setFetchRun(null);
-                        focusTargetRef.current = remotesButton;
-                      }}
-                    />
-                  )}
-                  {remotesError && <>
-                    <p className="error-message" role="alert">Could not read the remotes: {remotesError}</p>
-                    <button className="status-action" type="button" onClick={() => void loadRemotes(repository.path)}>Reload remotes</button>
-                  </>}
+                action={{ id: "remote-add", label: "Add remote…", blocked: networkBusy ?? (branchBusy || !remotes), run: (opener) => openRemoteDialog(null, opener) }}
+                always={remotesError && <>
+                  <p className="error-message" role="alert">Could not read the remotes: {remotesError}</p>
+                  <button className="status-action" type="button" onClick={() => void loadRemotes(repository.path)}>Reload remotes</button>
                 </>}
               >
                 {!remotes && !remotesError && <p className="muted">Reading the remotes…</p>}
                 {remotes && !remotes.remotes.length && <p className="visually-hidden">No remote. Add one to fetch from it.</p>}
                 <ul>
                   {remotes?.remotes.map((remote) => (
-                    <li key={remote.name} onContextMenu={(event) => openMenu(event, remote.name, remoteMenu(remote))}>
+                    <li key={remote.name} onContextMenu={(event) => openMenu(event, remote.name, menuOfRemote(remote))}>
                       <button
                         className="reference-item"
                         aria-expanded={!foldedRemotes.includes(remote.name)}
@@ -2498,32 +2308,19 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   <ul>{orphanReferences.map((reference) => referenceItem(reference))}</ul>
                 </>}
               </Section>
-              <TagActions
-                ref={tagsRef}
-                onMenu={openMenu}
-                onCopy={(name) => void copy(name)}
-                path={repository.path}
-                filter={refFilter}
-                refreshKey={repository.history_refs.references.filter((reference) => reference.kind === "tag").map((reference) => `${reference.name}:${reference.id}`).join("\n")}
-                selectedCommit={selectedHistoryCommit}
-                busy={branchBusy || fetching}
-                onNavigate={(_refname, commitId) => {
-                  setHistoryFilter("");
-                  setOtherFilters({});
-                  selectCommit(commitId);
-                  if (repository.commits.some((commit) => commit.id === commitId)) {
-                    setActivity({ quiet: `Showing tag target commit ${commitId}` });
-                  } else {
-                    setActivity(`Tag target ${commitId} is outside the loaded history; load older commits to find it`);
-                  }
-                }}
-                onChanged={() => { void reloadRepository(repository.path); }}
-                onCheckout={checkoutTag}
-                remotes={remotes?.remotes.map((remote) => remote.name) ?? []}
-                remotesToken={remotes?.token ?? ""}
-                onNetwork={syncNetwork}
-                onFinished={syncFinished}
-              />
+              <Section className="tag-group" label="Tags" count={tagReferences.length} folded>
+                {!tagReferences.length && !refFilter.trim() && <p className="visually-hidden">No tag.</p>}
+                <ul>
+                  {tagReferences.map((tag) => (
+                    <li key={tag.name} onContextMenu={(event) => openMenu(event, tag.name, referenceMenu(tag))}>
+                      <button className="reference-item" type="button" title={tag.name} onClick={() => showTag(tag)}>
+                        <Icon name="tag" size={14} />
+                        <span className="reference-name">{tag.name}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </Section>
               <StashList
                 stashes={stashes}
                 filter={refFilter}
@@ -2539,14 +2336,14 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 filter={refFilter}
                 submodules={submodules}
                 changes={repository.status.unstaged}
-                busy={branchBusy || fetching}
+                busy={branchBusy || !!network}
                 bring={bringSubmodules}
-                onNetwork={(busy) => {
-                  statusRefreshRef.current++; // a read that the action before started would be refused: this one has its own
-                  syncNetwork(busy);
-                }}
+                onNetwork={holdForSubmodules}
                 onStep={setActivity}
-                onFinished={syncFinished}
+                onFinished={(message) => {
+                  setActivity(message);
+                  readAfterwards();
+                }}
                 onFocus={(target) => { focusTargetRef.current = target; }}
                 onOpen={openSubmodule}
                 onMenu={openMenu}
@@ -2583,7 +2380,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   error={conflictError}
                   more={shownEntry ? localMenu("unstaged", { file: shownEntry, name: selectedDiff.path, depth: 0 }, null) : []}
                   onBack={backToHistory}
-                  onKeep={(side, opener) => fileDiff && askKeepSide(selectedDiff, fileDiff, side, opener)}
+                  onKeep={(side) => fileDiff && keep(selectedDiff, fileDiff, side)}
                   onMenu={openMenuUnder}
                   onDraft={(draft) => conflictDraftsRef.current.set(selectedDiff.pathBytes.join(","), draft)}
                   onApply={applyConflictResolution}
@@ -2721,13 +2518,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   ],
                   more: [[
                     { label: "Copy hash", icon: "copy", run: () => void copy(selectedStash.id) },
-                    { label: "Delete…", icon: "delete", danger: true, blocked: branchBusy, run: (opener) => openStashDialog(opener, selectedStash) },
+                    { label: "Delete", icon: "delete", danger: true, blocked: branchBusy, run: (opener) => void changeStash("drop", opener, selectedStash) },
                   ]],
                 } : commit && {
                   buttons: ([["detach", "Checkout"], ["cherry-pick", "Cherry-pick"]] as const).map(([action, label]) => ({
                     label,
                     blocked: commitBlocker(action, commit, repository.status.head) ?? branchBusy,
-                    run: (opener) => openBranchDialog(action, null, opener, commit),
+                    run: (opener) => act(action, { branch: null, commit }, opener),
                   })),
                   more: menuOfCommit(commit, ["detach", "cherry-pick"]),
                 }}
@@ -2771,7 +2568,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   const more: MenuGroups = [
                     [
                       canStash && { label: "Stash all changes", icon: "stash", blocked: stashBlocked ?? branchBusy, run: stashAll },
-                      canStash && { label: "Stash with message…", icon: "message", blocked: stashBlocked ?? branchBusy, run: (opener) => openStashDialog(opener) },
+                      canStash && { label: "Stash with message…", icon: "message", blocked: stashBlocked ?? branchBusy, run: askStashMessage },
                     ],
                     [(discardable.length > 0 || truncated) && {
                       label: `Discard all changes${hides(discardable) ? included : ""}…`,
@@ -2886,8 +2683,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   );
                 })}
               </div>
-              {/* Nothing is committed here while an operation is stopped, but at a stop to edit a commit. */}
-              {(!attention || commitError || rebase?.stop === "edit") && <section className="commit-composer" aria-label="Create commit">
+              {/* Nothing is committed here while an operation is stopped, but at a stop to edit a commit: Continue does it. */}
+              {(!attention || commitError || rebase?.stop === "edit" || proposedMessage !== null) && <section className="commit-composer" aria-label="Create commit">
                 {compose.mode === "amend" && operation.kind === "rebase" && operation.current && (
                   <p id="composer-amend-target" className="composer-amend">
                     <strong>Amend commit</strong> <Commit commit={operation.current} />
@@ -2908,6 +2705,16 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   rows={4}
                   disabled={committing}
                 /></>}
+                {compose.mode === "operation" && proposedMessage !== null && <>
+                  <label className="visually-hidden" htmlFor="operation-message">Message of the commit that Continue makes</label>
+                  <textarea
+                    id="operation-message"
+                    rows={4}
+                    value={typedMessage ?? proposedMessage}
+                    readOnly={operation.kind === "rebase"}
+                    onChange={({ target }) => setOperationMessage({ key: operationKey(operation), text: target.value })}
+                  />
+                </>}
                 {repository.history_head && compose.mode === "commit" && (
                   <label className="amend-option">
                     <input
@@ -2919,7 +2726,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                     Amend previous commit
                   </label>
                 )}
-                {compose.note && <p className="muted composer-note">{compose.note}</p>}
+                {compose.note && proposedMessage === null && <p className="muted composer-note">{compose.note}</p>}
                 {compose.mode !== "operation" ? (
                   <button
                     className="button button-primary"
@@ -3025,76 +2832,63 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       )}
       {stashPrompt && (
         <StashDialog
-          stash={stashPrompt.stash}
           busy={branchBusy}
           onCancel={() => closeDialog(setStashPrompt, stashOpenerRef)}
           onConfirm={(message) => {
             setStashPrompt(null);
-            void changeStash(stashPrompt.stash ? "drop" : "push", stashOpenerRef.current, stashPrompt.stash, message);
+            void changeStash("push", stashOpenerRef.current, undefined, message);
           }}
         />
       )}
       {keepSide && (
-        // Modal, opened on Cancel; Escape presses Cancel (key handler above). Nothing is written before the confirmation.
+        // Modal, opened on Cancel; Escape presses Cancel (key handler above). Nothing is written before a side is chosen.
         <dialog className="dialog" aria-labelledby="keep-side-title" aria-describedby="keep-side-body" ref={showModal}>
-          <DialogHeader
-            name="keep-side"
-            icon={keepSide.version.kind === "deleted" ? "warning" : "merge"}
-            tone={keepSide.version.kind === "deleted" ? "warning" : undefined}
-            title={keepSide.deletion ? "File deleted on one side" : `Keep the ${keepSide.side} side?`}
-          >
-            <p>
-              {keepSide.deletion ? <>“{keepSide.path}” was deleted in {sideName(keepSide.side)}, but modified in {sideName(OTHER_SIDE[keepSide.side])}.</>
-                : keepSide.submodule && keepSide.version.kind === "deleted" ? <>The {keepSide.side} side deleted the submodule <code>{keepSide.path}</code>: GitMiro removes it from the index. The submodule's folder is not changed.</>
-                : keepSide.version.kind === "deleted" ? <>The {keepSide.side} side deleted <code>{keepSide.path}</code>: GitMiro deletes it from the working tree.</>
-                : keepSide.version.kind === "submodule" ? <>GitMiro keeps submodule commit <code>{keepSide.version.content}</code> for <code>{keepSide.path}</code>. The submodule's folder is not changed.</>
-                  : <>GitMiro replaces <code>{keepSide.path}</code> in the working tree with its {keepSide.side} version.</>}
-            </p>
+          <DialogHeader name="keep-side" icon="warning" tone="warning" title="File deleted on one side">
+            <p>“{keepSide.path}” was deleted in {sideName(keepSide.side)}, but modified in {sideName(OTHER_SIDE[keepSide.side])}.</p>
             <p>The result is then staged: the conflict is resolved in the index, ready to commit.</p>
-            <p className="muted">Nothing is changed if the file or its index entries changed since the conflict was loaded.
-              {!keepSide.submodule && <> Whatever the working tree holds at this path now, including edits made by hand, is first moved to the Git folder (<code>gitmiro/conflict-backups</code>), where it can be restored.</>}</p>
+            <p className="muted">Whatever the working tree holds at this path now, including edits made by hand, is first moved to the Git folder
+              (<code>gitmiro/conflict-backups</code>), where it can be restored.</p>
           </DialogHeader>
           <footer>
             <button className="button button-secondary" type="button" data-cancel autoFocus onClick={() => closeDialog(setKeepSide, keepSideOpenerRef)}>Cancel</button>
-            {keepSide.deletion ? <>
-              <button className="button button-danger" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict(keepSide)}>Delete file</button>
-              <button className="button button-primary" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict({ ...keepSide, side: OTHER_SIDE[keepSide.side] })}>
-                Keep modified file
-              </button>
-            </> : (
-              <button className="button button-primary" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict(keepSide)}>
-                {keepSide.version.kind === "deleted" ? "Delete and stage" : `Keep ${keepSide.side} and stage`}
-              </button>
-            )}
+            <button className="button button-danger" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict(keepSide)}>Delete file</button>
+            <button className="button button-primary" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict({ ...keepSide, side: OTHER_SIDE[keepSide.side] })}>
+              Keep modified file
+            </button>
           </footer>
         </dialog>
       )}
-      {branchPrompt && (
+      {branchPrompt && repository && (
         <BranchDialog
           prompt={branchPrompt}
+          head={repository.status.head}
+          branches={repository.branches}
           busy={changingStatus || committing}
           progress={activity.text}
           onChange={(change) => setBranchPrompt({ ...branchPrompt, ...change })}
-          onCancel={cancelBranchAction}
-          onConfirm={() => void confirmBranchAction()}
-          onReload={() => {
-            focusTargetRef.current = () => document.getElementById("branch-cancel");
-            void readBranchPrompt({ ...branchPrompt, snapshot: null, readError: null, error: null });
+          onCancel={() => {
+            branchReadRef.current++; // what is still read for it
+            closeDialog(setBranchPrompt, branchOpenerRef);
           }}
+          onConfirm={() => void runAction(branchPrompt.action, branchPrompt, branchPrompt, branchPrompt)}
         />
       )}
-      {operationPrompt && (
-        <OperationDialog
-          prompt={operationPrompt}
+      {tagPrompt && (
+        <TagDialog
+          prompt={tagPrompt}
+          busy={changingStatus || committing}
+          progress={activity.text}
+          onCancel={() => closeDialog(setTagPrompt, tagOpenerRef)}
+          onConfirm={(name, message) => void createTag(tagPrompt, name, message)}
+        />
+      )}
+      {lossesPrompt && (
+        <LossesDialog
+          {...lossesPrompt}
           state={operation}
-          noIdentity={!repository || !hasIdentity(repository.commit)}
-          onChange={(change) => setOperationPrompt((prompt) => prompt && { ...prompt, ...change })}
-          onCancel={() => closeDialog(setOperationPrompt, operationOpenerRef)}
-          onConfirm={() => void confirmOperation()}
-          onReload={() => {
-            document.getElementById("operation-cancel")?.focus(); // Check again is about to go
-            void readOperationPrompt({ ...operationPrompt, preparation: null, error: null, acknowledged: false });
-          }}
+          busy={changingStatus || committing}
+          onCancel={() => closeDialog(setLossesPrompt, operationOpenerRef)}
+          onConfirm={() => void runOperation(lossesPrompt.action, operationOpenerRef.current, lossesPrompt.losses)}
         />
       )}
       {remotePrompt && (
@@ -3104,24 +2898,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           progress={activity.text}
           onChange={(change) => setRemotePrompt({ ...remotePrompt, ...change })}
           onCancel={() => closeDialog(setRemotePrompt, remoteOpenerRef)}
-          onConfirm={() => void confirmRemoteAction()}
-          onReload={() => {
-            focusTargetRef.current = () => document.getElementById("remote-cancel");
-            void readRemotePrompt({ ...remotePrompt, snapshot: null, readError: null, error: null });
-          }}
-        />
-      )}
-      {fetchPrompt && (
-        <FetchDialog
-          prompt={fetchPrompt}
-          busy={fetching || syncNetworkBusy}
-          onPrune={(prune) => setFetchPrompt({ ...fetchPrompt, prune })}
-          onCancel={() => closeDialog(setFetchPrompt, fetchOpenerRef)}
-          onConfirm={() => void startFetch(fetchPrompt)}
-          onReload={() => {
-            focusTargetRef.current = () => document.getElementById("fetch-dialog-cancel");
-            void readFetchPrompt(newFetchPrompt(fetchPrompt.remote));
-          }}
+          onConfirm={() => void saveRemote(remotePrompt)}
         />
       )}
       {identityPrompt && (

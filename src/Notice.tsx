@@ -33,3 +33,16 @@ export function Notice({ activity: { text, quiet, turn }, place }: { activity: A
     place,
   );
 }
+
+/** What reaches a server, for as long as it does, and its Cancel: the rest of the page may go on meanwhile. */
+export function Reaching({ text, cancelling, onCancel, place }: { text: string; cancelling: boolean; onCancel: () => void; place: HTMLElement | null }) {
+  return place && createPortal(
+    <span className="running">
+      <Icon name="sync" size={20} />
+      <span>{cancelling ? "Cancelling…" : text}</span>
+      {/* Kept focusable while cancelling: a disabled button drops the focus. */}
+      <button id="network-cancel" className="button button-secondary" type="button" aria-disabled={cancelling} onClick={onCancel}>Cancel</button>
+    </span>,
+    place,
+  );
+}

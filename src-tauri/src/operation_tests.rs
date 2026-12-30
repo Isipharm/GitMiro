@@ -132,8 +132,7 @@ fn is_ambiguous(state: &OperationState) -> bool {
 }
 
 fn refusal(repo: &TempRepo) -> String {
-    let state = crate::branches::read(&repo.path).unwrap();
-    crate::branches::refusal(&repo.path, &state).unwrap_err()
+    crate::stash::idle(&status(repo)).unwrap_err()
 }
 
 #[test]
@@ -772,17 +771,17 @@ fn malformed_state_files_are_unknown_never_none() {
             status.operation
         );
         assert!(crate::regression_tests::merging(&status));
-        assert!(refusal(&repo).contains("A merge is in progress"));
+        assert!(refusal(&repo).contains("is in progress"));
     }
     fs::remove_file(&merge_head).unwrap();
     fs::create_dir(&merge_head).unwrap();
     assert!(is_unknown(&state(&repo)));
-    assert!(refusal(&repo).contains("A merge is in progress"));
+    assert!(refusal(&repo).contains("is in progress"));
 
     let repo = start_rebase_m(); // o08
     fs::remove_file(git_path(&repo, "rebase-merge").join("head-name")).unwrap();
     assert!(is_unknown(&state(&repo)));
-    assert!(refusal(&repo).contains("A rebase is in progress"));
+    assert!(refusal(&repo).contains("is in progress"));
 
     let repo = start_rebase_m(); // a progress Git did not write sensibly is left out, the rebase stays
     fs::write(git_path(&repo, "rebase-merge").join("msgnum"), "two\n").unwrap();
@@ -794,7 +793,7 @@ fn malformed_state_files_are_unknown_never_none() {
     repo.git(&["commit", "--quiet", "--no-edit"]);
     fs::write(git_path(&repo, "sequencer").join("todo"), "garbage\n").unwrap();
     assert!(is_unknown(&state(&repo)));
-    assert!(refusal(&repo).contains("A cherry-pick or revert sequence is in progress"));
+    assert!(refusal(&repo).contains("is in progress"));
 }
 
 #[cfg(unix)]
@@ -810,7 +809,7 @@ fn a_symbolic_link_marker_is_not_followed() {
     fs::remove_file(&target).unwrap();
     let status = status(&repo);
     assert!(is_unknown(&status.operation) && crate::regression_tests::merging(&status));
-    assert!(refusal(&repo).contains("A merge is in progress"));
+    assert!(refusal(&repo).contains("is in progress"));
 }
 
 #[test]
@@ -1063,7 +1062,6 @@ fn detection_writes_nothing() {
         let conflicts = state(&repo).conflicts;
         let before = files(&repo);
         let detected = super::detect(&repo.path, conflicts).unwrap();
-        super::markers(&repo.path).unwrap();
         assert!(!matches!(
             detected.operation,
             Operation::None | Operation::Unknown { .. }
@@ -1073,32 +1071,32 @@ fn detection_writes_nothing() {
 }
 
 #[test]
-fn branch_refusal_covers_every_operation() {
+fn nothing_else_starts_during_an_operation() {
     let reverting = fx();
     stop(
         &reverting,
         &[],
         &["revert", "--no-edit", "main", "main~3", "main~2"],
     );
-    let bisecting = fx();
-    bisecting.git(&["bisect", "start", "main", "main~4"]);
-    for (repo, message) in [
-        (start_merge(), "A merge is in progress"),
-        (start_rebase_m(), "A rebase is in progress"),
-        (start_edit_stop(), "A rebase is in progress"),
-        (reverting, "A revert is in progress"),
-        (bisecting, "A bisect is in progress"),
+    let am = fx();
+    fs::create_dir(git_path(&am, "rebase-apply")).unwrap();
+    fs::write(git_path(&am, "rebase-apply").join("applying"), "").unwrap();
+    for repo in [
+        start_merge(),
+        start_rebase_m(),
+        start_edit_stop(),
+        reverting,
+        am,
     ] {
-        let error = refusal(&repo);
-        assert!(error.contains(message), "{message}: {error}");
+        assert!(refusal(&repo).contains("is in progress"));
     }
-    let repo = fx(); // am
-    fs::create_dir(git_path(&repo, "rebase-apply")).unwrap();
-    fs::write(git_path(&repo, "rebase-apply").join("applying"), "").unwrap();
-    assert!(refusal(&repo).contains("A rebase or git am is in progress"));
     let repo = fx(); // conflicts only
     stop(&repo, &[], &["cherry-pick", "-n", "topic~1"]);
-    assert!(refusal(&repo).contains("unresolved conflicts"));
+    assert!(refusal(&repo).contains("the conflicts first"));
+    // A bisect goes from commit to commit: Git merges there too.
+    let repo = fx();
+    repo.git(&["bisect", "start", "main", "main~4"]);
+    assert_eq!(crate::stash::idle(&status(&repo)), Ok(()));
 }
 
 /// Not a check: records the Git processes the detection starts (in the trace file) and its mean duration (stderr), for
@@ -1139,8 +1137,6 @@ fn trace_git_calls() {
             time(&|| drop(super::detect(&repo.path, conflicts.clone()).unwrap())),
             time(&|| drop(Paths::read(&repo.path).unwrap())),
         );
-        mark(&format!("{label}: branches::read + refusal"));
-        let _ = crate::branches::refusal(&repo.path, &crate::branches::read(&repo.path).unwrap());
         mark("end");
     }
 }

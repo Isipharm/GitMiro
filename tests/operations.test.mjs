@@ -1,37 +1,24 @@
-// GM-111: the logic behind the operation banner, its confirmations and its results. It does not touch the DOM: focus,
+// GM-111: the logic behind the operation banner, its actions and their results. It does not touch the DOM: focus,
 // Escape and the rendering are checked on the real application (docs/gm111/e2e-operations.mjs).
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  NO_BACKUP,
-  STALE,
   actionLabel,
-  actionText,
   availability,
+  commitMessageOf,
   composer,
-  confirmArgs,
-  confirmable,
-  dropStale,
-  effectGroups,
-  groupSummary,
   isAboutConflicts,
   isStopped,
   lostResultView,
-  matchesStatus,
   maskUrls,
-  newOperationPrompt,
   nextText,
   operationHeading,
   operationKey,
   operationTitle,
   outcomeView,
-  prepared,
   progressText,
-  promptTitle,
-  refusalText,
   replayed,
-  riskText,
-  runOperation,
+  runningText,
   sideNames,
   sidesText,
   stopText,
@@ -57,13 +44,6 @@ const pick = (extra) => ({
   no_commit: false, ...common, ...extra,
 });
 const revert = (extra) => ({ ...pick({ no_commit: null, ...extra }), kind: "revert" });
-const effect = (path, kind) => ({ path, path_bytes: bytes(path), effect: kind });
-const preparation = (extra) => ({
-  token: "token-1", action: "continue", repository: "D:\\repo", worktree_git_dir: "D:\\repo\\.git", head: B, head_ref: "refs/heads/main",
-  operation: merge(), command: "git merge --continue", message: "Merge topic", message_editable: true, level: "standard", effects: [],
-  risks: [], refusals: [], ...extra,
-});
-const prompt = (extra, action = extra?.action ?? "continue") => prepared(newOperationPrompt(action), preparation(extra));
 const outcome = (extra) => ({
   kind: "completed", action: "continue", details: [], refusal: null, command: "git merge --continue", exit_code: 0, stdout: "", stderr: "",
   before: { head: A, head_ref: "refs/heads/main", stash: null, operation: merge() },
@@ -201,7 +181,7 @@ test("the commit panel cannot bypass an operation", () => {
     assert.equal(composer(state, []).mode, "operation", state.kind);
     assert.ok(composer(state, []).note, state.kind);
   }
-  assert.match(composer(merge(), ["continue", "abort"]).note, /reviewed when you continue the merge/);
+  assert.deepEqual(composer(merge(), ["continue", "abort"]), { mode: "operation", note: null }, "the box holds the message that Continue uses");
   assert.equal(composer(rebase(), ["continue"]).note, "Commit unavailable during rebase.");
   assert.match(composer(pick({ no_commit: true, notice_only: "no_commit" }), []).note, /Finish it in a terminal/);
   assert.equal(composer(rebase({ stop: "edit", head_moved: false }), []).mode, "amend");
@@ -228,144 +208,25 @@ test("resolving a file is not a new step; a new step, HEAD move or end is", () =
   assert.notEqual(operationKey(pick()), operationKey(revert()));
 });
 
-test("a standard confirmation needs its preparation, a message and no refusal", () => {
-  assert.equal(confirmable(null), false);
-  assert.equal(confirmable(newOperationPrompt("continue")), false, "nothing prepared yet");
-  assert.equal(confirmable(prompt()), true);
-  assert.equal(confirmable({ ...prompt(), message: " \n" }), false);
-  assert.equal(confirmable({ ...prompt(), running: true }), false);
-  assert.equal(confirmable(prompt({ token: null, refusals: [{ code: "unstaged_changes", message: "m" }] })), false);
-  assert.equal(confirmable(prompt({ refusals: [{ code: "stale", message: "m" }] })), false, "a refusal wins over a token");
-  assert.equal(confirmable(prepared(newOperationPrompt("skip"), preparation())), false, "prepared for another action");
-});
-
-test("a reinforced or unknown level needs the acknowledgement", () => {
-  for (const level of ["reinforced", null, "critical"]) {
-    const shown = prompt({ action: "abort", level, message: null, message_editable: false });
-    assert.equal(confirmable(shown), false, String(level));
-    assert.equal(confirmable({ ...shown, acknowledged: true }), true, String(level));
+test("the commit box has the message of the commit that Continue makes, without what Git adds under it", () => {
+  const all = ["continue", "skip", "abort"];
+  const written = "Merge branch 'topic'\n\n# Conflicts:\n#\ta.txt\n#\n# It looks like you may be committing a merge.\n";
+  assert.equal(commitMessageOf(merge({ message: written }), all), "Merge branch 'topic'");
+  assert.equal(commitMessageOf(merge({ message: "Fix\n\n#12 is closed\nDone\n" }), all), "Fix\n\n#12 is closed\nDone\n", "only what ends it");
+  assert.equal(commitMessageOf(merge({ message: "Fix\n\n#12\n\n\n" }), all), "Fix\n\n#12\n\n\n", "GitMiro wrote it: nothing is a comment");
+  assert.equal(commitMessageOf(merge({ message: null }), all), "");
+  assert.equal(commitMessageOf(pick(), all), "Fix the parser");
+  assert.equal(commitMessageOf(rebase({ message: "Replayed" }), all), "Replayed");
+  for (const [state, offered] of [[merge(), ["abort"]], [none, all], [revert({ stopped_after_commit: true }), all], [rebase({ stop: "edit", head_moved: false }), all],
+    [{ kind: "conflicts_only", ...common }, all]]) {
+    assert.equal(commitMessageOf(state, offered), null, `${state.kind}: Continue makes no commit`);
   }
 });
 
-test("only an edited message is sent; the token and the action are those prepared", () => {
-  assert.deepEqual(confirmArgs("D:\\repo", prompt()), { path: "D:\\repo", action: "continue", token: "token-1", message: null });
-  assert.equal(confirmArgs("p", { ...prompt(), message: "Mine" }).message, "Mine");
-  const fixed = prompt({ message_editable: false });
-  assert.equal(confirmArgs("p", { ...fixed, message: "Mine" }).message, null);
-  assert.throws(() => confirmArgs("p", newOperationPrompt("abort")));
-});
-
-test("a preparation the repository no longer matches is dropped, the text typed is kept", () => {
-  const shown = { ...prompt(), message: "Mine" };
-  const at = (operation, head = { state: "attached", refname: "refs/heads/main", name: "main", id: B }) => ({ operation, head });
-  assert.equal(dropStale(shown, at(merge())), shown, "same state: untouched");
-  const stale = dropStale(shown, at(merge({ conflicts: [conflict("a")] })));
-  assert.equal(stale.preparation, null);
-  assert.equal(stale.error, STALE);
-  assert.deepEqual(STALE.split("\n"), ["The repository has changed.",
-    "The previous preview is no longer valid. Review the current repository state before continuing.", "GitMiro did not apply this action."]);
-  assert.equal(confirmable(stale), false);
-  assert.equal(prepared(stale, preparation({ token: "token-2" })).message, "Mine");
-  assert.equal(prepared(stale, preparation({ message: "Next step" })).message, "Next step", "the text of another commit is not reused");
-  assert.equal(prepared({ ...shown, acknowledged: true }, preparation()).acknowledged, false);
-  const running = { ...shown, running: true };
-  assert.equal(dropStale(running, at(none)), running, "Rust checks the one it runs");
-  assert.equal(dropStale(null, at(none)), null);
-  // The same operation on another HEAD: another commit, another branch on the same commit, detached.
-  for (const head of [{ state: "attached", refname: "refs/heads/main", name: "main", id: C },
-    { state: "attached", refname: "refs/heads/other", name: "other", id: B }, { state: "detached", id: B }]) {
-    assert.equal(dropStale(shown, at(merge(), head)).preparation, null, JSON.stringify(head));
-  }
-  assert.ok(matchesStatus(preparation({ head: null }), at(merge(), { state: "unborn", refname: "refs/heads/main", name: "main" })));
-  assert.ok(matchesStatus(preparation({ head_ref: null }), at(merge(), { state: "detached", id: B })));
-});
-
-test("losses are separated from possible losses and from files that are kept", () => {
-  const conflicts = [conflict("both.txt")];
-  const groups = effectGroups(preparation({
-    action: "abort", operation: merge({ conflicts }),
-    effects: [effect("both.txt", "discarded"), effect("staged.txt", "discarded"), effect("build/out.bin", "overwritten_ignored"),
-      effect("notes.txt", "blocks_untracked"), effect("new.txt", "a_later_effect")],
-  }));
-  assert.deepEqual(groups.map(({ id, certainty, paths }) => [id, certainty, paths.map(({ path }) => path)]), [
-    ["discarded", "certain", ["staged.txt"]],
-    ["conflicted", "possible", ["both.txt"]],
-    ["overwritten_ignored", "possible", ["build/out.bin"]],
-    ["blocks_untracked", "kept", ["notes.txt"]],
-    ["other", "possible", ["new.txt"]],
-  ]);
-  assert.equal(effectGroups(preparation({ effects: [effect("a", "amended_into_commit")] }))[0].certainty, "kept");
-  const many = Array.from({ length: 1200 }, (_, index) => effect(`dir/${index}`, "discarded"));
-  assert.equal(effectGroups(preparation({ effects: many }))[0].paths.length, 1200, "no path is left out");
-});
-
-test("the summary keeps every count and the certainty, whether or not a list is open", () => {
-  const many = Array.from({ length: 300 }, (_, index) => effect(`bulk/${index}.txt`, "discarded"));
-  const groups = effectGroups(preparation({ action: "skip", operation: rebase({ conflicts: [conflict("c.txt")] }), effects: [...many, effect("c.txt", "discarded")] }));
-  assert.deepEqual(groups.map(groupSummary), ["Certain loss: changes that will be lost (300 files).", "Possible loss: conflicted files (1 file)."]);
-  assert.equal(groups[1].text, "Uncommitted edits and conflict resolutions in these files may be lost. A file you did not touch loses nothing.");
-  assert.equal(groups[0].paths.length, 300, "the preview is a view: every path stays in the group");
-  assert.equal(NO_BACKUP, "GitMiro does not create a backup. Discarded changes may be unrecoverable.");
-});
-
-test("a stale refusal says the repository changed and nothing was applied; others keep Rust's words", () => {
-  assert.equal(refusalText({ code: "stale", message: "Rust words" }), STALE);
-  assert.equal(refusalText({ code: "token_unknown", message: "Prepare again. Nothing was changed" }), "Prepare again. Nothing was changed");
-  assert.match(refusalText(null), /Nothing was changed/);
-});
-
-test("two paths that read the same but differ in bytes stay apart", () => {
-  const raw = { ...conflict("caf\uFFFD"), path_bytes: [99, 97, 102, 233] };
-  const other = { ...effect("caf\uFFFD", "discarded"), path_bytes: [99, 97, 102, 232] };
-  assert.deepEqual(effectGroups(preparation({ operation: merge({ conflicts: [raw] }), effects: [other] })).map(({ id }) => id), ["discarded"]);
-});
-
-test("the texts never promise a restoration", () => {
-  assert.match(actionText(preparation()), /creates the merge commit on main/);
-  assert.match(actionText(preparation({ action: "skip", operation: rebase({ stop: "edit", head_moved: false }) })), /already made: it stays/);
-  assert.match(actionText(preparation({ action: "skip", operation: rebase() })), /leaves this commit out/);
-  assert.match(actionText(preparation({ action: "abort", operation: rebase() })), /moves topic back to ccccccc/);
-  assert.match(actionText(preparation({ action: "abort", operation: pick({ sequence: true, remaining: 2 }) })), /where the sequence started/);
-  assert.match(actionText(preparation({ action: "abort", head_ref: null, operation: pick({ sequence: true }) })), /detached HEAD/);
-  for (const operation of [merge(), rebase(), pick(), pick({ sequence: true }), revert()]) {
-    for (const action of ["continue", "skip", "abort"]) assert.doesNotMatch(actionText(preparation({ action, operation })), /restore|undo|recover/i);
-  }
-  assert.equal(promptTitle("skip", rebase()), "Skip this step of the rebase?");
-});
-
-test("every risk has its words, an unknown one included", () => {
-  assert.match(riskText({ code: "commit_may_be_dropped", commit }), /^aaaaaaa \(Fix the parser\) may disappear/);
-  assert.match(riskText({ code: "commit_skipped", commit: null }), /^This commit will not/);
-  assert.match(riskText({ code: "autostash_reapplied" }), /keeps them in the stash/);
-  assert.match(riskText({ code: "later_steps_may_be_dropped" }), /may be dropped/);
-  assert.match(riskText({ code: "update_refs" }), /Other branches move/);
-  assert.match(riskText({ code: "signing" }), /signed/);
-  assert.match(riskText({ code: "brand_new" }), /cannot describe here \(brand_new\)/);
-});
-
-test("a confirmation runs once and the repository is read again whatever happened", async () => {
-  const calls = [];
-  const invoke = (answers) => (command, args) => {
-    calls.push([command, args]);
-    const answer = answers[command];
-    return answer instanceof Error ? Promise.reject(answer.message) : Promise.resolve(answer);
-  };
-  const done = await runOperation(invoke({ confirm_operation_action: outcome(), read_repository: { path: "p" }, list_branches: { local: [] } }), "p", prompt());
-  assert.deepEqual(calls.map(([command]) => command), ["confirm_operation_action", "read_repository", "list_branches"]);
-  assert.deepEqual(calls[0][1], { path: "p", action: "continue", token: "token-1", message: null });
-  assert.equal(done.outcome.kind, "completed");
-
-  calls.length = 0;
-  const lost = await runOperation(invoke({ confirm_operation_action: new Error("A pull is running."), read_repository: new Error("gone"), list_branches: { local: [] } }), "p", prompt());
-  assert.deepEqual(calls.map(([command]) => command), ["confirm_operation_action", "read_repository", "list_branches"], "never run again");
-  assert.equal(lost.outcome, null);
-  assert.equal(lost.error, "A pull is running.");
-  assert.equal(lost.reloadError, "gone");
-  assert.deepEqual(lost.branches, { local: [] });
-
-  calls.length = 0;
-  await assert.rejects(runOperation(invoke({}), "p", { ...prompt(), running: true }));
-  assert.deepEqual(calls, [], "an action already running is not sent again");
+test("an action says what it does while it runs", () => {
+  assert.equal(runningText("continue", merge()), "Continuing the merge…");
+  assert.equal(runningText("skip", rebase()), "Skipping this step of the rebase…");
+  assert.equal(runningText("abort", pick()), "Aborting the cherry-pick…");
 });
 
 test("a result says what is established, by kind and detail", () => {
@@ -395,8 +256,18 @@ test("a result says what is established, by kind and detail", () => {
   assert.match(refusedByGit.lines.join(" "), /message was saved.*See Git's output.*did not change otherwise/);
   assert.equal(outcomeView(outcome({ kind: "stopped", action: "abort", details: [{ kind: "git_refused" }] })).title, "Merge could not be aborted");
 
-  assert.equal(outcomeView(outcome({ kind: "refused", refusal: { code: "stale", message: "It changed." }, before: null, after: null })).lines[0], STALE);
-  assert.deepEqual(outcomeView(outcome({ kind: "refused", refusal: { code: "index_locked", message: "Locked." }, before: null, after: null })).lines, ["Locked."]);
+  const refused = outcomeView(outcome({ kind: "refused", refusal: { code: "index_locked", message: "Locked.", losses: [] }, before: null, after: null }));
+  assert.deepEqual([refused.title, refused.lines, refused.brief], ["Nothing was run", ["Locked."], false]);
+});
+
+test("what went as planned is said in a few words, the rest stays until it is dismissed", () => {
+  const brief = (kind, details = [], extra = {}) => outcomeView(outcome({ kind, details: details.map((kind) => ({ kind, message: "m", hook: "h", stash: null })), ...extra })).brief;
+  assert.equal(brief("completed"), true);
+  assert.equal(brief("completed", ["message_written"]), true);
+  assert.equal(brief("stopped", ["new_conflict", "advanced_partially"]), true, "the banner has the next step");
+  for (const detail of ["autostash_kept", "not_put_back"]) assert.equal(brief("completed", [detail]), false, detail);
+  for (const detail of ["git_refused", "hook_rejected", "commit_became_empty", "later"]) assert.equal(brief("stopped", [detail]), false, detail);
+  for (const kind of ["refused", "failed_partway", "unknown", "later"]) assert.equal(brief(kind), false, kind);
 });
 
 test("a refusal by Git names its cause: hook, signature, missing identity or Git's own reason", () => {
@@ -420,9 +291,9 @@ test("a partial or unknown result is never a success nor a rollback", () => {
   assert.match(unknown.lines.join(" "), /could not be read afterwards: denied.*not run again/);
   assert.equal(outcomeView(outcome({ kind: "a_later_kind" })).tone, "failed", "a kind this page does not know is not a success");
   assert.match(outcomeView(outcome({ details: [{ kind: "later" }] })).lines[0], /Unknown detail \(later\)/);
-  const lost = lostResultView("git rebase --skip", "channel closed");
-  assert.equal(lost.tone, "failed");
-  assert.match(lost.title, /no result for git rebase --skip/);
+  const lost = lostResultView("skip", "channel closed");
+  assert.deepEqual([lost.tone, lost.brief, lost.lines[0]], ["failed", false, "channel closed"]);
+  assert.match(lost.title, /no result for the skip/);
 });
 
 test("credentials in a URL printed by a hook are masked", () => {

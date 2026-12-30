@@ -398,7 +398,7 @@
 }
 
 .dialog .discard-files {
-  max-height: 260px;
+  max-height: min(260px, calc(100vh - 320px));
   padding: 0;
   border: 0;
   background: none;
@@ -462,68 +462,13 @@
   width: min(760px, calc(100% - 48px));
 }
 
-/* GM-103: the detached tag checkout review inside the tag dialog. */
-.tag-checkout-review {
-  display: grid;
-  gap: 8px;
-  padding-top: 16px;
-  border-top: 1px solid var(--divider);
-  overflow-wrap: anywhere;
-}
-
-.tag-publish-review {
-  gap: 16px;
-}
-
-.tag-checkout-review h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.tag-message {
-  overflow: auto;
-  max-height: 160px;
-  margin: 0;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-window);
-  font: 11px/1.5 var(--mono);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
-.sync-dialog dl,
-.tag-publish-review dl {
-  display: grid;
-  grid-template-columns: minmax(7rem, 0.7fr) minmax(0, 1.3fr);
-  gap: 0.35rem 0.7rem;
-  margin: 0;
-}
-
-.sync-dialog dt,
-.tag-publish-review dt { color: var(--ink-muted); }
-
-.sync-dialog dd,
-.tag-publish-review dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
-
-.sync-dialog { width: min(46rem, calc(100vw - 2rem)); }
-
-.sync-dialog ul { max-height: 12rem; overflow: auto; }
-
-.sync-dialog code,
-.tag-publish-review code,
-.sync-id { overflow-wrap: anywhere; }
-
 .fetch-panel code,
 .branch-dialog li code {
   overflow-wrap: anywhere;
   white-space: normal;
 }
 
-.branch-dialog ul,
-.fetch-results ul {
+.branch-dialog ul {
   margin: 0 0 6px;
   padding-left: 18px;
   font-size: 12px;
@@ -751,7 +696,7 @@
   cursor: default;
 }
 
-/* What the page says: a notification over the middle pane, 48 px above the bottom of the window. It takes no click. */
+/* What the page says: a notification over the middle pane, 48 px above the bottom of the window. Only its Cancel takes a click. */
 .history-panel {
   anchor-name: --middle;
 }
@@ -767,8 +712,13 @@
   left: calc(anchor(--middle left, 0px) + 8px);
   display: grid;
   justify-items: center;
+  gap: 8px;
   margin: 0;
   pointer-events: none;
+}
+
+.activity button {
+  pointer-events: auto;
 }
 
 .activity > :is(.done, .running) {
@@ -810,6 +760,10 @@
   padding: 0;
   color: var(--accent-ink);
   background: none;
+}
+
+.activity > .running:has(button) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
 .activity .running::after {

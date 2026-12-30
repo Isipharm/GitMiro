@@ -71,15 +71,8 @@ pub(crate) fn steps(root: &Path, id: &str) -> Result<Vec<Step>, String> {
 }
 
 /// Rebases the current branch onto the commit `id` as `steps` say, unless they are not about these commits, each of them
-/// once, or the repository no longer reads as it did for `token`. The rest is said by `merge::start`.
-pub(crate) fn run(
-    root: &Path,
-    id: &str,
-    steps: &[Step],
-    token: &str,
-    autostash: bool,
-) -> Result<bool, String> {
-    branches::checked(root, token)?;
+/// once. The rest is said by `merge::start`.
+pub(crate) fn run(root: &Path, id: &str, steps: &[Step], autostash: bool) -> Result<bool, String> {
     let listed = self::steps(root, id)?;
     let shown: BTreeSet<_> = steps.iter().map(|step| &step.id).collect();
     let same = shown == listed.iter().map(|step| &step.id).collect();
@@ -135,7 +128,7 @@ pub(crate) fn run(
         "--no-stat",
         id,
     ];
-    let writes = merge::rebased(root, id)?;
+    let writes = || merge::rebased(root, id).map(Some);
     let todo = Some((todo.as_str(), hashes));
     merge::start(root, "rebase", &args, writes, autostash, todo)
 }

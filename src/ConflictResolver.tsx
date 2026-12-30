@@ -1,5 +1,5 @@
 // GM-80, issue #111: a conflicting file, resolved as in the original app: the two sides, the lines to keep of each, and the result.
-// Nothing here writes: `onApply` and `onKeep` ask Rust, after an explicit confirmation, and it checks the snapshot token first.
+// Nothing here writes: `onApply` and `onKeep` ask Rust, which checks the snapshot token first.
 import { type CSSProperties, type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type BlockChoice,
@@ -182,7 +182,7 @@ export function ConflictView({ path, names, hint, diff, blocks, draft, busy, err
   /** What the page says of the reading of the file. */
   children: ReactNode;
   onBack: () => void;
-  onKeep: (side: Side, opener: HTMLElement) => void;
+  onKeep: (side: Side) => void;
   onMenu: OnMenu;
   onDraft: (draft: ConflictDraft) => void;
   onApply: (resolution: Resolution, stage: boolean) => void;
@@ -264,7 +264,7 @@ export function ConflictView({ path, names, hint, diff, blocks, draft, busy, err
             type="button"
             title={diff.snapshot ? `Keep this version of the whole file${version.kind === "deleted" ? ", which is to delete it" : ""}` : "The file in the working tree cannot be read"}
             disabled={busy || !diff.snapshot}
-            onClick={(event) => onKeep(side, event.currentTarget)}
+            onClick={() => onKeep(side)}
           >
             {version.kind === "deleted" ? `Keep ${side} (delete)` : `Keep ${side}`}
           </button>

@@ -1,13 +1,11 @@
-//! GM-110: Continue, Skip and Abort of the operation GM-109 detects (merge, rebase, cherry-pick, revert), behind a
-//! read-only preparation and a server-held, single-use confirmation (contract in `docs/gm110-operation-actions.md`).
+//! GM-110: Continue, Skip and Abort of the operation GM-109 detects (merge, rebase, cherry-pick, revert), at the click
+//! (contract in `docs/gm110-operation-actions.md`, then issue #130).
 //!
 //! Steps, kept apart: `observe` reads the repository (detection, HEAD, refs, index, status and file contents, state
 //! files, config); `static_refusal` is the action matrix that needs only the detected state; `assess` adds what the
-//! repository content decides (conflicts, exec instructions, data that would be discarded or overwritten, risks);
-//! `prepare` stores the observation behind a token; `confirm` takes the mutation lock (caller), observes again,
-//! refuses any difference, runs the one native command, observes again and `classify`s what happened. Git's own
-//! messages are only shown, never parsed: the outcome comes from the two observations, the exit status and Git's
-//! trace2 events (hooks and signing programs).
+//! repository content decides (conflicts, exec instructions, what would be lost); `run_action` runs the one native command,
+//! observes again and `classify`s what happened. Git's own messages are only shown, never parsed: the outcome comes from
+//! the two observations, the exit status and Git's trace2 events (hooks and signing programs).
 
 use crate::{
     Collect, GIT_COMMIT_TIMEOUT, GIT_TIMEOUT, MAX_HISTORY_REFS_BYTES, Stop,
@@ -15,9 +13,7 @@ use crate::{
     collect_output,
     credentials::Session,
     display_git_path, execute_ok, git_in, hidden, history_head, is_object_id, log,
-    operation::{
-        self, Backend, CommitRef, Conflict, Files, Notice, Operation, OperationState, RebaseStop,
-    },
+    operation::{self, Backend, Conflict, Files, Notice, Operation, OperationState, RebaseStop},
     optional_text, sign_off,
     stash::{RAW_DIFF, written},
 };
@@ -75,10 +71,8 @@ const MAX_LISTED_REFS: usize = 100;
 // Observation
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Everything a confirmation must find unchanged, byte for byte (raw Git outputs and file contents).
-#[derive(Debug, PartialEq)]
+/// What tells whether an action changed anything, byte for byte (raw Git outputs and file contents).
 struct Snapshot {
-    root: PathBuf,
     paths: operation::Paths,
     head_ref: Option<String>,
     head: Option<String>,
@@ -91,10 +85,8 @@ struct Snapshot {
     status: Vec<u8>,
     /// Content of changed, unmerged and untracked files (`branches::fingerprint`).
     fingerprint: Vec<u8>,
-    /// `config --list`: hooks path, signing, rerere, identity...
+    /// `config --list`: what Git takes for a comment in a message.
     config: Vec<u8>,
-    /// Content of the ignored files the action would overwrite (`hash-object`), known after `assess`.
-    ignored: Vec<u8>,
 }
 
 /// The status records, by kind of change.
@@ -182,7 +174,6 @@ fn observe(root: &Path) -> Result<Observed, String> {
     }
     Ok(Observed {
         snapshot: Snapshot {
-            root: root.to_owned(),
             paths,
             head_ref,
             head,
@@ -192,7 +183,6 @@ fn observe(root: &Path) -> Result<Observed, String> {
             status,
             fingerprint,
             config,
-            ignored: Vec::new(),
         },
         state,
         changes,
@@ -255,55 +245,8 @@ fn parse_changes(status: &[u8]) -> Result<Changes, String> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Matrix, effects and risks
+// Matrix and losses
 // ---------------------------------------------------------------------------------------------------------------------
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Level {
-    Standard,
-    /// The preview lists what cannot be recovered by GitMiro; the page focuses Cancel.
-    Reinforced,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum EffectKind {
-    /// Staged, unstaged or resolved content Git puts back to a commit's version.
-    Discarded,
-    /// A staged change outside the current commit's own paths that Continue commits into this step.
-    CommittedIntoStep,
-    /// A staged change that Continue at an edit stop amends into the stopped commit.
-    AmendedIntoCommit,
-    /// An ignored file at a path the action writes: Git overwrites it.
-    OverwrittenIgnored,
-    /// An untracked file or folder at a path the action writes: Git stops there, possibly after other steps.
-    BlocksUntracked,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct Effect {
-    pub(crate) path: String,
-    pub(crate) path_bytes: Vec<u8>,
-    pub(crate) effect: EffectKind,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(tag = "code", rename_all = "snake_case")]
-pub(crate) enum Risk {
-    /// A5: merge-backend rebase whose index equals HEAD; Git may drop the commit without saying so (ar03).
-    CommitMayBeDropped { commit: Option<CommitRef> },
-    /// Skip leaves this commit out.
-    CommitSkipped { commit: Option<CommitRef> },
-    /// Later steps already present in the new base are dropped by Git (`--empty=drop`, g38); not computed.
-    LaterStepsMayBeDropped,
-    /// A14: the autostash is applied at the end; if it conflicts, Git keeps it in the stash.
-    AutostashReapplied,
-    /// `--update-refs`: other branches move with the rebase.
-    UpdateRefs,
-    /// Signing recorded by the rebase at launch, or `commit.gpgSign` for a merge or pick: the signing program runs.
-    Signing,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -331,8 +274,7 @@ pub(crate) enum RefusalCode {
     DirectoryCollision,
     Unverifiable,
     Stale,
-    TokenUnknown,
-    ActionMismatch,
+    WouldLose,
     InvalidMessage,
     GitNotStarted,
 }
@@ -341,12 +283,22 @@ pub(crate) enum RefusalCode {
 pub(crate) struct Refusal {
     pub(crate) code: RefusalCode,
     pub(crate) message: String,
+    /// `WouldLose`: the paths of what the action would lose. The page asks, then sends them back as accepted.
+    pub(crate) losses: Vec<String>,
 }
 
 fn refusal(code: RefusalCode, message: impl Into<String>) -> Refusal {
     Refusal {
         code,
         message: message.into(),
+        losses: Vec::new(),
+    }
+}
+
+/// What could not be read.
+impl From<String> for Refusal {
+    fn from(message: String) -> Self {
+        refusal(RefusalCode::Unverifiable, message)
     }
 }
 
@@ -437,7 +389,7 @@ pub(crate) fn static_refusal(state: &OperationState, action: Action) -> Option<R
     }
 }
 
-/// The actions a button may be shown for; the preparation can still refuse them.
+/// The actions a button may be shown for; `assess` can still refuse them.
 pub(crate) fn offers(state: &OperationState) -> Vec<Action> {
     [Action::Continue, Action::Skip, Action::Abort]
         .into_iter()
@@ -445,7 +397,7 @@ pub(crate) fn offers(state: &OperationState) -> Vec<Action> {
         .collect()
 }
 
-/// A7, A8, B2, B3: an ordinary commit or amend never stands in for Continue, which previews and checks what it commits. A
+/// A7, A8, B2, B3: an ordinary commit or amend never stands in for Continue, which checks what it commits. A
 /// merge, a cherry-pick and a revert take none, sequences and `--no-commit` ones included; a rebase takes only the amend
 /// of the commit Git stopped at, at an identified edit stop where HEAD has not moved since. A bisect does not prevent
 /// commits. Unmerged paths and a held index lock are refused before anything is written. `Some` is the refusal.
@@ -492,36 +444,6 @@ pub(crate) fn commit_refusal(state: &OperationState, amend: bool) -> Option<&'st
     )
 }
 
-/// What a preparation found, before it is stored.
-#[derive(Debug, Default)]
-struct Assessment {
-    effects: Vec<Effect>,
-    risks: Vec<Risk>,
-    refusals: Vec<Refusal>,
-    /// Ignored files the action overwrites, hashed into the snapshot.
-    ignored: Vec<Vec<u8>>,
-}
-
-impl Assessment {
-    fn effect(&mut self, path: &[u8], effect: EffectKind) {
-        if !self
-            .effects
-            .iter()
-            .any(|known| known.path_bytes == path && known.effect == effect)
-        {
-            self.effects.push(Effect {
-                path: display_git_path(path),
-                path_bytes: path.to_vec(),
-                effect,
-            });
-        }
-    }
-
-    fn refuse(&mut self, code: RefusalCode, message: impl Into<String>) {
-        self.refusals.push(refusal(code, message));
-    }
-}
-
 /// How Git puts tracked content back for an action (GM-108 7.1).
 #[derive(Clone, Copy, PartialEq)]
 enum Reset {
@@ -532,182 +454,98 @@ enum Reset {
     Hard,
 }
 
-fn assess(root: &Path, observed: &Observed, action: Action) -> Assessment {
-    let mut out = Assessment::default();
-    let state = &observed.state;
+/// The paths of what the action would lose and that the operation did not bring: ignored files that it overwrites, and what the
+/// user changed elsewhere meanwhile. Read only. `Err`: why GitMiro does not run it.
+fn assess(root: &Path, observed: &Observed, action: Action) -> Result<BTreeSet<Vec<u8>>, Refusal> {
+    use RefusalCode as C;
+    let (state, changes) = (&observed.state, &observed.changes);
+    let Snapshot { files, head, .. } = &observed.snapshot;
     if let Some(refusal) = static_refusal(state, action) {
-        out.refusals.push(refusal);
-        return out;
+        return Err(refusal);
     }
     if state.index_locked {
-        out.refuse(
-            RefusalCode::IndexLocked,
+        return Err(refusal(
+            C::IndexLocked,
             "index.lock exists: another Git process is running or one crashed. GitMiro never removes it",
-        );
-        return out;
+        ));
     }
-    if let Err(message) = assess_operation(root, observed, action, &mut out) {
-        out.refuse(RefusalCode::Unverifiable, message);
-    }
-    out
-}
-
-fn assess_operation(
-    root: &Path,
-    observed: &Observed,
-    action: Action,
-    out: &mut Assessment,
-) -> Result<(), String> {
-    use RefusalCode as C;
-    let state = &observed.state;
-    let changes = &observed.changes;
-    let files = &observed.snapshot.files;
-    let conflicts = !state.conflicts.is_empty();
-    let staged_only_head = changes.staged.is_empty() && !conflicts;
-    if action == Action::Continue && conflicts {
-        out.refuse(
+    if action == Action::Continue && !state.conflicts.is_empty() {
+        return Err(refusal(
             C::UnresolvedConflicts,
             "Resolve and stage every conflict before continuing",
-        );
-        return Ok(());
+        ));
     }
-    // Paths the remaining steps write, the commits of those steps, and how tracked content is put back.
+    let nothing_staged = changes.staged.is_empty() && state.conflicts.is_empty();
+    // Paths the remaining steps write, and how tracked content is put back.
     let mut writes = Vec::new();
     let mut reset = Reset::None;
     match (&state.operation, action) {
-        (Operation::Merge { autostash, .. }, Action::Continue) => {
-            if *autostash {
-                out.risks.push(Risk::AutostashReapplied);
-            }
-            if config_bool(&observed.snapshot.config, "commit.gpgsign") {
-                out.risks.push(Risk::Signing);
-            }
-        }
-        (Operation::Merge { autostash, .. }, _) => {
-            reset = Reset::Merge;
-            if *autostash {
-                out.risks.push(Risk::AutostashReapplied);
+        (Operation::Merge { .. }, Action::Continue) => {}
+        (Operation::Merge { .. }, _) => reset = Reset::Merge,
+        (Operation::Rebase(rebase), Action::Abort) => {
+            reset = Reset::Hard;
+            if let Some(head) = head {
+                writes = changed_between(root, head, &rebase.orig_head)?;
             }
         }
         (Operation::Rebase(rebase), _) => {
-            let current = rebase.current.as_ref().map(|commit| commit.id.clone());
-            if rebase.autostash && action != Action::Skip {
-                out.risks.push(Risk::AutostashReapplied);
-            }
-            if rebase.update_refs && action != Action::Abort {
-                out.risks.push(Risk::UpdateRefs);
-            }
-            if action != Action::Abort && files.bytes("rebase-merge/gpg_sign_opt")?.is_some() {
-                out.risks.push(Risk::Signing);
-            }
-            match action {
-                Action::Abort => {
-                    reset = Reset::Hard;
-                    if let Some(head) = &observed.snapshot.head {
-                        writes.extend(changed_between(root, head, &rebase.orig_head)?);
-                    }
-                }
-                Action::Continue | Action::Skip => {
-                    if action == Action::Skip {
-                        reset = Reset::Hard;
-                        // At an edit stop the commit is already made and stays (ar29, ar30): only the hard reset
-                        // of the changes applies.
-                        if rebase.stop != RebaseStop::Edit {
-                            out.risks.push(Risk::CommitSkipped {
-                                commit: rebase.current.clone(),
-                            });
-                        }
-                    }
-                    let commits = match rebase.backend {
-                        Backend::Merge => match remaining_rebase(files)? {
-                            Ok(commits) => commits,
-                            Err(refusal) => {
-                                out.refusals.push(refusal);
-                                return Ok(());
-                            }
-                        },
-                        Backend::Apply => Vec::new(),
-                    };
-                    if !commits.is_empty() || rebase.backend == Backend::Apply {
-                        out.risks.push(Risk::LaterStepsMayBeDropped);
-                    }
-                    let commits = resolve(root, &commits)?;
-                    writes.extend(written(root, &changes_of(root, &commits)?));
-                    if rebase.backend == Backend::Apply {
-                        // B4: the remaining patches are not read; every commit of the rebased range is an upper bound.
-                        writes.extend(range_paths(root, &rebase.onto.id, &rebase.orig_head)?);
-                    }
-                }
-            }
-            if action == Action::Continue {
-                let staged: Vec<_> = changes.staged.iter().cloned().collect();
+            let next = match rebase.backend {
+                Backend::Merge => remaining_rebase(files)?,
+                Backend::Apply => Vec::new(),
+            };
+            // At an edit stop the commit is already made and stays (ar29, ar30): only the hard reset of the changes applies.
+            let mut left_out = action == Action::Skip && rebase.stop != RebaseStop::Edit;
+            if action == Action::Skip {
+                reset = Reset::Hard;
+            } else {
                 match (rebase.backend, rebase.stop) {
                     (Backend::Merge, _) if !changes.unstaged.is_empty() => {
                         // g36, g60: Git refuses, nothing changes.
-                        out.refuse(
+                        return Err(refusal(
                             C::UnstagedChanges,
                             format!(
                                 "Git refuses to continue a rebase with unstaged changes: {}",
-                                list(&changes.unstaged.iter().cloned().collect::<Vec<_>>())
+                                list(&changes.unstaged)
                             ),
-                        );
-                        return Ok(());
+                        ));
                     }
                     (Backend::Merge, RebaseStop::Edit) => {
-                        if rebase.head_moved == Some(true) && !staged.is_empty() {
+                        if rebase.head_moved == Some(true) && !changes.staged.is_empty() {
                             // g33.
-                            out.refuse(
+                            return Err(refusal(
                                 C::EditHeadMovedWithStagedChanges,
                                 "HEAD moved at this edit stop and changes are staged: Git refuses to continue. \
                                  Commit or unstage them first",
-                            );
-                            return Ok(());
-                        }
-                        for path in &staged {
-                            out.effect(path, EffectKind::AmendedIntoCommit); // g32
+                            ));
                         }
                     }
                     (Backend::Merge, RebaseStop::Other)
-                        if !staged.is_empty() && !conflict_stop(state, rebase) =>
+                        if !changes.staged.is_empty() && !conflict_stop(state, rebase) =>
                     {
-                        out.refuse(
+                        return Err(refusal(
                             C::StagedChangesAtStop,
                             "Changes are staged at a rebase stop that is neither a conflict nor an edit: what \
                              Continue would do with them has not been demonstrated",
-                        );
-                        return Ok(());
+                        ));
                     }
-                    (Backend::Merge, _)
-                        if staged_only_head
+                    // A5: the index equals HEAD, and Git may drop the commit without saying so (ar03).
+                    (Backend::Merge, _) => {
+                        left_out = nothing_staged
                             && (rebase.stop == RebaseStop::Uncommitted
-                                || conflict_stop(state, rebase)) =>
-                    {
-                        out.risks.push(Risk::CommitMayBeDropped {
-                            commit: rebase.current.clone(),
-                        });
+                                || conflict_stop(state, rebase));
                     }
-                    (Backend::Apply, _) if staged_only_head => {
+                    (Backend::Apply, _) if nothing_staged => {
                         // aa02: Git refuses ("No changes").
-                        out.refuse(
+                        return Err(refusal(
                             C::NothingToContinue,
                             "Nothing is staged for this step: skip it instead",
-                        );
-                        return Ok(());
+                        ));
                     }
-                    _ => {}
-                }
-                if rebase.stop == RebaseStop::Uncommitted || conflict_stop(state, rebase) {
-                    unrelated_staged(root, observed, current.as_deref(), out)?;
+                    (Backend::Apply, _) => {}
                 }
             }
-            let left_out = out.risks.iter().any(|risk| {
-                matches!(
-                    risk,
-                    Risk::CommitSkipped { .. } | Risk::CommitMayBeDropped { .. }
-                )
-            });
             if left_out
-                && observed.snapshot.head.as_ref() == Some(&rebase.onto.id)
+                && head.as_ref() == Some(&rebase.onto.id)
                 && let Some(todo) = files.bytes("rebase-merge/git-rebase-todo")?
                 && let Some(next) = operation::commands(todo).next()
                 && let Some("squash" | "fixup") = next
@@ -716,123 +554,139 @@ fn assess_operation(
                     .and_then(operation::command_name)
             {
                 // Issue #62: Git would change the commit that the rebase starts from.
-                out.refuse(
+                return Err(refusal(
                     C::NotOffered,
                     "The next commit goes into this one, and there is none before it: keep some of its changes, or abort the \
                      rebase",
-                );
+                ));
             }
+            writes = match rebase.backend {
+                Backend::Merge => written(root, &changes_of(root, &resolve(root, &next)?)?),
+                // B4: the remaining patches are not read; every commit of the rebased range is an upper bound.
+                Backend::Apply => range_paths(root, &rebase.onto.id, &rebase.orig_head)?
+                    .into_iter()
+                    .collect(),
+            };
         }
         (Operation::CherryPick(pick) | Operation::Revert(pick), _) => {
-            let current = pick.current.as_ref().map(|commit| commit.id.clone());
-            if action == Action::Continue {
-                if pick.current.is_some() && staged_only_head {
-                    // ac03, ac26, g37: Git refuses an empty pick.
-                    out.refuse(
-                        C::NothingToContinue,
-                        "The result is empty: skip this commit instead",
-                    );
-                    return Ok(());
-                }
-                if config_bool(&observed.snapshot.config, "commit.gpgsign") {
-                    out.risks.push(Risk::Signing);
-                }
-                unrelated_staged(root, observed, current.as_deref(), out)?;
-            } else {
+            if action != Action::Continue {
                 reset = Reset::Merge;
-                if action == Action::Skip {
-                    out.risks.push(Risk::CommitSkipped {
-                        commit: pick.current.clone(),
-                    });
-                }
+            } else if pick.current.is_some() && nothing_staged {
+                // ac03, ac26, g37: Git refuses an empty pick.
+                return Err(refusal(
+                    C::NothingToContinue,
+                    "The result is empty: skip this commit instead",
+                ));
             }
-            if pick.sequence {
-                if action == Action::Abort {
-                    // Git rewinds only when HEAD is still where the sequence left it (ac25).
-                    let safety = files.object_id("sequencer/abort-safety")?;
-                    if safety.is_some() && safety != observed.snapshot.head {
-                        out.refuse(
-                            C::HeadMovedSinceSequence,
-                            "HEAD moved since the sequence's last step: Git would not move it back",
-                        );
-                        return Ok(());
-                    }
-                    let target = files
-                        .object_id("sequencer/head")?
-                        .ok_or("sequencer/head is missing")?;
-                    if let Some(head) = &observed.snapshot.head {
-                        writes.extend(changed_between(root, head, &target)?);
-                    }
-                } else {
-                    let todo = files
-                        .bytes("sequencer/todo")?
-                        .ok_or("sequencer/todo is missing")?;
-                    let mut ids = Vec::new();
-                    for (index, line) in operation::commands(todo).enumerate() {
-                        let mut words = line.split_whitespace();
-                        match (words.next().and_then(operation::command_name), words.next()) {
-                            // The first line is the stopped commit itself (Continue commits the index).
-                            (Some("pick" | "revert"), Some(_))
-                                if index == 0 && pick.current.is_some() => {}
-                            (Some("pick" | "revert"), Some(id)) if is_hex(id) => {
-                                ids.push(id.to_owned())
-                            }
-                            _ => {
-                                out.refuse(
-                                    C::TodoNotAnalyzable,
-                                    "sequencer/todo holds a line GitMiro cannot read",
-                                );
-                                return Ok(());
-                            }
+            let missing = |name: &str| format!("{name} is missing");
+            if pick.sequence && action == Action::Abort {
+                // Git rewinds only when HEAD is still where the sequence left it (ac25).
+                let safety = files.object_id("sequencer/abort-safety")?;
+                if safety.is_some() && safety != *head {
+                    return Err(refusal(
+                        C::HeadMovedSinceSequence,
+                        "HEAD moved since the sequence's last step: Git would not move it back",
+                    ));
+                }
+                let target = files.object_id("sequencer/head")?;
+                let target = target.ok_or_else(|| missing("sequencer/head"))?;
+                if let Some(head) = head {
+                    writes = changed_between(root, head, &target)?;
+                }
+            } else if pick.sequence {
+                let todo = files.bytes("sequencer/todo")?;
+                let todo = todo.ok_or_else(|| missing("sequencer/todo"))?;
+                let mut ids = Vec::new();
+                for (index, line) in operation::commands(todo).enumerate() {
+                    let mut words = line.split_whitespace();
+                    match (words.next().and_then(operation::command_name), words.next()) {
+                        // The first line is the stopped commit itself (Continue commits the index).
+                        (Some("pick" | "revert"), Some(_))
+                            if index == 0 && pick.current.is_some() => {}
+                        (Some("pick" | "revert"), Some(id)) if is_hex(id) => {
+                            ids.push(id.to_owned());
+                        }
+                        _ => {
+                            return Err(refusal(
+                                C::TodoNotAnalyzable,
+                                "sequencer/todo holds a line GitMiro cannot read",
+                            ));
                         }
                     }
-                    let commits = resolve(root, &ids)?;
-                    writes.extend(written(root, &changes_of(root, &commits)?));
                 }
+                writes = written(root, &changes_of(root, &resolve(root, &ids)?)?);
             }
         }
-        _ => return Err("No action is offered for this state".to_owned()),
+        _ => return Err("No action is offered for this state".to_owned().into()),
     }
 
     if reset == Reset::Merge {
         // `reset --merge` refuses a path staged then changed again (am24): merge Abort, pick and revert Skip and Abort.
-        let both: Vec<_> = changes
+        let both: BTreeSet<_> = changes
             .staged
             .intersection(&changes.unstaged)
             .cloned()
             .collect();
         if !both.is_empty() {
-            out.refuse(
+            return Err(refusal(
                 C::StagedAndModified,
                 format!(
                     "Git would refuse this action: changed again after staging: {}",
                     list(&both)
                 ),
-            );
-            return Ok(());
+            ));
         }
     }
-    let staged: BTreeSet<Vec<u8>> = if reset == Reset::None {
-        BTreeSet::new()
-    } else {
+    let mut lost = overwritten(root, observed, &writes)?;
+    lost.extend(changed_elsewhere(root, observed, reset)?);
+    Ok(lost)
+}
+
+/// What going back to a commit loses, but for the files that the operation brought or stopped at: whoever aborts or skips gives
+/// them up.
+fn changed_elsewhere(
+    root: &Path,
+    observed: &Observed,
+    reset: Reset,
+) -> Result<BTreeSet<Vec<u8>>, String> {
+    let (state, changes) = (&observed.state, &observed.changes);
+    let mut lost: BTreeSet<_> = match reset {
+        Reset::None => return Ok(BTreeSet::new()),
+        Reset::Merge => changes.staged.clone(),
+        Reset::Hard => changes.staged.union(&changes.unstaged).cloned().collect(),
+    };
+    lost.retain(|path| {
+        !state
+            .conflicts
+            .iter()
+            .any(|conflict| conflict.path_bytes == *path)
+    });
+    if lost.is_empty() {
+        return Ok(lost);
+    }
+    let mut brought = BTreeSet::new();
+    match &state.operation {
+        Operation::Merge { heads, .. } => {
+            let head = observed.snapshot.head.as_deref().unwrap_or_default();
+            for merged in heads {
+                brought.extend(range_paths(root, head, &merged.id)?);
+            }
+        }
+        Operation::Rebase(operation::Rebase { current, .. })
+        | Operation::CherryPick(operation::Pick { current, .. })
+        | Operation::Revert(operation::Pick { current, .. }) => {
+            let current: Vec<_> = current.iter().map(|commit| commit.id.clone()).collect();
+            brought.extend(written(root, &changes_of(root, &current)?));
+        }
+        _ => (),
+    }
+    lost.retain(|path| !brought.contains(path));
+    if !lost.is_empty() {
         // What the operation staged itself (the incoming version, unchanged) is not the user's.
         let own = own_result(root, observed)?;
-        changes.staged.difference(&own).cloned().collect()
-    };
-    let discarded: BTreeSet<Vec<u8>> = match reset {
-        Reset::None => BTreeSet::new(),
-        Reset::Merge => staged,
-        Reset::Hard => staged.union(&changes.unstaged).cloned().collect(),
-    };
-    if reset != Reset::None {
-        for path in discarded
-            .iter()
-            .chain(state.conflicts.iter().map(|conflict| &conflict.path_bytes))
-        {
-            out.effect(path, EffectKind::Discarded);
-        }
+        lost.retain(|path| changes.unstaged.contains(path) || !own.contains(path));
     }
-    collisions(root, observed, &writes, out)
+    Ok(lost)
 }
 
 /// The value of `key` in `config -z --list`, in lower case: the last one wins, and a bare key (no `\n`) has none.
@@ -849,20 +703,7 @@ fn config_value(config: &[u8], key: &str) -> Option<Option<String>> {
         .next_back()
 }
 
-/// A boolean of `config -z --list` as Git reads it: a bare key is true, an empty value false, a number true unless zero.
-fn config_bool(config: &[u8], key: &str) -> bool {
-    match config_value(config, key) {
-        None => false,
-        Some(None) => true,
-        Some(Some(value)) => match value.as_str() {
-            "true" | "yes" | "on" => true,
-            "false" | "no" | "off" | "" => false,
-            number => number.parse::<i64>().is_ok_and(|number| number != 0),
-        },
-    }
-}
-
-fn list(paths: &[Vec<u8>]) -> String {
+fn list(paths: &BTreeSet<Vec<u8>>) -> String {
     paths
         .iter()
         .map(|path| display_git_path(path))
@@ -874,52 +715,52 @@ fn is_hex(word: &str) -> bool {
     (4..=64).contains(&word.len()) && word.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// The commits the remaining `git-rebase-todo` commands apply; `Err(refusal)` for exec instructions (B7) and for
-/// commands whose writes GitMiro does not compute (`merge`, `reset`).
-fn remaining_rebase(files: &Files) -> Result<Result<Vec<String>, Refusal>, String> {
+/// The commits the remaining `git-rebase-todo` commands apply; refused for exec instructions (B7) and for commands whose
+/// writes GitMiro does not compute (`merge`, `reset`).
+fn remaining_rebase(files: &Files) -> Result<Vec<String>, Refusal> {
     let todo = files
         .bytes("rebase-merge/git-rebase-todo")?
-        .ok_or("rebase-merge/git-rebase-todo is missing")?;
+        .ok_or_else(|| "rebase-merge/git-rebase-todo is missing".to_owned())?;
     let mut commits = Vec::new();
     for line in operation::commands(todo) {
         let line = line.split('#').next().unwrap_or_default();
         let mut words = line.split_whitespace();
         match words.next().and_then(operation::command_name) {
             Some("exec") => {
-                return Ok(Err(refusal(
+                return Err(refusal(
                     RefusalCode::ExecPending,
                     "The rebase todo holds exec instructions that Continue or Skip would run; GitMiro does not run \
                      them (finish in a terminal, or abort)",
-                )));
+                ));
             }
             Some("pick" | "reword" | "edit" | "squash" | "fixup") => {
                 match words.find(|word| !word.starts_with('-')) {
                     Some(id) if is_hex(id) => commits.push(id.to_owned()),
                     _ => {
-                        return Ok(Err(refusal(
+                        return Err(refusal(
                             RefusalCode::TodoNotAnalyzable,
                             "A rebase todo line does not name a commit id",
-                        )));
+                        ));
                     }
                 }
             }
             Some("drop" | "break" | "label" | "update-ref" | "noop") => {}
             _ => {
-                return Ok(Err(refusal(
+                return Err(refusal(
                     RefusalCode::TodoNotAnalyzable,
                     "The rebase todo holds merge, reset or unknown commands whose effect on the working tree GitMiro \
                      does not compute",
-                )));
+                ));
             }
         }
     }
-    Ok(Ok(commits))
+    Ok(commits)
 }
 
-/// Full ids of abbreviated or full hexadecimal commit names (only hexadecimal text reaches Git).
+/// Full ids of abbreviated or full hexadecimal commit names (only hexadecimal text reaches Git). Those of a rebase are full.
 fn resolve(root: &Path, names: &[String]) -> Result<Vec<String>, String> {
-    if names.is_empty() {
-        return Ok(Vec::new());
+    if names.iter().all(|name| is_object_id(name)) {
+        return Ok(names.to_vec());
     }
     let input: String = names.iter().map(|name| format!("{name}\n")).collect();
     let output = read_input(
@@ -1018,36 +859,16 @@ fn own_result(root: &Path, observed: &Observed) -> Result<BTreeSet<Vec<u8>>, Str
     Ok(own)
 }
 
-/// g61: Continue commits whatever is staged into the step; a staged path the step's own commit does not change was
-/// staged by someone else.
-fn unrelated_staged(
-    root: &Path,
-    observed: &Observed,
-    current: Option<&str>,
-    out: &mut Assessment,
-) -> Result<(), String> {
-    let Some(current) = current else {
-        return Ok(());
-    };
-    // Each path follows its modes.
-    let own = changes_of(root, &[current.to_owned()])?;
-    let own = own.into_iter().skip(1).step_by(2).collect();
-    for path in observed.changes.staged.difference(&own) {
-        out.effect(path, EffectKind::CommittedIntoStep);
-    }
-    Ok(())
-}
-
 /// A11: what stands at the paths the action writes and that Git does not track: an ignored file is overwritten
 /// (g25, g50, g51, g56), an untracked file stops Git (ar32, g52, g55), a folder holding ignored files is emptied (g53):
 /// refused, its extent is not listed. A file where the action needs a folder counts like the file (g54, g57).
-fn collisions(
+fn overwritten(
     root: &Path,
     observed: &Observed,
     writes: &[Vec<u8>],
-    out: &mut Assessment,
-) -> Result<(), String> {
-    let mut seen = BTreeSet::new();
+) -> Result<BTreeSet<Vec<u8>>, Refusal> {
+    let untracked = &observed.changes.untracked;
+    let (mut seen, mut ignored) = (BTreeSet::new(), BTreeSet::new());
     for path in writes {
         let mut prefixes: Vec<&[u8]> = path
             .iter()
@@ -1061,56 +882,41 @@ fn collisions(
             if !seen.insert(candidate.to_vec()) || observed.tracked.contains(*candidate) {
                 continue;
             }
-            let os = os_path(candidate).ok_or_else(|| {
-                format!(
-                    "'{}' cannot be checked on this system",
-                    display_git_path(candidate)
-                )
-            })?;
+            let shown = display_git_path(candidate);
+            let os = os_path(candidate)
+                .ok_or_else(|| format!("'{shown}' cannot be checked on this system"))?;
             let metadata = match fs::symlink_metadata(root.join(os)) {
                 Ok(metadata) => metadata,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => {
-                    return Err(format!(
-                        "'{}' cannot be checked ({})",
-                        display_git_path(candidate),
-                        error.kind()
-                    ));
+                    return Err(format!("'{shown}' cannot be checked ({})", error.kind()).into());
                 }
             };
-            if metadata.is_dir() {
-                if !is_leaf {
-                    continue; // a folder where a folder is expected
+            if !metadata.is_dir() {
+                if !untracked.contains(*candidate) {
+                    ignored.insert(candidate.to_vec());
                 }
-                let mut inside = candidate.to_vec();
-                inside.push(b'/');
-                if observed
-                    .changes
-                    .untracked
-                    .iter()
-                    .any(|untracked| untracked.starts_with(&inside))
-                    && !ignored_inside(root, candidate, &observed.changes.untracked)?
-                {
-                    out.effect(candidate, EffectKind::BlocksUntracked);
-                } else {
-                    out.refuse(
-                        RefusalCode::DirectoryCollision,
-                        format!(
-                            "The folder '{}' stands where the operation writes a file and may hold ignored files \
-                             Git would delete; move it first",
-                            display_git_path(candidate)
-                        ),
-                    );
-                }
-            } else if observed.changes.untracked.contains(*candidate) {
-                out.effect(candidate, EffectKind::BlocksUntracked);
-            } else {
-                out.effect(candidate, EffectKind::OverwrittenIgnored);
-                out.ignored.push(candidate.to_vec());
+                continue;
+            }
+            if !is_leaf {
+                continue; // a folder where a folder is expected
+            }
+            let mut inside = candidate.to_vec();
+            inside.push(b'/');
+            if !untracked.iter().any(|path| path.starts_with(&inside))
+                || ignored_inside(root, candidate, untracked)?
+            {
+                return Err(refusal(
+                    RefusalCode::DirectoryCollision,
+                    format!(
+                        "The folder '{shown}' stands where the operation writes a file and may hold ignored files Git \
+                         would delete; move it first"
+                    ),
+                ));
             }
         }
     }
-    Ok(())
+    Ok(ignored)
 }
 
 /// Whether a folder holds anything the status does not list as untracked (ignored files, empty folders).
@@ -1154,57 +960,9 @@ fn ignored_inside(
     Ok(false)
 }
 
-fn hash_ignored(root: &Path, paths: &[Vec<u8>]) -> Result<Vec<u8>, String> {
-    if paths.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut input = Vec::new();
-    for path in paths {
-        crate::branches::quote(path, &mut input);
-    }
-    let ids = execute_ok(
-        git_in(root, &["hash-object", "--no-filters", "--stdin-paths"]),
-        Collect {
-            input: Some(&input),
-            ..Collect::default()
-        },
-    )?;
-    Ok(ids.stdout)
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
-// Preparation
+// Message
 // ---------------------------------------------------------------------------------------------------------------------
-
-#[derive(Debug, Serialize)]
-pub(crate) struct Preparation {
-    /// Present only when the action may be confirmed; single use.
-    pub(crate) token: Option<String>,
-    pub(crate) action: Action,
-    pub(crate) repository: String,
-    /// The worktree's own Git directory (where its operation files live).
-    pub(crate) worktree_git_dir: String,
-    pub(crate) head: Option<String>,
-    pub(crate) head_ref: Option<String>,
-    pub(crate) operation: OperationState,
-    /// The native command Rust will run, for display only.
-    pub(crate) command: Option<String>,
-    /// The message Git will use (MERGE_MSG, or the rebase step's message), without its comments.
-    pub(crate) message: Option<String>,
-    /// Continue of a merge, cherry-pick or revert sequence: the page may send another message.
-    pub(crate) message_editable: bool,
-    pub(crate) level: Option<Level>,
-    pub(crate) effects: Vec<Effect>,
-    pub(crate) risks: Vec<Risk>,
-    pub(crate) refusals: Vec<Refusal>,
-}
-
-/// The one preparation waiting for its confirmation (prepare replaces it, confirm consumes it).
-pub(crate) struct Pending {
-    token: String,
-    action: Action,
-    snapshot: Snapshot,
-}
 
 fn kind_name(operation: &Operation) -> Option<&'static str> {
     Some(match operation {
@@ -1284,74 +1042,8 @@ fn message_editable(operation: &Operation, action: Action) -> bool {
         }
 }
 
-/// Observes and assesses; read only. The observation comes back only when nothing refuses the action.
-fn evaluate(root: &Path, action: Action) -> Result<(Preparation, Option<Observed>), String> {
-    let mut observed = observe(root)?;
-    let assessment = assess(root, &observed, action);
-    if assessment.refusals.is_empty() {
-        observed.snapshot.ignored = hash_ignored(root, &assessment.ignored)?;
-    }
-    let state = &observed.state;
-    let confirmable = assessment.refusals.is_empty();
-    let level = confirmable.then(|| {
-        if !assessment.effects.is_empty()
-            || assessment
-                .risks
-                .iter()
-                .any(|risk| matches!(risk, Risk::CommitMayBeDropped { .. }))
-        {
-            Level::Reinforced
-        } else {
-            Level::Standard
-        }
-    });
-    let preparation = Preparation {
-        token: None,
-        action,
-        repository: root.display().to_string(),
-        worktree_git_dir: observed
-            .snapshot
-            .paths
-            .get("index")
-            .parent()
-            .map(|dir| dir.display().to_string())
-            .unwrap_or_default(),
-        head: observed.snapshot.head.clone(),
-        head_ref: observed.snapshot.head_ref.clone(),
-        command: kind_name(&state.operation).map(|kind| format!("git {kind} {}", action.flag())),
-        message: proposed_message(root, &observed)?,
-        message_editable: message_editable(&state.operation, action),
-        level,
-        effects: assessment.effects,
-        risks: assessment.risks,
-        refusals: assessment.refusals,
-        operation: observed.state.clone(),
-    };
-    Ok((preparation, confirmable.then_some(observed)))
-}
-
-/// Read-only preparation; a confirmable one replaces the pending one.
-pub(crate) fn prepare(
-    root: &Path,
-    action: Action,
-    pending: &mut Option<Pending>,
-) -> Result<Preparation, String> {
-    *pending = None;
-    let (mut preparation, observed) = evaluate(root, action)?;
-    if let Some(Observed { snapshot, .. }) = observed {
-        let token = uuid::Uuid::new_v4().to_string();
-        preparation.token = Some(token.clone());
-        *pending = Some(Pending {
-            token,
-            action,
-            snapshot,
-        });
-    }
-    Ok(preparation)
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
-// Confirmation, execution, readback
+// Execution, readback
 // ---------------------------------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -1361,7 +1053,7 @@ pub(crate) enum OutcomeKind {
     Completed,
     /// Git ran and the operation is still in progress: a later stop, or Git refused and nothing changed.
     Stopped,
-    /// Nothing ran: the preparation no longer holds or the request is invalid.
+    /// Nothing ran: the matrix refuses it, the page showed another step, or it would lose something.
     Refused,
     /// Git ran, changed the repository and did not end where the action leads.
     FailedPartway,
@@ -1395,7 +1087,7 @@ pub(crate) enum Detail {
     NotPutBack {
         message: String,
     },
-    /// GitMiro wrote the confirmed message to MERGE_MSG before running Git.
+    /// GitMiro wrote the message to MERGE_MSG before running Git.
     MessageWritten,
     /// Git exited non-zero and nothing changed.
     GitRefused,
@@ -1436,8 +1128,12 @@ pub(crate) struct Outcome {
 }
 
 impl Outcome {
-    /// What the log says of an action that failed, for the page too: one that stops on conflicts did not.
+    /// What the log says of an action that failed, for the page too: one that stops on conflicts did not, nor one that asks.
     pub(crate) fn failure(&self) -> Option<String> {
+        let asks = |refusal: &Refusal| refusal.code == RefusalCode::WouldLose;
+        if self.refusal.as_ref().is_some_and(asks) {
+            return None;
+        }
         let failed = |detail| matches!(detail, &Detail::GitRefused | &Detail::NotPutBack { .. });
         if matches!(self.kind, OutcomeKind::Completed | OutcomeKind::Stopped)
             && !self.details.iter().any(failed)
@@ -1512,8 +1208,7 @@ fn checked_message(message: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Writes the message of an operation, or removes it for `None`, only if it is a regular file or absent (never a link); the
-/// snapshot already proved its content is what the preparation read.
+/// Writes the message of an operation, or removes it for `None`, only if it is a regular file or absent (never a link).
 fn write_message(path: &Path, message: Option<&[u8]>) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if !metadata.is_file() => {
@@ -1838,128 +1533,119 @@ fn classify(
     (OutcomeKind::Unknown, details)
 }
 
-/// Git did not run after GitMiro wrote the message: puts it back as the preparation read it. Refused when
-/// that worked (nothing changed); otherwise the written message is the one change, reported as such.
+/// Git did not run after GitMiro wrote the message: puts it back as it was. Refused when that worked (nothing changed);
+/// otherwise the written message is the one change, reported as such.
 fn message_not_used(
     action: Action,
     written: Option<(PathBuf, Option<Vec<u8>>)>,
     reason: Refusal,
     before: &Observed,
-) -> Outcome {
+) -> Result<Outcome, Refusal> {
     let restored = written
         .as_ref()
         .is_none_or(|(path, original)| write_message(path, original.as_deref()).is_ok());
     if restored {
         let message = format!("{}. Nothing was changed", reason.message);
-        return refused(action, refusal(reason.code, message));
+        return Err(refusal(reason.code, message));
     }
-    Outcome {
+    Ok(Outcome {
         kind: OutcomeKind::FailedPartway,
         details: vec![Detail::MessageWritten],
         before: Some(summary(before)),
         ..refused(action, reason)
-    }
+    })
 }
 
-/// Runs the confirmed action once everything still reads as prepared. The caller holds the mutation lock and has
-/// refused while a fetch, pull or push runs. `pending` is consumed when the token matches, whatever happens next.
-pub(crate) fn confirm(
+/// Whether the page showed this step of this operation. The conflicts do not count: they are there to be solved.
+fn same_step(state: &OperationState, shown: &serde_json::Value) -> bool {
+    let state = serde_json::to_value(state).unwrap_or_default();
+    [
+        "kind",
+        "heads",
+        "orig_head",
+        "step",
+        "current",
+        "remaining",
+        "stopped_after_commit",
+    ]
+    .iter()
+    .all(|key| state.get(key) == shown.get(key))
+}
+
+/// Runs the action and tells what came of it. `shown`: the operation as the page shows it, for nothing to run on another step.
+/// `message`: what the user typed for the commit. `accepted`: what they agreed to lose, once a refusal has told it. The caller
+/// holds the mutation lock, and has refused while a pull runs.
+pub(crate) fn run_action(
     root: &Path,
     action: Action,
-    token: &str,
+    shown: &serde_json::Value,
     message: Option<&str>,
-    pending: &mut Option<Pending>,
+    accepted: &[String],
     timeout: Duration,
 ) -> Outcome {
+    attempt(root, action, shown, message, accepted, timeout)
+        .unwrap_or_else(|refusal| refused(action, refusal))
+}
+
+fn attempt(
+    root: &Path,
+    action: Action,
+    shown: &serde_json::Value,
+    message: Option<&str>,
+    accepted: &[String],
+    timeout: Duration,
+) -> Result<Outcome, Refusal> {
     use RefusalCode as C;
-    let Some(prepared) =
-        pending.take_if(|prepared| prepared.token == token && prepared.snapshot.root == root)
-    else {
-        return refused(
-            action,
-            refusal(
-                C::TokenUnknown,
-                "This confirmation is unknown or was already used: prepare the action again. Nothing was changed",
-            ),
-        );
-    };
-    if prepared.action != action {
-        return refused(
-            action,
-            refusal(
-                C::ActionMismatch,
-                "The confirmation was prepared for another action. Nothing was changed",
-            ),
-        );
+    let unread = |error: String| Refusal::from(format!("{error}. Nothing was changed"));
+    let mut before = observe(root).map_err(unread)?;
+    if !same_step(&before.state, shown) {
+        return Err(refusal(
+            C::Stale,
+            "The operation moved on or ended since this page showed it: look at where it is, then try again. Nothing was \
+             changed",
+        ));
     }
-    let (preparation, observed) = match evaluate(root, action) {
-        Ok(result) => result,
-        Err(message) => {
-            return refused(
-                action,
-                refusal(
-                    C::Unverifiable,
-                    format!("The repository cannot be read again ({message}). Nothing was changed"),
-                ),
-            );
-        }
-    };
-    if let Some(refusal) = preparation.refusals.into_iter().next() {
-        return refused(action, refusal);
+    let lost = assess(root, &before, action)?;
+    let lost: Vec<_> = lost.iter().map(|path| display_git_path(path)).collect();
+    if lost.iter().any(|path| !accepted.contains(path)) {
+        return Err(Refusal {
+            losses: lost,
+            ..refusal(
+                C::WouldLose,
+                "This would lose changes that the operation did not bring. Nothing was changed",
+            )
+        });
     }
-    // The observation proved equal to the preparation's is the "before" of the readback.
-    let Some(before) = observed.filter(|observed| observed.snapshot == prepared.snapshot) else {
-        return refused(
-            action,
-            refusal(
-                C::Stale,
-                "The repository changed since the preview (operation, HEAD, refs, index, files or configuration): review it again. Nothing was changed",
-            ),
-        );
+    let proposed = match action {
+        Action::Continue => proposed_message(root, &before).map_err(unread)?,
+        Action::Skip | Action::Abort => None,
     };
-    let message = message.filter(|message| Some(*message) != preparation.message.as_deref());
-    if let Some(message) = message {
-        if !preparation.message_editable {
-            return refused(
-                action,
-                refusal(
-                    C::InvalidMessage,
-                    "This action takes no message. Nothing was changed",
-                ),
-            );
+    let proposed = proposed.as_deref();
+    let editable = message_editable(&before.state.operation, action);
+    let typed = message.filter(|message| Some(*message) != proposed);
+    if let Some(message) = typed {
+        if !editable {
+            return Err(refusal(
+                C::InvalidMessage,
+                "This action takes no message. Nothing was changed",
+            ));
         }
-        if let Err(refusal) = checked_message(message) {
-            return refused(action, refusal);
-        }
+        checked_message(message)?;
     }
     // Issue #73: the commit is signed like any other made here.
-    let (typed, proposed) = (message.is_some(), preparation.message.as_deref());
-    let text = message
-        .or(proposed)
-        .filter(|_| preparation.message_editable);
+    let text = typed.or(proposed).filter(|_| editable);
     let signed = text.map(|text| sign_off::sign_as_committer(root, text));
-    let signed = match signed.transpose() {
-        Ok(signed) => signed,
-        Err(error) => {
-            let message = format!("{error}. Nothing was changed");
-            return refused(action, refusal(C::Unverifiable, message));
-        }
-    };
+    let signed = signed.transpose().map_err(unread)?;
     let message = signed.as_deref().filter(|signed| Some(*signed) != proposed);
     // Some of its letters could not be read: written back like this, they would be lost.
-    if !typed && message.is_some_and(|message| message.contains('\u{FFFD}')) {
-        return refused(
-            action,
-            refusal(
-                C::InvalidMessage,
-                "The message is not in UTF-8: type it again to sign it off. Nothing was changed",
-            ),
-        );
+    if typed.is_none() && message.is_some_and(|message| message.contains('\u{FFFD}')) {
+        return Err(refusal(
+            C::InvalidMessage,
+            "The message is not in UTF-8: type it again to sign it off. Nothing was changed",
+        ));
     }
     let kind = kind_name(&before.state.operation).expect("an operation the matrix accepts");
-    let command = format!("git {kind} {}", action.flag());
     let mut details = Vec::new();
-    let mut before = before;
     let (file, path) = if kind == "rebase" {
         let state = before.snapshot.paths.get("rebase-merge");
         ("rebase-merge/message", state.join("message"))
@@ -1973,42 +1659,26 @@ pub(crate) fn confirm(
     // and the next ones start with something else. A message that is not UTF-8 is left to Git.
     let own = before.snapshot.files.hashes();
     let commented = hash_comments(&before.snapshot.config);
-    let text = message.or(preparation.message.as_deref());
-    let kept = text.filter(|text| {
+    let kept = message.or(proposed).filter(|text| {
         let hashes = commented && text.lines().any(|line| line.starts_with('#'));
-        action == Action::Continue && (own || hashes) && !text.contains('\u{FFFD}')
+        (own || hashes) && !text.contains('\u{FFFD}')
     });
     let hashes = own || kept.is_some();
-    // The message as the preparation read it, put back if Git cannot run after GitMiro wrote another one.
+    // The message as it was, put back if Git cannot run after GitMiro wrote another one.
     let mut written: Option<(PathBuf, Option<Vec<u8>>)> = None;
     if let Some(text) = message.or(kept) {
-        let original = match before.snapshot.files.bytes(file) {
-            Ok(original) => original.map(<[u8]>::to_vec),
-            Err(error) => {
-                let message = format!("{file} {error}. Nothing was changed");
-                return refused(action, refusal(C::Unverifiable, message));
-            }
-        };
+        let original = before.snapshot.files.bytes(file);
+        let original = original.map_err(|error| unread(format!("{file} {error}")))?;
+        let original = original.map(<[u8]>::to_vec);
         let text = if kept.is_some() && commented {
             format!("{}{OURS}", text.trim_end_matches('\n'))
         } else {
             text.to_owned()
         };
-        if let Err(error) = write_message(&path, Some(text.as_bytes())) {
-            return refused(
-                action,
-                refusal(C::Unverifiable, format!("{error}. Nothing was changed")),
-            );
-        }
+        write_message(&path, Some(text.as_bytes())).map_err(unread)?;
         written = Some((path, original));
-        // The baseline of the readback includes the written message, so that "Git refused, nothing changed" stays
-        // visible.
-        match observe(root) {
-            Ok(observed) => before = observed,
-            Err(error) => {
-                return message_not_used(action, written, refusal(C::Unverifiable, error), &before);
-            }
-        }
+        // So that "Git refused, nothing changed" stays visible.
+        before.snapshot.files.wrote(file, text.into_bytes());
         if message.is_some() {
             details.push(Detail::MessageWritten);
         }
@@ -2030,7 +1700,7 @@ pub(crate) fn confirm(
         action,
         details,
         refusal: None,
-        command: Some(command),
+        command: Some(format!("git {kind} {}", action.flag())),
         exit_code: run.exit_code,
         stdout: run.stdout.clone(),
         stderr: run
@@ -2060,7 +1730,7 @@ pub(crate) fn confirm(
             outcome.details.push(Detail::ReadbackFailed { message });
         }
     }
-    outcome
+    Ok(outcome)
 }
 
 #[cfg(test)]

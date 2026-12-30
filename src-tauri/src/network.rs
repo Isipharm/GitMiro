@@ -10,10 +10,6 @@ use crate::{
 };
 use std::process::Command;
 
-/// The same for the hook of a push (`push_transport.rs`), which gets the configuration of the user back.
-pub(crate) const PROXY: &str = "GITMIRO_PROXY";
-pub(crate) const SSL_VERIFY: &str = "GITMIRO_SSL_VERIFY";
-
 /// The proxy of the settings: as Git names it when it asks for its password, then as `http.proxy`, with the login. The
 /// password is never there: with `@`, Git knows that it has to ask for one.
 pub(crate) fn proxy(settings: &Settings) -> Option<(String, String)> {
@@ -42,11 +38,9 @@ pub(crate) fn apply(command: &mut Command) {
     let settings = settings::current();
     if let Some((_, proxy)) = proxy(&settings) {
         configure(command, &[("http.proxy", &proxy)]);
-        command.env(PROXY, proxy);
     }
     if !settings.verify_ssl {
         configure(command, &[("http.sslVerify", "false")]);
-        command.env(SSL_VERIFY, "false");
     }
 }
 

@@ -57,14 +57,15 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
   /** Nothing else changes the repository while an action runs. */
   onNetwork: (busy: boolean) => void;
   onStep: (text: string) => void;
-  onFinished: (path: string, message: string) => void;
+  onFinished: (message: string) => void;
   /** Where the focus goes once the action is done, if it was lost. */
   onFocus: (target: () => HTMLElement | null | undefined) => void;
   onOpen: (submodule: string) => void;
   onMenu: (event: MouseEvent, label: string, groups: MenuGroups) => void;
   onMenuUnder: (button: HTMLElement, label: string, groups: MenuGroups) => void;
 }) {
-  const [dialog, setDialog] = useState<"add" | Submodule | null>(null);
+  /** `losses`: what goes away with the submodule to delete. */
+  const [dialog, setDialog] = useState<"add" | { submodule: Submodule; losses: Losses } | null>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [failures, setFailures] = useState<string[]>([]);
   const opener = useRef<HTMLElement | null>(null);
@@ -103,7 +104,7 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
     ].find((element) => element?.isConnected && !element.matches(":disabled")));
     onNetwork(false);
     // Only an initialization has several steps.
-    onFinished(path, succeeded === steps.length ? done : steps.length > 1 ? `${succeeded} of ${steps.length} submodules initialized` : "");
+    onFinished(succeeded === steps.length ? done : steps.length > 1 ? `${succeeded} of ${steps.length} submodules initialized` : "");
   }
 
   function initialize(submodules: Submodule[]) {
@@ -118,9 +119,24 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
     void invoke("cancel_fetch", { operationId: operation.current }).catch(() => setRun((shown) => shown && { ...shown, cancelling: false }));
   }
 
-  function openDialog(dialog: "add" | Submodule) {
+  function openDialog(shown: NonNullable<typeof dialog>) {
     setFailures([]);
-    setDialog(dialog);
+    setDialog(shown);
+  }
+
+  const remove = ({ path: place, path_bytes }: Submodule, losses: Losses) =>
+    void change([{ text: `Deleting ${place}…`, action: { delete: { path: path_bytes, losses } } }], `Submodule ${place} deleted`);
+
+  /** At once, unless something is lost with it: its dialog asks first. */
+  async function askRemoval(submodule: Submodule) {
+    setFailures([]);
+    try {
+      const losses = await invoke<Losses>("submodule_losses", { path, submodule: submodule.path_bytes });
+      if (lossesText(losses)) openDialog({ submodule, losses });
+      else remove(submodule, losses);
+    } catch (error) {
+      setFailures([String(error)]);
+    }
   }
 
   function closeDialog() {
@@ -157,7 +173,7 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
         { label: "Initialize", blocker: conflict ?? noAddress, start: () => initialize([submodule]) },
         ...absent.length > 1 ? [{ label: `Initialize all ${absent.length}`, start: () => initialize(absent) }] : [],
       ],
-      { label: "Delete…", icon: "delete" as const, blocker: conflict, start: () => openDialog(submodule) },
+      { label: "Delete", icon: "delete" as const, blocker: conflict, start: () => void askRemoval(submodule) },
     ];
   }
   /** Remembers the button, which gets the focus back. */
@@ -205,14 +221,11 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
       {dialog && dialog !== "add" && (
         <DeleteDialog
           path={path}
-          submodule={dialog}
+          {...dialog}
           run={run}
           errors={errors}
           onCancel={closeDialog}
-          onDelete={(losses) => void change(
-            [{ text: `Deleting ${dialog.path}…`, action: { delete: { path: dialog.path_bytes, losses } } }],
-            `Submodule ${dialog.path} deleted`,
-          )}
+          onDelete={(losses) => remove(dialog.submodule, losses)}
         />
       )}
     </>
@@ -287,18 +300,21 @@ function AddDialog({ run, errors, onCancel, onAdd }: DialogProps & { onAdd: (url
   );
 }
 
-/** Opened on Cancel. What would be lost has to be confirmed by typing the path. */
-function DeleteDialog({ path, submodule, run, errors, onCancel, onDelete }: DialogProps & {
+/** Opened on Cancel, when something is lost with the submodule: that has to be confirmed by typing the path. */
+function DeleteDialog({ path, submodule, losses: read, run, errors, onCancel, onDelete }: DialogProps & {
   path: string;
   submodule: Submodule;
+  losses: Losses;
   onDelete: (losses: Losses) => void;
 }) {
-  const [losses, setLosses] = useState<Losses | null>(null);
+  const [losses, setLosses] = useState<Losses | null>(read);
   const [readError, setReadError] = useState<string | null>(null);
   const [typed, setTyped] = useState("");
+  const tried = useRef(false);
   // Read again after a deletion that failed: it is refused when something else would be lost than what was shown.
   useEffect(() => {
-    if (run) return;
+    tried.current ||= !!run;
+    if (run || !tried.current) return;
     setLosses(null);
     invoke<Losses>("submodule_losses", { path, submodule: submodule.path_bytes }).then(setLosses, (error) => setReadError(String(error)));
   }, [!run]);

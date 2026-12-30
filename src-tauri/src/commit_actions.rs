@@ -2,11 +2,9 @@
 //! moving the current branch to it.
 
 use crate::{
-    StatusEntry, StatusKind,
-    branches::{self, Head},
-    execute_asking, git_in, git_text, hidden, merge,
+    StatusEntry, StatusKind, branches, execute_asking, git_in, git_text, hidden, merge,
     operation::CommitRef,
-    stash::{compare, names, nothing_lost, nothing_replaced, slow, taken, unmark},
+    stash::{compare, idle, names, nothing_lost, nothing_replaced, slow, taken, unmark},
     succeeded, whole_status,
 };
 use serde::{Deserialize, Serialize};
@@ -38,32 +36,37 @@ impl Action {
     }
 }
 
-/// Runs the action on the commit `id`, unless the repository no longer reads as it did for `token`, or a reset would leave
-/// other commits behind than the `lost_commits` that were announced. Conflicts leave a cherry-pick or a revert in progress:
-/// this is not an error.
+/// Runs the action on the commit `id`. `lost`: what the page said that a reset would lose, `None` for the others. Conflicts leave
+/// a cherry-pick or a revert in progress: this is not an error.
 pub(crate) fn act(
     root: &Path,
     id: &str,
-    token: &str,
     action: Action,
-    lost_commits: usize,
+    lost: Option<&Lost>,
 ) -> Result<(), String> {
-    let state = branches::checked(root, token)?;
-    branches::known_commit(root, id)?;
-    if action != Action::Detach && matches!(state.branches.head, Head::Unborn { .. }) {
-        return Err("There is no commit yet. Nothing was changed".to_owned());
-    }
     match action {
-        Action::Detach => branches::detach(root, &state, id),
+        Action::Detach => branches::detach(root, id),
         Action::CherryPick => merge::pick(root, id, false),
         Action::Revert => merge::pick(root, id, true),
-        // The token does not cover the other branches nor the tags, which may have gone since.
-        _ if lost(root, id)?.commit_count != lost_commits => Err(
-            "Other commits would be left behind than those shown. Nothing was changed".to_owned(),
-        ),
-        Action::Soft => reset(root, id, "--soft"),
-        Action::Mixed => reset(root, id, "--mixed"),
-        Action::Hard => reset_files(root, id),
+        Action::Soft | Action::Mixed | Action::Hard => {
+            let now = self::lost(root, id)?;
+            // Less is no surprise.
+            let shown = |lost: &Lost| {
+                lost.commit_count >= now.commit_count
+                    && lost.staged.is_superset(&now.staged)
+                    && lost.files.is_superset(&now.files)
+            };
+            if !lost.is_some_and(shown) {
+                return Err(
+                    "More would be lost than what was shown. Nothing was changed".to_owned(),
+                );
+            }
+            match action {
+                Action::Soft => reset(root, id, "--soft"),
+                Action::Mixed => reset(root, id, "--mixed"),
+                _ => reset_files(root, id),
+            }
+        }
     }
 }
 
@@ -97,7 +100,7 @@ fn reset_files(root: &Path, id: &str) -> Result<(), String> {
 }
 
 /// What moving the current branch elsewhere loses, or deleting a remote branch.
-#[derive(Debug, Default, PartialEq, Serialize)]
+#[derive(Debug, Default, Deserialize, PartialEq, Serialize)]
 pub(crate) struct Lost {
     /// The commits that nothing else holds, but the reflog for a while: how many, and the last ones.
     commit_count: usize,
@@ -111,12 +114,11 @@ pub(crate) struct Lost {
 /// What moving the current branch to the commit `id` would lose. Changes nothing.
 pub(crate) fn lost(root: &Path, id: &str) -> Result<Lost, String> {
     branches::known_commit(root, id)?;
+    let mut status = whole_status(root)?;
+    idle(&status)?;
     // Itself, once moved, holds what the commit holds.
-    let itself = match branches::head(root)? {
-        Head::Attached { name, .. } => name,
-        _ => String::new(),
-    };
-    let itself = format!("--exclude={itself}");
+    let itself = branches::current(root)?.unwrap_or_default();
+    let itself = format!("--exclude={}", branches::short_name(&itself));
     let left = [
         "HEAD",
         "--not",
@@ -127,7 +129,6 @@ pub(crate) fn lost(root: &Path, id: &str) -> Result<Lost, String> {
         "--remotes",
     ];
     let (commit_count, commits) = commits(root, &left)?;
-    let mut status = whole_status(root)?;
     let new = |entry: &StatusEntry| entry.kind == StatusKind::Added;
     status.unstaged.retain(|entry| !new(entry));
     let [staged, unstaged] = [status.staged, status.unstaged].map(|entries| {

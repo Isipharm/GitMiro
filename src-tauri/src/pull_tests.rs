@@ -1,12 +1,12 @@
 //! Issue #59: a pull fetches a branch, then merges it or rebases onto it, and touches nothing else, on throwaway
 //! repositories: a bare one, the remote; `ours`, which pulls; `other`, where someone else commits and pushes. Folders and
 //! servers of this machine only, and no credential helper.
-use super::{fetched, integrated, pull};
+use super::{fetched, pull};
 use crate::branches::tests::refused;
 use crate::clone_tests::{git_without_credential_helpers, local_server};
 use crate::conflict_blocks::tests::state;
 use crate::fetch::Context;
-use crate::merge::tests::{last, shown};
+use crate::merge::tests::last;
 use crate::operation::{Operation, detect, unmerged};
 use crate::regression_tests::{TempRepo, git_in};
 use crate::test_dirs::TempDir;
@@ -86,8 +86,8 @@ fn context<'a>(mutation: &'a Mutex<()>, cancel: &'a AtomicBool) -> Context<'a> {
 fn pulled(root: &Path, name: &str, rebase: bool, autostash: bool) -> Result<bool, String> {
     let (mutation, cancel) = (Mutex::new(()), AtomicBool::new(false));
     let context = context(&mutation, &cancel);
-    let [refname, id, token] = shown(root, name);
-    let result = pull(root, &refname, &id, &token, rebase, autostash, &context);
+    let refname = format!("refs/remotes/{name}");
+    let result = pull(root, &refname, rebase, autostash, &context);
     assert!(mutation.try_lock().is_ok(), "the lock is released");
     result
 }
@@ -128,9 +128,6 @@ fn moves_the_current_branch_and_nothing_else() {
             ("merge.ff", "false"),
             ("branch.main.rebase", "merges"),
             ("branch.main.mergeOptions", "--squash --no-commit"),
-            ("fetch.prune", "true"),
-            ("remote.origin.prune", "true"),
-            ("remote.origin.tagOpt", "--tags"),
         ] {
             fx.ours.git(&["config", key, value]);
         }
@@ -140,6 +137,8 @@ fn moves_the_current_branch_and_nothing_else() {
 
         assert_eq!(fx.pull("origin/main", rebase, false), Ok(false));
 
+        // The tags of what comes do come, as with any fetch.
+        fx.ours.git(&["tag", "-d", "remote-tag"]);
         let after = local(&fx.ours);
         assert_eq!(id(&fx.ours, "main"), new);
         assert_eq!(after.0[0].replace(&new, &old), refs, "only main moved");
@@ -147,8 +146,12 @@ fn moves_the_current_branch_and_nothing_else() {
         files.insert("a.txt".to_owned(), b"a\n".to_vec());
         files.insert("b.txt".to_owned(), b"b\n".to_vec());
         assert_eq!(after.2, files);
-        // No prune: its commits may be nowhere else.
+        // Unlike a fetch, it deletes what is gone only when the settings of Git say so.
         assert_eq!(id(&fx.ours, "origin/gone"), old);
+        fx.ours.git(&["config", "fetch.prune", "true"]);
+        assert_eq!(fx.pull("origin/main", rebase, false), Ok(false));
+        let gone = ["rev-parse", "--verify", "--quiet", "origin/gone"];
+        assert!(!fx.ours.run(&gone).status.success());
     }
 }
 
@@ -229,10 +232,11 @@ fn a_conflict_leaves_the_merge_or_the_rebase_in_progress() {
             },
             "{state:?}"
         );
-        // Nothing is fetched until it ends.
-        fx.push("a.txt", "a\n", "main");
+        // Another one waits for its end, and does not even go to the server.
+        fx.push("more.txt", "more\n", "main");
         let error = refused(&fx.ours, || fx.pull("origin/main", rebase, false).map(drop));
-        assert!(error.contains("is in progress: "), "{error}");
+        let expected = "Not pulled: A Git operation is in progress: ";
+        assert!(error.starts_with(expected), "{error}");
     }
 }
 
@@ -262,23 +266,23 @@ fn nothing_is_fetched_for_a_branch_that_cannot_be_pulled() {
     fx.push("a.txt", "a\n", "main");
     let (mutation, cancel) = (Mutex::new(()), AtomicBool::new(false));
     let context = context(&mutation, &cancel);
-    let refusal = |refname: &str, id: &str, token: &str, expected: &str| {
+    let refusal = |refname: &str, expected: &str| {
         let error = refused(&fx.ours, || {
-            pull(&fx.ours.path, refname, id, token, false, false, &context).map(drop)
+            pull(&fx.ours.path, refname, false, false, &context).map(drop)
         });
         assert!(error.contains(expected), "{refname}: {error}");
     };
-    let [origin, id, token] = shown(&fx.ours.path, "origin/main");
     for (refname, expected) in [
-        ("refs/heads/main", "no longer exists"),
-        ("--upload-pack=x", "no longer exists"),
-        ("refs/remotes/origin/HEAD", "is a pointer to another branch"),
+        ("refs/heads/main", "no remote fetches"),
+        ("--upload-pack=x", "Choose a remote-tracking branch"),
+        (
+            "refs/remotes/origin/HEAD",
+            "Choose a remote-tracking branch",
+        ),
         ("refs/remotes/removed/main", "no remote fetches"),
     ] {
-        refusal(refname, &id, &token, expected);
+        refusal(refname, expected);
     }
-    refusal(&origin, &"0".repeat(40), &token, "moved since it was shown");
-    refusal(&origin, &id, "stale", "changed since the branches");
 
     let url = fx.ours.text(&["remote", "get-url", "origin"]);
     for (key, value, expected) in [
@@ -295,7 +299,7 @@ fn nothing_is_fetched_for_a_branch_that_cannot_be_pulled() {
         ("url.ext::sh -c x.insteadOf", &url, "remote helper"),
     ] {
         fx.ours.git(&["config", "--add", key, value]);
-        refusal(&origin, &id, &token, expected);
+        refusal("refs/remotes/origin/main", expected);
         let unset = ["config", "--fixed-value", "--unset", key, value];
         fx.ours.git(&unset);
     }
@@ -315,44 +319,21 @@ fn a_branch_deleted_on_the_remote_is_an_error() {
     );
 }
 
+/// Whatever this computer already had of the branch, and with the others of its remote.
 #[test]
-fn what_changes_during_the_fetch_stops_the_pull() {
-    type Change = fn(&Fx, &AtomicBool);
-    let changes: [(Change, &str); 3] = [
-        (
-            |fx, _| fx.ours.commit_file("mine.txt", "mine\n", "meanwhile"),
-            "changed since the branches were shown",
-        ),
-        (
-            |fx, _| {
-                fx.push("b.txt", "b\n", "main");
-                fx.ours.git(&["fetch", "--quiet", "origin"]);
-            },
-            "'origin/main' moved since it was shown",
-        ),
-        (
-            |_, cancel| cancel.store(true, Ordering::Relaxed),
-            "it was cancelled",
-        ),
-    ];
-    for (change, expected) in changes {
-        let fx = Fx::new();
-        let new = fx.push("a.txt", "a\n", "main");
-        let (mutation, cancel) = (Mutex::new(()), AtomicBool::new(false));
-        let context = context(&mutation, &cancel);
-        let root = &fx.ours.path;
-        let [refname, id, token] = shown(root, "origin/main");
-        let id = fetched(root, &refname, &id, &token, &context).unwrap();
-        assert_eq!(id, new);
-        change(&fx, &cancel);
-        let before = local(&fx.ours);
-        for rebase in WAYS {
-            let error =
-                integrated(root, &refname, &id, &token, rebase, false, &context).unwrap_err();
-            assert!(error.contains(expected), "{error}");
-        }
-        assert_eq!(local(&fx.ours), before);
+fn the_fetch_says_what_the_remote_has() {
+    let fx = Fx::new();
+    let old = id(&fx.ours, "main");
+    fx.other.git(&["push", "--quiet", "origin", "main:other"]);
+    let new = fx.push("a.txt", "a\n", "main");
+    let (mutation, cancel) = (Mutex::new(()), AtomicBool::new(false));
+    let context = context(&mutation, &cancel);
+    for _ in 0..2 {
+        let id = fetched(&fx.ours.path, "refs/remotes/origin/main", &context);
+        assert_eq!(id, Ok(new.clone()));
     }
+    assert_eq!(id(&fx.ours, "origin/main"), new);
+    assert_eq!(id(&fx.ours, "origin/other"), old);
 }
 
 /// By a rebase too, which Git allows.
@@ -431,7 +412,6 @@ fn a_cancel_stops_the_fetch() {
     fx.ours.git(&["remote", "set-url", "origin", &url]);
     let (mutation, cancel) = (Mutex::new(()), AtomicBool::new(false));
     let context = context(&mutation, &cancel);
-    let [refname, id, token] = shown(&fx.ours.path, "origin/main");
     let started = Instant::now();
     let error = refused(&fx.ours, || {
         thread::scope(|scope| {
@@ -439,10 +419,11 @@ fn a_cancel_stops_the_fetch() {
                 thread::sleep(Duration::from_millis(500));
                 cancel.store(true, Ordering::Relaxed);
             });
-            pull(&fx.ours.path, &refname, &id, &token, false, false, &context).map(drop)
+            let main = "refs/remotes/origin/main";
+            pull(&fx.ours.path, main, false, false, &context).map(drop)
         })
     });
-    assert_eq!(error, "Not pulled: Fetch cancelled");
+    assert_eq!(error, "Not pulled: Cancelled");
     assert!(started.elapsed() < Duration::from_secs(20));
 }
 
@@ -463,27 +444,25 @@ fn a_failed_sign_in_shows_no_secret() {
 #[test]
 fn blocks_index_and_branch_writers_only_while_a_pull_runs() {
     let repository = crate::Repository::default();
-    assert!(crate::no_pull_running(&repository).is_ok());
-    let fetch = repository.fetches.start("fetch-1").unwrap();
+    let start = |id: &str, blocks| repository.fetches.start(id, blocks);
+    assert!(crate::not_blocked(&repository).is_ok());
+    let fetch = start("fetch-1", None).unwrap();
     assert!(
-        crate::no_pull_running(&repository).is_ok(),
+        crate::not_blocked(&repository).is_ok(),
         "a fetch does not block them"
     );
     assert!(
-        repository.fetches.start_pull("pull-1").is_err(),
+        start("pull-1", Some("A pull")).is_err(),
         "one network operation at a time"
     );
     drop(fetch);
-    let pull = repository.fetches.start_pull("pull-1").unwrap();
-    assert!(
-        crate::no_pull_running(&repository)
-            .err()
-            .is_some_and(|error| error.contains("A pull is running"))
-    );
+    let pull = start("pull-1", Some("A pull")).unwrap();
+    let error = crate::not_blocked(&repository).unwrap_err();
+    assert!(error.contains("A pull is running"), "{error}");
     assert!(repository.fetches.cancel("pull-1"), "cancel_fetch names it");
     drop(pull);
     assert!(
-        crate::no_pull_running(&repository).is_ok(),
+        crate::not_blocked(&repository).is_ok(),
         "released whatever the way it ended"
     );
 }

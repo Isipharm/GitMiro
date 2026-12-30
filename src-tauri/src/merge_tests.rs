@@ -1,14 +1,13 @@
 //! Issues #57 and #58: a merge or a rebase does what was asked, stops on conflicts, and never costs the user a file, on
 //! throwaway repositories.
 use super::{merge, put_back, rebase};
-use crate::branches::list;
 use crate::branches::tests::refused;
 use crate::discard::tests::{files, lists};
 use crate::operation::{Operation, detect, unmerged};
 use crate::recovery::tests::hook;
 use crate::regression_tests::TempRepo;
 use crate::stash::tests::nested;
-use std::{fs, path::Path};
+use std::fs;
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
@@ -39,26 +38,14 @@ pub(crate) fn repository(ours: Files, theirs: Files) -> TempRepo {
     repo
 }
 
-/// The refname and the commit of a branch, and the token, as the page just read them.
-pub(crate) fn shown(root: &Path, name: &str) -> [String; 3] {
-    let branches = list(root).unwrap();
-    let mut all = branches.local.into_iter().chain(branches.remote);
-    let branch = all.find(|branch| branch.name == name).unwrap();
-    [branch.refname, branch.id, branches.token]
-}
-
-fn run(repo: &TempRepo, name: &str, fast_forward: bool, autostash: bool) -> Result<bool, String> {
-    let [refname, id, token] = shown(&repo.path, name);
-    merge(&repo.path, &refname, &id, &token, fast_forward, autostash)
-}
+const TOPIC: &str = "refs/heads/topic";
 
 fn merge_topic(repo: &TempRepo, autostash: bool) -> Result<bool, String> {
-    run(repo, "topic", true, autostash)
+    merge(&repo.path, TOPIC, None, true, autostash)
 }
 
 fn onto_topic(repo: &TempRepo, autostash: bool) -> Result<bool, String> {
-    let [refname, id, token] = shown(&repo.path, "topic");
-    rebase(&repo.path, &refname, &id, &token, autostash)
+    rebase(&repo.path, TOPIC, None, autostash)
 }
 
 /// Merges `topic` or rebases onto it, which must be refused with nothing changed, but for the tree that `git merge-tree`
@@ -120,19 +107,20 @@ fn moves_the_branch_or_makes_a_merge_commit() {
         ] {
             repo.git(&["config", key, value]);
         }
-        run(&repo, "topic", fast_forward, false).unwrap();
+        merge(&repo.path, TOPIC, None, fast_forward, false).unwrap();
         assert_eq!(last(&repo), expected);
         assert_eq!(files(&repo)["f.txt"], "topic\n");
         assert_eq!(lists(&repo), [vec![], Vec::<String>::new()]);
         // Nothing left to merge.
-        run(&repo, "topic", fast_forward, false).unwrap();
+        merge(&repo.path, TOPIC, None, fast_forward, false).unwrap();
         assert_eq!(last(&repo), expected);
     }
 
     let repo = repository(&ours, &theirs);
-    repo.git(&["update-ref", "refs/remotes/origin/feature/x", "topic"]);
+    let remote = "refs/remotes/origin/feature/x";
+    repo.git(&["update-ref", remote, "topic"]);
     repo.git(&["switch", "--quiet", "--detach"]);
-    run(&repo, "origin/feature/x", true, false).unwrap();
+    merge(&repo.path, remote, None, true, false).unwrap();
     assert_eq!(last(&repo)[0], "Merge branch 'origin/feature/x' into HEAD");
 }
 
@@ -156,7 +144,7 @@ fn conflicts_leave_the_merge_in_progress() {
     let message = fs::read_to_string(repo.path.join(".git/MERGE_MSG")).unwrap();
     assert!(message.starts_with("Merge branch 'topic' into main\n"));
     let error = refusal(&repo, merge_topic, false);
-    assert!(error.contains("A merge is in progress"), "{error}");
+    assert!(error.contains("operation is in progress"), "{error}");
 
     // `git rerere` resolves it as the last time, and leaves it to the user to stage.
     commit(&repo, &[("f.txt", "both\n")], "merged");
@@ -212,7 +200,7 @@ fn the_autostash_gives_the_local_changes_back() {
     for ours in [&[][..], &[("kept.log", "ours\n")]] {
         let repo = changed(ours);
         // Git alone refuses a true merge when something is staged.
-        run(&repo, "topic", false, false).unwrap_err();
+        merge(&repo.path, TOPIC, None, false, false).unwrap_err();
         assert_eq!(merge_topic(&repo, true), Ok(false));
         let files = files(&repo);
         assert_eq!(files["f.txt"], "topic\n");
@@ -343,26 +331,18 @@ fn the_changes_of_a_file_marked_assume_unchanged_are_kept() {
 }
 
 #[test]
-fn only_what_the_page_showed_is_merged() {
+fn only_a_branch_is_merged_and_into_a_commit() {
     let repo = repository(&[], &[("f.txt", "topic\n")]);
-    let branches = list(&repo.path).unwrap();
-    let base = repo.text(&["rev-parse", "main"]);
-    let topic = repo.text(&["rev-parse", "topic"]);
-    let run = |refname: &str, id: &str, token: &str| {
+    repo.git(&["tag", "v1", "topic"]);
+    for refname in ["refs/heads/gone", "refs/tags/v1", "topic", "--quiet"] {
         refused(&repo, || {
-            merge(&repo.path, refname, id, token, true, false).map(drop)
-        })
-    };
-    let token = &branches.token;
-    assert!(run("refs/heads/topic", &base, token).contains("moved since it was shown"));
-    assert!(run("refs/heads/gone", &topic, token).contains("no longer exists"));
-    assert!(run("refs/tags/topic", &topic, token).contains("no longer exists"));
-    assert!(run("refs/heads/topic", &topic, "old").contains("The repository changed"));
-
+            merge(&repo.path, refname, None, true, false).map(drop)
+        });
+        refused(&repo, || rebase(&repo.path, refname, None, false).map(drop));
+    }
     repo.git(&["switch", "--quiet", "--orphan", "empty"]);
-    let token = list(&repo.path).unwrap().token;
-    let error = merge(&repo.path, "refs/heads/topic", &topic, &token, true, false);
-    assert!(error.unwrap_err().contains("There is no commit yet"));
+    let error = merge_topic(&repo, false).unwrap_err();
+    assert!(error.contains("There is no commit yet"), "{error}");
 }
 
 #[test]

@@ -177,26 +177,11 @@
   font-size: 11px;
 }
 
-.reference-group > .status-action,
-.branch-head > .status-action {
+.reference-group > .status-action {
   margin: 0 10px 6px;
 }
 
-.branch-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.branch-error p {
-  margin: 0 0 8px;
-}
-
-.sync-warning {
-  color: var(--warning, var(--error));
-}
-
-/* A fetch that runs, or what it said. */
+/* What a submodule is doing, or why it failed. */
 .fetch-panel {
   margin: 4px 0 8px;
   padding: 8px;
@@ -215,12 +200,4 @@
   height: 4px;
   margin: 0 0 8px;
   accent-color: var(--accent);
-}
-
-.reference-sidebar .fetch-results {
-  margin: 0 0 8px;
-}
-
-.fetch-results > li + li {
-  margin-top: 6px;
 }

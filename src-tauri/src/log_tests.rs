@@ -77,13 +77,10 @@ fn the_words_of_a_hook_stay_out() {
     repo.git(&["branch", "other"]);
     let secret = "echo first secret; echo last secret >&2; exit 1";
     hook(&repo, "post-checkout", secret);
-    let token = branches::list(&repo.path).unwrap().token;
-    let id = repo.text(&["rev-parse", "HEAD"]);
-    let switch = || branches::checkout(&repo.path, "refs/heads/other", &id, &token);
+    let switch = || branches::checkout(&repo.path, "refs/heads/other");
     // The third line is the notice of Git: "Switched to branch 'other'".
-    let said = r"The post-checkout hook failed\nSwitched to 'other', but Git reported an error afterwards: …";
-    let said = format!(r#"Could not | "C:/repo" | "{said}" (lines of output left out: 3)"#);
-    assert_eq!(logged(switch).1, [said]);
+    let left_out = left_out("post-checkout").replace(": 2)", ": 3)");
+    assert_eq!(logged(switch).1, [left_out]);
 }
 
 /// Issue #129: the diff of a file comes from Git commands that run at the same time.
@@ -208,7 +205,6 @@ fn what_was_stopped_is_no_failure() {
         "it was cancelled",
         "libs/a: Cancelled. Nothing was changed",
         "libs/a: it is at the recorded commit, but not 'b' inside it: Cancelled",
-        "Cancelled. Nothing was deleted",
     ] {
         assert!(!told(stopped), "{stopped}");
     }
@@ -231,14 +227,7 @@ fn an_action_that_git_refuses_is_a_failure() {
     repo.git(&["checkout", "--quiet", "-"]);
     repo.commit_file("c.txt", "c\n", "main");
     repo.git(&["merge", "--quiet", "--no-commit", "other"]);
-    let finish = || {
-        let mut pending = None;
-        let action = Action::Continue;
-        let prepared = recovery::prepare(&repo.path, action, &mut pending).unwrap();
-        let token = prepared.token.unwrap_or_default();
-        let limit = action.timeout();
-        recovery::confirm(&repo.path, action, &token, None, &mut pending, limit)
-    };
+    let finish = || recovery::tests::act(&repo, Action::Continue);
     let lost = || Detail::NotPutBack {
         message: "a.txt: say \"hunter2\"".to_owned(),
     };

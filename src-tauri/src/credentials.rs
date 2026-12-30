@@ -29,8 +29,6 @@ use tauri::{AppHandle, Emitter};
 /// `port:token`, where and with what the process that Git starts asks.
 pub(crate) const ADDRESS: &str = "GITMIRO_ASKPASS";
 pub(crate) const PROGRAM: &str = "GITMIRO_PROGRAM";
-/// The credential helper, for the hook of a push too (`push_transport.rs`).
-pub(crate) const HELPER: &str = "GITMIRO_HELPER";
 /// Git also tells its helpers what to store: the shell alone answers then. The program is named by a variable, so no character
 /// of its path means anything to the shell.
 const CREDENTIAL_HELPER: &str =
@@ -295,8 +293,7 @@ impl Session {
         configure(command, &settings);
         command
             .env(ADDRESS, format!("{port}:{token}"))
-            .env(PROGRAM, &program)
-            .env(HELPER, CREDENTIAL_HELPER);
+            .env(PROGRAM, &program);
         Some(Self {
             listener,
             token,
