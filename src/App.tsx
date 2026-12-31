@@ -50,6 +50,7 @@ import {
   headMoved,
   headText,
   inputOf,
+  nameTaken,
   pullSource,
   pushBlocker,
   readAgain,
@@ -933,7 +934,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   }
 
   /** Runs a command once, then shows the repository as it is now, which it gives after a success. An error, said with `onError`,
-   * makes nobody wait: the repository is read again after it, since a part may be done. */
+   * makes nobody wait: the repository is read again after it, since a part may be done, and only then does this end. */
   async function run(mutation: Mutation, opener: HTMLElement | null, onError?: (error: string) => void) {
     const id = mutation.args.operationId as string | undefined;
     if (id && networkRef.current) return null;
@@ -955,7 +956,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         if (id) followNetwork(null);
       }
     });
-    if (failed) readAfterwards();
+    if (failed) await readAfterwards();
     return after;
   }
 
@@ -989,10 +990,10 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   }
 
   /** Reads everything again. What an action changes at that moment is left to finish first: the effect below then does it. */
-  function readAfterwards() {
+  async function readAfterwards() {
     if (!repository) return;
     if (changingStatusRef.current || committingRef.current || openingRef.current) refreshWaitsRef.current = true;
-    else void reloadRepository(repository.path);
+    else await reloadRepository(repository.path);
   }
 
   // What reached a server and ended, or a HEAD found moved, while an action ran: read everything again once that action is
@@ -1045,8 +1046,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     if (!repository) return;
     branchOpenerRef.current = opener;
     const input = { ...inputOf(settings), rebase };
-    if (!asks(action)) return void runAction(action, target, input);
     const { branch } = target;
+    if (action === "track" && branch && nameTaken(repository.branches, branch)) action = "create"; // under a name to type
+    if (!asks(action)) return void runAction(action, target, input);
     void openDialog({
       ...target,
       ...input,
@@ -1204,7 +1206,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // As in the original app: fetches every remote, then offers to delete the local branches whose remote branch is gone, unless
   // the user went to another tab meanwhile.
   async function prune(opener: HTMLElement) {
-    const summary = await run({ ...fetchEveryRemote(), done: "Nothing to prune" }, opener);
+    let failed = false;
+    const fetched = await run({ ...fetchEveryRemote(), done: "Nothing to prune" }, opener, (error) => {
+      failed = true;
+      setError(error);
+    });
+    // The error of a remote stays on the page: the others have told what is gone.
+    const summary = fetched ?? (failed ? repositoryRef.current : null);
     if (!summary?.branches.local.some(({ prunable }) => prunable)) return;
     setActivity("");
     if (shownRef.current && !document.querySelector("dialog[open]")) act("prune", { branch: null }, opener);

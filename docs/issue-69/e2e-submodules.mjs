@@ -196,7 +196,9 @@ async function changeGroup() {
   const folder = join(repo, "tool");
   write(folder, "tool.txt", "stashed\n"); git(folder, "stash", "push", "-q"); commit(folder, "Mine", { "mine.txt": "mine\n" }); write(folder, "new é.txt", "new\n"); await gainFocus();
   const before = state(repo);
-  await act("tool", "Delete"); await wait(`document.querySelector('${DIALOG} .discard-files')`);
+  await act("tool", "Delete");
+  check("while what it loses is read, nothing else starts", await ev("return document.getElementById('submodule-add').disabled"));
+  await wait(`document.querySelector('${DIALOG} .discard-files')`);
   const lost = flat(await text(DIALOG));
   check("what is nowhere else is named, and has to be confirmed", lost.includes("Lost for good: 1 changed or new file, 1 commit that no remote branch has, 1 stash. tool/new é.txt Type tool to delete it anyway.") && await ev(`return document.querySelector('${DIALOG} footer [type=submit]').disabled`), lost);
   await ev(`document.querySelector('${DIALOG} input').focus()`); await cdp("Input.insertText", { text: "tool" });

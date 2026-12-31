@@ -393,7 +393,7 @@ fn local(refname: &str) -> Result<&str, String> {
 }
 
 /// The name of the remote-tracking branch `refname`, never the HEAD of a remote, which only points to one.
-fn remote(refname: &str) -> Result<&str, String> {
+pub(crate) fn remote(refname: &str) -> Result<&str, String> {
     refname
         .strip_prefix("refs/remotes/")
         .filter(|name| !name.ends_with("/HEAD"))
@@ -410,8 +410,10 @@ pub(crate) fn check_leaving(root: &Path, target: &str) -> Result<(), String> {
     if current(root)?.is_some() {
         return Ok(());
     }
+    // Without what is not here yet, such as a commit of a submodule that is still to fetch.
+    let args = ["rev-list", "--ignore-missing", "--max-count=1", "HEAD"];
     let held = ["--not", target, "--branches", "--tags", "--remotes"];
-    let args = [&["rev-list", "--max-count=1", "HEAD"], &held[..]].concat();
+    let args = [&args[..], &held].concat();
     if git_text(root, &args)?.is_empty() {
         Ok(())
     } else {

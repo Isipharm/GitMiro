@@ -399,6 +399,19 @@ fn what_stands_in_place_of_a_submodule_stays() {
     assert_eq!(fs::read_dir(&outside.0).unwrap().count(), 0);
 }
 
+/// As `git submodule deinit` leaves it, on a detached HEAD: the parent has since recorded a commit that is not in it.
+#[test]
+fn a_repository_that_stayed_gets_the_commit_it_does_not_have() {
+    let fx = Fx::new();
+    let folder = fx.folder();
+    git_in(&folder, &["switch", "--quiet", "--detach"]);
+    fs::remove_dir_all(&folder).unwrap();
+    fx.lib.commit_file("a.txt", "three\n", "three");
+    record(&fx.parent, &fx.lib.text(&["rev-parse", "HEAD"]));
+    assert_eq!(update(&fx.parent), Ok(()));
+    assert!(head(&folder).starts_with("three HEAD, origin/main"));
+}
+
 #[test]
 fn goes_back_to_the_recorded_commit_unless_something_would_be_lost() {
     let fx = Fx::new();

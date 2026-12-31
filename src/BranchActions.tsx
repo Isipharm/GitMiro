@@ -7,7 +7,9 @@ import {
   type Lost,
   type Target,
   aheadBehindText,
+  isRemote,
   shortId,
+  trackingName,
   upstreamTargets,
 } from "./branches";
 import { showModal } from "./dialog";
@@ -109,6 +111,8 @@ export function BranchDialog({ prompt, head, branches, busy, progress, onChange,
             : commit ? <>“<NamedCommit commit={commit} />”</>
             : head.state !== "unborn" && <>HEAD{head.state === "attached" && <> (<code>{head.name}</code>)</>} at <Commit id={head.id} /></>}
             {" "}and becomes the current branch. The local changes stay.</p>}
+          {action === "create" && branch && isRemote(branch) && <p>It follows <code>{branch.name}</code>, under another name
+            than <code>{trackingName(branch)}</code>: that one clashes with a local branch.</p>}
           {action === "rename" && <p>Its upstream and its settings follow. The branch of its remote keeps its name.</p>}
           {action === "upstream" && branch && <>
             <p>Current upstream of <code>{branch.name}</code>: {upstreamText(branch)}.</p>

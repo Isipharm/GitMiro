@@ -16,6 +16,7 @@ import {
   headText,
   inputOf,
   labelOf,
+  nameTaken,
   pullSource,
   pushBlocker,
   readTarget,
@@ -160,11 +161,25 @@ test("a switch goes to the branch shown, and a remote one to the local branch th
   assert.equal(to(follower("a"), follower("feature/x")), "refs/heads/feature/x");
 });
 
+test("a remote branch whose name clashes with a local one that does not follow it needs another name", () => {
+  const taken = (remote, ...local) => nameTaken({ ...branches, local }, remote);
+  const follower = local("mine", { upstream: upstream("origin/feature/x") });
+  assert.deepEqual(["feature/x", "Feature/X", "feature", "feature/x/y"].filter((name) => !taken(originFeature, topic, local(name))), []);
+  assert.deepEqual(["feature/xy", "feat", "x"].filter((name) => taken(originFeature, local(name))), []);
+  assert.equal(taken(originFeature, local("feature/x"), follower), false, "it goes to the one that follows it");
+  assert.deepEqual(mutationOf("create", { branch: remote("fork/main", { id: B }) }, { name: "theirs" }), {
+    command: "create_tracking_branch",
+    args: { refname: "refs/remotes/fork/main", name: "theirs" },
+    running: "Creating theirs from fork/main…",
+    done: "Created theirs, tracking fork/main, and switched to it",
+  });
+});
+
 test("create starts from HEAD, a branch or a commit, never from an unborn HEAD", () => {
   const start = (target, head) => mutationOf("create", target, { name: "new" }, head).args;
   assert.deepEqual(start({}), { name: "new", startId: A });
   assert.equal(start({}, detached).startId, B);
-  assert.equal(start({ branch: originFeature }).startId, C);
+  assert.equal(start({ branch: topic }).startId, B);
   assert.equal(start({ commit: { id: C, subject: "Topic", parents: [A] } }).startId, C);
   assert.match(actionBlocker("create", null, unborn), /no commit yet/);
   assert.throws(() => start({}, unborn), /no commit yet/);

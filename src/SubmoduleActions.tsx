@@ -130,13 +130,15 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
   /** At once, unless something is lost with it: its dialog asks first. */
   async function askRemoval(submodule: Submodule) {
     setFailures([]);
+    onNetwork(true); // what is read here must still be true when it is deleted
     try {
       const losses = await invoke<Losses>("submodule_losses", { path, submodule: submodule.path_bytes });
-      if (lossesText(losses)) openDialog({ submodule, losses });
-      else remove(submodule, losses);
+      if (!lossesText(losses)) return remove(submodule, losses);
+      openDialog({ submodule, losses });
     } catch (error) {
       setFailures([String(error)]);
     }
+    onNetwork(false);
   }
 
   function closeDialog() {

@@ -366,7 +366,9 @@ fn download(
     let repository = git_path(root, "modules")?.join(name);
     let known = repository.exists();
     if known {
-        // Its folder was emptied, but its repository stayed: Git takes it back, and moves its HEAD.
+        // Its folder was emptied, but its repository stayed: Git takes it back, and moves its HEAD. It reads nothing there
+        // while the folder is missing.
+        let _ = fs::create_dir_all(&folder);
         branches::check_leaving(&repository, commit).map_err(|error| {
             format!(
                 "its repository is still in {}: {error}",

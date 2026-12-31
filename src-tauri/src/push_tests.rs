@@ -102,6 +102,18 @@ fn refs(repository: &Path) -> String {
     String::from_utf8(git_in(repository, &args).stdout).unwrap()
 }
 
+/// Whatever is pushed to it.
+fn refuses(repository: &Path) {
+    let hook = repository.join("hooks/pre-receive");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\necho branch is closed >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
 fn run<T>(action: impl FnOnce(&Context) -> T) -> T {
     let context = Context {
         git: git_without_credential_helpers,
@@ -184,16 +196,70 @@ fn a_branch_is_pushed_to_another_one_than_its_own() {
     );
     assert_eq!(fx.id("origin/feature/x"), fx.id("main"));
     assert_eq!(fx.follows(), None);
-    for unknown in [
-        "refs/remotes/gone/x",
-        "refs/remotes/origin/main:refs/heads/x",
-        "refs/remotes/origin/*",
-        "refs/heads/main",
-        "--mirror",
+    for (unknown, expected) in [
+        ("refs/remotes/gone/x", "0 remotes fetch 'gone/x'"),
+        (
+            "refs/remotes/origin/main:refs/heads/x",
+            "0 remotes fetch 'origin/main:",
+        ),
+        ("refs/remotes/origin/*", "0 remotes fetch 'origin/*'"),
+        ("refs/remotes/origin/HEAD", "Choose a remote-tracking"),
+        ("refs/heads/main", "Choose a remote-tracking"),
+        ("--mirror", "Choose a remote-tracking"),
     ] {
         let error = fx.refusal(|| fx.with(Some(unknown), false, Force::No));
-        assert!(error.starts_with("0 remotes fetch '"), "{error}");
+        assert!(error.starts_with(expected), "{error}");
     }
+}
+
+/// Git goes to each address of a remote in turn: the first may take what the next one refuses.
+#[test]
+fn a_remote_with_two_addresses_has_it_once_both_took_it() {
+    let fx = Fx::new();
+    let base = fx.id("main");
+    let mirror = fx.dir.0.join("mirror.git");
+    let urls = [&fx.server, &mirror].map(|path| path.to_str().unwrap());
+    fx.ours.git(&["clone", "--quiet", "--bare", ".", urls[1]]);
+    for url in urls {
+        let add = ["remote", "set-url", "--add", "--push", "origin", url];
+        fx.ours.git(&add);
+    }
+    fx.ours
+        .git(&["push", "--quiet", "origin", "main:refs/heads/x"]);
+    fx.ours.git(&["tag", "v1"]);
+    fx.ours.commit_file("f.txt", "2\n", "next");
+    fx.ours.git(&["push", "--quiet", urls[0], "main"]); // the second does not have it yet
+    assert_eq!(
+        fx.with(None, true, Force::No),
+        Ok("Pushed 'main' to 'origin/main', with 1 tag".to_owned())
+    );
+    assert_eq!(refs(&mirror), fx.there());
+
+    refuses(&mirror);
+    fx.ours.git(&["tag", "v2"]);
+    fx.ours.commit_file("f.txt", "3\n", "last");
+    let push_tag = |to: &Context| tag(&fx.ours.path, "refs/tags/v2", "origin", to);
+    let delete_x = |to: &Context| delete(&fx.ours.path, "refs/remotes/origin/x", &base, to);
+    for result in [
+        fx.push(),
+        run(push_tag),
+        run(delete_x).map(|()| String::new()),
+    ] {
+        let error = result.unwrap_err();
+        assert!(
+            error.starts_with("Not every address of 'origin' took it: ")
+                && error.contains("mirror.git"),
+            "{error}"
+        );
+    }
+    let last = fx.id("main");
+    assert_eq!(
+        fx.there(),
+        format!(
+            "refs/heads/main {last}\nrefs/tags/v1 {base}\nrefs/tags/v2 {}\n",
+            fx.id("v2")
+        )
+    );
 }
 
 #[test]
@@ -302,7 +368,7 @@ fn a_remote_branch_is_deleted_as_it_was_shown() {
     let error = refusal(refname, &base);
     assert!(error.contains("no longer has it as shown"), "{error}");
     let error = refusal("refs/heads/x", &base);
-    assert!(error.starts_with("0 remotes fetch 'x'"), "{error}");
+    assert!(error.starts_with("Choose a remote-tracking"), "{error}");
     refusal(refname, "main");
 
     fx.ours.git(&["fetch", "--quiet", "origin"]);
@@ -358,14 +424,7 @@ fn a_hook_or_the_server_may_refuse_it() {
         "{error}"
     );
     hook(&fx.ours, "pre-push", "#!/bin/sh\nexit 0\n");
-    let receive = fx.server.join("hooks/pre-receive");
-    fs::create_dir_all(receive.parent().unwrap()).unwrap();
-    fs::write(&receive, "#!/bin/sh\necho branch is closed >&2\nexit 1\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&receive, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    refuses(&fx.server);
     let error = fx.refusal(|| fx.push());
     assert!(
         error.starts_with("'origin/main' was refused: [remote rejected]")

@@ -51,6 +51,12 @@ async function remoteGroup() {
   await chooseOn(branch("origin/main"), "Checkout branch");
   check("or in the local branch that already follows it", await said("Switched to main") && on(repo) === "main", on(repo));
   check("no window asked for anything", await windows() === 0);
+
+  git(repo, "push", "-q", "origin", "main:taken"); git(repo, "branch", "Taken"); await open(repo);
+  await chooseOn(branch("origin/taken"), "Checkout branch");
+  check("a name that clashes with a local branch asks for another one", await focusOn("branch-name") && /It follows origin\/taken, under another name than taken/.test(flat(await text(DIALOG))) && await windows() === 1, flat(await text(DIALOG))); await shot("name-taken");
+  await type("branch-name", "theirs"); await enter();
+  check("which follows it too", await said("Created theirs, tracking origin/taken, and switched to it") && on(repo) === "theirs" && upstream(repo, "theirs") === "origin/taken", `${await text(".activity")} / ${await alerted()}`);
 }
 
 async function pushGroup() {
@@ -101,6 +107,12 @@ async function pruneGroup() {
   await click(`[...document.querySelectorAll('${DIALOG} .prune-list input')][0]`);
   await click(button(DIALOG, "Prune 1 branch")); await closed();
   check("only those left ticked are deleted", await said("Deleted old") && git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads") === "kept\nlocal\nmain", git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads"));
+
+  git(repo, "push", "-q", "-u", "origin", "local"); git(bare, "branch", "-D", "local"); git(repo, "remote", "add", "away", join(repo, "..", "away.git")); await open(repo);
+  await click(tool("Prune"));
+  check("a remote that fails says why, and the others still tell what is gone", await wait(`/kept/.test(document.querySelector('${DIALOG} .prune-list')?.innerText)&&/local/.test(document.querySelector('${DIALOG} .prune-list').innerText)`) && /^Could not fetch 'away': /.test(await errorLine()), `${await text(DIALOG)} / ${await errorLine()}`);
+  await click(button(DIALOG, "Prune 2 branches")); await closed();
+  check("they are deleted, and the error goes", await said("Deleted 2 branches") && git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads") === "main" && await errorLine() === "", `${await text(".activity")} / ${await errorLine()}`);
 }
 
 async function networkGroup() {

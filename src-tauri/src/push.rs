@@ -159,6 +159,7 @@ pub(crate) fn delete(
 
 /// The remote, and its branch, that the remote-tracking branch `refname` follows.
 fn source(state: &State, refname: &str) -> Result<(String, String), String> {
+    let name = branches::remote(refname)?;
     let mut sources = remotes::sources(state, refname);
     // No branch has these in its name, and they would make another refspec of it.
     sources.retain(|(_, branch)| !branch.contains([':', '*']));
@@ -166,9 +167,8 @@ fn source(state: &State, refname: &str) -> Result<(String, String), String> {
         return Ok(sources.remove(0));
     }
     Err(format!(
-        "{} remotes fetch '{}': only one can tell which branch it follows. Nothing was changed",
-        sources.len(),
-        branches::short_name(refname)
+        "{} remotes fetch '{name}': only one can tell which branch it follows. Nothing was changed",
+        sources.len()
     ))
 }
 
@@ -220,7 +220,12 @@ fn send(
     let secrets = remotes::secrets(state, &[]);
     let redact = |text: &str| remotes::redact_text(text, &secrets);
     // Never the URL or the path that a setting may hold in its place.
-    remotes::find(state, remote).map_err(|error| redact(&error))?;
+    let (_, known) = remotes::find(state, remote).map_err(|error| redact(&error))?;
+    let addresses = if known.push_urls.is_empty() {
+        &known.urls
+    } else {
+        &known.push_urls
+    };
     let output = context.run(root, |command| {
         command
             .args([
@@ -251,7 +256,7 @@ fn send(
         let summary = row.next()?.to_owned();
         Some(Row { flag, to, summary })
     };
-    let rows: Vec<_> = text.lines().filter_map(row).collect();
+    let mut rows: Vec<_> = text.lines().filter_map(row).collect();
     // It says nothing of the refs when it did not come to them: the hook refused, or there is no such ref here.
     let said = stderr_text(&output);
     let hook = output.status.code() == Some(1)
@@ -264,6 +269,14 @@ fn send(
     } else {
         redact(&network_error(&output, "push"))
     };
+    if addresses.len() > 1 {
+        // Git goes to each one in turn, and gives a row of its own for each.
+        if !output.status.success() {
+            return Err(format!("Not every address of '{remote}' took it: {error}"));
+        }
+        rows.sort_by_key(|row| (row.to.clone(), row.flag == "="));
+        rows.dedup_by(|next, kept| next.to == kept.to);
+    }
     Ok(Sent { rows, error })
 }
 

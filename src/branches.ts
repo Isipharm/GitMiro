@@ -71,7 +71,7 @@ export const asks = (action: BranchAction): action is AskedAction => ASKED.inclu
 export const labelOf = (action: BranchAction) => `${ACTION_LABELS[action]}${asks(action) ? "…" : ""}`;
 
 export const shortId = (id: string) => id.slice(0, 7);
-const isRemote = (branch: Branch) => branch.refname.startsWith("refs/remotes/");
+export const isRemote = (branch: Branch) => branch.refname.startsWith("refs/remotes/");
 
 export function headText(head: Head) {
   if (head.state === "attached") return `On ${head.name} at ${shortId(head.id)}`;
@@ -194,6 +194,20 @@ export function trackingName(remote: Branch) {
   return remote.name.slice(remote.name.indexOf("/") + 1);
 }
 
+/** The local branch that already follows the remote-tracking branch `remote`, if any, that of the same name first. */
+function follower({ local }: Branches, remote: Branch): Branch | undefined {
+  const following = local.filter(({ upstream }) => upstream?.refname === remote.refname);
+  return following.find(({ name }) => name === trackingName(remote)) ?? following[0];
+}
+
+/** Whether checking out `remote` needs another name than its own, which clashes with a local branch that does not follow it: the
+ * same one, in any case, or a folder of the other, as Rust tells it. */
+export function nameTaken(branches: Branches, remote: Branch) {
+  const own = `${trackingName(remote)}/`.toLowerCase();
+  const others = branches.local.map(({ name }) => `${name}/`.toLowerCase());
+  return !follower(branches, remote) && others.some((other) => other.startsWith(own) || own.startsWith(other));
+}
+
 /** What a dialog says that the page does not know: what is lost with a reset or with a remote branch, the commits that an
  * interactive rebase makes again. Null when it is nothing. */
 export function readTarget(invoke: Invoke, path: string, action: BranchAction, { branch, commit }: Target): Promise<{ lost?: Lost; steps?: Step[] }> | null {
@@ -220,6 +234,14 @@ export const inputOf = ({ fast_forward_merge: fastForward, pull_with_rebase: reb
 export function branchMutation(action: BranchAction, { head, branches, branch, commit, lost }: Target & { head: Head; branches: Branches }, input: BranchInput): Mutation {
   const current = head.state === "attached" ? head.name : "HEAD";
   const { autostash } = input;
+  if (action === "create" && branch && isRemote(branch)) {
+    return {
+      command: "create_tracking_branch",
+      args: { refname: branch.refname, name: input.name },
+      running: `Creating ${input.name} from ${branch.name}…`,
+      done: `Created ${input.name}, tracking ${branch.name}, and switched to it`,
+    };
+  }
   if (action === "create") {
     const startId = branch?.id ?? commit?.id ?? (head.state === "unborn" ? null : head.id);
     if (!startId) throw "HEAD has no commit yet. Nothing was changed.";
@@ -264,16 +286,9 @@ export function branchMutation(action: BranchAction, { head, branches, branch, c
     case "checkout":
       return { command: "checkout_branch", args: { refname }, running: `Switching to ${name}…`, done: `${branch.current ? "Already on" : "Switched to"} ${name}` };
     case "track": {
-      // The local branch that already follows it, if any, that of the same name first.
-      const following = branches.local.filter(({ upstream }) => upstream?.refname === refname);
-      const local = following.find(({ name }) => name === trackingName(branch)) ?? following[0];
-      if (local) return branchMutation("checkout", { head, branches, branch: local }, input);
-      return {
-        command: "create_tracking_branch",
-        args: { refname, name: trackingName(branch) },
-        running: `Creating ${trackingName(branch)} from ${name}…`,
-        done: `Created ${trackingName(branch)}, tracking ${name}, and switched to it`,
-      };
+      const local = follower(branches, branch);
+      return local ? branchMutation("checkout", { head, branches, branch: local }, input)
+        : branchMutation("create", { head, branches, branch }, { ...input, name: trackingName(branch) });
     }
     case "pull":
       return {
