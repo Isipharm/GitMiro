@@ -6,7 +6,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, alerted, app, branch, button, cdp, check, choose, clickOn as click, closed, commit, create, env, escape, ev, gainFocus, git, head, id, ipc, keeps, key, listing, main, openMenu, openMore, openRepository, run, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, alerted, app, branch, button, cdp, check, choose, clickOn as click, closed, commit, create, env, escape, ev, gainFocus, git, head, id, ipc, keeps, key, listing, main, openMenu, openMore, openRepository, run, said, shot, sleep, target, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
 // One file for each Git process that the app starts, and none for those of this script.
 const traces = join(work, "traces");
@@ -312,6 +312,10 @@ async function viewsGroup() {
   await openMenu(named("View diff for long.txt")); await choose("Blame file"); await wait(blamed("line 3")); await calm();
   await scrollTo(VIEW, 6000); await wait(blamed("line 330"));
   await ev(`[...document.querySelectorAll('${VIEW} .blame-commit')].find((commit)=>commit.closest('.blame-block').querySelector('.diff-text').textContent==='line 336').focus({preventScroll:true})`);
+  // The file is changed in an editor, whose window is then the active one (issue #137).
+  const editor = spawn(target.exe, [], { env: { ...env, WEBVIEW2_USER_DATA_FOLDER: join(work, "editor") }, stdio: "ignore" }); editor.unref();
+  process.prependOnceListener("exit", () => spawnSync("taskkill", ["/T", "/F", "/PID", String(editor.pid)]));
+  const behind = await wait("!document.hasFocus()", 15000);
   // The page notes whenever it shows no line.
   await ev(`window.flashes=0;new MutationObserver(()=>{if(!document.querySelector('${VIEW} .diff-line'))window.flashes++}).observe(document.querySelector('.blame-view'),{childList:true,subtree:true})`);
   let before = [await line(), await ev(`return ${FOCUSED}`)], from = ipc.length;
@@ -322,7 +326,7 @@ async function viewsGroup() {
   await scrollTo(VIEW, 0);
   check("a file edited again, whose status stays the same: its blame follows", await wait(blamed("new line 3")), asked(from));
   check("the lines in sight stay where they are", after[0][0] === before[0][0] && Math.abs(after[0][1] - before[0][1]) < 2, `${before[0]} / ${after[0]}`);
-  check("so does the focus", after[1] === before[1], `${before[1]} / ${after[1]}`);
+  check("so does the focus, behind another window", after[1] === before[1], `${before[1]} / ${after[1]}${behind ? "" : ", no other window came to the front"}`);
   check("the blame never went away", await ev("return window.flashes") === 0, await ev("return window.flashes"));
   await click(id("blame-close"));
 
