@@ -3,8 +3,9 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
-/** In milliseconds. The original app waits 300: it does by itself what takes several Git processes here. */
-const SOON = 1000;
+/** In milliseconds: many actions take about one second here, and the controls would only flash. The words come after one second
+ * (`.activity`), where the original app waits 0.3: it does by itself what takes several Git processes here. */
+const SOON = 2000;
 
 export const isBlocked = (control: Element) => control.matches(":disabled, [aria-disabled='true']");
 

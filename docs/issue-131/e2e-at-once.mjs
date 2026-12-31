@@ -122,11 +122,12 @@ async function waiting() {
   const frames = await film();
   check("nothing shows of it for a second", frames.every(({ value, at }) => value === frames[0].value || at > 950 || /^\d+ {2}Commit/.test(value)), JSON.stringify(frames));
 
-  hook(repo, "sleep 2");
+  hook(repo, "sleep 3");
   await change("b.txt"); await type("commit-message", "Long"); await wait(`!${COMMIT}.disabled`);
   await clicks([COMMIT], "0"); await sleep(300);
   check("nor of a longer one at first", await ev(`return !${COMMIT}.disabled&&!${NEW_BRANCH}.disabled&&getComputedStyle(document.querySelector('.activity .running')).opacity==='0'`));
-  check("then it does", await wait(`${COMMIT}.disabled&&${COMMIT}.innerText==='Committing…'&&${NEW_BRANCH}.disabled&&getComputedStyle(document.querySelector('.activity .running')).opacity==='1'`, 2500), await ev(`return ${LOOK}`));
+  check("then the page says it, and still disables nothing", await wait(`getComputedStyle(document.querySelector('.activity .running')).opacity==='1'&&!${COMMIT}.disabled&&!${NEW_BRANCH}.disabled`, 1500), await ev(`return ${LOOK}`));
+  check("then it does", await wait(`${COMMIT}.disabled&&${COMMIT}.innerText==='Committing…'&&${NEW_BRANCH}.disabled`, 2500), await ev(`return ${LOOK}`));
   await type("commit-message", "The next one");
   await wait("document.querySelector('.commit-list .commit-subject').textContent==='Long'");
   check("the message of the next one can be typed meanwhile", await ev("return document.getElementById('commit-message').value") === "The next one");
@@ -190,7 +191,7 @@ async function dialogs() {
   await clicks([button(DIALOG, "Create")], OPEN);
   check("it comes back with the error and what was typed", await wait(`document.querySelector('${DIALOG} [role=alert]')`) && await ev("return document.getElementById('branch-name').value") === "taken" && await focusOn("branch-name"), await alerted());
   await escape();
-  // The answer of Git comes just as the page has shown that it runs, a second after the click: what that disabled still is.
+  // The answer of Git comes just as the page has shown that it runs, a while after the click: what that disabled still is.
   await ev(`const real=window.fetch,opener=${NEW_BRANCH};window.fetch=async(url,options)=>{const answer=await real(url,options);if(!/create_branch$/.test(String(url)))return answer;
     const body=await answer.text();window.fetch=real;if(!opener.disabled)await new Promise((go)=>new MutationObserver(go).observe(opener,{attributes:true}));
     return {headers:answer.headers,json:async()=>JSON.parse(body)}}`);
