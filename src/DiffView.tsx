@@ -281,7 +281,7 @@ const UnchangedLines = memo(function UnchangedLines({ hunk, path, split, shown }
 function keepInPlace(view: HTMLElement | null, update: () => void) {
   const { top = 0, bottom = 0 } = view?.getBoundingClientRect() ?? {};
   const hunks = [...(view?.querySelectorAll(".diff-hunk") ?? [])].filter((hunk) => hunk.getBoundingClientRect().bottom > top);
-  const hunk = hunks.find((hunk) => hunk.matches(":focus-within") && hunk.getBoundingClientRect().top < bottom) ?? hunks[0];
+  const hunk = hunks.find((hunk) => hunk.contains(document.activeElement) && hunk.getBoundingClientRect().top < bottom) ?? hunks[0];
   const before = hunk?.getBoundingClientRect().top ?? 0;
   flushSync(update);
   if (hunk) view!.scrollTop += hunk.getBoundingClientRect().top - (before < bottom ? before : top);

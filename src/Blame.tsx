@@ -86,7 +86,8 @@ export function BlameView({ repository, path, pathBytes, commitId, head, status,
   function follow(blame: Blame) {
     const list = view.current!, { scrollTop } = list, moved = linesMoved(shown?.blame, blame);
     const top = Math.floor(scrollTop / LINE_HEIGHT);
-    const focused = list.querySelector(".blame-block:focus-within .diff-number")?.textContent;
+    // Not `:focus-within`: it matches nothing while the window is not the active one, as when the file is changed in an editor.
+    const focused = [...list.querySelectorAll(".blame-block")].find((block) => block.contains(document.activeElement))?.querySelector(".diff-number")?.textContent;
     flushSync(() => setShown({ blame, head }));
     list.scrollTop = scrollTop + (moved(top) - top) * LINE_HEIGHT;
     if (!focused) return;
