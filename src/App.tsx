@@ -450,7 +450,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   repositoryRef.current = repository;
   soughtRef.current = sought;
   fileDiffRef.current = fileDiff;
-  stopOpeningRef.current = diffLoading ? backToHistory : commitFileRead.wait ? () => setCommitFile(null) : commitRead.wait ? closeCommit : null;
+  stopOpeningRef.current = diffLoading ? backToHistory : commitFileRead.wait ? () => setCommitFile(null) : commitRead.wait ? () => {
+    const search = document.getElementById("history-search-close"); // it goes first, as once the commit shows
+    if (search?.checkVisibility()) search.click();
+    else closeCommit();
+  } : null;
 
   // Only when a repository is opened: status refreshes replace `repository` and must not move the focus.
   useEffect(() => {
