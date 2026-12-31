@@ -190,6 +190,12 @@ async function dialogs() {
   await clicks([button(DIALOG, "Create")], OPEN);
   check("it comes back with the error and what was typed", await wait(`document.querySelector('${DIALOG} [role=alert]')`) && await ev("return document.getElementById('branch-name').value") === "taken" && await focusOn("branch-name"), await alerted());
   await escape();
+  // The answer of Git comes just as the page has shown that it runs, a second after the click: what that disabled still is.
+  await ev(`const real=window.fetch,opener=${NEW_BRANCH};window.fetch=async(url,options)=>{const answer=await real(url,options);if(!/create_branch$/.test(String(url)))return answer;
+    const body=await answer.text();window.fetch=real;if(!opener.disabled)await new Promise((go)=>new MutationObserver(go).observe(opener,{attributes:true}));
+    return {headers:answer.headers,json:async()=>JSON.parse(body)}}`);
+  await clickOn(NEW_BRANCH); await wait("document.getElementById('branch-name')"); await type("branch-name", "second"); await clicks([button(DIALOG, "Create")], OPEN);
+  check("the focus comes back to the button, even when it ends as it was to show", await said("Created second and switched to it") && await wait(`document.activeElement===${NEW_BRANCH}`, 3000), await ev("return document.activeElement.outerHTML.slice(0,120)"));
 
   await chooseOn(subject, "New tag…"); await wait("document.getElementById('tag-name')"); await type("tag-name", "v1"); await type("tag-message", "Why");
   check("so does that of a tag", await clicks([button(DIALOG, "Create")], OPEN) === false);

@@ -74,7 +74,7 @@ async function pruneGroup() {
   check("each can be left out", one === "1 of 2 selected Cancel Prune 1 branch" && none && await ev(`return !document.querySelector('${DIALOG} footer [type=submit]').disabled`), one);
   await confirm(); await closed();
   check("those selected are deleted, even not merged, the others stay", await said("Deleted squashed") && locals(repo) === "dev,kept,main,merged" && await wait(`!${branch("squashed")}`), locals(repo));
-  check("the focus is back in the page", await focusOn("Prune"));
+  check("the focus is back in the page", await focusOn("Prune"), await ev("return document.activeElement.outerHTML.slice(0,120)"));
 
   await prune(); git(repo, "switch", "-q", "merged"); commit(repo, "Later", { "later.txt": "1\n" }); git(repo, "switch", "-q", "main"); await confirm();
   const stale = await refusal();

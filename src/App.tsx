@@ -304,7 +304,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     failure: string | null;
     before: { status: RepositoryStatus; selection: FileSelection | null };
   } | null>(null);
-  const runs = () => openingRef.current || changingStatusRef.current || committingRef.current || !!stagingRef.current;
+  const runsAlone = () => openingRef.current || changingStatusRef.current || committingRef.current;
+  const ranAlone = runsAlone(); // when this was rendered
+  const runs = () => runsAlone() || !!stagingRef.current;
   const { shows, ends, began, ended, turn } = useRunning(runs, shown);
   const opening = shows && openingRef.current;
   const changingStatus = shows && changingStatusRef.current;
@@ -570,8 +572,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // where that action asked (the message box if that control is gone), unless the user has moved it meanwhile.
   useEffect(() => {
     const target = focusTargetRef.current;
-    // What is being read has not rendered the controls the target may name yet.
-    if (!target || !shown || openingRef.current || committingRef.current || changingStatusRef.current || cloning || diffWaited || commitRead.wait) return;
+    // What is being read has not rendered the controls the target may name yet, and what has just ended has not enabled them.
+    if (!target || !shown || ranAlone || runsAlone() || cloning || diffWaited || commitRead.wait) return;
     // A control disabled or hidden in this very render still holds the focus until Chromium's next frame: it counts as lost.
     const active = document.activeElement;
     const kept = active && active !== document.body && !active.matches(":disabled") && active.checkVisibility();

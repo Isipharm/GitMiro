@@ -66,6 +66,7 @@ export function useRunning(runs: () => boolean, shown: boolean) {
     /** `done`: as it was asked for. After anything else, which the user reads first, nothing goes on by itself. */
     ended(done: boolean) {
       window.clearTimeout(timer.current);
+      started.current = null; // a shortcut may start the next one: a click on this control is then to be done
       if (!done) answer(false);
       setShows(false);
       countEnd();

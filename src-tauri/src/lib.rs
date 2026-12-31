@@ -2743,16 +2743,17 @@ impl AppState {
 
     /// Opens the repository of `path`. One that is open already stays as it is, with what waits for a confirmation there.
     fn read(&self, path: &str) -> Result<RepositorySummary, String> {
-        // It is the root of the repository most of the time, as Git named it before: both are read at the same time.
+        // It is the root of the repository most of the time, as Git named it before: both are then read at the same time.
+        let folder = Path::new(path);
+        let is_root = folder.join(".git").exists();
         let (root, summary) = log::both(
-            || repository_root(Path::new(path)),
-            || repository_summary(Path::new(path)),
+            || repository_root(folder),
+            || is_root.then(|| repository_summary(folder)),
         );
         let root = root?;
-        let summary = if root == path {
-            summary?
-        } else {
-            repository_summary(Path::new(&root))?
+        let summary = match summary {
+            Some(summary) if root == path => summary?,
+            _ => repository_summary(Path::new(&root))?,
         };
         let mut open = self.open();
         open.entry(summary.path.clone()).or_insert_with_key(|root| {
@@ -5813,6 +5814,7 @@ mod regression_tests {
         let state = AppState::default();
         assert!(state.repository(first).is_err(), "nothing is open yet");
         assert!(state.repository("Z:/does/not/exist").is_err());
+        assert!(state.read("Z:/does/not/exist").is_err());
 
         let root = state.read(first).unwrap().path;
         let opened = state.repository(first).unwrap();
