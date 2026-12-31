@@ -114,7 +114,7 @@ async function messagesGroup() {
   write(repo, ".git/hooks/pre-commit", "#!/bin/sh\nsleep 3\n");
   await type("commit-message", "Slow"); await click(button(".commit-composer", "Commit"));
   const running = await ev(`const {animationDelay,animationName}=getComputedStyle(${NOTICE});return [${NOTICE}.innerText,animationName,animationDelay].join()`);
-  check("what runs shows after a moment, not at once", running === "Committing…,appear,0.3s", running);
+  check("what runs shows after a moment, not at once", running === "Committing…,appear,1s", running);
   check("then until it ends", await wait(drawn, 1500) && (await sleep(1200), await ev(`return ${drawn}&&${whole}`)) && await said("Committing…"));
   await shot("running");
   check("its end is seen in the history, and said", await wait(`/^Committed [0-9a-f]{7} on topic$/.test(${NOTICE}.innerText)&&${over}`, 15000), await text(".activity"));

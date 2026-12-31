@@ -20,6 +20,8 @@ const chosen = (list, path) => wait(`${file(list, path)}?.getAttribute('aria-pre
 const chip = (name) => `[...document.querySelectorAll('.commit-list [data-reference]')].find((e)=>e.querySelector('.ref-name').textContent===${JSON.stringify(name)})`;
 const row = (subject) => `[...document.querySelectorAll('.commit-list .commit-subject')].find((e)=>e.textContent===${JSON.stringify(subject)})`;
 const pressed = (expression) => ev(`return ${expression}.getAttribute('aria-pressed')`);
+/** The lists show it before Git has done it (issue #131). */
+const done = async (repo, expected) => { for (let i = 0; i < 50 && state(repo) !== expected; i++) await sleep(100); return state(repo) === expected; };
 /** Nothing asks, nor has moved. */
 const quiet = async (repo, name) => { await sleep(500); return !await has(DIALOG) && git(repo, "branch", "--show-current") === name; };
 
@@ -28,10 +30,10 @@ async function files() {
   write(repo, "a.txt", "2\n"); write(repo, "b.txt", "2\n");
   await openRepository(repo);
   await doubleClick(file(UNSTAGED, "a.txt"));
-  check("a double click stages the file", await wait(`${listing(STAGED)}==='Modified a.txt'`) && state(repo) === "M  a.txt, M b.txt", state(repo));
+  check("a double click stages the file", await wait(`${listing(STAGED)}==='Modified a.txt'`) && await done(repo, "M  a.txt, M b.txt"), state(repo));
   check("its diff follows it", await chosen(STAGED, "a.txt"));
   await doubleClick(file(STAGED, "a.txt"));
-  check("another one there unstages it", await wait(`${listing(STAGED)}===''`) && state(repo) === " M a.txt, M b.txt", state(repo));
+  check("another one there unstages it", await wait(`${listing(STAGED)}===''`) && await done(repo, " M a.txt, M b.txt"), state(repo));
   check("its diff follows it back", await chosen(UNSTAGED, "a.txt"));
   await doubleClick(file(UNSTAGED, "b.txt"), CTRL); await sleep(500);
   check("with Ctrl, which chooses several files, nothing moves", state(repo) === " M a.txt, M b.txt" && await listed(STAGED) === "", state(repo));
@@ -101,19 +103,24 @@ async function selection() {
   await click("document.getElementById('diff-back')"); await wait(chip("v1"));
   const at = await ev(`const r=${chip("v1")}.getBoundingClientRect();return {x:r.left+12,y:r.top+r.height/2}`);
   const mouse = (type, more) => cdp("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1, ...more });
-  const look = (part, value) => `getComputedStyle(${chip("v1")},'::${part}').${value}`;
-  const waves = `return ${chip("v1")}.getAnimations({subtree:true}).filter(({effect,transitionProperty})=>effect.pseudoElement==='::before'&&transitionProperty==='scale').length`;
-  check("a name is not lit without the mouse", await ev(`return ${look("after", "opacity")}`) === "0");
+  const light = `getComputedStyle(${chip("v1")},'::after').opacity`;
+  check("a name is not lit without the mouse", await ev(`return ${light}`) === "0");
   await mouse("mouseMoved", { button: "none" });
-  check("it lights up under it", await wait(`${look("after", "opacity")}==='1'`));
-  await mouse("mousePressed");
-  check("a click starts a wave where the mouse is", await ev(`return ${look("before", "opacity")}`) === "0.2" && Math.abs(parseFloat(await ev(`return ${look("before", "left")}`)) - 12) < 1.5, await ev(`return ${look("before", "left")}`));
-  await mouse("mouseReleased");
-  check("it goes through the name once released", await ev(waves) === 1);
-  check("then nothing is left of it", await wait(`${look("before", "opacity")}==='0'`));
+  check("it lights up under it", await wait(`${light}==='1'`));
+  /** The wave of a press on it: how far it is, frame after frame, and where it starts. */
+  const wave = (element) => ev(`const e=${element},r=e.getBoundingClientRect(),place=e.matches('.commit-target-button')?e.closest('li'):e,far=[];
+    e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,clientX:r.left+12,clientY:r.top+4}));let from='';
+    for(let i=0;i<60&&place.getAnimations().some((animation)=>!('transitionProperty' in animation));i++){const {backgroundImage}=getComputedStyle(place);far.push(parseFloat(getComputedStyle(place).getPropertyValue('--wave')));from=backgroundImage.match(/circle at ([\\d.]+)px/)?.[1]??from;await new Promise(requestAnimationFrame)}
+    return {far,from:parseFloat(from),left:getComputedStyle(place).backgroundImage}`);
+  const goes = ({ far, left }) => far.length > 3 && far.every((now, at) => !at || now >= far[at - 1]) && far.at(-1) > 90 && !left.includes("radial");
+  const pressed = await wave(chip("v1"));
+  check("a wave goes through what is pressed, from the mouse", goes(pressed) && Math.abs(pressed.from - 12) < 1.5, JSON.stringify(pressed));
+  check("through a button too", goes(await wave("document.querySelector('.tool button:not(:disabled)')??document.getElementById('open-settings')")));
+  const other = `[...document.querySelectorAll('.commit-list li:not([aria-current]) .commit-subject')][0]`;
+  check("and through the row of a commit", goes(await wave(other)));
+  check("not through what is disabled", (await wave("document.getElementById('commit-button')")).far.length === 0);
   await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-  await mouse("mousePressed"); await mouse("mouseReleased");
-  check("no wave when the system asks for less motion", await ev(waves) === 0 && await ev(`return ${look("before", "content")}`) === "none");
+  check("nor when the system asks for less motion", (await wave(chip("v1"))).far.length === 0);
   await cdp("Emulation.setEmulatedMedia", { features: [] });
   check("no error", !/could not|error/i.test(await alerted()), await alerted());
 }
