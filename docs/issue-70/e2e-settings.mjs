@@ -63,7 +63,7 @@ async function dialogGroup() {
   await shot("proxy-problem");
   await set("use_proxy", false); await page("Terminal"); await type("terminal_path", "wt"); await save();
   const first = stored();
-  check("Save writes all of them, a proxy that is not used aside", first?.version === 3 && first.terminal_path === "wt" && first.date_format_custom_format === "EEE d MMMM yyyy" && first.use_proxy === false && first.proxy_host_name === "", JSON.stringify(first));
+  check("Save writes all of them, a proxy that is not used aside", first?.version === 4 && first.terminal_path === "wt" && first.date_format_custom_format === "EEE d MMMM yyyy" && first.use_proxy === false && first.proxy_host_name === "", JSON.stringify(first));
   check("then gives the focus back and says so", await focusOn("open-settings") && await said("Settings saved"));
 
   await restart(); await openSettings("Terminal");
