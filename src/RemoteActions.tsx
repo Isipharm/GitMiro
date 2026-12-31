@@ -5,10 +5,9 @@ import { DialogHeader } from "./DialogHeader";
 /** The dialog of a new remote, or of the URLs of one: what was typed. */
 export type RemotePrompt = RemoteInput & { action: "add" | "edit"; error: string | null };
 
-export function RemoteDialog({ prompt, busy, progress, onChange, onCancel, onConfirm }: {
+export function RemoteDialog({ prompt, busy, onChange, onCancel, onConfirm }: {
   prompt: RemotePrompt;
   busy: boolean;
-  progress: string;
   onChange: (change: Partial<RemoteInput>) => void;
   onCancel: () => void;
   onConfirm: () => void;
@@ -31,19 +30,18 @@ export function RemoteDialog({ prompt, busy, progress, onChange, onCancel, onCon
         </DialogHeader>
         {action === "add" && <>
           <label htmlFor="remote-name">Name</label>
-          <input id="remote-name" data-first value={name} disabled={busy} spellCheck={false} autoComplete="off"
+          <input id="remote-name" data-first value={name} spellCheck={false} autoComplete="off"
             onChange={(event) => onChange({ name: event.target.value })} />
         </>}
         <label htmlFor="remote-url">URL</label>
-        <input id="remote-url" data-first value={url} disabled={busy} spellCheck={false} autoComplete="off"
+        <input id="remote-url" data-first value={url} spellCheck={false} autoComplete="off"
           placeholder="https://host/owner/repository.git" onChange={(event) => onChange({ url: event.target.value })} />
         <label htmlFor="remote-push-url">Push URL (optional)</label>
-        <input id="remote-push-url" value={pushUrl} disabled={busy} spellCheck={false} autoComplete="off"
+        <input id="remote-push-url" value={pushUrl} spellCheck={false} autoComplete="off"
           placeholder="Same as the URL" onChange={(event) => onChange({ pushUrl: event.target.value })} />
         {error && <p className="error-message" role="alert">{error}</p>}
         <footer>
-          <p className="clone-progress" role="status">{busy ? progress : ""}</p>
-          <button id="remote-cancel" className="button button-secondary" type="button" data-cancel disabled={busy} onClick={onCancel}>Cancel</button>
+          <button id="remote-cancel" className="button button-secondary" type="button" data-cancel onClick={onCancel}>Cancel</button>
           <button className="button button-primary" type="submit" disabled={busy || invalid}>{action === "add" ? "Add remote" : "Save"}</button>
         </footer>
       </form>

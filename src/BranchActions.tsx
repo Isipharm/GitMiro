@@ -76,12 +76,11 @@ function Losses({ lost: { commit_count, commits, staged, files }, reset }: { los
 }
 
 /** Those of `asks`. Cancel has the focus first when there is nothing to type, and Escape presses it. */
-export function BranchDialog({ prompt, head, branches, busy, progress, onChange, onCancel, onConfirm }: {
+export function BranchDialog({ prompt, head, branches, busy, onChange, onCancel, onConfirm }: {
   prompt: BranchPrompt;
   head: Head;
   branches: Branches;
   busy: boolean;
-  progress: string;
   onChange: (change: Partial<BranchInput>) => void;
   onCancel: () => void;
   onConfirm: () => void;
@@ -143,7 +142,6 @@ export function BranchDialog({ prompt, head, branches, busy, progress, onChange,
             id="branch-name"
             data-first
             value={prompt.name}
-            disabled={busy}
             spellCheck={false}
             autoComplete="off"
             onChange={(event) => onChange({ name: event.target.value })}
@@ -155,7 +153,6 @@ export function BranchDialog({ prompt, head, branches, busy, progress, onChange,
               <input
                 type="checkbox"
                 checked={!prompt.kept.includes(refname)}
-                disabled={busy}
                 onChange={({ target }) => onChange({ kept: target.checked ? prompt.kept.filter((kept) => kept !== refname) : [...prompt.kept, refname] })}
               />
               <span><code>{name}</code> at <Commit id={id} /></span>
@@ -165,16 +162,16 @@ export function BranchDialog({ prompt, head, branches, busy, progress, onChange,
         {action === "reset" && <div className="choices" role="radiogroup" aria-label="What becomes of the changes">
           {RESETS.map(([reset, title, result]) => (
             <label key={reset}>
-              <input type="radio" name="reset" checked={prompt.reset === reset} disabled={busy} onChange={() => onChange({ reset })} />
+              <input type="radio" name="reset" checked={prompt.reset === reset} onChange={() => onChange({ reset })} />
               <span>{title}<small>{result}</small></span>
             </label>
           ))}
         </div>}
-        {action === "interactive-rebase" && !prompt.reading && <RebaseSteps steps={prompt.steps} busy={busy} onChange={(steps) => onChange({ steps })} />}
+        {action === "interactive-rebase" && !prompt.reading && <RebaseSteps steps={prompt.steps} onChange={(steps) => onChange({ steps })} />}
         {lost && <div role="status"><Losses lost={lost} reset={action === "reset" ? prompt.reset : undefined} /></div>}
         {action === "upstream" && <>
           <label htmlFor="branch-upstream">New upstream</label>
-          <select id="branch-upstream" data-first value={prompt.target} disabled={busy} onChange={(event) => onChange({ target: event.target.value })}>
+          <select id="branch-upstream" data-first value={prompt.target} onChange={(event) => onChange({ target: event.target.value })}>
             <option value="" disabled>Choose a branch</option>
             {(["remote", "local"] as const).map((kind) => (
               <optgroup key={kind} label={kind === "remote" ? "Remote-tracking branches" : "Local branches"}>
@@ -189,8 +186,8 @@ export function BranchDialog({ prompt, head, branches, busy, progress, onChange,
         </>}
         {prompt.error && <p className="error-message" role="alert">{prompt.error}</p>}
         <footer>
-          <p className="clone-progress" role="status">{busy ? progress : gone.length ? `${pruned} of ${gone.length} selected` : ""}</p>
-          <button id="branch-cancel" className="button button-secondary" type="button" data-cancel data-first disabled={busy} onClick={onCancel}>Cancel</button>
+          <p className="clone-progress" role="status">{gone.length > 0 && `${pruned} of ${gone.length} selected`}</p>
+          <button id="branch-cancel" className="button button-secondary" type="button" data-cancel data-first onClick={onCancel}>Cancel</button>
           <button
             className={`button ${action === "delete-remote" || (action === "reset" && prompt.reset === "hard") ? "button-danger" : "button-primary"}`}
             type="submit"

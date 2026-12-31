@@ -121,6 +121,7 @@ import {
   isDiscardable,
   isPlainChange,
   keepsShownDiff,
+  movedTo,
   samePathBytes,
   selectFile,
   selectedKeys,
@@ -137,6 +138,7 @@ import { type HistoryCommit, CommitHistory, byName, referenceKey } from "./Histo
 import { useHistorySearch } from "./HistorySearch";
 import type { SearchResults } from "./history-search";
 import { Kept, startReading, useKept, useRead } from "./reading";
+import { useRunning } from "./running";
 import { SettingsDialog } from "./SettingsDialog";
 import { useWindowSettings } from "./SettingsProvider";
 import { shortcutOf, shortcutText, withShortcut } from "./shortcuts";
@@ -291,13 +293,24 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   tabs: TabHost;
 }) {
   const { settings, follow } = useWindowSettings();
+  // One thing runs at a time (issue #131). `stagingRef`: the files staged or unstaged, which the lists show already and Git does one
+  // after the other, up to `last`; `diff`: the open file is one of them.
+  const openingRef = useRef(false);
+  const changingStatusRef = useRef(false);
+  const committingRef = useRef(false);
+  const stagingRef = useRef<{ last: Promise<unknown>; diff: boolean; failure: string | null } | null>(null);
+  const runs = () => openingRef.current || changingStatusRef.current || committingRef.current || !!stagingRef.current;
+  const { shows, ends, began, ended, showNow } = useRunning(runs, shown);
+  const opening = shows && openingRef.current;
+  const changingStatus = shows && changingStatusRef.current;
+  const committing = shows && committingRef.current;
+  const staging = shows && !!stagingRef.current;
   const [repository, setRepository] = useState<RepositorySummary | null>(null);
   const [starting, setStarting] = useState(start !== null);
   const [recentFilter, setRecentFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [revealError, setRevealError] = useState<string | null>(null);
-  const [opening, setOpening] = useState(false);
   const [historyFilter, setHistoryFilter] = useState("");
   const [otherFilters, setOtherFilters] = useState<Omit<HistoryFilter, "tip">>({});
   // The commit whose details replace the local changes, also the default target of a new tag; then its file being read.
@@ -310,8 +323,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const [fileHistory, setFileHistory] = useState<FileOfCommit | null>(null);
   const [sought, setSought] = useState<{ id: string; position?: number; focus?: boolean } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [changingStatus, setChangingStatus] = useState(false);
-  const [selectedDiff, setSelectedDiff] = useState<{ path: string; pathBytes: number[]; group: StatusGroup } | null>(null);
+  // `from`: the list it was opened from. It may have left it since, for the other one.
+  const [selectedDiff, setSelectedDiff] = useState<{ path: string; pathBytes: number[]; group: StatusGroup; from: StatusGroup } | null>(null);
   // Opening a diff selects its file alone; Ctrl and Shift clicks select more files to stage or unstage together.
   const [fileSelection, setFileSelection] = useState<FileSelection | null>(null);
   // Issue #65: a list or a tree, the filter of each list, the folders folded.
@@ -357,20 +370,18 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const sideName = (side: Side) => names[side] ?? `the ${side} side`;
   // At an identified edit stop an amend is the only commit: no box to tick.
   const amending = compose.mode === "amend" || (isAmend && compose.mode === "commit");
-  const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState<string | null>(null);
   const [identityPrompt, setIdentityPrompt] = useState<{ name: string; email: string; save: boolean } | null>(null);
   const [identityError, setIdentityError] = useState<string | null>(null);
   const [clonePrompt, setClonePrompt] = useState<{ source: string; parent: string; asDefault: boolean; folder: string; submodules: boolean } | null>(null);
-  // Issue #69: those of the repository, and whether it was just cloned with them.
-  const submodules = useSubmodules(repository?.path, repository?.status);
+  // Issue #69: those of the repository, and whether it was just cloned with them. The status is that of Git, not what the lists guess.
+  const submodules = useSubmodules(repository?.path, useKept(!!stagingRef.current, repository?.status));
   const [bringSubmodules, setBringSubmodules] = useState(false);
   const [cloning, setCloning] = useState(false);
   const [cloneError, setCloneError] = useState<string | null>(null);
   // What the last operation is doing or did, announced politely; errors use their own role="alert" messages.
   const [activity, setActivity] = useReducer(nextActivity, SILENCE);
   const selectedDiffRef = useRef<typeof selectedDiff>(null);
-  const openingRef = useRef(false);
   const loadingMoreRef = useRef(false);
   const loadMoreFailedRef = useRef(false);
   const shownRef = useRef(shown);
@@ -406,8 +417,6 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   const focusTargetRef = useRef<(() => HTMLElement | null | undefined) | null>(null);
   // Escape while a file or a commit is read: it does not open.
   const stopOpeningRef = useRef<(() => void) | null>(null);
-  const changingStatusRef = useRef(false);
-  const committingRef = useRef(false);
   const commitPersistTimerRef = useRef<number | null>(null);
   const diffRequestRef = useRef(0);
   const historyRequestRef = useRef(0);
@@ -554,7 +563,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   useEffect(() => {
     const target = focusTargetRef.current;
     // What is being read has not rendered the controls the target may name yet.
-    if (!target || !shown || opening || committing || changingStatus || cloning || diffWaited || commitRead.wait) return;
+    if (!target || !shown || openingRef.current || committingRef.current || changingStatusRef.current || cloning || diffWaited || commitRead.wait) return;
     // A control disabled or hidden in this very render still holds the focus until Chromium's next frame: it counts as lost.
     const active = document.activeElement;
     const kept = active && active !== document.body && !active.matches(":disabled") && active.checkVisibility();
@@ -577,6 +586,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     function handleKey(event: globalThis.KeyboardEvent) {
       // In the list of a <select> that the page draws: Escape closes the list alone.
       if (event.key === "Escape" && event.target instanceof HTMLOptionElement) return;
+      // Held, it presses once: the next file is under it already, and would be staged too.
+      if (event.key === "Enter" && event.repeat && !(event.target instanceof HTMLTextAreaElement)) event.preventDefault();
       const dialog = document.querySelector("dialog[open]");
       if (event.key === "Escape" && dialog) {
         // Prevented here, Escape never closes the dialog natively: React state alone decides. It presses the dialog's
@@ -719,7 +730,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   } = {}) {
     if (openingRef.current) return;
     openingRef.current = true;
-    setOpening(true);
+    began();
     setError(null);
     focusTargetRef.current = () => opener; // on success the repository title takes the focus instead
     try {
@@ -745,7 +756,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       if (!starting) setActivity("");
     } finally {
       openingRef.current = false;
-      setOpening(false);
+      ended(false);
       setStarting(false);
     }
   }
@@ -791,9 +802,14 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     && !headMoved(repository, repository.status.head)
     && (amending || (compose.mode === "commit" && !!repository.status.staged.length));
 
+  /** Whether something runs, which then shows: what is asked for meanwhile is not done. */
+  function refused() {
+    if (runs()) showNow();
+    return runs();
+  }
+
   async function commitChanges(identity?: { name: string; email: string }, persistIdentity = false) {
-    if (!repository || committingRef.current || changingStatusRef.current) return;
-    if (!canCommit) return;
+    if (!repository || !canCommit || refused()) return;
     if (amending && !repository.history_head) return;
     if (!identity && !hasIdentity(repository.commit)) {
       identityOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -807,12 +823,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     }
 
     committingRef.current = true;
-    setCommitting(true);
+    began();
     setError(null);
     setCommitError(null);
     setIdentityError(null);
     setActivity(amending ? "Amending the last commit…" : "Committing…");
-    focusTargetRef.current = () => document.getElementById("commit-message"); // disabled while committing
+    focusTargetRef.current = () => document.getElementById("commit-message"); // nothing is left to commit
     const targetPath = repository.path;
     statusRefreshRef.current++; // a status read that started before the commit would show the old index
     clearPersistTimer();
@@ -831,9 +847,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       });
       // Opening another repository is blocked while committing; still never let a late result replace the visible one.
       if (repositoryPathRef.current !== targetPath) return;
+      setCommitMessage((typed) => typed === commitMessage ? updated.commit.draft : typed); // that of the next one, begun meanwhile
       showSummary(updated);
       setActivity({ quiet: `${amending ? "Amended" : "Committed"} ${updated.history_head?.slice(0, 7) ?? ""} on ${updated.branch}` });
-      setCommitMessage(updated.commit.draft);
       setIdentityPrompt(null);
     } catch (error) {
       failed = true;
@@ -846,7 +862,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       }
     } finally {
       committingRef.current = false;
-      setCommitting(false);
+      ended(!failed);
     }
     // HEAD may have moved, or a hook changed files before it refused: show what is there now.
     if (failed) void refreshStatusAndDiff(setStatusError);
@@ -889,7 +905,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     setHistoryTargetCommit((id) => listed(shown, id) && !listed(updated, id) ? null : id);
     const selection = selectedDiffRef.current;
     // A conflict of another step is read in full, with its blocks.
-    if (quiet && !(newStep && fileDiffRef.current?.kind === "conflict")) refreshOpenDiff(updated.status);
+    if (quiet && !(newStep && fileDiffRef.current?.kind === "conflict")) void refreshOpenDiff(updated.status);
     else if (selection) {
       const entry = updated.status[selection.group].find((candidate) => samePathBytes(candidate.path_bytes, selection.pathBytes));
       if (entry) void viewFileDiff(entry, selection.group);
@@ -897,19 +913,21 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     }
   }
 
-  /** Nothing else changes the repository while `work` does, and `running` says what it is. Null when something already does. */
-  async function hold<T>(running: Words, work: (path: string) => Promise<T>): Promise<T | null> {
-    if (!repository || changingStatusRef.current || committingRef.current || openingRef.current) return null;
+  /** Nothing else changes the repository while `work` does, and `running` says what it is. Null when something already does, as
+   * `work` gives when it fails. */
+  async function hold<T>(running: Words, work: (path: string) => Promise<T | null>): Promise<T | null> {
+    if (!repository || refused()) return null;
     changingStatusRef.current = true;
-    setChangingStatus(true);
+    began();
     statusRefreshRef.current++; // a status read begun before would show what was there
     setError(null);
     setActivity(running);
+    let done = null;
     try {
-      return await work(repository.path);
+      return done = await work(repository.path);
     } finally {
       changingStatusRef.current = false;
-      setChangingStatus(false);
+      ended(done !== null);
     }
   }
 
@@ -966,7 +984,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   /** The same for what is `aside`: only a server and what is known of it change, so the page goes on meanwhile. */
   async function reach({ command, args, running, done }: Mutation, opener: HTMLElement | null) {
-    if (!repository || networkRef.current || changingStatusRef.current || committingRef.current || openingRef.current) return;
+    if (!repository || networkRef.current || refused()) return;
     setError(null);
     followNetwork(args.operationId as string, running);
     try {
@@ -979,11 +997,14 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     readAfterwards();
   }
 
-  /** A submodule that is added, brought or deleted has its own words and its own Cancel. */
+  /** A submodule that is added, brought or deleted has its own words and its own Cancel. False when something else runs. */
   function holdForSubmodules(running: boolean) {
+    if (running && refused()) return false;
     statusRefreshRef.current++; // a read that the action before started would be refused: this one has its own
     changingStatusRef.current = running;
-    setChangingStatus(running);
+    if (running) began();
+    else ended(false);
+    return true;
   }
 
   function cancelNetwork() {
@@ -996,18 +1017,18 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   /** Reads everything again. What an action changes at that moment is left to finish first: the effect below then does it. */
   async function readAfterwards() {
     if (!repository) return;
-    if (changingStatusRef.current || committingRef.current || openingRef.current) refreshWaitsRef.current = true;
+    if (runs()) refreshWaitsRef.current = true;
     else await reloadRepository(repository.path);
   }
 
   // What reached a server and ended, or a HEAD found moved, while an action ran: read everything again once that action is
   // done, whether it succeeded or not.
   useEffect(() => {
-    if (opening || committing || changingStatus || !repository) return;
+    if (runs() || !repository) return;
     const waits = refreshWaitsRef.current;
     refreshWaitsRef.current = false;
     if (waits || headMoved(repository, repository.status.head)) void reloadRepository(repository.path);
-  }, [opening, committing, changingStatus]);
+  }, [ends]);
 
   // GM-111: a Continue, Skip or Abort, on the step that is shown. Rust refuses to lose what the operation did not bring, unless
   // the user has `accepted` it.
@@ -1023,7 +1044,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       const outcome = await invoke<Outcome>("run_operation_action", { path, action, operation, message, accepted }).catch(String);
       if (typeof outcome === "object" && outcome.refusal?.code === "would_lose") {
         setActivity("");
-        return setLossesPrompt({ action, losses: outcome.refusal.losses });
+        setLossesPrompt({ action, losses: outcome.refusal.losses });
+        return null;
       }
       const { summary, reloadError } = await readAgain<RepositorySummary>(invoke as Invoke, path);
       if (summary) showSummary(summary);
@@ -1034,6 +1056,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       setActivity(view.brief ? view.title : "");
       // Without a result to read, the effect finds what is left to do.
       focusTargetRef.current = () => document.getElementById("operation-result-title");
+      return null; // what is left to do is another thing now
     });
   }
 
@@ -1076,20 +1099,17 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     setBranchPrompt((shown) => shown && { ...shown, ...read, reading: false, steps: planned(read.steps ?? [], shown.steps) });
   }
 
-  // `prompt`: its dialog, which stays open after an error, with what is lost read again.
+  // `prompt`: its dialog, which goes at the click and comes back after an error, with what is lost read again.
   async function runAction(action: BranchAction, target: Target, input: BranchInput, prompt?: BranchPrompt) {
     if (!repository) return;
     const { branches, status: { head } } = repository;
     const opener = branchOpenerRef.current;
     const mutation = branchMutation(action, { ...target, head, branches }, input);
-    if (mutation.aside) {
-      setBranchPrompt(null);
-      return void reach(mutation, opener);
-    }
+    setBranchPrompt(null);
+    if (mutation.aside) return void reach(mutation, opener);
     const filtered = action === "rename" && historyFilter === `local:${target.branch?.name}`;
     const summary = await run(mutation, opener, prompt && ((error) => void openDialog({ ...prompt, error })));
     if (!summary) return;
-    setBranchPrompt(null);
     if (filtered) setHistoryFilter(`local:${input.name}`);
     setOperationResult(null); // that of an operation finished before
     const ending = endingOf(action, { head, commit: target.commit }, input, { head: summary.history_head, operation: summary.status.operation });
@@ -1097,14 +1117,15 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     if (ending) setActivity(ending.text);
   }
 
-  async function createTag(prompt: TagPrompt, name: string, message: string) {
-    const created = await run({
+  function createTag(prompt: TagPrompt) {
+    const { commit, name, message } = prompt;
+    setTagPrompt(null);
+    void run({
       command: "create_tag",
-      args: { name, commitId: prompt.commit.id, message },
+      args: { name, commitId: commit.id, message },
       running: `Creating the tag ${name}…`,
       done: `Created the tag ${name}`,
     }, tagOpenerRef.current, (error) => setTagPrompt({ ...prompt, error }));
-    if (created) setTagPrompt(null);
   }
 
   // Issue #56: stashes every local change, or applies, pops or deletes `stash`; the local changes then take its place.
@@ -1132,7 +1153,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
 
   // Whether the user, or something they asked for, is in the middle of something: a change nobody asked for waits.
   function busy() {
-    return changingStatusRef.current || committingRef.current || openingRef.current || !!networkRef.current
+    return runs() || !!networkRef.current
       || loadingMoreRef.current || !!soughtRef.current || held() || !!document.querySelector("dialog[open]");
   }
 
@@ -1156,7 +1177,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // amend unless HEAD moved. Skipped while another action runs: that action reads it again itself. False when it is not shown
   // (see `refreshStatusAndDiff`, also for `quiet`).
   async function reloadRepository(path: string, quiet = false) {
-    if (changingStatusRef.current || committingRef.current || openingRef.current) return false;
+    if (runs()) return false;
     const refreshId = ++statusRefreshRef.current;
     const current = () => refreshId === statusRefreshRef.current && repositoryPathRef.current === path;
     readingRef.current++;
@@ -1190,17 +1211,19 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   async function saveRemote(prompt: RemotePrompt) {
     if (!remotes) return;
     const mutation = remoteMutation(prompt.action, remotes.token, prompt);
+    setRemotePrompt(null);
     await hold(mutation.running, async (path) => {
       focusTargetRef.current = backTo(remoteOpenerRef.current ?? remotesButton());
       try {
         const saved = await invoke<Remotes>(mutation.command, { path, ...mutation.args });
         remotesRequestRef.current++; // one read before would show what was there
         setRemotes(saved);
-        setRemotePrompt(null);
         setActivity(mutation.done);
+        return true;
       } catch (error) {
         fail(String(error), (error) => setRemotePrompt({ ...prompt, error }));
         void loadRemotes(path); // meanwhile, what was typed can be corrected
+        return null;
       }
     });
   }
@@ -1233,7 +1256,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     ...local.map((branch) => [`local:${branch.name}`, branch] as const),
     ...remoteBranches.map((branch) => [`remote:${branch.name}`, branch] as const),
   ]), [local, remoteBranches]);
-  const branchBusy = opening || changingStatus || committing;
+  const branchBusy = opening || changingStatus || committing || staging;
   const networkBusy = network ? NETWORK_BUSY : undefined;
 
   const openSubmodule = (path: string) => tabs.open(`${repository?.path}/${path}`);
@@ -1383,7 +1406,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       {diffError && (
         <div className="file-diff-error">
           <p className="error-message" role="alert">{diffError}</p>
-          <button className="button button-secondary" type="button" disabled={changingStatus || committing} onClick={() => {
+          <button className="button button-secondary" type="button" disabled={branchBusy} onClick={() => {
             // The button goes with the error; the focus moves to the hunk it is above.
             focusHunkAction(0);
             setDiffError(null);
@@ -1581,7 +1604,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       onAction: (action, opener) => act(action, { branch: null, commit }, opener),
       onTag: (opener) => {
         tagOpenerRef.current = opener;
-        setTagPrompt({ commit, error: null });
+        setTagPrompt({ commit, name: "", message: "", error: null });
       },
       onCopy: () => void copy(commit.id),
     });
@@ -1746,7 +1769,9 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     if (!repository) return;
     const targetPath = repository.path;
     const requestId = ++diffRequestRef.current;
-    const selection = { path: entry.path, pathBytes: entry.path_bytes, group };
+    const open = selectedDiffRef.current;
+    const from = open?.group === group && samePathBytes(open.pathBytes, entry.path_bytes) ? open.from : group;
+    const selection = { path: entry.path, pathBytes: entry.path_bytes, group, from };
     selectedDiffRef.current = selection;
     setSelectedDiff(selection);
     // This also runs when a diff reloads or follows its file: several files selected meanwhile stay selected.
@@ -1757,6 +1782,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     setConflictError(null);
     setDiffLoading(true);
     try {
+      await stagingRef.current?.last; // Git may not have it in this list yet
       const diff = await readDiff("get_file_diff", {
         path: targetPath,
         pathBytes: entry.path_bytes,
@@ -1839,7 +1865,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // After a refresh that the user did not ask for (window focus, change on disk): an open diff follows its file without
   // flashing, and keeps its selection while its snapshot and hunks are unchanged. Only refs, setters and the
   // repository path are used, so the effects' copies of this function stay valid.
-  function refreshOpenDiff(status: RepositoryStatus) {
+  async function refreshOpenDiff(status: RepositoryStatus) {
     const current = selectedDiffRef.current;
     if (!current || !repository) return;
     if (diffGroupAfterChange(status, current.pathBytes, current.group) !== current.group) {
@@ -1850,7 +1876,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     }
     const requestId = ++diffRequestRef.current;
     // ponytail: re-reads the open diff on every focus (about 4 Git processes per focus with the status refresh).
-    invoke<FileDiff>("get_file_diff", { path: repository.path, pathBytes: current.pathBytes, group: current.group })
+    await invoke<FileDiff>("get_file_diff", { path: repository.path, pathBytes: current.pathBytes, group: current.group })
       .then((diff) => {
         if (requestId !== diffRequestRef.current) return;
         // A conflict that is not shown yet (this read replaced its opening, or that one failed) is opened in full, with
@@ -1888,12 +1914,13 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   async function applyLineSelection(selection: HunkSelection[], noun: string, discarded?: { path: string; pathBytes: number[]; snapshot: string }) {
     const current = discarded ? { ...discarded, group: "unstaged" } : selectedDiffRef.current;
     const snapshot = discarded?.snapshot ?? fileDiff?.snapshot;
-    if (!repository || !current || !snapshot || !selection.length || changingStatusRef.current || committingRef.current) return;
+    if (!repository || !current || !snapshot || !selection.length || refused()) return;
     const targetPath = repository.path;
     const [action, running, done] = discarded ? ["discard", "Discarding", "Discarded"]
       : current.group === "unstaged" ? ["stage", "Staging", "Staged"] : ["unstage", "Unstaging", "Unstaged"];
     changingStatusRef.current = true;
-    setChangingStatus(true);
+    began();
+    let failed = false;
     const requestId = ++statusRefreshRef.current;
     setStatusError(null);
     setDiffError(null);
@@ -1921,6 +1948,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         setActivity(`${done} ${noun} of ${current.path}${moved}`);
       }
     } catch (error) {
+      failed = true;
       if (requestId === statusRefreshRef.current) {
         if (shownDiff()) {
           setDiffError(String(error));
@@ -1932,7 +1960,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       }
     } finally {
       changingStatusRef.current = false;
-      setChangingStatus(false);
+      ended(!failed);
     }
   }
 
@@ -1941,7 +1969,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   // something meanwhile. False when it failed or gave up: it is to be done again. Only refs, setters and the repository path
   // are used, so the effects' copies of this function stay valid.
   async function refreshStatusAndDiff(onError?: (message: string) => void) {
-    if (!repository || changingStatusRef.current || committingRef.current) return false;
+    if (!repository || runs()) return false;
     const targetPath = repository.path;
     const refreshId = ++statusRefreshRef.current;
     readingRef.current++;
@@ -1952,7 +1980,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       if (onError) setStatusError(null);
       showInPlace(() => setRepository((repo) => repo?.path === targetPath ? { ...repo, status } : repo));
       if (outdated(shown, status)) return await reloadRepository(targetPath, !onError);
-      refreshOpenDiff(status);
+      void refreshOpenDiff(status);
       return true;
     } catch (error) {
       if (refreshId === statusRefreshRef.current) onError?.(String(error));
@@ -1962,7 +1990,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     }
   }
 
-  // Runs a stage, unstage or resolve command on `files`, then shows the new status; a diff open on one of them
+  // Runs a discard or resolve command on `files`, then shows the new status; a diff open on one of them
   // follows it into `nextGroup`. `onError` replaces the status pane error.
   async function changeStatus(
     command: string,
@@ -1973,10 +2001,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     focusTarget: () => HTMLElement | null | undefined,
     { onDone, onError }: { onDone?: () => void; onError?: (message: string) => void } = {},
   ) {
-    if (!repository || changingStatusRef.current || committingRef.current) return;
+    if (!repository || refused()) return;
     const targetPath = repository.path;
     changingStatusRef.current = true;
-    setChangingStatus(true);
+    began();
+    let failed = false;
     const requestId = ++statusRefreshRef.current;
     setStatusError(null);
     setActivity(running);
@@ -1995,14 +2024,63 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
         }
       }
     } catch (error) {
+      failed = true;
       if (requestId === statusRefreshRef.current) {
         (onError ?? setStatusError)(String(error));
         setActivity("");
       }
     } finally {
       changingStatusRef.current = false;
-      setChangingStatus(false);
+      ended(!failed);
     }
+  }
+
+  // Stages or unstages whole files. As in the original app the lists show it at once; Git does it behind, one click after the other,
+  // and what it has then shows after the last one.
+  // ponytail: a Git call for each click; send together the ones that wait if quick clicks on many files lag.
+  async function stageFiles(
+    command: string,
+    args: Record<string, unknown>,
+    entries: StatusEntry[],
+    next: StatusGroup,
+    [running, done]: [string, Words],
+    focusTarget: () => HTMLElement | null | undefined,
+  ) {
+    if (!repository) return;
+    if (changingStatusRef.current || committingRef.current) return showNow();
+    const { path } = repository;
+    const queue = stagingRef.current ??= { last: Promise.resolve(), diff: false, failure: null };
+    statusRefreshRef.current++; // a status read begun before would show what was there
+    setStatusError(null);
+    setActivity(running);
+    focusTargetRef.current = focusTarget;
+    setRepository((current) => current?.path === path ? { ...current, status: movedTo(current.status, entries, next) } : current);
+    const open = selectedDiffRef.current;
+    if (open && entries.some(({ path_bytes }) => samePathBytes(path_bytes, open.pathBytes))) {
+      queue.diff = true;
+      diffRequestRef.current++; // one still being read is that of the list it leaves
+      selectedDiffRef.current = { ...open, group: next };
+      setSelectedDiff(selectedDiffRef.current);
+    }
+    const mine = queue.last.then(() => invoke<RepositoryStatus>(command, { path, ...args })).catch((error) => {
+      queue.failure = String(error);
+      return null;
+    });
+    queue.last = mine;
+    const status = await mine;
+    if (status && queue.last === mine) {
+      setRepository((current) => current?.path === path ? { ...current, status } : current);
+      setActivity(done);
+      if (queue.diff) await refreshOpenDiff(status);
+    }
+    if (queue.last !== mine) return; // another one follows
+    stagingRef.current = null;
+    ended(queue.failure === null);
+    if (queue.failure === null) return;
+    // The lists were out of date: they are read again under the error.
+    setActivity("");
+    await refreshStatusAndDiff(() => {});
+    if (repositoryPathRef.current === path) setStatusError(queue.failure);
   }
 
   // Stages, unstages or discards the file of a row, the files selected in a list or, with `all`, every change, in a folder
@@ -2014,17 +2092,22 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     const what = entries.length === 1 && !truncated ? entries[0].path
       : `${truncated ? "all" : entries.length} files${folder ? ` of ${folder.folder}` : ""}`;
     const files = entries.map((entry) => entry.path_bytes);
+    const args = { action, files: folder ? { folder: folderBytes(folder) } : all ? "all" : { listed: files } };
     const rows = [...(group === "unstaged" ? conflicts : []), ...localFiles[group].visible];
     const index = all ? 0 : rows.findIndex((entry) => samePathBytes(entry.path_bytes, files[0]));
-    const targetPath = repository?.path;
-    let failure = null as string | null;
-    await changeStatus(command, { action, files: folder ? { folder: folderBytes(folder) } : all ? "all" : { listed: files } }, files, next, [`${running} ${what}…`, command === "discard_status_entries" ? `${done} ${what}` : { quiet: `${done} ${what}` }], () => {
+    const focusTarget = () => {
       // The entry leaves its list: keep the focus on the same row of that list, which now holds the next entry. After
       // several, the message box takes it: a second Enter must not act on the files that are left.
       if (all || entries.length > 1) return null;
       const buttons = document.querySelectorAll<HTMLElement>(`button[data-group="${group}"]`);
       return buttons[Math.min(index, buttons.length - 1)];
-    }, { onError: (message) => { failure = message; } });
+    };
+    const discards = command === "discard_status_entries";
+    const words: [string, Words] = [`${running} ${what}…`, discards ? `${done} ${what}` : { quiet: `${done} ${what}` }];
+    if (!discards && entries.every(isPlainChange)) return stageFiles(command, args, entries, next, words, focusTarget);
+    const targetPath = repository?.path;
+    let failure = null as string | null;
+    await changeStatus(command, args, files, next, words, focusTarget, { onError: (message) => { failure = message; } });
     if (failure === null) return;
     // The list was out of date, or some of the files are discarded all the same: it is read again under the error.
     await refreshStatusAndDiff(() => {});
@@ -2048,7 +2131,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     if (!repository) return;
     const targetPath = repository.path;
     const stillOpen = () => repositoryPathRef.current === targetPath;
-    const statusLineFree = () => stillOpen() && !changingStatusRef.current && !committingRef.current;
+    const statusLineFree = () => stillOpen() && !runs();
     setRevealError(null);
     try {
       const revealed = await invoke<Revealed>("reveal_in_file_manager", { path: targetPath, pathBytes });
@@ -2137,6 +2220,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   }
 
   async function leave() {
+    await stagingRef.current?.last;
     // It could no longer be followed nor cancelled.
     if (changingStatusRef.current || committingRef.current || networkRef.current) {
       setActivity("Something is still running here: close this tab once it is done");
@@ -2387,7 +2471,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   diff={fileDiff}
                   blocks={conflictBlocks}
                   draft={conflictDraftsRef.current.get(selectedDiff.pathBytes.join(","))}
-                  busy={changingStatus || committing}
+                  busy={branchBusy}
                   error={conflictError}
                   more={shownEntry ? localMenu("unstaged", { file: shownEntry, name: selectedDiff.path, depth: 0 }, null) : []}
                   onBack={backToHistory}
@@ -2403,7 +2487,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   {diffNotices}
                 </ConflictView>
               ) : selectedDiff ? (
-                <div className="file-diff-view" aria-label="File diff" key={`${selectedDiff.group} ${fileKey(selectedDiff.pathBytes)}`}>
+                <div className="file-diff-view" aria-label="File diff" key={`${selectedDiff.from} ${fileKey(selectedDiff.pathBytes)}`}>
                   {/* What else can be done with the file is in the menu of its row, as in the original app. */}
                   <DiffHeader path={selectedDiff.path} source={selectedDiff.group === "staged" ? "Staged changes" : "Unstaged changes"} diff={fileDiff} onBack={backToHistory}>
                     {shownEntry && isPlainChange(shownEntry) && (
@@ -2413,7 +2497,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                         type="button"
                         disabled={changingStatus || committing || (selectedDiff.group === "unstaged" && !!stageBlocker(shownEntry))}
                         title={selectedDiff.group === "unstaged" ? stageBlocker(shownEntry) : undefined}
-                        onClick={() => {
+                        onClick={({ detail }) => {
+                          if (detail > 1) return; // of a double click, it would undo the first one
                           void changeFiles(selectedDiff.group === "staged" ? "unstage" : "stage", [shownEntry]);
                           focusTargetRef.current = () => document.getElementById("diff-stage-file"); // the diff goes on in the other list
                         }}
@@ -2432,7 +2517,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                       controls={{
                         group: selectedDiff.group,
                         keys: diffKeys,
-                        busy: changingStatus || committing,
+                        busy: branchBusy,
                         unstagesAll: (selection) => unstagesAllOfNewFile(fileDiff, selectedDiff.group, selection),
                         onToggle: (key) => setLineSelection((current) => toggleLine(current, fileDiff.snapshot ?? "", key)),
                         onClear: () => {
@@ -2446,7 +2531,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                           askDiscard({ action: "lines", path: selectedDiff.path, pathBytes: selectedDiff.pathBytes, noun, selection, snapshot: fileDiff.snapshot ?? "", added, removed: kinds.length - added });
                         },
                         discardBlocked,
-                        onMenu: (event, discard) => openMenu(event, "Changed line", [[{ label: "Discard line", danger: true, blocked: discardBlocked ?? (changingStatus || committing), run: discard }]]),
+                        onMenu: (event, discard) => openMenu(event, "Changed line", [[{ label: "Discard line", danger: true, blocked: discardBlocked ?? branchBusy, run: discard }]]),
                       }}
                     />
                   )}
@@ -2596,7 +2681,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                           files={conflicts}
                           hint={nextText(operation, repository.status.operation_actions, repository.status.staged.length, others.length)}
                           resolved={seenConflicts.length - conflicts.length}
-                          busy={changingStatus || committing}
+                          busy={branchBusy}
                           onOpen={openConflict}
                           onStage={(file) => void changeFiles("stage", [file])}
                           onMenu={(event, file) => openMenu(event, file.path, localMenu("unstaged", { file, name: file.path, depth: 0 }, null))}
@@ -2681,7 +2766,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                                   aria-label={`${conflict ? "Stage resolution for" : verb} ${entry.path}`}
                                   title={blocker}
                                   onClick={() => void changeFiles(action, [entry])}
-                                  disabled={busy || !!blocker}
+                                  disabled={(conflict ? branchBusy : busy) || !!blocker}
                                 >
                                   {conflict ? "Stage resolution" : verb}
                                 </button>
@@ -2710,11 +2795,10 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                   onKeyDown={(event) => {
                     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
                       event.preventDefault();
-                      void commitChanges();
+                      document.getElementById("commit-button")?.click();
                     }
                   }}
                   rows={4}
-                  disabled={committing}
                 /></>}
                 {compose.mode === "operation" && proposedMessage !== null && <>
                   <label className="visually-hidden" htmlFor="operation-message">Message of the commit that Continue makes</label>
@@ -2740,10 +2824,11 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
                 {compose.note && proposedMessage === null && <p className="muted composer-note">{compose.note}</p>}
                 {compose.mode !== "operation" ? (
                   <button
+                    id="commit-button"
                     className="button button-primary"
                     type="button"
                     onClick={() => void commitChanges()}
-                    disabled={committing || changingStatus || !canCommit}
+                    disabled={branchBusy || !canCommit}
                   >
                     {committing ? "Committing…" : amending ? <>Amend<span className="unseen"> commit</span></> : <>Commit<span className="unseen"> staged changes</span></>}
                   </button>
@@ -2836,7 +2921,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       {discardRequest && (
         <DiscardDialog
           request={discardRequest}
-          busy={changingStatus || committing}
+          busy={branchBusy}
           onCancel={() => closeDialog(setDiscardRequest, discardOpenerRef)}
           onConfirm={() => confirmDiscard(discardRequest)}
         />
@@ -2862,8 +2947,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           </DialogHeader>
           <footer>
             <button className="button button-secondary" type="button" data-cancel autoFocus onClick={() => closeDialog(setKeepSide, keepSideOpenerRef)}>Cancel</button>
-            <button className="button button-danger" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict(keepSide)}>Delete file</button>
-            <button className="button button-primary" type="button" disabled={changingStatus || committing} onClick={() => resolveConflict({ ...keepSide, side: OTHER_SIDE[keepSide.side] })}>
+            <button className="button button-danger" type="button" disabled={branchBusy} onClick={() => resolveConflict(keepSide)}>Delete file</button>
+            <button className="button button-primary" type="button" disabled={branchBusy} onClick={() => resolveConflict({ ...keepSide, side: OTHER_SIDE[keepSide.side] })}>
               Keep modified file
             </button>
           </footer>
@@ -2874,8 +2959,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
           prompt={branchPrompt}
           head={repository.status.head}
           branches={repository.branches}
-          busy={changingStatus || committing}
-          progress={activity.text}
+          busy={branchBusy}
           onChange={(change) => setBranchPrompt({ ...branchPrompt, ...change })}
           onCancel={() => {
             branchReadRef.current++; // what is still read for it
@@ -2887,17 +2971,16 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       {tagPrompt && (
         <TagDialog
           prompt={tagPrompt}
-          busy={changingStatus || committing}
-          progress={activity.text}
+          busy={branchBusy}
           onCancel={() => closeDialog(setTagPrompt, tagOpenerRef)}
-          onConfirm={(name, message) => void createTag(tagPrompt, name, message)}
+          onConfirm={createTag}
         />
       )}
       {lossesPrompt && (
         <LossesDialog
           {...lossesPrompt}
           state={operation}
-          busy={changingStatus || committing}
+          busy={branchBusy}
           onCancel={() => closeDialog(setLossesPrompt, operationOpenerRef)}
           onConfirm={() => void runOperation(lossesPrompt.action, operationOpenerRef.current, lossesPrompt.losses)}
         />
@@ -2905,8 +2988,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
       {remotePrompt && (
         <RemoteDialog
           prompt={remotePrompt}
-          busy={changingStatus || committing}
-          progress={activity.text}
+          busy={branchBusy}
           onChange={(change) => setRemotePrompt({ ...remotePrompt, ...change })}
           onCancel={() => closeDialog(setRemotePrompt, remoteOpenerRef)}
           onConfirm={() => void saveRemote(remotePrompt)}

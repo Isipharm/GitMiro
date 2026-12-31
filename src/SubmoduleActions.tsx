@@ -54,8 +54,8 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
   busy: boolean;
   /** The repository was just cloned with its submodules, which are still to download. */
   bring: boolean;
-  /** Nothing else changes the repository while an action runs. */
-  onNetwork: (busy: boolean) => void;
+  /** Nothing else changes the repository while an action runs. False when something does already. */
+  onNetwork: (busy: boolean) => boolean;
   onStep: (text: string) => void;
   onFinished: (message: string) => void;
   /** Where the focus goes once the action is done, if it was lost. */
@@ -79,11 +79,11 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
 
   // One that fails does not stop the next ones, a cancel does.
   async function change(steps: Step[], done: string) {
+    if (!onNetwork(true)) return;
     const failed: string[] = [];
     let succeeded = 0;
     cancelled.current = false;
     setFailures([]);
-    onNetwork(true);
     for (const [index, { text, action }] of steps.entries()) {
       operation.current = newOperationId();
       const doing = steps.length > 1 ? `${text} (${index + 1} of ${steps.length})` : text;
@@ -129,16 +129,13 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
 
   /** At once, unless something is lost with it: its dialog asks first. */
   async function askRemoval(submodule: Submodule) {
+    if (!onNetwork(true)) return;
     setFailures([]);
-    onNetwork(true); // what is read here must still be true when it is deleted
-    try {
-      const losses = await invoke<Losses>("submodule_losses", { path, submodule: submodule.path_bytes });
-      if (!lossesText(losses)) return remove(submodule, losses);
-      openDialog({ submodule, losses });
-    } catch (error) {
-      setFailures([String(error)]);
-    }
+    const read = await invoke<Losses>("submodule_losses", { path, submodule: submodule.path_bytes }).catch(String);
     onNetwork(false);
+    if (typeof read === "string") setFailures([read]);
+    else if (lossesText(read)) openDialog({ submodule, losses: read });
+    else remove(submodule, read); // at once: what was read is still true
   }
 
   function closeDialog() {

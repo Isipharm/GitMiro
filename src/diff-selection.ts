@@ -45,6 +45,36 @@ export function fileKey(pathBytes: number[]) {
   return pathBytes.join("-");
 }
 
+const compareBytes = (left: number[], right: number[]) => {
+  const at = left.findIndex((byte, index) => byte !== right[index]);
+  return at < 0 ? left.length - right.length : left[at] - (right[at] ?? -1);
+};
+
+/** What both lists say of one file: null when it is again what the last commit has. */
+function both(staged: StatusEntry["kind"], unstaged: StatusEntry["kind"]) {
+  if (staged === "added") return unstaged === "removed" ? null : staged;
+  return staged === "removed" ? "modified" : unstaged;
+}
+
+/** `status` with `files` gone to the list `to`, as far as the page can tell: it is shown until Git has done it. What only Git
+ * knows stays in place: a conflict, and a submodule with changes of its own. */
+export function movedTo<T extends Record<StatusGroup, StatusEntry[]>>(status: T, files: StatusEntry[], to: StatusGroup): T {
+  const from = to === "staged" ? "unstaged" : "staged";
+  const going = new Set(files.filter((file) => isPlainChange(file) && !file.changed_inside).map(({ path_bytes }) => fileKey(path_bytes)));
+  const there = new Map(status[to].map((entry) => [fileKey(entry.path_bytes), entry]));
+  const left = status[from].filter((entry) => {
+    const key = fileKey(entry.path_bytes);
+    if (!going.has(key)) return true;
+    const other = there.get(key);
+    const kind = !other ? entry.kind : to === "staged" ? both(other.kind, entry.kind) : both(entry.kind, other.kind);
+    if (kind) there.set(key, { ...entry, kind });
+    else there.delete(key);
+    return false;
+  });
+  // In the order of Git.
+  return { ...status, [from]: left, [to]: [...there.values()].sort((one, other) => compareBytes(one.path_bytes, other.path_bytes)) };
+}
+
 /** After a Ctrl click on the file `key`, which adds or removes it, or a Shift click (`range`), which adds the files from
  * the last one selected to it. `selectable` lists the files that can be selected in `group`, `shown` those that have a
  * row, in order: the others stay selected if they are. */

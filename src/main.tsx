@@ -6,6 +6,7 @@ import { setRegion } from "./dates";
 import type { LoadedSettings } from "./settings";
 import { SettingsProvider } from "./SettingsProvider";
 import { isWebViewShortcut, shortcutOf } from "./shortcuts";
+import { startWaves } from "./wave";
 import "./index.css";
 
 // A page that is loaded again drops the answers it waits for. Tauri takes that for a failure of its protocol, and would send the
@@ -33,6 +34,8 @@ document.addEventListener("contextmenu", (event) => {
 document.addEventListener("keydown", (event) => {
   if (isWebViewShortcut(event) || shortcutOf(event)) event.preventDefault();
 }, true);
+
+startWaves();
 
 // Nothing is drawn before the settings are there, so the window never starts in the wrong colors.
 void Promise.all([invoke<LoadedSettings>("load_settings"), takeOver()]).then(([loaded]) => {

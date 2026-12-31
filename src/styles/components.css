@@ -159,6 +159,19 @@
   cursor: default;
 }
 
+/* How far the wave of what is pressed has gone, and how much it still shows (wave.ts). */
+@property --wave {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+@property --wave-ink {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
 /* The one that does what a click on its whole row does. */
 .commit-list li,
 .status-pane li {

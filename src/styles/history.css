@@ -301,7 +301,7 @@
   text-overflow: ellipsis;
 }
 
-/* As in the original app, one that can be clicked lights up under the mouse... */
+/* As in the original app, one that can be clicked lights up under the mouse. */
 .ref-chip.row-tip {
   overflow: hidden;
 }
@@ -317,28 +317,6 @@
 
 .ref-chip.row-tip:hover::after {
   opacity: 1;
-}
-
-/* ...and a wave goes through it from where it is clicked, `--click`. Once released: the shortest click shows it whole. */
-@media (prefers-reduced-motion: no-preference) {
-  .ref-chip.row-tip::before {
-    position: absolute;
-    left: var(--click);
-    width: 200%;
-    border-radius: 50%;
-    background: var(--ink);
-    aspect-ratio: 1;
-    content: "";
-    opacity: 0;
-    transition: scale 0.3s ease-out, opacity 0.45s ease-in;
-    translate: -50%;
-  }
-
-  .ref-chip.row-tip:active::before {
-    opacity: 0.2;
-    scale: 0;
-    transition: none;
-  }
 }
 
 .ref-followed {

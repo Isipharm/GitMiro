@@ -104,7 +104,6 @@ const CommitRow = memo(function CommitRow({ commit, className, selected, stash, 
             className={`ref-chip row-tip ref-${reference.kind}${reference.kind === "local" && reference.name === head ? " ref-current" : ""}`}
             data-reference={referenceKey(reference)}
             title={reference.followed ? `${reference.name} is up to date with ${reference.upstream}` : reference.name}
-            onPointerDown={({ clientX, currentTarget }) => currentTarget.style.setProperty("--click", `${clientX - currentTarget.getBoundingClientRect().left}px`)}
             onClick={select}
             key={referenceKey(reference)}
           >
