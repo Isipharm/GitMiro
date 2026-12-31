@@ -132,6 +132,22 @@ body,
   margin: 0;
 }
 
+/* As in the original app, one selects what one copies: the code, the path of the open file, the messages, what is said. The rest
+   is there to be clicked, also twice (issue #134). */
+body {
+  user-select: none;
+}
+
+p,
+pre,
+dd,
+.commit-message,
+.diff-hunks,
+.file-diff-heading h2,
+.file-heading h2 {
+  user-select: text;
+}
+
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
