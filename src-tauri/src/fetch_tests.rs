@@ -1,13 +1,10 @@
-//! GM-93: fetch and prune on throwaway repositories, local bare repositories and HTTP servers on 127.0.0.1; never the
-//! network, never a credential helper. Every fetch checks that HEAD, local branches, tags, the stash, the config, the
-//! index, the working tree and the status are unchanged (`Kept`), and that the mutation lock is free afterwards.
-use super::{
-    Context, FetchProgress, FetchReport, Fetches, Outcome, RefChange, RemoteFetch, check_fetch_url,
-    fetch,
-};
+//! GM-93: fetches on throwaway repositories, local bare repositories and HTTP servers on 127.0.0.1; never the network, never a
+//! credential helper. Every fetch checks that HEAD, local branches, the stash, the config, the index, the working tree and the
+//! status are unchanged, and that no tag of this repository moved or went (`Kept`).
+use super::{Context, Fetches, check_fetch_url, fetch};
 use crate::clone_tests::{git_without_credential_helpers, local_server};
 use crate::conflict_blocks::tests::state;
-use crate::log::tests::logged;
+use crate::recovery::tests::hook;
 use crate::regression_tests::TempRepo;
 use crate::remotes::list;
 use crate::test_dirs::TempDir;
@@ -17,7 +14,7 @@ use std::{
     net::TcpListener,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -125,13 +122,11 @@ fn kept(repo: &TempRepo) -> Kept {
     let state = state(repo);
     Kept {
         head: fs::read_to_string(repo.path.join(".git/HEAD")).unwrap(),
-        refs: repo.text(&[
-            "for-each-ref",
-            "--format=%(refname) %(objectname)",
-            "refs/heads",
-            "refs/tags",
-            "refs/stash",
-        ]),
+        // The tags of `repo_with_work`: others may come.
+        refs: refs(
+            repo,
+            &["refs/heads", "refs/stash", "refs/tags/v1", "refs/tags/v2"],
+        ),
         config: fs::read(repo.path.join(".git/config")).unwrap(),
         index: state.index,
         files: state.files,
@@ -139,80 +134,42 @@ fn kept(repo: &TempRepo) -> Kept {
     }
 }
 
-fn remote_refs(repo: &TempRepo, name: &str) -> String {
-    repo.text(&[
-        "for-each-ref",
-        "--format=%(refname) %(objectname)",
-        &format!("refs/remotes/{name}/"),
-    ])
+fn refs(repo: &TempRepo, folders: &[&str]) -> String {
+    let format = "--format=%(refname) %(objectname)";
+    repo.text(&[&["for-each-ref", format], folders].concat())
 }
 
-fn token(repo: &TempRepo) -> String {
-    list(&repo.path).unwrap().token
+/// The remote-tracking branches, without `refs/remotes/`.
+fn followed(repo: &TempRepo) -> Vec<String> {
+    let format = "--format=%(refname:lstrip=2)";
+    let text = repo.text(&["for-each-ref", format, "refs/remotes"]);
+    text.lines().map(str::to_owned).collect()
 }
 
-/// Runs a fetch with its own mutation lock and requires the lock to be free afterwards.
+fn id(repo: &TempRepo, revision: &str) -> String {
+    repo.text(&["rev-parse", revision])
+}
+
 fn run(
     repo: &TempRepo,
     remote: Option<&str>,
-    prune: bool,
     cancel: &AtomicBool,
     stall: Duration,
-    progress: &mut dyn FnMut(FetchProgress),
-) -> Result<FetchReport, String> {
-    let mutation = Mutex::new(());
-    let report = fetch(
-        &repo.path,
-        &token(repo),
-        remote,
-        prune,
-        "op-1",
-        &Context {
-            git: git_without_credential_helpers,
-            mutation: &mutation,
-            cancel,
-            stall,
-        },
-        progress,
-    );
-    assert!(mutation.try_lock().is_ok(), "the mutation lock is released");
-    report
+) -> Result<(), String> {
+    let context = Context {
+        git: git_without_credential_helpers,
+        mutation: &Mutex::new(()),
+        cancel,
+        stall,
+    };
+    let before = kept(repo);
+    let result = fetch(&repo.path, remote, &context);
+    assert_eq!(kept(repo), before, "{result:?}");
+    result
 }
 
-fn fetched(repo: &TempRepo, remote: Option<&str>, prune: bool) -> FetchReport {
-    run(
-        repo,
-        remote,
-        prune,
-        &AtomicBool::new(false),
-        STALL,
-        &mut |_| {},
-    )
-    .unwrap_or_else(|error| panic!("{error}"))
-}
-
-fn one<'a>(report: &'a FetchReport, name: &str) -> &'a RemoteFetch {
-    report
-        .remotes
-        .iter()
-        .find(|remote| remote.remote == name)
-        .unwrap_or_else(|| panic!("no result for {name}: {report:?}"))
-}
-
-fn change(refname: &str, old: Option<&str>, new: Option<&str>) -> RefChange {
-    RefChange {
-        refname: refname.to_owned(),
-        old_id: old.map(str::to_owned),
-        new_id: new.map(str::to_owned),
-    }
-}
-
-fn outcomes(report: &FetchReport) -> Vec<(&str, Outcome)> {
-    report
-        .remotes
-        .iter()
-        .map(|remote| (remote.remote.as_str(), remote.outcome))
-        .collect()
+fn fetched(repo: &TempRepo, remote: Option<&str>) -> Result<(), String> {
+    run(repo, remote, &AtomicBool::new(false), STALL)
 }
 
 /// A local port nothing listens on.
@@ -225,225 +182,76 @@ fn closed_port() -> u16 {
 }
 
 #[test]
-fn fetches_one_remote_and_reports_each_ref_change() {
-    let up = Upstream::new();
-    let other = Upstream::new();
+fn a_fetch_brings_what_is_new_and_deletes_what_is_gone() {
+    let (up, other) = (Upstream::new(), Upstream::new());
     let repo = repo_with_work();
     repo.git(&["remote", "add", "origin", up.url()]);
     repo.git(&["remote", "add", "other", other.url()]);
-    let before = kept(&repo);
-    let mut events = Vec::new();
+    fetched(&repo, Some("origin")).unwrap();
+    let all = ["gone", "keep", "main", "tmp/x"];
+    assert_eq!(followed(&repo), all.map(|name| format!("origin/{name}")));
+    fetched(&repo, None).unwrap();
+    assert_eq!(followed(&repo).len(), 8);
+    assert_eq!(id(&repo, "up1"), up.id("up1"), "a tag of what came");
 
-    let report = run(
-        &repo,
-        Some("origin"),
-        false,
-        &AtomicBool::new(false),
-        STALL,
-        &mut |event| events.push(event),
-    )
-    .unwrap();
-
-    let main = up.id("main");
-    let origin = one(&report, "origin");
-    assert_eq!((origin.outcome, &origin.message), (Outcome::Fetched, &None));
-    assert_eq!(
-        origin.changes.as_deref().unwrap(),
-        [
-            change("refs/remotes/origin/gone", None, Some(&main)),
-            change("refs/remotes/origin/keep", None, Some(&main)),
-            change("refs/remotes/origin/main", None, Some(&main)),
-            change("refs/remotes/origin/tmp/x", None, Some(&main)),
-        ]
-    );
-    assert_eq!(origin.other_changes.as_deref(), Some(&[][..]));
-    assert_eq!(report.remotes.len(), 1, "only the remote asked for");
-    assert!(remote_refs(&repo, "other").is_empty());
-    assert!((!report.prune) && report.operation_id == "op-1");
-    let seen: Vec<_> = events
-        .iter()
-        .map(|event| {
-            (
-                event.operation_id.as_str(),
-                event.remote.as_str(),
-                event.index,
-                event.total,
-                event.outcome,
-            )
-        })
-        .collect();
-    assert_eq!(
-        seen,
-        [
-            ("op-1", "origin", 1, 1, Outcome::Running),
-            ("op-1", "origin", 1, 1, Outcome::Fetched)
-        ]
-    );
-    assert_eq!(
-        kept(&repo),
-        before,
-        "no local branch, tag, stash, index or file change"
-    );
-
-    // The upstream moves on: an update with both ids.
-    let next = up.advance("main", false);
-    let report = fetched(&repo, Some("origin"), false);
-    assert_eq!(
-        one(&report, "origin").changes.as_deref().unwrap(),
-        [change("refs/remotes/origin/main", Some(&main), Some(&next))]
-    );
-    // Nothing new: nothing reported.
-    let report = fetched(&repo, Some("origin"), false);
-    assert_eq!(one(&report, "origin").changes.as_deref(), Some(&[][..]));
-    assert_eq!(kept(&repo), before);
+    // Whatever the settings of Git, except for the tags: those that are not on the server stay, and none moves.
+    for (key, value) in [
+        ("fetch.prune", "false"),
+        ("remote.origin.prune", "false"),
+        ("fetch.pruneTags", "true"),
+        ("remote.origin.pruneTags", "true"),
+    ] {
+        repo.git(&["config", key, value]);
+    }
+    let tag = id(&repo, "up1");
+    up.git(&["branch", "-D", "gone"]);
+    let main = up.advance("main", false);
+    up.git(&["tag", "--force", "up1", "main"]);
+    up.git(&["tag", "v1", "main"]);
+    up.git(&["tag", "new", "main"]);
+    // A folder in place of a branch, then a branch in place of a folder.
+    up.git(&["branch", "-m", "keep", "keep/2"]);
+    up.git(&["branch", "-m", "tmp/x", "tmp"]);
+    fetched(&repo, Some("origin")).unwrap();
+    let left = followed(&repo);
+    assert_eq!(left[..3], ["origin/keep/2", "origin/main", "origin/tmp"]);
+    assert_eq!(left.len(), 7, "those of the other remote stay: {left:?}");
+    assert_eq!(id(&repo, "origin/main"), main);
+    assert_eq!(id(&repo, "new"), main);
+    assert_eq!(id(&repo, "up1"), tag);
 }
 
 #[test]
-fn fetches_every_remote_and_goes_on_after_a_failing_one() {
+fn a_remote_that_fails_does_not_stop_the_next_ones() {
     let (a, b) = (Upstream::new(), Upstream::new());
     let repo = repo_with_work();
+    let down = format!("http://127.0.0.1:{}/r.git", closed_port());
     let missing = a._dir.0.join("missing.git");
-    repo.git(&["remote", "add", "a", a.url()]);
-    repo.git(&[
-        "remote",
-        "add",
-        "down",
-        &format!("http://127.0.0.1:{}/r.git", closed_port()),
-    ]);
-    repo.git(&["remote", "add", "missing", missing.to_str().unwrap()]);
-    repo.git(&["remote", "add", "b", b.url()]);
-    let before = kept(&repo);
-    let mut events = Vec::new();
-
-    let (report, log) = logged(|| {
-        run(
-            &repo,
-            None,
-            false,
-            &AtomicBool::new(false),
-            STALL,
-            &mut |event| events.push((event.remote, event.index, event.total, event.outcome)),
-        )
-    });
-    let report = report.unwrap();
+    for (name, url) in [
+        ("a", a.url()),
+        ("down", &down),
+        ("missing", missing.to_str().unwrap()),
+        ("b", b.url()),
+    ] {
+        repo.git(&["remote", "add", name, url]);
+    }
+    let error = fetched(&repo, None).unwrap_err();
     assert!(
-        log.len() == 2
-            && log[0].contains("| \"'down': fatal: unable to access")
-            && log[1].contains("| \"'missing': fatal: "),
-        "{log:?}"
+        error.starts_with("Could not fetch 'down': ") && error.contains("unable to access"),
+        "{error}"
     );
-
-    assert_eq!(
-        outcomes(&report),
-        [
-            ("a", Outcome::Fetched),
-            ("down", Outcome::Failed),
-            ("missing", Outcome::Failed),
-            ("b", Outcome::Fetched)
-        ]
-    );
-    let down = one(&report, "down");
-    assert!(
-        down.message
-            .as_deref()
-            .unwrap()
-            .contains("unable to access"),
-        "{down:?}"
-    );
-    assert_eq!(
-        down.changes.as_deref(),
-        Some(&[][..]),
-        "read again: nothing changed"
-    );
-    assert!(!remote_refs(&repo, "a").is_empty() && !remote_refs(&repo, "b").is_empty());
-    assert_eq!(events.len(), 8);
-    assert_eq!(events[2], ("down".to_owned(), 2, 4, Outcome::Running));
-    assert_eq!(events[7], ("b".to_owned(), 4, 4, Outcome::Fetched));
-    assert_eq!(kept(&repo), before);
+    assert!(error.contains("\nCould not fetch 'missing': "), "{error}");
+    assert_eq!(error.matches("Could not fetch").count(), 2, "{error}");
+    assert_eq!(followed(&repo).len(), 8);
 }
 
 #[test]
-fn a_repository_without_remotes_has_nothing_to_fetch() {
+fn a_repository_without_the_remote_has_nothing_to_fetch() {
     let repo = repo_with_work();
-    let before = kept(&repo);
-    assert!(fetched(&repo, None, true).remotes.is_empty());
-    let error = run(
-        &repo,
-        Some("origin"),
-        false,
-        &AtomicBool::new(false),
-        STALL,
-        &mut |_| {},
-    )
-    .unwrap_err();
-    assert!(
-        error.contains("There is no remote named 'origin'"),
-        "{error}"
-    );
-    assert_eq!(kept(&repo), before);
-}
-
-#[test]
-fn refuses_remotes_changed_since_they_were_shown() {
-    let (a, b) = (Upstream::new(), Upstream::new());
-    let repo = repo_with_work();
-    repo.git(&["remote", "add", "a", a.url()]);
-    repo.git(&["remote", "add", "b", b.url()]);
-    let shown = token(&repo);
-    repo.git(&["config", "remote.a.url", b.url()]);
-    let before = kept(&repo);
-    let mutation = Mutex::new(());
-    let context = Context {
-        git: git_without_credential_helpers,
-        mutation: &mutation,
-        cancel: &AtomicBool::new(false),
-        stall: STALL,
-    };
-
-    let error = fetch(&repo.path, &shown, None, false, "op", &context, &mut |_| {}).unwrap_err();
-    assert!(
-        error.starts_with("The remotes changed since they were shown"),
-        "{error}"
-    );
-    assert!(remote_refs(&repo, "a").is_empty() && remote_refs(&repo, "b").is_empty());
-
-    // Changed by another program once the first remote is fetched: the second is not fetched.
-    let path = repo.path.clone();
-    let report = fetch(
-        &repo.path,
-        &token(&repo),
-        None,
-        false,
-        "op",
-        &context,
-        &mut |event| {
-            if event.remote == "a" && event.outcome == Outcome::Fetched {
-                crate::regression_tests::git_in(
-                    &path,
-                    &["config", "remote.b.url", "/elsewhere.git"],
-                );
-            }
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        outcomes(&report),
-        [("a", Outcome::Fetched), ("b", Outcome::Refused)]
-    );
-    let b_result = one(&report, "b");
-    assert!(
-        b_result
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("changed since they were shown")
-    );
-    assert_eq!(b_result.changes, None, "Git did not run for it");
-    assert!(remote_refs(&repo, "b").is_empty());
-    assert!(mutation.try_lock().is_ok());
-    let mut config = before;
-    config.config = fs::read(repo.path.join(".git/config")).unwrap();
-    assert_eq!(kept(&repo), config);
+    let error = fetched(&repo, None).unwrap_err();
+    assert!(error.contains("no remote: add one first"), "{error}");
+    let error = fetched(&repo, Some("origin")).unwrap_err();
+    assert!(error.contains("no remote named 'origin'"), "{error}");
 }
 
 #[test]
@@ -471,112 +279,55 @@ fn refuses_refspecs_and_remotes_that_write_outside_their_namespace() {
             &format!("+refs/heads/*:refs/remotes/{name}/*"),
         ]);
     }
-    let before = kept(&repo);
 
-    let report = fetched(&repo, None, true);
+    let error = fetched(&repo, None).unwrap_err();
 
-    for result in &report.remotes {
-        assert_eq!(result.outcome, Outcome::Refused, "{result:?}");
-        assert_eq!(result.changes, None);
-        let message = result.message.as_deref().unwrap();
-        assert!(
-            message.starts_with(&format!("GitMiro does not fetch '{}'", result.remote)),
-            "{message}"
-        );
+    let refusals = [
+        ("victim", "may write outside"),
+        ("tags", "may write outside"),
+        ("mirror", ""),
+        ("sneaky", ""),
+        ("origin", "'sneaky'"),
+        ("team", "overlap"),
+        ("team/a", ""),
+        ("Origin", ""),
+    ];
+    assert_eq!(error.lines().count(), refusals.len(), "{error}");
+    for (name, expected) in refusals {
+        let start = format!("Could not fetch '{name}': GitMiro does not fetch it: ");
+        let said = error.lines().find(|said| said.starts_with(&start));
+        assert!(said.is_some_and(|said| said.contains(expected)), "{error}");
     }
-    assert!(
-        one(&report, "victim")
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("may write outside")
-    );
-    assert!(
-        one(&report, "team")
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("overlap")
-    );
-    assert!(
-        one(&report, "origin")
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("'sneaky'")
-    );
-    assert!(repo.text(&["for-each-ref", "refs/remotes"]).is_empty());
-    assert_eq!(
-        kept(&repo),
-        before,
-        "side, tags and every local state unchanged"
-    );
+    assert!(followed(&repo).is_empty());
 }
 
 #[test]
-fn honours_custom_negative_and_forced_refspecs_atomically() {
+fn honours_custom_negative_and_forced_refspecs() {
     let up = Upstream::new();
     let repo = repo_with_work();
     repo.git(&["remote", "add", "origin", up.url()]);
-    repo.git(&[
-        "config",
-        "--add",
-        "remote.origin.fetch",
+    for refspec in [
         "^refs/heads/tmp/*",
-    ]);
-    // Not forced: a rewritten `keep` is refused.
-    repo.git(&[
-        "config",
-        "--add",
-        "remote.origin.fetch",
+        // Not forced: a rewritten `keep` is refused.
         "refs/heads/keep:refs/remotes/origin/pinned",
-    ]);
-    let before = kept(&repo);
-    let main = up.id("main");
+    ] {
+        repo.git(&["config", "--add", "remote.origin.fetch", refspec]);
+    }
+    fetched(&repo, Some("origin")).unwrap();
+    let names = ["gone", "keep", "main", "pinned"];
+    assert_eq!(followed(&repo), names.map(|name| format!("origin/{name}")));
+    let pinned = id(&repo, "origin/pinned");
+    // Left by an earlier refspec, now excluded: it stays (docs/gm93 probe 5).
+    repo.git(&["update-ref", "refs/remotes/origin/tmp/old", &pinned]);
 
-    let report = fetched(&repo, Some("origin"), false);
-    let names: Vec<_> = one(&report, "origin")
-        .changes
-        .as_deref()
-        .unwrap()
-        .iter()
-        .map(|change| change.refname.as_str())
-        .collect();
-    assert_eq!(
-        names,
-        [
-            "refs/remotes/origin/gone",
-            "refs/remotes/origin/keep",
-            "refs/remotes/origin/main",
-            "refs/remotes/origin/pinned"
-        ],
-        "tmp/x excluded by the negative refspec"
-    );
-
-    // A rewritten `main` (not a fast-forward): the `+` refspec allows it.
-    let rewritten = up.advance("main", true);
-    let report = fetched(&repo, Some("origin"), false);
-    assert_eq!(
-        one(&report, "origin").changes.as_deref().unwrap(),
-        [change(
-            "refs/remotes/origin/main",
-            Some(&main),
-            Some(&rewritten)
-        )]
-    );
-
-    // A rewritten `keep`: `pinned` refuses it, so with --atomic nothing at all is written, not even the forced ones.
-    up.advance("keep", true);
-    up.advance("main", true);
-    let report = fetched(&repo, Some("origin"), false);
-    let origin = one(&report, "origin");
-    assert_eq!(origin.outcome, Outcome::Failed, "{origin:?}");
-    assert!(
-        origin.message.as_deref().unwrap().contains("rejected"),
-        "{origin:?}"
-    );
-    assert_eq!(origin.changes.as_deref(), Some(&[][..]));
-    assert_eq!(kept(&repo), before);
+    // What is refused does not keep the others from coming.
+    let rewritten = ["keep", "main"].map(|branch| up.advance(branch, true));
+    let error = fetched(&repo, Some("origin")).unwrap_err();
+    assert!(error.contains("rejected"), "{error}");
+    let now = ["keep", "main"].map(|branch| id(&repo, &format!("origin/{branch}")));
+    assert_eq!(now, rewritten);
+    assert_eq!(id(&repo, "origin/pinned"), pinned);
+    assert_eq!(id(&repo, "origin/tmp/old"), pinned);
 }
 
 /// GM-105: with the refspecs on the command line, Git 2.48 and 2.49 create, and with followRemoteHEAD=always move,
@@ -595,7 +346,7 @@ fn never_creates_or_moves_the_remote_head_whatever_follow_remote_head_says() {
         "remote.x.y=z.fetch",
         "+refs/heads/*:refs/remotes/x.y=z/*",
     ]);
-    fetched(&repo, Some("origin"), false);
+    fetched(&repo, Some("origin")).unwrap();
     repo.git(&[
         "symbolic-ref",
         "refs/remotes/origin/HEAD",
@@ -608,53 +359,23 @@ fn never_creates_or_moves_the_remote_head_whatever_follow_remote_head_says() {
             "always",
         ]);
     }
-    // A global core.hooksPath would otherwise keep Git from running the hook below.
-    repo.git(&["config", "core.hooksPath", ".git/hooks"]);
-    let hook = repo.path.join(".git/hooks/reference-transaction");
-    fs::write(
-        &hook,
+    hook(
+        &repo,
+        "reference-transaction",
         "#!/bin/sh\ncat >/dev/null\nif [ \"$1\" = prepared ]; then git config --show-scope --get-regexp \
          'followremotehead$' >> \"$(git rev-parse --git-dir)/follow-remote-head\"; fi\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    fs::set_permissions(
-        &hook,
-        <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
-    )
-    .unwrap();
-    let main = up.id("main");
+    );
     let next = up.advance("main", false);
-    let before = kept(&repo);
 
-    let report = fetched(&repo, None, false);
+    fetched(&repo, None).unwrap();
 
-    assert_eq!(
-        outcomes(&report),
-        [("origin", Outcome::Fetched), ("x.y=z", Outcome::Fetched)],
-        "{report:?}"
-    );
-    assert_eq!(
-        one(&report, "origin").changes.as_deref().unwrap(),
-        [change("refs/remotes/origin/main", Some(&main), Some(&next))]
-    );
-    assert_eq!(
-        one(&report, "x.y=z").changes.as_deref().unwrap(),
-        [
-            change("refs/remotes/x.y=z/gone", None, Some(&main)),
-            change("refs/remotes/x.y=z/keep", None, Some(&main)),
-            change("refs/remotes/x.y=z/main", None, Some(&next)),
-            change("refs/remotes/x.y=z/tmp/x", None, Some(&main)),
-        ]
-    );
+    assert_eq!(id(&repo, "origin/main"), next);
+    assert_eq!(id(&repo, "x.y=z/main"), next);
     assert_eq!(
         repo.text(&["symbolic-ref", "refs/remotes/origin/HEAD"]),
         "refs/remotes/origin/keep"
     );
-    assert!(
-        repo.text(&["for-each-ref", "refs/remotes/x.y=z/HEAD"])
-            .is_empty()
-    );
+    assert!(!followed(&repo).contains(&"x.y=z/HEAD".to_owned()));
     let seen = fs::read_to_string(repo.path.join(".git/follow-remote-head")).unwrap();
     for name in ["origin", "x.y=z"] {
         assert!(
@@ -662,72 +383,6 @@ fn never_creates_or_moves_the_remote_head_whatever_follow_remote_head_says() {
             "{seen}"
         );
     }
-    assert_eq!(kept(&repo), before);
-}
-
-#[test]
-fn prunes_only_when_asked_whatever_the_config_and_never_tags() {
-    let up = Upstream::new();
-    let other = Upstream::new();
-    let repo = repo_with_work();
-    repo.git(&["remote", "add", "origin", up.url()]);
-    repo.git(&["remote", "add", "other", other.url()]);
-    repo.git(&[
-        "config",
-        "--add",
-        "remote.origin.fetch",
-        "^refs/heads/tmp/*",
-    ]);
-    fetched(&repo, None, false);
-    let main = up.id("main");
-    // Left by an earlier refspec, now excluded: prune leaves it (docs/gm93 probe 5).
-    repo.git(&["update-ref", "refs/remotes/origin/tmp/old", &main]);
-    // Every setting that would prune or move tags on a plain `git fetch`.
-    for (key, value) in [
-        ("fetch.prune", "true"),
-        ("remote.origin.prune", "true"),
-        ("fetch.pruneTags", "true"),
-        ("remote.origin.pruneTags", "true"),
-        ("remote.origin.tagOpt", "--tags"),
-    ] {
-        repo.git(&["config", key, value]);
-    }
-    up.git(&["branch", "-D", "gone"]);
-    up.git(&["tag", "-d", "up1"]);
-    up.git(&["tag", "new-tag", "main"]);
-    let other_refs = remote_refs(&repo, "other");
-    let before = kept(&repo);
-
-    let report = fetched(&repo, Some("origin"), false);
-    assert_eq!(
-        one(&report, "origin").changes.as_deref(),
-        Some(&[][..]),
-        "no prune unless asked"
-    );
-    assert!(remote_refs(&repo, "origin").contains("refs/remotes/origin/gone"));
-
-    let report = fetched(&repo, Some("origin"), true);
-    assert!(report.prune);
-    assert_eq!(
-        one(&report, "origin").changes.as_deref().unwrap(),
-        [change("refs/remotes/origin/gone", Some(&main), None)],
-        "the old id is what recreates it"
-    );
-    let left = remote_refs(&repo, "origin");
-    assert!(
-        left.contains("refs/remotes/origin/tmp/old") && left.contains("origin/main"),
-        "{left}"
-    );
-    assert_eq!(
-        remote_refs(&repo, "other"),
-        other_refs,
-        "another remote's refs"
-    );
-    assert_eq!(
-        kept(&repo),
-        before,
-        "no tag created, moved or pruned; branches kept"
-    );
 }
 
 #[test]
@@ -777,47 +432,31 @@ fn refuses_urls_transports_and_names_it_cannot_bound() {
         "remote.pack.uploadpack",
         &format!("{touch}; git-upload-pack"),
     ]);
-    let before = kept(&repo);
 
-    let report = fetched(&repo, None, false);
+    let error = fetched(&repo, None).unwrap_err();
 
-    assert_eq!(
-        outcomes(&report),
-        [
-            ("helper", Outcome::Refused),
-            ("plain", Outcome::Refused),
-            ("vcs", Outcome::Refused),
-            ("dash", Outcome::Refused),
-            ("drive", Outcome::Refused),
-            ("nourl", Outcome::Refused),
-            ("nul", Outcome::Refused),
-            ("pack", Outcome::Fetched),
-        ]
-    );
-    let message = |name| one(&report, name).message.clone().unwrap();
-    assert!(
-        message("helper").contains("remote helper"),
-        "{}",
-        message("helper")
-    );
-    assert!(
-        message("plain").contains("'git://'"),
-        "{}",
-        message("plain")
-    );
-    assert!(
-        message("vcs").contains("remote helper 'foo'"),
-        "{}",
-        message("vcs")
-    );
-    assert!(message("nourl").contains("no URL"), "{}", message("nourl"));
-    assert!(
-        message("nul").contains("folder name on Windows"),
-        "{}",
-        message("nul")
-    );
+    let refusals = [
+        ("helper", "remote helper"),
+        ("plain", "'git://'"),
+        ("vcs", "remote helper 'foo'"),
+        ("dash", "starts with '-'"),
+        ("drive", "drive-relative"),
+        ("nul", "folder name on Windows"),
+    ];
+    assert_eq!(error.lines().count(), refusals.len(), "{error}");
+    for (line, (name, expected)) in error.lines().zip(refusals) {
+        let start = format!("Could not fetch '{name}': GitMiro does not fetch it: ");
+        assert!(
+            line.starts_with(&start) && line.contains(expected),
+            "{line}"
+        );
+    }
+    assert!(followed(&repo).iter().all(|name| name.starts_with("pack/")));
+    assert_eq!(id(&repo, "pack/main"), up.id("main"));
+    // Only when asked for by its name.
+    let error = fetched(&repo, Some("nourl")).unwrap_err();
+    assert!(error.contains("no URL"), "{error}");
     assert!(!marker.exists() && !repo.path.join("pwned").exists());
-    assert_eq!(kept(&repo), before);
 }
 
 #[test]
@@ -852,200 +491,72 @@ fn checks_fetch_urls() {
 }
 
 #[test]
-fn reports_an_authentication_failure_without_any_secret() {
+fn an_authentication_failure_shows_no_secret() {
     let port = local_server(Some(
         "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"GitMiro\"\r\n\
          Content-Length: 0\r\nConnection: close\r\n\r\n",
     ));
     let repo = repo_with_work();
-    repo.git(&[
-        "remote",
-        "add",
-        "direct",
-        &format!("http://user:{SECRET}-u@127.0.0.1:{port}/r.git?token={SECRET}-q"),
-    ]);
-    repo.git(&[
-        "config",
-        &format!(
-            "url.http://tok:{SECRET}-w@127.0.0.1:{port}/w.git?k={SECRET}-k#{SECRET}-f.insteadOf"
-        ),
-        "https://example.invalid/w",
-    ]);
-    repo.git(&["remote", "add", "rewritten", "https://example.invalid/w"]);
-    let before = kept(&repo);
-    let mut events = Vec::new();
+    let direct = format!("http://user:{SECRET}-u@127.0.0.1:{port}/r.git?token={SECRET}-q");
+    repo.git(&["remote", "add", "direct", &direct]);
+    let rewritten =
+        format!("url.http://tok:{SECRET}-w@127.0.0.1:{port}/w.git?k={SECRET}-k#{SECRET}-f");
+    let from = "https://example.invalid/w";
+    repo.git(&["config", &format!("{rewritten}.insteadOf"), from]);
+    repo.git(&["remote", "add", "rewritten", from]);
 
-    let report = run(
-        &repo,
-        None,
-        false,
-        &AtomicBool::new(false),
-        STALL,
-        &mut |event| events.push(event),
-    )
-    .unwrap();
-
-    for result in &report.remotes {
-        assert_eq!(result.outcome, Outcome::Failed, "{result:?}");
-        assert!(
-            result
-                .message
-                .as_deref()
-                .unwrap()
-                .starts_with("Authentication failed"),
-            "{result:?}"
-        );
+    let error = fetched(&repo, None).unwrap_err();
+    assert!(!error.contains(SECRET), "{error}");
+    for name in ["direct", "rewritten"] {
+        let start = format!("Could not fetch '{name}': Authentication failed");
+        assert!(error.contains(&start), "{error}");
     }
-    let shown = format!(
-        "{report:?} {events:?} {}",
-        serde_json::to_string(&report).unwrap()
-    );
-    assert!(!shown.contains(SECRET), "{shown}");
-    assert!(
-        shown.contains("127.0.0.1"),
-        "the redacted URL is still named"
-    );
-    assert_eq!(kept(&repo), before);
+    assert!(error.contains("127.0.0.1"), "still named: {error}");
 }
 
 #[test]
-fn stops_a_stalled_transfer_as_timed_out() {
-    let port = local_server(None);
+fn stops_a_stalled_transfer() {
     let up = Upstream::new();
     let repo = repo_with_work();
-    repo.git(&[
-        "remote",
-        "add",
-        "slow",
-        &format!("http://127.0.0.1:{port}/r.git"),
-    ]);
+    let slow = format!("http://127.0.0.1:{}/r.git", local_server(None));
+    repo.git(&["remote", "add", "slow", &slow]);
     repo.git(&["remote", "add", "origin", up.url()]);
-    let before = kept(&repo);
     let started = Instant::now();
-
-    let report = run(
-        &repo,
-        None,
-        false,
-        &AtomicBool::new(false),
-        Duration::from_secs(2),
-        &mut |_| {},
-    )
-    .unwrap();
-
-    assert_eq!(
-        outcomes(&report),
-        [("slow", Outcome::TimedOut), ("origin", Outcome::Fetched)]
-    );
-    assert!(
-        one(&report, "slow")
-            .message
-            .as_deref()
-            .unwrap()
-            .contains("Operation too slow"),
-        "{report:?}"
-    );
+    let never = AtomicBool::new(false);
+    let error = run(&repo, None, &never, Duration::from_secs(2)).unwrap_err();
+    assert!(error.contains("Operation too slow"), "{error}");
+    assert_eq!(error.matches("Could not fetch").count(), 1, "{error}");
+    assert_eq!(followed(&repo).len(), 4);
     assert!(started.elapsed() < Duration::from_secs(30));
-    assert_eq!(kept(&repo), before);
 }
 
 #[test]
-fn cancels_the_running_fetch_and_starts_no_other() {
-    let port = local_server(None);
+fn a_cancel_stops_the_running_fetch_and_starts_no_other() {
     let up = Upstream::new();
     let repo = repo_with_work();
-    repo.git(&["remote", "add", "first", up.url()]);
-    repo.git(&[
-        "remote",
-        "add",
-        "hangs",
-        &format!("http://127.0.0.1:{port}/r.git"),
-    ]);
-    repo.git(&["remote", "add", "last", up.url()]);
-    let before = kept(&repo);
-    let cancel = Arc::new(AtomicBool::new(false));
+    let hangs = format!("http://127.0.0.1:{}/r.git", local_server(None));
+    for (name, url) in [("first", up.url()), ("hangs", &hangs), ("last", up.url())] {
+        repo.git(&["remote", "add", name, url]);
+    }
+    let cancel = AtomicBool::new(false);
     let started = Instant::now();
-
-    let report = run(&repo, None, false, &cancel.clone(), STALL, &mut |event| {
-        if event.remote == "hangs" && event.outcome == Outcome::Running {
-            let cancel = Arc::clone(&cancel);
-            thread::spawn(move || {
-                thread::sleep(Duration::from_millis(500));
-                cancel.store(true, Ordering::Relaxed);
-            });
-        }
-    })
-    .unwrap();
-
-    assert_eq!(
-        outcomes(&report),
-        [
-            ("first", Outcome::Fetched),
-            ("hangs", Outcome::Cancelled),
-            ("last", Outcome::NotStarted)
-        ]
-    );
-    assert!(started.elapsed() < Duration::from_secs(20));
-    assert_eq!(one(&report, "hangs").changes.as_deref(), Some(&[][..]));
-    assert_eq!(one(&report, "last").changes, None);
-    // What the first remote fetched stays, and is reported.
-    assert_eq!(one(&report, "first").changes.as_deref().unwrap().len(), 4);
-    assert!(!remote_refs(&repo, "first").is_empty() && remote_refs(&repo, "last").is_empty());
-    assert_eq!(kept(&repo), before);
-}
-
-#[test]
-fn reports_the_refs_git_wrote_before_it_was_cancelled() {
-    let up = Upstream::new();
-    let repo = repo_with_work();
-    repo.git(&["remote", "add", "origin", up.url()]);
-    // Holds Git right after its ref transaction is committed, until the cancel kills it.
-    let hook = repo.path.join(".git/hooks/reference-transaction");
-    fs::write(
-        &hook,
-        "#!/bin/sh\nif [ \"$1\" = committed ]; then touch \"$(git rev-parse --git-dir)/committed\"; sleep 60; fi\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    fs::set_permissions(
-        &hook,
-        <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
-    )
-    .unwrap();
-    let before = kept(&repo);
-    let cancel = Arc::new(AtomicBool::new(false));
-    let watcher = {
-        let (cancel, marker) = (Arc::clone(&cancel), repo.path.join(".git/committed"));
-        thread::spawn(move || {
-            while !marker.exists() {
+    let fetched_first = repo.path.join(".git/refs/remotes/first/main");
+    let error = thread::scope(|scope| {
+        scope.spawn(|| {
+            while !fetched_first.exists() && started.elapsed() < STALL {
                 thread::sleep(Duration::from_millis(20));
             }
+            thread::sleep(Duration::from_millis(500));
             cancel.store(true, Ordering::Relaxed);
-        })
-    };
-    let started = Instant::now();
-
-    let report = run(
-        &repo,
-        Some("origin"),
-        false,
-        &cancel.clone(),
-        STALL,
-        &mut |_| {},
-    )
-    .unwrap();
-    watcher.join().unwrap();
-
-    let origin = one(&report, "origin");
-    assert_eq!(origin.outcome, Outcome::Cancelled, "{origin:?}");
-    assert_eq!(
-        origin.changes.as_deref().unwrap().len(),
-        4,
-        "written before the cancel: {origin:?}"
-    );
-    assert_eq!(remote_refs(&repo, "origin").lines().count(), 4);
+        });
+        run(&repo, None, &cancel, STALL).unwrap_err()
+    });
+    assert_eq!(error, "Could not fetch 'hangs': Cancelled\nCancelled");
     assert!(started.elapsed() < Duration::from_secs(30));
-    assert_eq!(kept(&repo), before);
+    // What came stays.
+    let names = followed(&repo);
+    assert_eq!(names.len(), 4);
+    assert!(names.iter().all(|name| name.starts_with("first/")));
 }
 
 #[test]
@@ -1055,35 +566,25 @@ fn a_cancel_sent_before_the_fetch_starts_still_applies() {
     repo.git(&["remote", "add", "a", up.url()]);
     repo.git(&["remote", "add", "b", up.url()]);
     let fetches = Fetches::default();
-    let before = kept(&repo);
-
     assert!(!fetches.cancel("op-early"), "nothing running yet");
-    let running = fetches.start("op-early").unwrap();
-    let report = run(&repo, None, false, &running.cancel, STALL, &mut |_| {}).unwrap();
-    drop(running);
-
+    let running = fetches.start("op-early", None).unwrap();
     assert_eq!(
-        outcomes(&report),
-        [("a", Outcome::NotStarted), ("b", Outcome::NotStarted)]
+        run(&repo, None, &running.cancel, STALL),
+        Err("Cancelled".to_owned())
     );
-    assert!(repo.text(&["for-each-ref", "refs/remotes"]).is_empty());
-    assert_eq!(kept(&repo), before);
+    assert!(followed(&repo).is_empty());
 }
 
 #[test]
-fn runs_one_fetch_at_a_time_and_cancels_only_the_one_named() {
+fn runs_one_operation_at_a_time_and_cancels_only_the_one_named() {
     let fetches = Fetches::default();
+    let start = |id: &str| fetches.start(id, None);
     for bad in ["", "a b", "x;y", &"x".repeat(65)] {
-        assert!(fetches.start(bad).is_err(), "{bad:?}");
+        assert!(start(bad).is_err(), "{bad:?}");
     }
-    let first = fetches.start("op-1").unwrap();
-    assert!(fetches.is_running());
-    assert!(
-        fetches
-            .start("op-2")
-            .err()
-            .is_some_and(|error| error.contains("already running"))
-    );
+    let first = start("op-1").unwrap();
+    assert!(fetches.running());
+    assert!(start("op-2").is_err_and(|error| error.contains("already running")));
     assert!(!fetches.cancel("op-2"), "another id does nothing to op-1");
     assert!(!first.cancel.load(Ordering::Relaxed));
     assert!(
@@ -1092,156 +593,13 @@ fn runs_one_fetch_at_a_time_and_cancels_only_the_one_named() {
     );
     assert!(first.cancel.load(Ordering::Relaxed));
     drop(first);
-    assert!(
-        !fetches.is_running(),
-        "the slot is freed whatever the way the fetch ended"
-    );
+    assert!(!fetches.running(), "freed whatever the way it ended");
     // A cancel for a finished operation never reaches the next one (ids are unique: the page draws them).
     assert!(!fetches.cancel("op-1"));
-    let third = fetches.start("op-3").unwrap();
+    let third = start("op-3").unwrap();
     assert!(!third.cancel.load(Ordering::Relaxed));
     drop(third);
-    assert!(fetches.start("op-2").is_ok());
-}
-
-#[test]
-fn waits_for_the_mutation_lock_and_blocks_remote_changes_while_it_runs() {
-    let up = Upstream::new();
-    let repo = repo_with_work();
-    repo.git(&["remote", "add", "origin", up.url()]);
-    let shown = token(&repo);
-    let mutation = Arc::new(Mutex::new(()));
-    let held = mutation.lock().unwrap();
-    let worker = {
-        let (path, mutation, shown) = (repo.path.clone(), Arc::clone(&mutation), shown.clone());
-        thread::spawn(move || {
-            fetch(
-                &path,
-                &shown,
-                None,
-                false,
-                "op",
-                &Context {
-                    git: git_without_credential_helpers,
-                    mutation: &mutation,
-                    cancel: &AtomicBool::new(false),
-                    stall: STALL,
-                },
-                &mut |_| {},
-            )
-        })
-    };
-    thread::sleep(Duration::from_millis(500));
-    assert!(
-        !worker.is_finished(),
-        "a remote change in progress holds the lock"
-    );
-    assert!(remote_refs(&repo, "origin").is_empty());
-    drop(held);
-    let report = worker.join().unwrap().unwrap();
-    assert_eq!(outcomes(&report), [("origin", Outcome::Fetched)]);
-
-    // While a fetch holds its slot, add, edit and remove are refused (lib.rs checks it under the mutation lock).
-    let app = crate::Repository::default();
-    let running = app.fetches.start("op").unwrap();
-    assert!(
-        crate::no_fetch_running(&app)
-            .unwrap_err()
-            .contains("A fetch is running")
-    );
-    drop(running);
-    assert!(crate::no_fetch_running(&app).is_ok());
-}
-
-/// Two IPC calls started together: a fetch (slot, then the mutation lock) and a remote add (the mutation lock, then the
-/// slot check, as `add_remote` in lib.rs). Whatever the order, they never both go through. The remote never answers,
-/// so the fetch still runs when the add is tried, however the threads are scheduled; the add then cancels it.
-#[test]
-fn a_fetch_and_a_remote_change_started_together_never_both_go_through() {
-    let up = Upstream::new();
-    let repo = repo_with_work();
-    let silent = format!("http://127.0.0.1:{}/x.git", local_server(None));
-    repo.git(&["remote", "add", "origin", &silent]);
-    for round in 0..8 {
-        let app = crate::Repository::default();
-        let shown = token(&repo);
-        let barrier = std::sync::Barrier::new(2);
-        let (fetched, added) = thread::scope(|scope| {
-            let fetcher = scope.spawn(|| {
-                barrier.wait();
-                let running = app.fetches.start("op")?;
-                fetch(
-                    &repo.path,
-                    &shown,
-                    None,
-                    false,
-                    "op",
-                    &Context {
-                        git: git_without_credential_helpers,
-                        mutation: &app.mutation,
-                        cancel: &running.cancel,
-                        stall: STALL,
-                    },
-                    &mut |_| {},
-                )
-            });
-            let adder = scope.spawn(|| {
-                barrier.wait();
-                let added = {
-                    let _mutation = app.mutation.lock().unwrap();
-                    crate::no_fetch_running(&app).and_then(|()| {
-                        crate::remotes::add(
-                            &repo.path,
-                            &shown,
-                            &format!("r{round}"),
-                            up.url(),
-                            None,
-                        )
-                    })
-                };
-                app.fetches.cancel("op");
-                added
-            });
-            (fetcher.join().unwrap(), adder.join().unwrap())
-        });
-        match (&fetched, &added) {
-            (Ok(_), Err(error)) => assert!(error.contains("A fetch is running"), "{error}"),
-            (Err(error), Ok(_)) => {
-                assert!(error.contains("changed since they were shown"), "{error}")
-            }
-            _ => panic!("round {round}: fetch {fetched:?}, add {added:?}"),
-        }
-        assert!(!app.fetches.is_running() && app.mutation.try_lock().is_ok());
-    }
-}
-
-#[test]
-fn an_upstream_set_during_a_fetch_all_does_not_stop_the_next_remotes() {
-    let (a, b) = (Upstream::new(), Upstream::new());
-    let repo = repo_with_work();
-    repo.git(&["remote", "add", "a", a.url()]);
-    repo.git(&["remote", "add", "b", b.url()]);
-    let path = repo.path.clone();
-    let report = run(
-        &repo,
-        None,
-        false,
-        &AtomicBool::new(false),
-        STALL,
-        &mut |event| {
-            if event.remote == "a" && event.outcome == Outcome::Fetched {
-                crate::regression_tests::git_in(
-                    &path,
-                    &["branch", "--set-upstream-to=a/main", "main"],
-                );
-            }
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        outcomes(&report),
-        [("a", Outcome::Fetched), ("b", Outcome::Fetched)]
-    );
+    assert!(start("op-2").is_ok());
 }
 
 /// `fetch.bundleURI` makes Git download a bundle before fetching and write `refs/bundles/` (probed): refused from
@@ -1288,25 +646,10 @@ fn refuses_to_fetch_while_fetch_bundle_uri_is_set() {
             blocked.starts_with(&format!("fetch.bundleURI is set ({scope} config)")),
             "{blocked}"
         );
-        let before = kept(&repo);
-        for remote in [Some("origin"), None] {
-            let report = fetched(&repo, remote, true);
-            let result = one(&report, "origin");
-            assert_eq!(result.outcome, Outcome::Refused, "{scope}");
-            assert_eq!(result.changes, None, "Git did not run");
-            let message = result.message.as_deref().unwrap();
-            assert!(message.contains("fetch.bundleURI is set"), "{message}");
-            assert!(!message.contains("all-secret"), "{message}");
-        }
-        assert_eq!(
-            kept(&repo),
-            before,
-            "{scope}: no ref, config or file changed"
-        );
-        assert_eq!(
-            repo.text(&["for-each-ref", "refs/remotes", "refs/bundles"]),
-            ""
-        );
+        let error = fetched(&repo, None).unwrap_err();
+        assert!(error.contains("fetch.bundleURI is set"), "{error}");
+        assert!(!error.contains("all-secret"), "{error}");
+        assert_eq!(refs(&repo, &["refs/remotes", "refs/bundles"]), "");
         assert!(
             !repo.path.join(".git/FETCH_HEAD").exists(),
             "nothing was transferred"
@@ -1315,20 +658,13 @@ fn refuses_to_fetch_while_fetch_bundle_uri_is_set() {
             !repo.run(&["cat-file", "-e", &up_main]).status.success(),
             "no object was received"
         );
-        assert!(
-            !repo
-                .run(&["config", "fetch.bundleCreationToken"])
-                .status
-                .success()
-        );
     }
 
     // An empty value turns it off, as in Git: fetched, and no bundle is read.
     let repo = repo_with_work();
     repo.git(&["remote", "add", "origin", up.url()]);
     repo.git(&["config", "fetch.bundleURI", ""]);
-    assert_eq!(list(&repo.path).unwrap().remotes[0].fetch_blocked, None);
-    let report = fetched(&repo, Some("origin"), false);
-    assert_eq!(outcomes(&report), [("origin", Outcome::Fetched)]);
-    assert_eq!(repo.text(&["for-each-ref", "refs/bundles"]), "");
+    fetched(&repo, None).unwrap();
+    assert_eq!(id(&repo, "origin/main"), up_main);
+    assert_eq!(refs(&repo, &["refs/bundles"]), "");
 }

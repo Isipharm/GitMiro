@@ -15,7 +15,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 mod askpass;
 mod branches;
@@ -40,7 +40,6 @@ mod network;
 mod operation;
 mod pull;
 mod push;
-mod push_transport;
 mod recovery;
 mod remotes;
 mod reveal;
@@ -147,6 +146,7 @@ struct RepositorySummary {
     branch: String,
     history_head: Option<String>,
     history_refs: HistoryRefs,
+    branches: branches::Branches,
     status: RepositoryStatus,
     commit: CommitMetadata,
     #[serde(flatten)]
@@ -467,7 +467,7 @@ enum Stop<'a> {
 }
 
 /// The error of a command that the user stopped, with its Cancel button or that of a question it asked.
-const CANCELLED: &str = "Clone cancelled";
+const CANCELLED: &str = "Cancelled";
 
 /// Reads Git's output and waits for it to exit; the `bool` is whether stdout was truncated.
 fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool), String> {
@@ -2356,65 +2356,57 @@ fn history_head(path: &Path) -> Result<Option<String>, String> {
     )?)
 }
 
-fn history_refs(path: &Path, head: Option<&str>) -> Result<HistoryRefs, String> {
-    let refs = stdout_text(&execute_ok(
-        git_in(
-            path,
-            &[
-                "for-each-ref",
-                "--format=%(*objectname)%00%(*objecttype)%00%(objectname)%00%(objecttype)%00%(refname)%00%(upstream)%00%(upstream:remoteref)",
-                "refs/heads",
-                "refs/remotes",
-                "refs/tags",
-                "refs/stash",
-            ],
-        ),
-        Collect {
-            stdout_limit: MAX_HISTORY_REFS_BYTES,
-            ..Collect::default()
-        },
-    )?);
+/// Where the history starts from, in what Git `listed` (`branches::listed`).
+fn history_refs(path: &Path, head: Option<&str>, listed: &str) -> Result<HistoryRefs, String> {
     let mut tips = BTreeSet::new();
     let mut references = Vec::new();
     let mut stashes = Vec::new();
     if let Some(head) = head {
         tips.insert(head.to_owned());
     }
-    for record in refs.lines() {
-        let fields = record.split('\0').collect::<Vec<_>>();
-        if fields.len() != 7 {
-            continue;
-        }
-        if fields[4] == "refs/stash" {
+    for record in branches::records(listed) {
+        let [
+            refname,
+            object,
+            kind,
+            _,
+            upstream,
+            _,
+            _,
+            named,
+            named_kind,
+            followed,
+        ] = record;
+        if refname == "refs/stash" {
             stashes = stash::list(path)?;
             continue;
         }
-        let tip = if fields[1] == "commit" {
-            fields[0]
-        } else if fields[3] == "commit" {
-            fields[2]
+        let (id, is_commit) = if named_kind == "commit" {
+            (named, true)
         } else {
-            continue;
+            (object, kind == "commit")
         };
-        if is_object_id(tip) {
-            tips.insert(tip.to_owned());
-            let refname = fields[4];
+        // A tag may name something else: it has no place in the history, only in the list of the tags.
+        if is_object_id(id) && (is_commit || refname.starts_with(tags::FOLDER)) {
+            if is_commit {
+                tips.insert(id.to_owned());
+            }
             let (kind, name) = if let Some(name) = refname.strip_prefix("refs/heads/") {
                 (ReferenceKind::Local, name)
             } else if let Some(name) = refname.strip_prefix("refs/remotes/") {
                 (ReferenceKind::Remote, name)
-            } else if let Some(name) = refname.strip_prefix("refs/tags/") {
+            } else if let Some(name) = refname.strip_prefix(tags::FOLDER) {
                 (ReferenceKind::Tag, name)
             } else {
                 continue;
             };
             references.push(GitReference {
-                id: tip.to_owned(),
+                id: id.to_owned(),
                 name: name.to_owned(),
                 kind,
-                upstream: fields[5]
+                upstream: upstream
                     .strip_prefix("refs/remotes/")
-                    .filter(|_| fields[6] == refname)
+                    .filter(|_| followed == refname)
                     .map(str::to_owned),
             });
         }
@@ -2449,7 +2441,8 @@ fn history_revisions(history_refs: &HistoryRefs) -> Result<Vec<u8>, String> {
                 || reference.name.is_empty()
                 || reference.name.len() > 1024
                 || reference.name.chars().any(char::is_control)
-                || !known_tips.contains(reference.id.as_str())
+                || (reference.kind != ReferenceKind::Tag
+                    && !known_tips.contains(reference.id.as_str()))
         })
     {
         return Err("Invalid history commit ID".to_owned());
@@ -2518,12 +2511,13 @@ fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
     let root = Path::new(&root_path);
     let status = repository_status(root)?;
     // The branch, the history and the status show one same read of HEAD: the page compares the next status with it.
-    let (branch, history_head) = match status.head.clone().expect("set by repository_status") {
-        branches::Head::Attached { name, id, .. } => (name, Some(id)),
-        branches::Head::Detached { id } => ("Detached HEAD".to_owned(), Some(id)),
-        branches::Head::Unborn { name, .. } => (name, None),
+    let (on, branch, history_head) = match status.head.clone().expect("set by repository_status") {
+        branches::Head::Attached { refname, name, id } => (Some(refname), name, Some(id)),
+        branches::Head::Detached { id } => (None, "Detached HEAD".to_owned(), Some(id)),
+        branches::Head::Unborn { refname, name } => (Some(refname), name, None),
     };
-    let history_refs = history_refs(root, history_head.as_deref())?;
+    let listed = branches::listed(root)?;
+    let history_refs = history_refs(root, history_head.as_deref(), &listed)?;
     // As in the Kotlin app: the local changes have a row above the commits, whose line goes down to the one they are made on.
     let has_changes = !status.staged.is_empty() || !status.unstaged.is_empty();
     let graph_state = history_head
@@ -2542,6 +2536,7 @@ fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
         branch,
         history_head,
         history_refs,
+        branches: branches::among(root, on.as_deref(), &listed),
         status,
         commit: commit_message_metadata(root)?,
         autostash_kept: false,
@@ -2602,9 +2597,6 @@ struct Repository {
     mutation: Mutex<()>,
     /// One fetch, pull or push at a time, with its cancel flag.
     fetches: fetch::Fetches,
-    pending_push: Mutex<push::Pending>,
-    /// The Continue, Skip or Abort waiting for its confirmation (GM-110): one at a time, replaced by the next one.
-    pending_recovery: Mutex<Option<recovery::Pending>>,
     watch: Mutex<Option<watch::Watch>>,
 }
 
@@ -2654,7 +2646,7 @@ impl AppState {
     fn close(&self, path: &str) -> Result<(), String> {
         let mut open = self.open();
         let repository = open.get(path);
-        if repository.is_some_and(|repository| repository.fetches.is_running()) {
+        if repository.is_some_and(|repository| repository.fetches.running()) {
             return Err(
                 "Git is using the network there: wait for it to finish or cancel it".to_owned(),
             );
@@ -2671,7 +2663,7 @@ impl AppState {
                 repository.mutation.try_lock(),
                 Err(std::sync::TryLockError::WouldBlock)
             );
-            changing || repository.fetches.is_running()
+            changing || repository.fetches.running()
         })
     }
 
@@ -2821,7 +2813,7 @@ async fn in_open_repository<T: Send + 'static>(
 }
 
 /// Runs `action` off the async runtime. `mutates` serializes it with the other index and COMMIT_EDITMSG writers of this
-/// repository, and refuses it while a pull or push runs there. `failure` names it in the log.
+/// repository, and refuses it while a pull runs there. `failure` names it in the log.
 async fn in_repository<T: Send + 'static>(
     state: tauri::State<'_, AppState>,
     path: String,
@@ -2834,7 +2826,7 @@ async fn in_repository<T: Send + 'static>(
         let repository = state.repository(&path)?;
         let _mutation = mutates.then(|| repository.lock());
         if mutates {
-            no_pull_running(&repository)?;
+            not_blocked(&repository)?;
         }
         action(&repository)
     })
@@ -2867,7 +2859,7 @@ async fn persist_commit_message(
     .await
 }
 
-/// An ordinary commit or amend, never the end of an operation: that is `confirm_operation_action`.
+/// An ordinary commit or amend, never the end of an operation: that is `run_operation_action`.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn commit_repository(
@@ -3395,92 +3387,77 @@ async fn open_image(
     .await
 }
 
-/// Local and remote-tracking branches, HEAD (attached, detached or unborn) and the snapshot token the branch actions
-/// require (GM-87). Writes nothing.
-#[tauri::command]
-async fn list_branches(
+/// Changes the open repository of `path` as the user asked, at once (issue #130), then reads it again.
+async fn change(
     state: tauri::State<'_, AppState>,
     path: String,
-) -> Result<branches::Branches, String> {
-    in_open_repository(state, path, false, "Could not read the branches", |root| {
-        branches::list(root)
+    failure: &'static str,
+    action: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(state, path, true, failure, move |root| {
+        action(root)?;
+        repository_summary(root)
     })
     .await
 }
 
-/// Switches to the local branch `refname`, unless it no longer points to `expected_id` or the repository no longer
-/// reads as it did for `token` (GM-87).
+/// `change` for what puts the local changes aside, and says whether they stay in the stash.
+async fn change_with_autostash(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    failure: &'static str,
+    action: impl FnOnce(&Path) -> Result<bool, String> + Send + 'static,
+) -> Result<RepositorySummary, String> {
+    in_open_repository(state, path, true, failure, move |root| {
+        let autostash_kept = action(root)?;
+        Ok(RepositorySummary {
+            autostash_kept,
+            ..repository_summary(root)?
+        })
+    })
+    .await
+}
+
+/// Switches to the local branch `refname` (GM-87).
 #[tauri::command]
 async fn checkout_branch(
     state: tauri::State<'_, AppState>,
     path: String,
     refname: String,
-    expected_id: String,
-    token: String,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not switch branches",
-        move |root| {
-            branches::checkout(root, &refname, &expected_id, &token)?;
-            repository_summary(root)
-        },
-    )
+    change(state, path, "Could not switch branches", move |root| {
+        branches::checkout(root, &refname)
+    })
     .await
 }
 
-/// Merges the branch `refname` into the current one, unless it no longer points to `expected_id` or the repository no
-/// longer reads as it did for `token` (issue #57). Conflicts leave the merge in progress: this is not an error.
+/// Merges the branch `refname` into the current one (issue #57). Conflicts leave the merge in progress: this is not an error.
 #[tauri::command]
 async fn merge_branch(
     state: tauri::State<'_, AppState>,
     path: String,
     refname: String,
-    expected_id: String,
-    token: String,
     fast_forward: bool,
     autostash: bool,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not merge the branch",
-        move |root| {
-            let autostash_kept = merge::merge(
-                root,
-                &refname,
-                &expected_id,
-                &token,
-                fast_forward,
-                autostash,
-            )?;
-            Ok(RepositorySummary {
-                autostash_kept,
-                ..repository_summary(root)?
-            })
-        },
-    )
+    change_with_autostash(state, path, "Could not merge the branch", move |root| {
+        merge::merge(root, &refname, None, fast_forward, autostash)
+    })
     .await
 }
 
-/// Goes to the commit `commit_id`, makes its changes again, undoes them, or moves the current branch to it, unless the
-/// repository no longer reads as it did for `token`, or a reset would lose more commits than `lost_commits`, which
-/// `reset_losses` counted (issue #60). Conflicts leave the operation in progress: this is not an error.
+/// Goes to the commit `commit_id`, makes its changes again, undoes them, or moves the current branch to it, unless that loses
+/// more than `lost`, which `reset_losses` said (issue #60). Conflicts leave the operation in progress: this is not an error.
 #[tauri::command]
 async fn commit_action(
     state: tauri::State<'_, AppState>,
     path: String,
     commit_id: String,
-    token: String,
     action: commit_actions::Action,
-    lost_commits: usize,
+    lost: Option<commit_actions::Lost>,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(state, path, true, action.failure(), move |root| {
-        commit_actions::act(root, &commit_id, &token, action, lost_commits)?;
-        repository_summary(root)
+    change(state, path, action.failure(), move |root| {
+        commit_actions::act(root, &commit_id, action, lost.as_ref())
     })
     .await
 }
@@ -3520,30 +3497,18 @@ async fn remote_branch_losses(
     .await
 }
 
-/// Rebases the current branch onto the branch `refname`, unless it no longer points to `expected_id` or the repository no
-/// longer reads as it did for `token` (issue #58). Conflicts leave the rebase in progress: this is not an error.
+/// Rebases the current branch onto the branch `refname` (issue #58). Conflicts leave the rebase in progress: this is not an
+/// error.
 #[tauri::command]
 async fn rebase_branch(
     state: tauri::State<'_, AppState>,
     path: String,
     refname: String,
-    expected_id: String,
-    token: String,
     autostash: bool,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not rebase the branch",
-        move |root| {
-            let autostash_kept = merge::rebase(root, &refname, &expected_id, &token, autostash)?;
-            Ok(RepositorySummary {
-                autostash_kept,
-                ..repository_summary(root)?
-            })
-        },
-    )
+    change_with_autostash(state, path, "Could not rebase the branch", move |root| {
+        merge::rebase(root, &refname, None, autostash)
+    })
     .await
 }
 
@@ -3564,31 +3529,19 @@ async fn interactive_rebase_steps(
     .await
 }
 
-/// Makes these commits again onto the commit `commit_id`, in this order and as each step says, unless the repository no
-/// longer reads as it did for `token` (issue #62). A stop, on conflicts or to edit a commit, is not an error.
+/// Makes these commits again onto the commit `commit_id`, in this order and as each step says (issue #62). A stop, on
+/// conflicts or to edit a commit, is not an error.
 #[tauri::command]
 async fn interactive_rebase(
     state: tauri::State<'_, AppState>,
     path: String,
     commit_id: String,
     steps: Vec<interactive_rebase::Step>,
-    token: String,
     autostash: bool,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not rebase the commits",
-        move |root| {
-            let autostash_kept =
-                interactive_rebase::run(root, &commit_id, &steps, &token, autostash)?;
-            Ok(RepositorySummary {
-                autostash_kept,
-                ..repository_summary(root)?
-            })
-        },
-    )
+    change_with_autostash(state, path, "Could not rebase the commits", move |root| {
+        interactive_rebase::run(root, &commit_id, &steps, autostash)
+    })
     .await
 }
 
@@ -3599,87 +3552,54 @@ async fn create_branch(
     path: String,
     name: String,
     start_id: String,
-    token: String,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not create the branch",
-        move |root| {
-            branches::create(root, &name, &start_id, &token)?;
-            repository_summary(root)
-        },
-    )
+    change(state, path, "Could not create the branch", move |root| {
+        branches::create(root, &name, &start_id)
+    })
     .await
 }
 
-/// Creates the branch `name` on the remote-tracking branch `remote_refname`, switches to it and sets the
-/// remote-tracking branch as its upstream (GM-87).
+/// Creates the branch `name` on the remote-tracking branch `refname`, which it follows, and switches to it (GM-87).
 #[tauri::command]
 async fn create_tracking_branch(
     state: tauri::State<'_, AppState>,
     path: String,
-    remote_refname: String,
-    expected_id: String,
+    refname: String,
     name: String,
-    token: String,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not create the branch",
-        move |root| {
-            branches::create_tracking(root, &remote_refname, &expected_id, &name, &token)?;
-            repository_summary(root)
-        },
-    )
+    change(state, path, "Could not create the branch", move |root| {
+        branches::create_tracking(root, &refname, &name)
+    })
     .await
 }
 
-/// Renames the local branch `refname` to `new_name`, unless it no longer points to `expected_id` or the repository no
-/// longer reads as it did for `token` (GM-88).
+/// Renames the local branch `refname` to `new_name` (GM-88).
 #[tauri::command]
 async fn rename_branch(
     state: tauri::State<'_, AppState>,
     path: String,
     refname: String,
-    expected_id: String,
     new_name: String,
-    token: String,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not rename the branch",
-        move |root| {
-            branches::rename(root, &refname, &expected_id, &new_name, &token)?;
-            repository_summary(root)
-        },
-    )
+    change(state, path, "Could not rename the branch", move |root| {
+        branches::rename(root, &refname, &new_name)
+    })
     .await
 }
 
-/// Deletes the local branch `refname` without force, only when no commit would be lost (GM-88).
+/// Deletes the local branch `refname` with its commits (GM-88), and gives what Git says of it: the commit it was on.
 #[tauri::command]
 async fn delete_branch(
     state: tauri::State<'_, AppState>,
     path: String,
     refname: String,
-    expected_id: String,
-    token: String,
-) -> Result<RepositorySummary, String> {
+) -> Result<String, String> {
     in_open_repository(
         state,
         path,
         true,
         "Could not delete the branch",
-        move |root| {
-            branches::delete(root, &refname, &expected_id, &token)?;
-            repository_summary(root)
-        },
+        move |root| branches::delete(root, &refname),
     )
     .await
 }
@@ -3690,69 +3610,57 @@ async fn delete_gone_branches(
     state: tauri::State<'_, AppState>,
     path: String,
     branches: Vec<branches::Shown>,
-    token: String,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not delete the branches",
-        move |root| {
-            branches::delete_gone(root, &branches, &token)?;
-            repository_summary(root)
-        },
-    )
+    change(state, path, "Could not delete the branches", move |root| {
+        branches::delete_gone(root, &branches)
+    })
     .await
 }
 
-/// Sets the upstream of the local branch `refname` to `upstream_refname` (at `upstream_id`), or removes it when both
-/// are null, while its settings still read as `expected_config` and `expected_upstream` (GM-88).
+/// Makes the local branch `refname` follow the branch `upstream`, or none (GM-88).
 #[tauri::command]
-#[allow(clippy::too_many_arguments)] // one IPC argument each, as the page sends them
 async fn set_branch_upstream(
     state: tauri::State<'_, AppState>,
     path: String,
     refname: String,
-    expected_id: String,
-    expected_config: branches::UpstreamConfig,
-    expected_upstream: Option<String>,
-    upstream_refname: Option<String>,
-    upstream_id: Option<String>,
-    token: String,
+    upstream: Option<String>,
 ) -> Result<RepositorySummary, String> {
-    in_open_repository(
-        state,
-        path,
-        true,
-        "Could not change the upstream",
-        move |root| {
-            let upstream = match (&upstream_refname, &upstream_id) {
-                (Some(refname), Some(id)) => Some((refname.as_str(), id.as_str())),
-                (None, None) => None,
-                _ => {
-                    return Err(
-                        "The upstream needs both its ref and its commit. Nothing was changed"
-                            .to_owned(),
-                    );
-                }
-            };
-            branches::set_upstream(
-                root,
-                &refname,
-                &expected_id,
-                &expected_config,
-                expected_upstream.as_deref(),
-                upstream,
-                &token,
-            )?;
-            repository_summary(root)
-        },
-    )
+    change(state, path, "Could not change the upstream", move |root| {
+        branches::set_upstream(root, &refname, upstream.as_deref())
+    })
     .await
 }
 
-/// The remotes with their redacted URLs, refspecs, remote-tracking refs, what removing each would change, and the
-/// snapshot token the remote actions require (GM-92). Writes nothing.
+/// Makes the annotated tag `name` on the commit `commit_id` (GM-102).
+#[tauri::command]
+async fn create_tag(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    name: String,
+    commit_id: String,
+    message: String,
+) -> Result<RepositorySummary, String> {
+    change(state, path, "Could not create the tag", move |root| {
+        tags::create(root, &name, &commit_id, &message)
+    })
+    .await
+}
+
+/// Deletes the local tag `refname` (GM-102), and gives what Git says of it: the object it named.
+#[tauri::command]
+async fn delete_tag(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+) -> Result<String, String> {
+    in_open_repository(state, path, true, "Could not delete the tag", move |root| {
+        tags::delete(root, &refname)
+    })
+    .await
+}
+
+/// The remotes with their redacted URLs, refspecs, remote-tracking refs, and the snapshot token that adding or changing one
+/// requires (GM-92). Writes nothing.
 #[tauri::command]
 async fn list_remotes(
     state: tauri::State<'_, AppState>,
@@ -3796,21 +3704,20 @@ async fn update_remote(
     .await
 }
 
-/// Removes the remote `name` once the page confirmed its `removal`, while the remotes still read as `token` (GM-92).
+/// Removes the remote `name`, with its branches here (GM-92).
 #[tauri::command]
 async fn remove_remote(
     state: tauri::State<'_, AppState>,
     path: String,
-    token: String,
     name: String,
-) -> Result<String, String> {
+) -> Result<(), String> {
     change_remotes(state, path, "Could not remove the remote", move |root| {
-        remotes::remove(root, &token, &name)
+        remotes::remove(root, &name)
     })
     .await
 }
 
-/// A remote add, edit or remove: under the mutation lock, and refused while a fetch runs (`no_fetch_running`).
+/// A remote add, edit or remove: under the mutation lock, and refused while Git reaches one, which it would change half-way.
 async fn change_remotes<T: Send + 'static>(
     state: tauri::State<'_, AppState>,
     path: String,
@@ -3818,174 +3725,36 @@ async fn change_remotes<T: Send + 'static>(
     change: impl FnOnce(&Path) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     in_repository(state, path, true, failure, move |repository| {
-        no_fetch_running(repository)?;
+        if repository.fetches.running() {
+            return Err(
+                "Git is using the network: wait for it to finish or cancel it. Nothing was changed"
+                    .to_owned(),
+            );
+        }
         change(Path::new(&repository.root))
     })
     .await
 }
 
-/// Local tag commands. Preparations are read-only; confirmed mutations revalidate under the shared mutation lock.
+/// GM-110: Continue, Skip or Abort, then what came of it. `operation`: as the page shows it. `message`: what was typed for the
+/// commit. `accepted`: what the user agreed to lose. Under the mutation lock, refused while a pull runs.
 #[tauri::command]
-async fn list_tags(state: tauri::State<'_, AppState>, path: String) -> Result<tags::Tags, String> {
-    in_open_repository(state, path, false, "Could not list tags", tags::list).await
-}
-
-#[tauri::command]
-async fn prepare_tag_creation(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    request: tags::CreateRequest,
-) -> Result<tags::CreatePreparation, String> {
-    in_open_repository(
-        state,
-        path,
-        false,
-        "Could not prepare tag creation",
-        move |root| tags::prepare_create(root, &request),
-    )
-    .await
-}
-
-#[tauri::command]
-async fn create_tag_confirmed(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    request: tags::CreateRequest,
-    preparation: tags::CreatePreparation,
-) -> Result<(), String> {
-    in_repository(
-        state,
-        path,
-        true,
-        "Could not create tag",
-        move |repository| {
-            no_fetch_running(repository)?;
-            tags::create(Path::new(&repository.root), &request, &preparation)
-        },
-    )
-    .await
-}
-
-#[tauri::command]
-async fn prepare_tag_deletion(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    refname: String,
-) -> Result<tags::DeletePreparation, String> {
-    in_open_repository(
-        state,
-        path,
-        false,
-        "Could not prepare tag deletion",
-        move |root| tags::prepare_delete(root, &refname),
-    )
-    .await
-}
-
-#[tauri::command]
-async fn delete_tag_confirmed(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    preparation: tags::DeletePreparation,
-    confirmation: tags::Confirmation,
-) -> Result<(), String> {
-    in_repository(
-        state,
-        path,
-        true,
-        "Could not delete tag",
-        move |repository| {
-            no_fetch_running(repository)?;
-            tags::delete(Path::new(&repository.root), &preparation, &confirmation)
-        },
-    )
-    .await
-}
-
-/// GM-103: read-only preparation of a detached checkout of the tag `refname`'s commit.
-#[tauri::command]
-async fn prepare_tag_checkout(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    refname: String,
-) -> Result<tags::CheckoutPreparation, String> {
-    in_open_repository(
-        state,
-        path,
-        false,
-        "Could not prepare the tag checkout",
-        move |root| tags::prepare_checkout(root, &refname),
-    )
-    .await
-}
-
-/// GM-103: checks out the prepared commit as a detached HEAD once everything still reads as prepared. Under the
-/// mutation lock, refused while a fetch, pull or push runs.
-#[tauri::command]
-async fn checkout_tag_confirmed(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    preparation: tags::CheckoutPreparation,
-    confirmation: tags::Confirmation,
-) -> Result<RepositorySummary, String> {
-    in_repository(
-        state,
-        path,
-        true,
-        "Could not check out the tag",
-        move |repository| {
-            no_fetch_running(repository)?;
-            let root = Path::new(&repository.root);
-            tags::checkout(root, &preparation, &confirmation)?;
-            repository_summary(root)
-        },
-    )
-    .await
-}
-
-/// GM-110: what Continue, Skip or Abort would do to the operation in progress, and whether it may run. Writes
-/// nothing; a confirmable preparation replaces the pending one.
-#[tauri::command]
-async fn prepare_operation_action(
+async fn run_operation_action(
     state: tauri::State<'_, AppState>,
     path: String,
     action: recovery::Action,
-) -> Result<recovery::Preparation, String> {
-    in_repository(
-        state,
-        path,
-        false,
-        "Could not prepare the action",
-        move |repository| {
-            let pending = repository.pending_recovery.lock();
-            let mut pending = pending.unwrap_or_else(PoisonError::into_inner);
-            recovery::prepare(Path::new(&repository.root), action, &mut pending)
-        },
-    )
-    .await
-}
-
-/// GM-110: runs the prepared action once everything still reads as prepared, then reads the repository back. Under
-/// the mutation lock, refused while a fetch, pull or push runs. The token is single use.
-#[tauri::command]
-async fn confirm_operation_action(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    action: recovery::Action,
-    token: String,
+    operation: serde_json::Value,
     message: Option<String>,
+    accepted: Vec<String>,
 ) -> Result<recovery::Outcome, String> {
     in_repository(state, path, true, action.failure(), move |repository| {
-        no_fetch_running(repository)?;
         let root = Path::new(&repository.root);
-        let pending = repository.pending_recovery.lock();
-        let mut pending = pending.unwrap_or_else(PoisonError::into_inner);
-        let outcome = recovery::confirm(
+        let outcome = recovery::run_action(
             root,
             action,
-            &token,
+            &operation,
             message.as_deref(),
-            &mut pending,
+            &accepted,
             action.timeout(),
         );
         if let Some(cause) = outcome.failure() {
@@ -3996,237 +3765,145 @@ async fn confirm_operation_action(
     .await
 }
 
-/// Remote changes are refused while a fetch runs: it checked the remotes once and fetches them one by one (GM-93).
-/// Called under the mutation lock, which a fetch also takes to check its request, so neither sees the other half-way.
-fn no_fetch_running(repository: &Repository) -> Result<(), String> {
-    if repository.fetches.is_running() {
-        Err(
-            "A fetch is running: wait for it to finish or cancel it. Nothing was changed"
-                .to_owned(),
-        )
-    } else {
-        Ok(())
-    }
-}
-
-/// Index, branch and remote writers wait for pull or push to finish (GM-97/98).
-/// Called under the mutation lock. Reads stay allowed.
-fn no_pull_running(repository: &Repository) -> Result<(), String> {
-    if repository.fetches.push_running() {
-        Err("A push is running: wait for it to finish or cancel it. Nothing was changed".to_owned())
-    } else if repository.fetches.pull_running() {
-        Err("A pull is running: wait for it to finish. Nothing was changed".to_owned())
-    } else if repository.fetches.submodule_running() {
-        Err(
-            "A submodule is being changed: wait for it to finish or cancel it. Nothing was changed"
-                .to_owned(),
-        )
-    } else {
-        Ok(())
-    }
-}
-
-/// Local preparation only; this does not query or change the remote.
-#[tauri::command]
-async fn push_local_preview(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    request: push::Request,
-) -> Result<push::LocalPreview, push::Issue> {
-    let state = state.inner().clone();
-    log::operation("Could not prepare the push", path.clone(), move || {
-        let repository = state
-            .repository(&path)
-            .map_err(|_| push::Issue::SnapshotStale)?;
-        let _mutation = repository.lock();
-        repository
-            .pending_push
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .preview(Path::new(&repository.root), request)
+/// Index, branch and remote writers wait for the end of a pull or a change of a submodule (GM-97). Called under the mutation
+/// lock. Reads stay allowed.
+fn not_blocked(repository: &Repository) -> Result<(), String> {
+    repository.fetches.blocks().map_or(Ok(()), |what| {
+        Err(format!(
+            "{what} is running: wait for it to finish or cancel it. Nothing was changed"
+        ))
     })
-    .await
 }
 
-/// GM-103: local preparation of the publication of the tag `refname` to `remote`, under the same name. Reads the
-/// tag and freezes the push destination; does not contact the remote. The other steps reuse the push commands:
-/// `push_observe_remote`, `push_validate_confirmation`, `push_confirmed` (`typedDestination: null`),
-/// `push_recheck_remote` and `cancel_fetch`, whose server-held snapshot knows it is a tag.
-#[tauri::command]
-async fn tag_publish_preview(
+/// Runs in the open repository of `path` what reaches a server, one at a time there. `operation_id`: what `cancel_fetch`
+/// names. `blocks`: what the writers are told to wait for, if they must.
+async fn over_network<T: Send + 'static>(
     state: tauri::State<'_, AppState>,
     path: String,
-    remote: String,
-    refname: String,
-) -> Result<push::LocalPreview, push::Issue> {
-    let state = state.inner().clone();
-    log::operation("Could not prepare the tag push", path.clone(), move || {
-        let repository = state
-            .repository(&path)
-            .map_err(|_| push::Issue::SnapshotStale)?;
-        let _mutation = repository.lock();
-        repository
-            .pending_push
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .tag_preview(Path::new(&repository.root), &remote, &refname)
-    })
-    .await
-}
-
-/// Checks a server-held confirmation and, for force-with-lease, the typed branch name.
-#[tauri::command]
-async fn push_validate_confirmation(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    confirmation_token: String,
-    typed_destination: Option<String>,
-) -> Result<push::Confirmation, push::Issue> {
-    let state = state.inner().clone();
-    log::operation("Could not confirm the push", path.clone(), move || {
-        let repository = state
-            .repository(&path)
-            .map_err(|_| push::Issue::SnapshotStale)?;
-        let _mutation = repository.lock();
-        repository
-            .pending_push
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .validate(
-                Path::new(&repository.root),
-                &confirmation_token,
-                typed_destination.as_deref(),
-            )
-    })
-    .await
-}
-
-/// Explicitly checks one push destination without changing remote or local refs.
-#[tauri::command]
-async fn push_observe_remote(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    preview_token: String,
     operation_id: String,
-) -> Result<push::RemoteObservation, push::Issue> {
-    let state = state.inner().clone();
-    log::operation("Could not observe the remote", path.clone(), move || {
-        let repository = state
-            .repository(&path)
-            .map_err(|_| push::Issue::SnapshotStale)?;
-        let running = repository
-            .fetches
-            .start(&operation_id)
-            .map_err(push::Issue::unavailable)?;
-        push::observe(
-            Path::new(&repository.root),
-            &preview_token,
-            &operation_id,
-            &sync_context(&repository, &running),
-            &repository.pending_push,
-        )
+    blocks: Option<&'static str>,
+    failure: &'static str,
+    action: impl FnOnce(&Path, &fetch::Context) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    in_repository(state, path, false, failure, move |repository| {
+        // Freed when this closure ends, whatever the way.
+        let running = repository.fetches.start(&operation_id, blocks)?;
+        let context = fetch::Context {
+            git: git_command,
+            mutation: &repository.mutation,
+            cancel: &running.cancel,
+            stall: GIT_CLONE_STALL_TIMEOUT,
+        };
+        action(Path::new(&repository.root), &context)
     })
     .await
 }
 
-/// Consumes one confirmed snapshot. The caller cannot replace its refspec,
-/// expected OID or destination. cancel_fetch uses the same network slot.
+/// Fetches the remote `remote`, or every remote when `None` (GM-93). The branches that are gone there go here too.
 #[tauri::command]
-async fn push_confirmed(
-    app: tauri::AppHandle,
+async fn fetch_remotes(
     state: tauri::State<'_, AppState>,
     path: String,
-    confirmation_token: String,
-    typed_destination: Option<String>,
+    remote: Option<String>,
     operation_id: String,
-) -> Result<push::PushReport, push::Issue> {
-    let state = state.inner().clone();
-    log::operation("Could not push", path.clone(), move || {
-        let repository = state
-            .repository(&path)
-            .map_err(|_| push::Issue::SnapshotStale)?;
-        let running = repository
-            .fetches
-            .start_push(&operation_id)
-            .map_err(push::Issue::unavailable)?;
-        push::confirmed_push(
-            Path::new(&repository.root),
-            &confirmation_token,
-            typed_destination.as_deref(),
-            &operation_id,
-            &sync_context(&repository, &running),
-            &repository.pending_push,
-            &mut |progress: push::Progress<'_>| {
-                let _ = app.emit("push-progress", progress);
-            },
-        )
-    })
-    .await
+) -> Result<(), String> {
+    let action =
+        move |root: &Path, context: &fetch::Context| fetch::fetch(root, remote.as_deref(), context);
+    over_network(state, path, operation_id, None, "Could not fetch", action).await
 }
 
-/// Re-observes the frozen destination of an uncertain attempt, without writing.
+/// Pulls the remote-tracking branch `refname` into the current one, by a merge or a rebase (issue #59). Conflicts are not an
+/// error, as for a merge.
 #[tauri::command]
-async fn push_recheck_remote(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    verification_token: String,
-    operation_id: String,
-) -> Result<push::RemoteCheck, push::Issue> {
-    let state = state.inner().clone();
-    log::operation("Could not verify the remote", path.clone(), move || {
-        let repository = state
-            .repository(&path)
-            .map_err(|_| push::Issue::SnapshotStale)?;
-        let running = repository
-            .fetches
-            .start(&operation_id)
-            .map_err(push::Issue::unavailable)?;
-        push::recheck(
-            Path::new(&repository.root),
-            &verification_token,
-            &operation_id,
-            &sync_context(&repository, &running),
-            &repository.pending_push,
-        )
-    })
-    .await
-}
-
-/// Pulls the remote-tracking branch `refname` into the current one, by a merge or a rebase (issue #59), unless it no longer
-/// points to `expected_id` or the repository no longer reads as it did for `token`. Conflicts are not an error, as for a
-/// merge. `operation_id` is what `cancel_fetch` names; the slot is shared with fetches.
-#[tauri::command]
-#[allow(clippy::too_many_arguments)] // one IPC argument each, as the page sends them
 async fn pull_branch(
     state: tauri::State<'_, AppState>,
     path: String,
     refname: String,
-    expected_id: String,
-    token: String,
     rebase: bool,
     autostash: bool,
     operation_id: String,
 ) -> Result<RepositorySummary, String> {
-    let state = state.inner().clone();
-    log::operation("Could not pull the branch", path.clone(), move || {
-        let repository = state.repository(&path)?;
-        let running = repository.fetches.start_pull(&operation_id)?;
-        let root = Path::new(&repository.root);
-        let autostash_kept = pull::pull(
-            root,
-            &refname,
-            &expected_id,
-            &token,
-            rebase,
-            autostash,
-            &sync_context(&repository, &running),
-        )?;
-        Ok(RepositorySummary {
-            autostash_kept,
-            ..repository_summary(root)?
-        })
-    })
+    over_network(
+        state,
+        path,
+        operation_id,
+        Some("A pull"),
+        "Could not pull the branch",
+        move |root, context| {
+            let autostash_kept = pull::pull(root, &refname, rebase, autostash, context)?;
+            Ok(RepositorySummary {
+                autostash_kept,
+                ..repository_summary(root)?
+            })
+        },
+    )
     .await
+}
+
+/// Pushes the current branch where it goes, or to the remote-tracking branch `to`, and says what was done (GM-98).
+#[tauri::command]
+async fn push_branch(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    to: Option<String>,
+    tags: bool,
+    force: push::Force,
+    operation_id: String,
+) -> Result<String, String> {
+    let action = move |root: &Path, context: &fetch::Context| {
+        push::branch(root, to.as_deref(), tags, force, context)
+    };
+    over_network(state, path, operation_id, None, "Could not push", action).await
+}
+
+/// Pushes the tag `refname` to the remote `remote`, and says what was done (GM-103).
+#[tauri::command]
+async fn push_tag(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+    remote: String,
+    operation_id: String,
+) -> Result<String, String> {
+    let action =
+        move |root: &Path, context: &fetch::Context| push::tag(root, &refname, &remote, context);
+    over_network(
+        state,
+        path,
+        operation_id,
+        None,
+        "Could not push the tag",
+        action,
+    )
+    .await
+}
+
+/// Deletes on its remote the branch that `refname` follows, unless it no longer is at `expected_id` there (issue #61).
+#[tauri::command]
+async fn delete_remote_branch(
+    state: tauri::State<'_, AppState>,
+    path: String,
+    refname: String,
+    expected_id: String,
+    operation_id: String,
+) -> Result<(), String> {
+    over_network(
+        state,
+        path,
+        operation_id,
+        None,
+        "Could not delete remote branch",
+        move |root, context| push::delete(root, &refname, &expected_id, context),
+    )
+    .await
+}
+
+/// Cancels the operation `operation_id`: the Git processes that reach a server are stopped, and what would come after them
+/// does not start. Idempotent; another operation is never touched. `true` when it was running. A pull goes to its end once
+/// its merge or its rebase has started.
+#[tauri::command]
+fn cancel_fetch(state: tauri::State<'_, AppState>, operation_id: String) -> bool {
+    state.cancel(&operation_id)
 }
 
 /// The submodules of the index (issue #69).
@@ -4262,8 +3939,7 @@ async fn submodule_losses(
     .await
 }
 
-/// Adds, updates, synchronizes or deletes a submodule (issue #69). `operation_id` is what `cancel_fetch` names, while Git
-/// downloads; the slot is shared with fetches.
+/// Adds, updates, synchronizes or deletes a submodule (issue #69).
 #[tauri::command]
 async fn change_submodule(
     state: tauri::State<'_, AppState>,
@@ -4271,94 +3947,21 @@ async fn change_submodule(
     action: submodules::Action,
     operation_id: String,
 ) -> Result<(), String> {
-    let state = state.inner().clone();
-    log::operation(action.failure(), path.clone(), move || {
-        let repository = state.repository(&path)?;
-        let running = repository.fetches.start_submodule(&operation_id)?;
-        let context = sync_context(&repository, &running);
-        let root = Path::new(&repository.root);
-        if let submodules::Action::Delete { path, .. } = &action {
-            state.none_open_in(&root.join(git_path_os_string(path)?))?;
-        }
-        submodules::change(root, &action, &context)
-    })
+    let app = state.inner().clone();
+    over_network(
+        state,
+        path,
+        operation_id,
+        Some("A change of a submodule"),
+        action.failure(),
+        move |root, context| {
+            if let submodules::Action::Delete { path, .. } = &action {
+                app.none_open_in(&root.join(git_path_os_string(path)?))?;
+            }
+            submodules::change(root, &action, context)
+        },
+    )
     .await
-}
-
-/// Deletes on its remote the branch that `refname` follows, unless it no longer is at `expected_id` there (issue #61). Other
-/// writers wait for it, and `cancel_fetch` names it by `operation_id`, as for a push.
-#[tauri::command]
-async fn delete_remote_branch(
-    state: tauri::State<'_, AppState>,
-    path: String,
-    refname: String,
-    expected_id: String,
-    operation_id: String,
-) -> Result<RepositorySummary, String> {
-    let state = state.inner().clone();
-    log::operation("Could not delete remote branch", path.clone(), move || {
-        let repository = state.repository(&path)?;
-        let running = repository.fetches.start_push(&operation_id)?;
-        let root = Path::new(&repository.root);
-        push::delete(
-            root,
-            &refname,
-            &expected_id,
-            &sync_context(&repository, &running),
-        )?;
-        repository_summary(root)
-    })
-    .await
-}
-
-fn sync_context<'a>(repository: &'a Repository, running: &'a fetch::Running) -> fetch::Context<'a> {
-    fetch::Context {
-        git: git_command,
-        mutation: &repository.mutation,
-        cancel: &running.cancel,
-        stall: GIT_CLONE_STALL_TIMEOUT,
-    }
-}
-
-/// Fetches the remote `remote`, or every remote when `None`, at the user's request only (GM-93). `prune` deletes the
-/// remote-tracking refs whose branch is gone, for this fetch only. `operation_id` is chosen by the page: it tags the
-/// `fetch-progress` events and is what `cancel_fetch` names. One fetch at a time.
-#[tauri::command]
-async fn fetch_remotes(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-    path: String,
-    token: String,
-    operation_id: String,
-    remote: Option<String>,
-    prune: bool,
-) -> Result<fetch::FetchReport, String> {
-    let state = state.inner().clone();
-    log::operation("Could not fetch", path.clone(), move || {
-        // Freed when this closure ends, whatever the way.
-        let repository = state.repository(&path)?;
-        let running = repository.fetches.start(&operation_id)?;
-        fetch::fetch(
-            Path::new(&repository.root),
-            &token,
-            remote.as_deref(),
-            prune,
-            &operation_id,
-            &sync_context(&repository, &running),
-            &mut |progress| {
-                let _ = app.emit("fetch-progress", progress);
-            },
-        )
-    })
-    .await
-}
-
-/// Cancels the fetch `operation_id`: its running Git process tree is stopped and no other remote starts. Idempotent;
-/// another operation is never touched. `true` when that fetch was running. A pull is cancelled the same way until its
-/// merge or its rebase starts; then it goes to its end.
-#[tauri::command]
-fn cancel_fetch(state: tauri::State<'_, AppState>, operation_id: String) -> bool {
-    state.cancel(&operation_id)
 }
 
 fn settings_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -4539,7 +4142,6 @@ pub fn run() {
             get_file_text,
             get_image,
             open_image,
-            list_branches,
             checkout_branch,
             merge_branch,
             rebase_branch,
@@ -4559,27 +4161,17 @@ pub fn run() {
             add_remote,
             update_remote,
             remove_remote,
-            list_tags,
-            prepare_tag_creation,
-            create_tag_confirmed,
-            prepare_tag_deletion,
-            delete_tag_confirmed,
-            prepare_tag_checkout,
-            checkout_tag_confirmed,
+            create_tag,
+            delete_tag,
             fetch_remotes,
-            cancel_fetch,
-            push_local_preview,
-            tag_publish_preview,
-            push_validate_confirmation,
-            push_observe_remote,
-            push_confirmed,
-            push_recheck_remote,
             pull_branch,
+            push_branch,
+            push_tag,
+            cancel_fetch,
             list_submodules,
             submodule_losses,
             change_submodule,
-            prepare_operation_action,
-            confirm_operation_action,
+            run_operation_action,
             load_settings,
             save_settings,
             show_logs,
@@ -5468,7 +5060,8 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
         fs::write(&config, fs::read_to_string(&config).unwrap() + followed).unwrap();
 
         let head = history_head(&path).unwrap().unwrap();
-        let refs = history_refs(&path, Some(&head)).unwrap();
+        let listed = super::branches::listed(&path).unwrap();
+        let refs = history_refs(&path, Some(&head), &listed).unwrap();
         let page = commit_page(&path, &refs, 0, None, GraphState::default()).unwrap();
         let subjects = page
             .commits
@@ -5606,11 +5199,10 @@ mod regression_tests {
     //! GM-67 regression tests. Each one reproduces a defect on a throwaway repository.
     use super::test_dirs::TempDir;
     use super::{
-        AppState, Collect, CommitIdentity, ConflictSide, Repository, RepositorySummary,
-        StatusFiles, StatusGroup, StatusKind, Stop, branches::Head, collect_output,
-        commit_message_metadata, commit_page, file_diff, git_command, history_refs, init,
-        no_pull_running, repository_status, repository_summary, resolve_conflict_side,
-        write_commit_message,
+        AppState, Collect, CommitIdentity, ConflictSide, RepositorySummary, StatusFiles,
+        StatusGroup, StatusKind, Stop, branches::Head, collect_output, commit_message_metadata,
+        commit_page, file_diff, git_command, history_refs, init, not_blocked, repository_status,
+        repository_summary, resolve_conflict_side, write_commit_message,
     };
     use std::{
         fs,
@@ -6020,7 +5612,8 @@ mod regression_tests {
         .unwrap();
         assert!(output.status.success());
 
-        let refs = history_refs(&repo.path, Some(&head)).unwrap();
+        let listed = super::branches::listed(&repo.path).unwrap();
+        let refs = history_refs(&repo.path, Some(&head), &listed).unwrap();
         assert_eq!(refs.references.len(), 3501, "3500 tags plus main");
         let page = commit_page(&repo.path, &refs, 0, None, Default::default()).unwrap();
         assert_eq!(page.commits.len(), 1);
@@ -6089,9 +5682,9 @@ mod regression_tests {
             "read again"
         );
 
-        let running = opened.fetches.start_pull("pull").unwrap();
-        assert!(no_pull_running(&opened).is_err());
-        assert!(no_pull_running(&state.repository(second).unwrap()).is_ok());
+        let running = opened.fetches.start("pull", Some("A pull")).unwrap();
+        assert!(not_blocked(&opened).is_err());
+        assert!(not_blocked(&state.repository(second).unwrap()).is_ok());
         assert!(!state.cancel("other"));
         assert!(state.cancel("pull") && running.cancel.load(super::Ordering::Relaxed));
         assert!(state.close(&root).unwrap_err().contains("network"));
@@ -6128,25 +5721,6 @@ mod regression_tests {
 
         assert!(init(&folder).is_err(), "no folder");
         assert!(init(Path::new("relative")).is_err());
-    }
-
-    /// GM-103: `checkout_tag_confirmed` runs `no_pull_running` (in `in_open_repository`) then `no_fetch_running`.
-    #[test]
-    fn tag_checkout_is_refused_while_a_fetch_pull_or_push_runs() {
-        let repository = Repository::default();
-        let guards =
-            || no_pull_running(&repository).and_then(|()| crate::no_fetch_running(&repository));
-        assert!(guards().is_ok());
-        let fetch = repository.fetches.start("fetch-op").unwrap();
-        assert!(guards().unwrap_err().contains("fetch is running"));
-        drop(fetch);
-        let pull = repository.fetches.start_pull("pull-op").unwrap();
-        assert!(guards().unwrap_err().contains("pull is running"));
-        drop(pull);
-        let push = repository.fetches.start_push("push-op").unwrap();
-        assert!(guards().unwrap_err().contains("push is running"));
-        drop(push);
-        assert!(guards().is_ok());
     }
 
     #[test]
@@ -6290,7 +5864,8 @@ exit 1
         fs::remove_file(&marker).unwrap();
 
         commit_message_metadata(&repo.path).unwrap();
-        let refs = history_refs(&repo.path, None).unwrap();
+        let listed = super::branches::listed(&repo.path).unwrap();
+        let refs = history_refs(&repo.path, None, &listed).unwrap();
         commit_page(&repo.path, &refs, 0, None, Default::default()).unwrap();
 
         assert!(
@@ -6746,7 +6321,7 @@ mod clone_tests {
         )
         .unwrap_err();
 
-        assert_eq!(error, "Clone cancelled");
+        assert_eq!(error, "Cancelled");
         assert!(started.elapsed() < Duration::from_secs(20));
         assert!(!destination.exists());
     }

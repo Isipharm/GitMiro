@@ -141,6 +141,10 @@
   overflow: visible;
 }
 
+.operation-stopped .commit-composer {
+  padding: 14px 0 0;
+}
+
 .attention-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -813,7 +817,7 @@
   color: var(--ink-muted);
 }
 
-.rebase-dialog > form > :is(p, .amend-option, .branch-error) {
+.rebase-dialog > form > :is(p, .amend-option) {
   padding-block: 4px;
 }
 
@@ -1148,80 +1152,6 @@
   background: var(--surface-window);
 }
 
-.operation-dialog {
-  width: min(680px, calc(100% - 48px));
-  max-height: calc(100vh - 32px);
-  padding: 18px 22px 16px;
-}
-
-/* The title and the footer (acknowledgement and buttons) stay in view; the body is the only thing that scrolls. */
-.operation-dialog[open] {
-  display: flex;
-  flex-direction: column;
-}
-
-.operation-dialog-body {
-  min-height: 0;
-  flex: 1 1 auto;
-  padding: 2px 2px 8px;
-  overflow-y: auto;
-}
-
-.operation-dialog footer {
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-}
-
-.operation-dialog footer .clone-progress {
-  flex: 1 1 0;
-  margin: 0;
-}
-
-.operation-identity {
-  margin-top: 10px;
-}
-
-.operation-dialog h3 {
-  margin: 14px 0 0;
-  font-size: 12px;
-}
-
-.operation-dialog-body p {
-  margin: 6px 0 0;
-}
-
-.operation-dialog-body > label:not(.amend-option) {
-  display: block;
-  margin: 12px 0 4px;
-}
-
-.operation-dialog textarea {
-  resize: vertical;
-}
-
-.operation-risks {
-  margin: 6px 0 0;
-  padding-left: 18px;
-}
-
-.operation-effects {
-  margin-top: 12px;
-  padding-left: 10px;
-  border-left: 3px solid var(--border);
-}
-
-.operation-effects-certain {
-  border-left-color: var(--error);
-}
-
-.operation-effects-possible {
-  border-left-style: dashed;
-  border-left-color: var(--error);
-}
-
 .operation-certainty {
   margin-left: 4px;
   padding: 1px 6px;
@@ -1230,20 +1160,9 @@
   font-size: 11px;
 }
 
-.operation-effects-certain .operation-certainty,
-.operation-effects-possible .operation-certainty {
-  color: var(--error);
-}
-
 .operation-result .operation-certainty {
   margin: 0 4px 0 0;
   color: var(--tone);
-}
-
-.operation-acknowledge {
-  flex: 1 1 260px;
-  color: var(--ink);
-  font-weight: 600;
 }
 
 /* Narrow window: what is left to do goes under the side panel, and the history keeps its whole height. */

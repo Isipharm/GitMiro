@@ -1,5 +1,8 @@
 # GM-100 — Validation globale et stabilisation de US5.5
 
+> Gardé comme historique : l'issue #130 a remplacé l'aperçu et la confirmation d'un push, et retiré les scripts de GM-99
+> et GM-100 avec eux.
+
 État : validation locale effectuée sur Windows, WSL Rust et Debian. **GM-100 reste In Progress / Quality Gate Not Started** : Node/npm ne sont pas installés dans le WSL disponible, donc `npm test` et `npm run build` n’y ont pas pu être lancés. La CI finale n’a pas été déclenchée et la PR reste en draft.
 
 Branche : `feat/GM-84-branch-sync`; base locale de comparaison : `92a1dbe8943d5ec10238f5973139147a1aa7aaaa`. Le correctif produit final est `8c2e813ee0d2a69631c5102740d3e31ac92bf8e1`. Un commit de documentation/evidence suivra; son SHA sera celui proposé à la CI et consigné dans Notion et dans la PR après publication.

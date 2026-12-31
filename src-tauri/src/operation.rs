@@ -11,7 +11,7 @@
 use crate::{
     Collect, MAX_HISTORY_REFS_BYTES, execute, execute_ok, git_in, is_object_id, stderr_text,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
@@ -291,6 +291,11 @@ impl Files {
         oid(&self.0, name)
     }
 
+    /// GitMiro wrote this file since.
+    pub(crate) fn wrote(&mut self, name: &str, bytes: Vec<u8>) {
+        self.0.insert(name.to_owned(), Ok(Entry::File(bytes)));
+    }
+
     /// Whether the comments of Git start with the character of `OWN_COMMENTS`: from the start of the rebase, or since GitMiro
     /// continued the operation with it (issue #94).
     pub(crate) fn hashes(&self) -> bool {
@@ -345,7 +350,7 @@ fn present(raw: &Raw, name: &str) -> bool {
     !matches!(raw.get(name), None | Some(Ok(Entry::Absent)))
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub(crate) struct CommitRef {
     /// The full object id.
     pub(crate) id: String,
@@ -567,83 +572,6 @@ pub(crate) fn detect_with_files(
         conflicts,
     };
     Ok((state, paths, Files(raw)))
-}
-
-/// The branches a rebase rewrites in any worktree of the repository whose common Git directory is `common` (A9):
-/// `head-name` of `rebase-merge/` or `rebase-apply/` in the main worktree's Git directory (the common directory) and
-/// in each `worktrees/<id>/`, Git's layout for linked worktrees, plus the branches `rebase-merge/update-refs` will move
-/// (`--update-refs`: one ref name, then its old and new ids, per branch). Links are not followed. `Err` when a rebase
-/// exists whose branches cannot be read: the caller cannot rule them out.
-pub(crate) fn rewritten_branches(common: &Path) -> Result<Vec<String>, String> {
-    let mut dirs = vec![common.to_owned()];
-    match fs::read_dir(common.join("worktrees")) {
-        Ok(entries) => {
-            for entry in entries {
-                let entry = entry
-                    .map_err(|error| format!("worktrees cannot be read ({})", error.kind()))?;
-                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    dirs.push(entry.path());
-                }
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("worktrees cannot be read ({})", error.kind())),
-    }
-    let mut branches = Vec::new();
-    for dir in dirs {
-        for rebase in ["rebase-merge", "rebase-apply"] {
-            let rebase = dir.join(rebase);
-            match entry(&rebase, Kind::Dir) {
-                Ok(Entry::Absent) => continue,
-                Ok(_) => {}
-                Err(reason) => return Err(format!("{} {reason}", rebase.display())),
-            }
-            // An am session (rebase-apply/applying) rewrites no branch of its own.
-            if entry(&rebase.join("applying"), Kind::Presence)? != Entry::Absent {
-                continue;
-            }
-            let mut raw = Raw::new();
-            raw.insert(
-                "head-name".to_owned(),
-                entry(&rebase.join("head-name"), Kind::Read(SMALL)),
-            );
-            if let Some(branch) = branch(&raw, "head-name")
-                .map_err(|reason| format!("{}: {reason}", rebase.display()))?
-            {
-                branches.push(branch);
-            }
-            let update_refs = rebase.join("update-refs");
-            match entry(&update_refs, Kind::Read(LIST)) {
-                Ok(Entry::Absent) => {}
-                Ok(Entry::File(bytes)) => {
-                    let text = std::str::from_utf8(&bytes)
-                        .map_err(|_| format!("{} is not text", update_refs.display()))?;
-                    let lines: Vec<_> = text.lines().collect();
-                    if lines.len() % 3 != 0
-                        || lines
-                            .iter()
-                            .step_by(3)
-                            .any(|line| !line.starts_with("refs/"))
-                    {
-                        return Err(format!("{} is malformed", update_refs.display()));
-                    }
-                    branches.extend(lines.iter().step_by(3).map(|line| (*line).to_owned()));
-                }
-                Ok(_) => return Err(format!("{} is not a file", update_refs.display())),
-                Err(reason) => return Err(format!("{} {reason}", update_refs.display())),
-            }
-        }
-    }
-    Ok(branches)
-}
-
-/// The markers present, without reading or checking their content (branch actions refuse on any of them).
-pub(crate) fn markers(root: &Path) -> Result<Vec<&'static str>, String> {
-    let raw = read_raw(&Paths::read(root)?);
-    Ok(MARKERS
-        .into_iter()
-        .filter(|name| present(&raw, name))
-        .collect())
 }
 
 fn notice(operation: &Operation) -> Option<Notice> {

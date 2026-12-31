@@ -1,7 +1,7 @@
 //! Issue #62: the commits are made again in the order and the way chosen, the rest follows a stop, and a refusal changes
 //! nothing, on throwaway repositories.
 use super::{Step, run, steps};
-use crate::branches::{list, tests::refused};
+use crate::branches::tests::refused;
 use crate::discard::tests::{files, lists};
 use crate::merge::tests::commit;
 use crate::operation::{Operation, Rebase, RebaseStop, detect, unmerged};
@@ -48,8 +48,7 @@ fn plan(repo: &TempRepo, lines: &[(&str, &str)]) -> Vec<Step> {
 
 fn rebase(repo: &TempRepo, steps: &[Step], autostash: bool) -> Result<bool, String> {
     let start = repo.text(&["rev-parse", "start^{commit}"]);
-    let token = list(&repo.path).unwrap().token;
-    run(&repo.path, &start, steps, &token, autostash)
+    run(&repo.path, &start, steps, autostash)
 }
 
 /// The messages of the commits after `start`, the oldest first.
@@ -265,8 +264,8 @@ fn a_commit_left_out_takes_its_message_along() {
     // The next one would go into `start`.
     let repo = stopped(&[("pick", "four"), ("squash", "two"), ("pick", "#1 one")]);
     let refused = |action| {
-        let refusals = refused_with(&repo, action, RefusalCode::NotOffered).refusals;
-        assert!(refusals[0].message.contains("none before"), "{refusals:?}");
+        let refusal = refused_with(&repo, action, RefusalCode::NotOffered);
+        assert!(refusal.message.contains("none before"), "{refusal:?}");
     };
     refused(Action::Skip);
     // Resolved, and nothing is left of it.
@@ -372,12 +371,10 @@ fn a_refusal_changes_nothing() {
     assert!(error.contains("no-such-program"), "{error}");
     repo.git(&["config", "commit.gpgsign", "false"]);
 
-    let start = repo.text(&["rev-parse", "start^{commit}"]);
-    let token = list(&repo.path).unwrap().token;
-    repo.write("one.txt", "mine\n");
-    let stale = || run(&repo.path, &start, &shown, &token, false).map(drop);
-    let error = refused(&repo, stale);
-    assert!(error.contains("changed"), "{error}");
+    // A commit made since is not one of those shown.
+    commit(&repo, &[("five.txt", "five\n")], "five");
+    let error = refusal(&shown);
+    assert!(error.contains("not those shown"), "{error}");
     for id in ["--exec=false", "HEAD", &"0".repeat(40)] {
         steps(&repo.path, id).unwrap_err();
     }

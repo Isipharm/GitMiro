@@ -4,7 +4,7 @@
 //! working tree.
 use super::{
     Entry, Raw, Remote, Remotes, add, capture, collide, label_own, list, portable, read, redact,
-    redact_text, remove, secrets, stays_inside, tracked, update,
+    redact_text, remove, secrets, stays_inside, update,
 };
 use crate::branches::tests::refused;
 use crate::conflict_blocks::tests::{State, state, with_fault};
@@ -80,12 +80,11 @@ fn lists_nothing_in_a_repository_without_remotes() {
     let repo = TempRepo::new();
     let remotes = list(&repo.path).unwrap();
     assert!(remotes.remotes.is_empty());
-    assert!(remotes.token.starts_with("gm92-v1 "));
     assert_eq!(remotes.token, token(&repo), "same state, same token");
 }
 
 #[test]
-fn lists_urls_refspecs_refs_scopes_and_prune_settings() {
+fn lists_urls_refspecs_refs_and_scopes() {
     let repo = repo_with_work();
     let main = repo.text(&["rev-parse", "main"]);
     repo.git(&["remote", "add", "origin", "https://example.invalid/o.git"]);
@@ -116,8 +115,6 @@ fn lists_urls_refspecs_refs_scopes_and_prune_settings() {
         "remote.originx.url",
         "https://mirror.invalid/x.git",
     ]);
-    repo.git(&["config", "fetch.prune", "true"]);
-    repo.git(&["config", "remote.originx.prune", "false"]);
     // A remote from a file the repository config includes, one from the worktree config, an insteadOf rewrite.
     fs::write(
         repo.path.join(".git/extra.cfg"),
@@ -153,7 +150,6 @@ fn lists_urls_refspecs_refs_scopes_and_prune_settings() {
         ["+refs/heads/*:refs/remotes/origin/*", "^refs/heads/tmp/*"]
     );
     assert_eq!(origin.scopes, ["local"]);
-    assert!(origin.prune_configured, "fetch.prune applies");
     let refs: Vec<_> = origin.refs.iter().map(|r| r.refname.as_str()).collect();
     assert_eq!(
         refs,
@@ -177,10 +173,6 @@ fn lists_urls_refspecs_refs_scopes_and_prune_settings() {
 
     let originx = remote(&remotes, "originx");
     assert_eq!(originx.urls.len(), 2);
-    assert!(
-        !originx.prune_configured,
-        "remote.<name>.prune wins over fetch.prune"
-    );
     assert!(
         originx
             .edit_blocked
@@ -297,8 +289,7 @@ fn never_sends_a_stored_secret_and_never_stores_a_masked_value() {
     );
     assert!(!error.contains(SECRET), "{error}");
 
-    let summary = remove(&repo.path, &token(&repo), "sec").unwrap();
-    assert!(!summary.contains(SECRET), "{summary}");
+    remove(&repo.path, "sec").unwrap();
 }
 
 #[test]
@@ -455,7 +446,7 @@ fn keeps_shell_syntax_literal() {
         url,
         Some("git@example.invalid:$(id).git"),
     ));
-    remove(&repo.path, &token(&repo), name).unwrap();
+    remove(&repo.path, name).unwrap();
     assert!(list(&repo.path).unwrap().remotes.is_empty());
     assert!(!repo.path.join("pwned").exists());
 }
@@ -501,7 +492,7 @@ fn detects_namespace_collisions_and_leftovers() {
             "{name}"
         );
         assert!(listed.edit_blocked.is_none(), "a URL edit writes no ref");
-        let error = refused(&repo, || remove(&repo.path, &remotes.token, name).map(drop));
+        let error = refused(&repo, || remove(&repo.path, name));
         assert!(error.contains("cannot be removed"), "{error}");
     }
     let mirror = remote(&remotes, "mirror");
@@ -548,7 +539,7 @@ fn detects_namespace_collisions_and_leftovers() {
 }
 
 #[test]
-fn refuses_every_mutation_on_a_stale_token() {
+fn refuses_an_add_or_an_edit_on_a_stale_token() {
     let repo = repo_with_work();
     repo.git(&["remote", "add", "origin", "https://example.invalid/o.git"]);
     let main = repo.text(&["rev-parse", "main"]);
@@ -591,7 +582,6 @@ fn refuses_every_mutation_on_a_stale_token() {
                 )
                 .map(drop)
             }),
-            refused(&repo, || remove(&repo.path, &shown, "origin").map(drop)),
         ] {
             assert!(
                 error.starts_with("The remotes changed since they were shown"),
@@ -776,7 +766,7 @@ fn refuses_edits_it_cannot_make_without_loss() {
         assert!(error.contains(expected), "{name}: {error}");
     }
     for name in ["inc", "half", "missing"] {
-        refused(&repo, || remove(&repo.path, &token, name).map(drop));
+        refused(&repo, || remove(&repo.path, name));
     }
 }
 
@@ -812,74 +802,15 @@ fn remove_fixture() -> TempRepo {
     repo.git(&["branch", "--set-upstream-to=origin/main", "main"]);
     repo.git(&["branch", "--set-upstream-to=upstream/main", "side"]);
     repo.git(&["config", "branch.side.pushRemote", "origin"]);
-    repo.git(&["branch", "multi"]);
-    repo.git(&["config", "branch.multi.remote", "origin"]);
-    repo.git(&["config", "--add", "branch.multi.remote", "origin"]);
-    repo.git(&["config", "branch.multi.merge", "refs/heads/multi"]);
     repo.git(&["config", "remote.pushDefault", "origin"]);
-    fs::write(
-        repo.path.join(".git/extra.cfg"),
-        "[branch \"inc\"]\n\tremote = origin\n",
-    )
-    .unwrap();
-    repo.git(&["config", "include.path", "extra.cfg"]);
     repo
 }
 
 #[test]
-fn removes_exactly_what_the_confirmation_showed() {
+fn removes_a_remote_with_its_branches_and_the_settings_that_name_it() {
     let repo = remove_fixture();
-    let id = |name: &str| repo.text(&["rev-parse", name]);
-    let (main, side) = (id("main"), id("side"));
     let before = kept(&repo);
-    let remotes = list(&repo.path).unwrap();
-    let removal = &remote(&remotes, "origin").removal;
-    let refs: Vec<_> = removal
-        .refs
-        .iter()
-        .map(|r| (r.refname.as_str(), r.id.as_str()))
-        .collect();
-    assert_eq!(
-        refs,
-        [
-            ("refs/remotes/origin/HEAD", main.as_str()),
-            ("refs/remotes/origin/feature/x", side.as_str()),
-            ("refs/remotes/origin/main", main.as_str()),
-        ],
-        "origin/secret is excluded by the negative refspec"
-    );
-    assert_eq!(
-        removal.settings,
-        [
-            "branch.main.remote = origin",
-            "branch.main.merge = refs/heads/main",
-            "branch.side.pushremote = origin",
-            "branch.multi.merge = refs/heads/multi",
-            "remote.pushdefault = origin",
-        ]
-    );
-    assert_eq!(
-        removal.kept_settings,
-        [
-            "branch.multi.remote = origin (repository config)",
-            "branch.multi.remote = origin (repository config)",
-            "branch.inc.remote = origin (a file the repository config includes)",
-        ]
-    );
-
-    let summary = remove(&repo.path, &remotes.token, "origin").unwrap();
-    for (refname, id) in &refs {
-        assert!(
-            summary.contains(&format!("{refname} (was {id})")),
-            "{summary}"
-        );
-    }
-    assert!(
-        summary.contains("branch.side.pushremote = origin"),
-        "{summary}"
-    );
-    assert!(summary.contains("Still naming 'origin'"), "{summary}");
-
+    remove(&repo.path, "origin").unwrap();
     assert_eq!(
         kept(&repo),
         before,
@@ -887,46 +818,25 @@ fn removes_exactly_what_the_confirmation_showed() {
     );
     assert_eq!(
         repo.text(&["for-each-ref", "--format=%(refname)", "refs/remotes"]),
-        "refs/remotes/origin/secret\nrefs/remotes/upstream/main"
+        "refs/remotes/origin/secret\nrefs/remotes/upstream/main",
+        "origin/secret is excluded by the negative refspec"
     );
-    assert!(values(&repo, "remote.origin.url").is_empty());
-    assert_eq!(
-        values(&repo, "branch.side.remote"),
-        ["upstream"],
-        "other upstreams stay"
-    );
-    assert_eq!(values(&repo, "branch.multi.remote"), ["origin", "origin"]);
-    assert_eq!(values(&repo, "branch.inc.remote"), ["origin"]);
-    assert!(values(&repo, "remote.pushdefault").is_empty());
+    for key in [
+        "remote.origin.url",
+        "branch.main.remote",
+        "branch.main.merge",
+        "branch.side.pushRemote",
+        "remote.pushDefault",
+    ] {
+        assert!(values(&repo, key).is_empty(), "{key}");
+    }
+    assert_eq!(values(&repo, "branch.side.remote"), ["upstream"]);
     assert_eq!(
         values(&repo, "remote.upstream.url"),
         ["https://example.invalid/u.git"]
     );
-}
-
-/// GM-95 review: Git accepts a URL as a `branch.<b>.remote` value; the removal preview and summary list such values.
-#[test]
-fn never_shows_a_url_named_by_a_setting_the_removal_lists() {
-    let repo = repo_with_work();
-    repo.git(&["remote", "add", "origin", "https://example.invalid/o.git"]);
-    let url = format!("https://u:{SECRET}@example.invalid/r.git?token={SECRET}");
-    repo.git(&["config", "branch.main.remote", &url]);
-    repo.git(&["config", "--add", "branch.main.remote", "origin"]);
-    let remotes = list(&repo.path).unwrap();
-    let removal = &remote(&remotes, "origin").removal;
-    assert_eq!(
-        removal.kept_settings,
-        [
-            "branch.main.remote = https://***@example.invalid/r.git?*** (repository config)",
-            "branch.main.remote = origin (repository config)",
-        ]
-    );
-
-    let summary = remove(&repo.path, &remotes.token, "origin").unwrap();
-    assert!(summary.contains("Still naming 'origin'"), "{summary}");
-    for shown in [serde_json::to_string(&remotes).unwrap(), summary] {
-        assert!(!shown.contains(SECRET), "{shown}");
-    }
+    let error = refused(&repo, || remove(&repo.path, "origin"));
+    assert!(error.contains("no remote named 'origin'"), "{error}");
 }
 
 #[test]
@@ -952,16 +862,12 @@ fn refuses_removals_whose_effects_are_not_bounded() {
         "+refs/notes/*:refs/remotes/wild/notes/*",
     ]);
     let remotes = list(&repo.path).unwrap();
-    let error = refused(&repo, || {
-        remove(&repo.path, &remotes.token, "wild").map(drop)
-    });
+    let error = refused(&repo, || remove(&repo.path, "wild"));
     assert!(
         error.contains("may write outside refs/remotes/wild/"),
         "{error}"
     );
-    let error = refused(&repo, || {
-        remove(&repo.path, &remotes.token, "other").map(drop)
-    });
+    let error = refused(&repo, || remove(&repo.path, "other"));
     assert!(
         error.contains("may write outside refs/remotes/other/"),
         "{error}"
@@ -1008,21 +914,6 @@ fn reports_a_partial_add_as_it_is() {
 #[test]
 fn reports_a_finished_action_whose_outcome_was_lost() {
     let repo = remove_fixture();
-    let error = with_fault("remote-remove-output", false, || {
-        remove(&repo.path, &token(&repo), "upstream")
-    })
-    .unwrap()
-    .unwrap_err();
-    assert!(
-        error.starts_with("Removed the remote 'upstream'"),
-        "{error}"
-    );
-    assert!(
-        error.ends_with("Git reported an error afterwards: injected fault"),
-        "{error}"
-    );
-    assert!(values(&repo, "remote.upstream.url").is_empty());
-
     let error = with_fault("remote-read-after", false, || {
         update(
             &repo.path,
@@ -1041,49 +932,6 @@ fn reports_a_finished_action_whose_outcome_was_lost() {
 }
 
 #[test]
-fn reports_a_removal_git_stopped_part_way() {
-    let repo = remove_fixture();
-    let before = kept(&repo);
-    // Refuses every ref deletion: Git has unset the upstream settings already, then stops.
-    let hook = repo.path.join(".git/hooks/reference-transaction");
-    fs::write(
-        &hook,
-        "#!/bin/sh\n[ \"$1\" = prepared ] && exit 1\nexit 0\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let error = remove(&repo.path, &token(&repo), "origin").unwrap_err();
-    fs::remove_file(&hook).unwrap();
-    assert!(
-        error.starts_with("The remote 'origin' was only partly removed"),
-        "{error}"
-    );
-    assert!(
-        error.contains("Its own settings are still there"),
-        "{error}"
-    );
-    assert!(error.contains("Deleted refs: none"), "{error}");
-    assert!(
-        error.contains("Refs still there: refs/remotes/origin/HEAD (was "),
-        "{error}"
-    );
-    assert!(
-        error.contains("Settings removed: branch.main.remote = origin"),
-        "{error}"
-    );
-    assert_eq!(
-        values(&repo, "remote.origin.url"),
-        ["https://example.invalid/o.git"]
-    );
-    assert!(values(&repo, "branch.main.remote").is_empty());
-    assert_eq!(kept(&repo), before);
-}
-
-#[test]
 fn reads_refspecs_as_git_does() {
     let specs = |values: &[&str]| values.iter().map(|v| (*v).to_owned()).collect::<Vec<_>>();
     assert_eq!(
@@ -1096,19 +944,6 @@ fn reads_refspecs_as_git_does() {
     );
     assert_eq!(capture("a*a", "a"), None);
     assert_eq!(capture("refs/x", "refs/x"), Some(""));
-    let origin = specs(&[
-        "+refs/heads/*:refs/remotes/o/*",
-        "^refs/heads/tmp/*",
-        "refs/tags/v1",
-    ]);
-    assert!(tracked(&origin, "refs/remotes/o/main"));
-    assert!(tracked(&origin, "refs/remotes/o/HEAD"));
-    assert!(!tracked(&origin, "refs/remotes/o/tmp/x"));
-    assert!(!tracked(&origin, "refs/remotes/ox/main"));
-    assert!(
-        !tracked(&origin, "refs/tags/v1"),
-        "no destination: stores nothing"
-    );
     for (spec, inside) in [
         ("+refs/heads/*:refs/remotes/o/*", true),
         ("refs/heads/main:refs/remotes/o/main", true),
@@ -1299,9 +1134,8 @@ fn checks_existing_remotes_whose_names_gitmiro_would_not_create() {
         "https://example.invalid/q.git",
         None,
     ));
-    let summary = remove(&repo.path, &token(&repo), "-x").unwrap();
-    assert!(summary.contains("refs/remotes/-x/main"), "{summary}");
-    remove(&repo.path, &token(&repo), "nul").unwrap();
+    remove(&repo.path, "-x").unwrap();
+    remove(&repo.path, "nul").unwrap();
     let names: Vec<_> = list(&repo.path)
         .unwrap()
         .remotes

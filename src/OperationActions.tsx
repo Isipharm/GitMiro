@@ -1,35 +1,24 @@
-// GM-111: the banner of the Git operation in progress, the confirmation of its Continue, Skip and Abort, and the result
-// of the last one. Everything shown comes from Rust; the words are in operations.ts.
-import { type MouseEvent, useState } from "react";
+// GM-111: the banner of the Git operation in progress, what its Continue, Skip or Abort would lose, and the result of the last
+// one. Everything shown comes from Rust; the words are in operations.ts.
+import { useState } from "react";
 import { showOnCancel } from "./dialog";
 import { DialogHeader } from "./DialogHeader";
 import { Icon } from "./icons";
 import {
   ACTION_LABEL,
   type Action,
-  CERTAINTY_LABEL,
   type CommitRef,
   type Conflict,
-  type EffectGroup,
-  NO_BACKUP,
-  type OperationPrompt,
   type OperationState,
-  PREVIEW_PATHS,
   type ResultView,
   actionLabel,
-  actionText,
   availability,
   branchName,
-  confirmable,
   conflictCount,
   conflictText,
-  effectGroups,
-  groupSummary,
   operationName,
   operationTitle,
   progressText,
-  promptTitle,
-  riskText,
   stoppedCommits,
 } from "./operations";
 import { shortId } from "./branches";
@@ -38,14 +27,9 @@ export function Commit({ commit, full = false }: { commit: CommitRef; full?: boo
   return <><code title={commit.id}>{full ? commit.id : shortId(commit.id)}</code> {commit.subject || <span className="muted">(no message)</span>}</>;
 }
 
-/** A text button that shows or hides a region below it. */
-function Toggle({ open, controls, onToggle, children }: { open: boolean; controls: string; onToggle: () => void; children: string }) {
-  return <button className="operation-toggle" type="button" aria-expanded={open} aria-controls={controls} onClick={onToggle}>{children}</button>;
-}
-
 /** Shown above the panes as long as an operation (or a conflict) is there, whatever the panes show, as in the original app: what
  * is going on and with what, what to do now, and the actions. Git's own facts are one click away. */
-export function OperationBanner({ state, offered, heading, instruction, branch, showResolve, busy, busyReason, onAction, onResolve }: {
+export function OperationBanner({ state, offered, heading, instruction, branch, showResolve, busy, onAction, onResolve }: {
   state: OperationState;
   offered: Action[];
   heading: string;
@@ -55,8 +39,7 @@ export function OperationBanner({ state, offered, heading, instruction, branch, 
   /** When nothing else on the page leads to the conflicts. */
   showResolve: boolean;
   busy: boolean;
-  busyReason: string | undefined;
-  onAction: (action: Action, event: MouseEvent<HTMLButtonElement>) => void;
+  onAction: (action: Action, opener: HTMLElement) => void;
   onResolve: (conflict: Conflict) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -90,7 +73,7 @@ export function OperationBanner({ state, offered, heading, instruction, branch, 
             <Icon name="more_vert" />
           </button>
           {conflicts && showResolve && (
-            <button id="operation-resolve" className="button button-secondary" type="button" disabled={busy} title={busyReason} onClick={() => onResolve(state.conflicts[0])}>
+            <button id="operation-resolve" className="button button-secondary" type="button" disabled={busy} onClick={() => onResolve(state.conflicts[0])}>
               Resolve conflicts
             </button>
           )}
@@ -100,10 +83,10 @@ export function OperationBanner({ state, offered, heading, instruction, branch, 
               id={`operation-${action}`}
               className={`button ${action === "continue" ? "button-primary" : action === "abort" ? "button-danger" : "button-secondary"}`}
               type="button"
-              title={busyReason ?? reason ?? undefined}
+              title={reason ?? undefined}
               disabled={busy || availability === "waiting"}
               aria-describedby={reason ? `operation-${action}-reason` : undefined}
-              onClick={(event) => onAction(action, event)}
+              onClick={(event) => onAction(action, event.currentTarget)}
             >
               {actionLabel(action, state)}
             </button>
@@ -152,135 +135,28 @@ export function OperationBanner({ state, offered, heading, instruction, branch, 
   );
 }
 
-/** One group of affected paths: the first ones, and every one on demand. Nothing is cut: a path wraps. */
-function EffectGroupView({ group }: { group: EffectGroup }) {
-  const [all, setAll] = useState(false);
-  const count = group.paths.length;
-  const shown = all ? group.paths : group.paths.slice(0, PREVIEW_PATHS);
-  const id = `operation-effects-${group.id}`;
-  return (
-    <section className={`operation-effects operation-effects-${group.certainty}`} aria-label={group.title}>
-      <h3>{group.title} ({count}) <span className="operation-certainty">{CERTAINTY_LABEL[group.certainty]}</span></h3>
-      <p>{group.text}</p>
-      <ul className="operation-list" id={id} aria-label={`${group.title}, ${count}`}>
-        {shown.map((effect) => <li key={effect.path_bytes.join(",")}><code>{effect.path}</code></li>)}
-      </ul>
-      {count > PREVIEW_PATHS && (
-        <Toggle open={all} controls={id} onToggle={() => setAll(!all)}>
-          {all ? `Show the first ${PREVIEW_PATHS} only` : `Show all ${count} files (${count - PREVIEW_PATHS} more)`}
-        </Toggle>
-      )}
-    </section>
-  );
-}
-
-const ICONS = { continue: "start", skip: "chevron_right", abort: "undo" } as const;
-
-/** The confirmation. Opening it only reads; Cancel has the focus first and Escape presses it, except while Git runs (it
- * cannot be stopped then). There is no form: Enter never confirms from a field. The title and the buttons stay in view;
- * the body, and only the body, scrolls. */
-export function OperationDialog({ prompt, state, noIdentity, onChange, onCancel, onConfirm, onReload }: {
-  prompt: OperationPrompt;
-  /** The operation shown before the preparation answers. */
+/** Asks before an action loses what the operation did not bring: the paths `losses`. Opened on Cancel, which Escape presses. */
+export function LossesDialog({ action, state, losses, busy, onCancel, onConfirm }: {
+  action: Action;
   state: OperationState;
-  noIdentity: boolean;
-  onChange: (change: Partial<Pick<OperationPrompt, "message" | "acknowledged">>) => void;
+  losses: string[];
+  busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
-  onReload: () => void;
 }) {
-  const { action, preparation, running } = prompt;
-  const operation = preparation?.operation ?? state;
-  const refused = !!preparation?.refusals.length;
-  const progress = preparation && progressText(operation);
-  const reinforced = !!preparation?.token && preparation.level !== "standard";
-  const label = action === "skip" ? "Skip this step" : `${ACTION_LABEL[action]} ${operationName(operation)}`;
-  const groups = preparation && !refused ? effectGroups(preparation) : [];
-  const [heading, ...rest] = prompt.error?.split("\n") ?? [];
+  const label = actionLabel(action, state);
   return (
-    <dialog className="dialog operation-dialog" aria-labelledby="operation-dialog-title" aria-describedby="operation-dialog-text" ref={showOnCancel}>
-      <DialogHeader name="operation-dialog" icon={ICONS[action]} tone={action === "continue" ? undefined : "danger"} title={promptTitle(action, operation)} />
-      <div className="operation-dialog-body">
-        {!preparation && !prompt.error && <p id="operation-dialog-text" role="status">Reading the repository…</p>}
-        {prompt.error && (
-          <div id="operation-dialog-text" role="alert">
-            <p className="error-message"><strong>{heading}</strong></p>
-            {rest.map((line) => <p key={line}>{line}</p>)}
-          </div>
-        )}
-        {preparation && refused && (
-          <div id="operation-dialog-text" role="alert">
-            <p><strong>{ACTION_LABEL[action]} is not possible now. Nothing was changed.</strong></p>
-            {preparation.refusals.map((refusal) => <p className="error-message" key={refusal.code}>{refusal.message}</p>)}
-          </div>
-        )}
-        {preparation && !refused && <p id="operation-dialog-text">{actionText(preparation)}</p>}
-        {preparation && !refused && (preparation.risks.length > 0 || groups.length > 0 || action !== "continue") && <>
-          <h3>Before you confirm</h3>
-          <ul className="operation-risks">
-            {preparation.risks.map((risk) => <li key={risk.code}>{riskText(risk)}</li>)}
-            {groups.map((group) => <li key={group.id}>{groupSummary(group)}</li>)}
-            {action !== "continue" && <li><strong>{NO_BACKUP}</strong></li>}
-          </ul>
-        </>}
-        {preparation && (
-          <dl className="operation-facts">
-            <div><dt>Repository</dt><dd><code>{preparation.repository}</code></dd></div>
-            <div><dt>HEAD</dt><dd>{preparation.head_ref ? <code>{branchName(preparation.head_ref)}</code> : "detached"}{preparation.head && <> at <code>{preparation.head}</code></>}</dd></div>
-            {operation.kind === "rebase" && <div><dt>Rebased branch</dt><dd>{operation.branch ? <code>{branchName(operation.branch)}</code> : "none (detached HEAD)"}</dd></div>}
-            {progress && <div><dt>Progress</dt><dd>{progress}</dd></div>}
-            {stoppedCommits(operation).map((commit) => <div key={commit.id}><dt>Commit</dt><dd><Commit commit={commit} full /></dd></div>)}
-            {preparation.command && <div><dt>Git command</dt><dd><code>{preparation.command}</code></dd></div>}
-          </dl>
-        )}
-        {preparation && !refused && <>
-          {action === "continue" && preparation.message_editable && <>
-            <label htmlFor="operation-message">Commit message</label>
-            <textarea id="operation-message" rows={5} value={prompt.message} disabled={running} onChange={(event) => onChange({ message: event.target.value })} />
-          </>}
-          {action === "continue" && !preparation.message_editable && preparation.message && <>
-            <h3>Commit message (kept as it is)</h3>
-            <pre className="operation-message" tabIndex={0}>{preparation.message}</pre>
-          </>}
-          {action === "continue" && noIdentity && (
-            <div className="operation-identity" role="note">
-              <p className="error-message">No author name and email are set in this repository or in your global configuration: Git will likely refuse to commit.</p>
-              <p>
-                GitMiro cannot set them during an operation. Set them in a terminal (<code>git config user.name "Your Name"</code> and{" "}
-                <code>git config user.email you@example.com</code>), then check again.{" "}
-                <button id="operation-identity-reload" className="operation-toggle" type="button" disabled={running} onClick={onReload}>Check again</button>
-              </p>
-            </div>
-          )}
-          {groups.map((group) => <EffectGroupView group={group} key={group.id} />)}
-        </>}
-      </div>
+    <dialog className="dialog discard-dialog" aria-labelledby="losses-title" aria-describedby="losses-body" ref={showOnCancel}>
+      <DialogHeader name="losses" icon={action === "abort" ? "undo" : "warning"} tone="danger" title={`${label} and lose changes?`}>
+        <p>What these files hold now is not part of the {operationName(state)}, and nothing else keeps it.</p>
+        <p className="error-message">It is lost. This cannot be undone.</p>
+      </DialogHeader>
+      <ul className="operation-list discard-files" aria-label="Files that are lost" tabIndex={0}>
+        {losses.map((path) => <li key={path}><code>{path}</code></li>)}
+      </ul>
       <footer>
-        {reinforced && (
-          <label className="amend-option operation-acknowledge">
-            <input id="operation-acknowledge" type="checkbox" checked={prompt.acknowledged} disabled={running} onChange={(event) => onChange({ acknowledged: event.target.checked })} />
-            I have read what this action affects.
-          </label>
-        )}
-        <p id="operation-progress" className="clone-progress" role="status" tabIndex={-1}>
-          {running ? `Running ${preparation?.command ?? "Git"}… It cannot be cancelled.` : ""}
-        </p>
-        <button id="operation-cancel" className="button button-secondary" type="button" data-cancel disabled={running} onClick={onCancel}>
-          {refused || prompt.error ? "Close" : "Cancel"}
-        </button>
-        {refused || prompt.error ? (
-          <button id="operation-reload" className="button button-secondary" type="button" onClick={onReload}>Check again</button>
-        ) : (
-          <button
-            id="operation-confirm"
-            className={`button ${reinforced || action === "abort" ? "button-danger" : "button-primary"}`}
-            type="button"
-            disabled={!confirmable(prompt)}
-            onClick={onConfirm}
-          >
-            {label}
-          </button>
-        )}
+        <button className="button button-secondary" type="button" data-cancel onClick={onCancel}>Cancel</button>
+        <button id="losses-confirm" className="button button-danger" type="button" disabled={busy} onClick={onConfirm}>{label}</button>
       </footer>
     </dialog>
   );
@@ -304,7 +180,11 @@ export function OperationResult({ view, busy, onRefresh, onDismiss }: {
         {view.lines.length > 0 && <p>{view.lines.join(" ")}</p>}
       </div>
       <div className="operation-actions">
-        {view.output && <Toggle open={output} controls="operation-output" onToggle={() => setOutput(!output)}>{output ? "Hide Git's output" : "Git's output"}</Toggle>}
+        {view.output && (
+          <button className="operation-toggle" type="button" aria-expanded={output} aria-controls="operation-output" onClick={() => setOutput(!output)}>
+            {output ? "Hide Git's output" : "Git's output"}
+          </button>
+        )}
         {view.tone !== "done" && <button id="operation-refresh" className="button button-secondary" type="button" disabled={busy} onClick={onRefresh}>Refresh</button>}
         <button className="button button-secondary" type="button" onClick={onDismiss}>Dismiss</button>
       </div>

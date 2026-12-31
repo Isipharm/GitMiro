@@ -1,5 +1,9 @@
 # GM-89: branch management UI (T5.3.4)
 
+> Replaced by issue #130, kept as history. Only the actions where something is typed or chosen still have a dialog, with
+> the deletion of a remote branch, which asks. The driver is gone with the dialogs it drove:
+> `docs/issue-130/e2e-actions.mjs`, `docs/issue-61/` and `docs/issue-73/` cover the branches.
+
 Task GM-89 (US5.3 / GM-82): the React side of the GM-87/GM-88 branch commands (`docs/gm87-branches-backend.md`,
 `docs/gm88-branches-backend.md`). No backend change. Code: `src/branches.ts` (types, texts, IPC helpers, tested with
 `node:test`), `src/BranchActions.tsx` (details and confirmation dialog), wiring in `src/App.tsx`, styles in

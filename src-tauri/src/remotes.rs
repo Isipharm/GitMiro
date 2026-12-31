@@ -1,21 +1,23 @@
 //! GM-92 (US5.4): read the remotes (URLs, push URLs, refspecs, remote-tracking refs), add one, edit its URLs, remove
 //! one. Contracts and limits: `docs/gm91-remotes-fetch-audit.md` sections 5 and 8.
 //!
-//! Every mutation runs under the mutation lock, reads the remotes again and is refused unless they read as the page's
-//! `token` (every `remote.*`, `branch.*`, `url.*`, `fetch.prune` and `fetch.bundleURI` setting of every config file
+//! An add or an edit runs under the mutation lock, reads the remotes again and is refused unless they read as the page's
+//! `token` (every `remote.*`, `branch.*`, `url.*` and `fetch.bundleURI` setting of every config file
 //! Git reads, and every ref under `refs/remotes/`). Git runs with separate arguments and `--` before names, and only writes the
 //! repository's own config file (`git remote`, `git config --local`); a remote with a setting anywhere else is not
 //! changed. After Git ran, the remotes are read again and the message says what Git really reached. URLs leave Rust
 //! redacted (`redact`); a redacted value sent back means "keep the stored one".
 
 use crate::{
-    Collect, MAX_HISTORY_REFS_BYTES,
-    branches::run,
-    conflict_blocks::{fault, object_id},
-    execute, execute_ok, git_in, redact_url_credentials, stderr_text, validate_clone_source,
+    Collect, MAX_HISTORY_REFS_BYTES, branches, conflict_blocks::fault, execute, execute_ok, git_in,
+    log, redact_url_credentials, stderr_text, validate_clone_source,
 };
 use serde::Serialize;
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::Path,
+};
 
 const STALE: &str = "The remotes changed since they were shown. Nothing was changed; reload the remotes and try again";
 
@@ -25,18 +27,6 @@ pub(crate) struct RemoteRef {
     pub(crate) id: String,
     /// The ref this one points to (`refs/remotes/origin/HEAD` -> `refs/remotes/origin/main`).
     pub(crate) symbolic_target: Option<String>,
-}
-
-/// What `git remote remove` changes, computed as Git does (audit section 8.6): the confirmation shows it.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub(crate) struct Removal {
-    /// The remote-tracking refs Git deletes, with the id each one held.
-    pub(crate) refs: Vec<RemoteRef>,
-    /// `key = value` settings of the repository's own config that Git unsets.
-    pub(crate) settings: Vec<String>,
-    /// Settings that name the remote but that Git leaves (another file, several values): they will name a remote
-    /// that no longer exists.
-    pub(crate) kept_settings: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -53,8 +43,6 @@ pub(crate) struct Remote {
     /// Where its settings come from: `local` (the repository's own config file), `included` (a file it includes),
     /// `worktree`, `global`, `system` or `command`. Only a `local`-only remote can be edited or removed.
     pub(crate) scopes: Vec<String>,
-    /// `remote.<name>.prune` or `fetch.prune` asks Git to prune on every fetch: shown, never applied (GM-93).
-    pub(crate) prune_configured: bool,
     /// The refs under `refs/remotes/<name>/`.
     pub(crate) refs: Vec<RemoteRef>,
     /// Remotes whose `refs/remotes/` namespace overlaps this one's (audit 8.3).
@@ -65,7 +53,6 @@ pub(crate) struct Remote {
     pub(crate) edit_blocked: Option<String>,
     /// Why it cannot be removed here.
     pub(crate) remove_blocked: Option<String>,
-    pub(crate) removal: Removal,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -99,9 +86,28 @@ pub(crate) struct State {
     pub(crate) entries: Vec<Entry>,
     refs: Vec<RemoteRef>,
     pub(crate) raw: Vec<Raw>,
-    /// What `url.<base>.insteadOf` rewrites `raw` URLs to, unredacted: Git prints these in its errors.
-    pub(crate) effective: Vec<String>,
+    /// By remote, what `url.<base>.insteadOf` rewrites its URLs to, unredacted: Git prints these in its errors.
+    effective: BTreeMap<String, Vec<String>>,
     pub(crate) remotes: Remotes,
+}
+
+impl State {
+    /// The names of the remotes. A setting without a URL, such as a global `remote.origin.prune`, makes none.
+    pub(crate) fn reachable(&self) -> impl Iterator<Item = &str> {
+        let reachable = self.raw.iter().filter(|remote| !remote.urls.is_empty());
+        reachable.map(|remote| remote.name.as_str())
+    }
+
+    /// What Git contacts to fetch this remote.
+    pub(crate) fn fetch_url<'a>(&'a self, remote: &'a Raw) -> &'a str {
+        let urls = self.effective.get(&remote.name).unwrap_or(&remote.urls);
+        urls.first().map_or("", String::as_str)
+    }
+
+    /// The last value of a setting, the one that counts.
+    pub(crate) fn setting(&self, key: &str) -> Option<&str> {
+        last(&self.entries, key)?.value.as_deref()
+    }
 }
 
 /// The remotes and the snapshot token. Writes nothing.
@@ -109,7 +115,7 @@ pub(crate) fn list(root: &Path) -> Result<Remotes, String> {
     read(root).map(|state| state.remotes)
 }
 
-const SETTINGS: &str = r"^(remote|branch|url)\.|^fetch\.(prune|bundleuri)$";
+const SETTINGS: &str = r"^(remote|branch|url)\.|^fetch\.bundleuri$";
 
 fn config(root: &Path, own_file: bool) -> Result<Vec<u8>, String> {
     let mut args = vec!["config", "-z", "--show-scope"];
@@ -132,50 +138,55 @@ fn config(root: &Path, own_file: bool) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) fn read(root: &Path) -> Result<State, String> {
-    let all = config(root, false)?;
-    let own = config(root, true)?;
-    let listed = execute_ok(
-        git_in(root, &["for-each-ref", REF_FORMAT, "refs/remotes/"]),
-        Collect {
+    let listed = || {
+        let options = Collect {
             stdout_limit: MAX_HISTORY_REFS_BYTES,
             ..Collect::default()
-        },
-    )?
-    .stdout;
-    let entries = label_own(parse_config(&all), &parse_config(&own));
-    let refs = parse_refs(&listed);
-    let raw = raw_remotes(
-        entries
-            .iter()
-            .map(|entry| (entry.key.as_str(), entry.value.as_deref())),
-    );
-    let rewrites = entries.iter().any(|entry| entry.key.starts_with("url."));
-    let mut remotes = Vec::new();
-    let mut all_effective = Vec::new();
-    for remote in &raw {
-        let effective = if rewrites && !remote.urls.is_empty() {
-            Some(effective_urls(root, &remote.name)?).filter(|urls| *urls != remote.urls)
-        } else {
-            None
         };
-        all_effective.extend(effective.iter().flatten().cloned());
-        remotes.push(describe(remote, &raw, &entries, &refs, effective));
+        let list = git_in(root, &["for-each-ref", REF_FORMAT, "refs/remotes/"]);
+        execute_ok(list, options).map(|output| output.stdout)
+    };
+    let (all, (own, listed)) = log::both(
+        || config(root, false),
+        || log::both(|| config(root, true), listed),
+    );
+    let (all, own, listed) = (all?, own?, listed?);
+    let entries = label_own(parse_config(&all), &parse_config(&own));
+    let mut state = described(root, entries, parse_refs(&listed))?;
+    let mut token = DefaultHasher::new();
+    (root, all, own, listed).hash(&mut token);
+    state.remotes.token = format!("{:x}", token.finish());
+    Ok(state)
+}
+
+/// The settings of the remotes alone, for what reaches one of them (issue #130): Git starts once.
+pub(crate) fn settings(root: &Path) -> Result<State, String> {
+    described(root, parse_config(&config(root, false)?), Vec::new())
+}
+
+fn described(root: &Path, entries: Vec<Entry>, refs: Vec<RemoteRef>) -> Result<State, String> {
+    let raw = raw_remotes(&entries);
+    let rewrites = entries.iter().any(|entry| entry.key.starts_with("url."));
+    let mut effective = BTreeMap::new();
+    for remote in raw
+        .iter()
+        .filter(|remote| rewrites && !remote.urls.is_empty())
+    {
+        let urls = effective_urls(root, &remote.name)?;
+        if urls != remote.urls {
+            effective.insert(remote.name.clone(), urls);
+        }
     }
-    let mut snapshot = all;
-    for part in [&own, &listed] {
-        snapshot.extend_from_slice(b"\0\0");
-        snapshot.extend_from_slice(part);
-    }
-    let id = object_id(root, &snapshot, false)?;
+    let describe = |remote| describe(remote, &raw, &entries, &refs, effective.get(&remote.name));
     Ok(State {
         remotes: Remotes {
-            remotes,
-            token: format!("gm92-v1 {} {id}", root.display()),
+            remotes: raw.iter().map(describe).collect(),
+            token: String::new(),
         },
         entries,
         refs,
         raw,
-        effective: all_effective,
+        effective,
     })
 }
 
@@ -243,9 +254,9 @@ fn remote_key(key: &str) -> Option<(&str, &str)> {
 }
 
 /// The remotes in the order Git first reads them, with their stored values.
-fn raw_remotes<'a>(entries: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> Vec<Raw> {
+fn raw_remotes(entries: &[Entry]) -> Vec<Raw> {
     let mut raw: Vec<Raw> = Vec::new();
-    for (key, value) in entries {
+    for Entry { key, value, .. } in entries {
         let Some((name, variable)) = remote_key(key) else {
             continue;
         };
@@ -267,12 +278,12 @@ fn raw_remotes<'a>(entries: impl Iterator<Item = (&'a str, Option<&'a str>)>) ->
             "fetch" => &mut raw[index].refspecs,
             _ => continue,
         };
-        values.push(value.unwrap_or_default().to_owned());
+        values.push(value.clone().unwrap_or_default());
     }
     raw
 }
 
-pub(crate) fn effective_urls(root: &Path, name: &str) -> Result<Vec<String>, String> {
+fn effective_urls(root: &Path, name: &str) -> Result<Vec<String>, String> {
     let output = execute_ok(
         git_in(root, &["remote", "get-url", "--all", "--", name]),
         Collect::default(),
@@ -283,45 +294,7 @@ pub(crate) fn effective_urls(root: &Path, name: &str) -> Result<Vec<String>, Str
         .collect())
 }
 
-/// Checks the push remote and, if requested, derives the future upstream from
-/// the same captured configuration used to resolve the push URL.
-pub(crate) fn push_tracking_ref<'a>(
-    entries: impl Iterator<Item = (&'a str, Option<&'a str>)>,
-    name: &str,
-    destination: &str,
-    set_upstream: bool,
-) -> Result<Option<String>, String> {
-    let remotes = raw_remotes(entries);
-    let remote = remotes
-        .iter()
-        .find(|remote| remote.name == name)
-        .ok_or("The push remote is not configured")?;
-    if remotes
-        .iter()
-        .any(|other| other.name != name && collide(remote, other))
-    {
-        return Err("The push remote has overlapping tracking namespaces".to_owned());
-    }
-    let space = namespace(name);
-    let mapping = if remote
-        .refspecs
-        .iter()
-        .all(|spec| stays_inside(spec, &space))
-    {
-        tracking_ref(&remote.refspecs, destination)
-            .map_err(|_| "The upstream fetch mapping is ambiguous")
-    } else {
-        Err("The upstream fetch mapping can write outside the remote namespace")
-    };
-    match (set_upstream, mapping) {
-        (_, Ok(Some(tracking))) => Ok(Some(tracking)),
-        (false, _) => Ok(None),
-        (true, Ok(None)) => Err("No tracking ref maps to the requested upstream".to_owned()),
-        (true, Err(error)) => Err(error.to_owned()),
-    }
-}
-
-pub(crate) fn namespace(name: &str) -> String {
+fn namespace(name: &str) -> String {
     format!("refs/remotes/{name}/")
 }
 
@@ -406,126 +379,17 @@ pub(crate) fn sources(state: &State, refname: &str) -> Vec<(String, String)> {
     state.raw.iter().flat_map(of).collect()
 }
 
-/// Whether `git remote remove` deletes `refname`: a positive refspec maps a source to it, and no negative refspec
-/// excludes that source.
-fn tracked(refspecs: &[String], refname: &str) -> bool {
-    let Some(source) = positive(refspecs).find_map(|(source, destination)| {
-        capture(destination, refname).map(|matched| source.replacen('*', matched, 1))
-    }) else {
-        return false;
-    };
-    !excluded(refspecs, &source)
-}
-
-/// The remote-tracking ref a fetch with `refspecs` writes for the remote ref `source`: `Ok(None)` when no
-/// positive refspec maps it or a negative one excludes it, `Err` when several map it to different refs. Computed here
-/// because Git's `%(upstream)` ignores negative refspecs (measured on 2.51).
-fn tracking_ref(refspecs: &[String], source: &str) -> Result<Option<String>, String> {
-    if excluded(refspecs, source) {
-        return Ok(None);
-    }
-    let mut destinations: Vec<String> = positive(refspecs)
-        .filter_map(|(pattern, destination)| {
-            capture(pattern, source).map(|matched| destination.replacen('*', matched, 1))
-        })
-        .collect();
-    destinations.sort();
-    destinations.dedup();
-    match &destinations[..] {
-        [] => Ok(None),
-        [one] => Ok(Some(one.clone())),
-        several => Err(format!(
-            "the remote's refspecs map '{source}' to several refs ({})",
-            several.join(", ")
-        )),
-    }
-}
-
-fn is_true(value: Option<&str>) -> bool {
-    value.is_none_or(|value| {
-        matches!(
-            value.to_ascii_lowercase().as_str(),
-            "true" | "yes" | "on" | "1"
-        )
-    })
-}
-
 fn last<'a>(entries: &'a [Entry], key: &str) -> Option<&'a Entry> {
     entries.iter().rev().find(|entry| entry.key == key)
 }
 
-/// A setting as the page may see it: Git accepts a URL as the value of `branch.<b>.remote` or `remote.pushDefault`.
-fn show(entry: &Entry) -> String {
-    format!(
-        "{} = {}",
-        entry.key,
-        redact(entry.value.as_deref().unwrap_or(""))
-    )
-}
-
-fn show_kept(entry: &Entry) -> String {
-    match entry.scope.as_str() {
-        "local" => format!("{} (repository config)", show(entry)),
-        "included" => format!("{} (a file the repository config includes)", show(entry)),
-        scope => format!("{} ({scope} config)", show(entry)),
-    }
-}
-
-/// The own-config entries `git remote remove` unsets and the entries naming the remote that it leaves (audit 8.6).
-fn removed_settings<'a>(name: &str, entries: &'a [Entry]) -> (Vec<&'a Entry>, Vec<&'a Entry>) {
-    let names =
-        |key: &str| last(entries, key).is_some_and(|entry| entry.value.as_deref() == Some(name));
-    let mut unset = Vec::new();
-    for entry in entries {
-        let Some((branch, variable)) = entry
-            .key
-            .strip_prefix("branch.")
-            .and_then(|key| key.rsplit_once('.'))
-        else {
-            continue;
-        };
-        let keys: &[&str] = match variable {
-            "remote" if names(&entry.key) => &["remote", "merge"],
-            "pushremote" if names(&entry.key) => &["pushremote"],
-            _ => continue,
-        };
-        for variable in keys {
-            let key = format!("branch.{branch}.{variable}");
-            if !unset.contains(&key) {
-                unset.push(key);
-            }
-        }
-    }
-    // Git unsets it only when its effective value comes from the repository's config; a global one is warned about.
-    if last(entries, "remote.pushdefault")
-        .is_some_and(|entry| entry.value.as_deref() == Some(name) && entry.scope == "local")
-    {
-        unset.push("remote.pushdefault".to_owned());
-    }
-    let mut goes = Vec::new();
-    for key in &unset {
-        // Several values in the file: Git leaves the key whole.
-        let own: Vec<_> = entries
-            .iter()
-            .filter(|entry| entry.key == *key && entry.scope == "local")
-            .collect();
-        if let [single] = own[..] {
-            goes.push(single);
-        }
-    }
-    let kept = entries
-        .iter()
-        .filter(|entry| !goes.iter().any(|gone| std::ptr::eq(*gone, *entry)))
-        .filter(|entry| {
-            unset.contains(&entry.key)
-                || (entry.value.as_deref() == Some(name)
-                    && (entry.key == "remote.pushdefault"
-                        || entry.key.starts_with("branch.")
-                            && (entry.key.ends_with(".remote")
-                                || entry.key.ends_with(".pushremote"))))
-        })
-        .collect();
-    (goes, kept)
+fn shown_setting(entry: &Entry) -> String {
+    let origin = match entry.scope.as_str() {
+        "local" => "repository config",
+        "included" => "a file the repository config includes",
+        scope => &format!("{scope} config"),
+    };
+    format!("{} ({origin})", entry.key)
 }
 
 fn describe(
@@ -533,7 +397,7 @@ fn describe(
     raw: &[Raw],
     entries: &[Entry],
     refs: &[RemoteRef],
-    effective: Option<Vec<String>>,
+    effective: Option<&Vec<String>>,
 ) -> Remote {
     let name = remote.name.as_str();
     let mut scopes: Vec<String> = Vec::new();
@@ -617,16 +481,12 @@ fn describe(
                 }
             )
         });
-    let (goes, kept) = removed_settings(name, entries);
-    let prune =
-        last(entries, &format!("remote.{name}.prune")).or_else(|| last(entries, "fetch.prune"));
     Remote {
         name: name.to_owned(),
         urls: remote.urls.iter().map(|url| redact(url)).collect(),
         push_urls: remote.push_urls.iter().map(|url| redact(url)).collect(),
         effective_urls: effective.map(|urls| urls.iter().map(|url| redact(url)).collect()),
         refspecs: remote.refspecs.clone(),
-        prune_configured: prune.is_some_and(|entry| is_true(entry.value.as_deref())),
         refs: refs
             .iter()
             .filter(|reference| reference.refname.starts_with(&space))
@@ -642,15 +502,6 @@ fn describe(
             .or(collision.clone()),
         edit_blocked: elsewhere.clone().or(several),
         remove_blocked: elsewhere.or(outside).or(collision),
-        removal: Removal {
-            refs: refs
-                .iter()
-                .filter(|reference| tracked(&remote.refspecs, &reference.refname))
-                .cloned()
-                .collect(),
-            settings: goes.into_iter().map(show).collect(),
-            kept_settings: kept.into_iter().map(show_kept).collect(),
-        },
         scopes,
     }
 }
@@ -712,24 +563,15 @@ pub(crate) fn secrets(state: &State, inputs: &[&str]) -> Vec<String> {
         .raw
         .iter()
         .flat_map(|remote| remote.urls.iter().chain(&remote.push_urls))
-        .chain(&state.effective)
+        .chain(state.effective.values().flatten())
         .cloned()
         .chain(rewrites.flatten().flatten())
         .chain(inputs.iter().map(|input| (*input).to_owned()))
         .collect()
 }
 
-/// The settings a fetch depends on: all but `branch.*`, which a branch action may change while a fetch runs.
-pub(crate) fn fetch_settings(state: &State) -> Vec<&Entry> {
-    state
-        .entries
-        .iter()
-        .filter(|entry| !entry.key.starts_with("branch."))
-        .collect()
-}
-
 /// Reads the remotes again under the mutation lock and refuses them unless they read as `token`.
-pub(crate) fn checked(root: &Path, token: &str) -> Result<State, String> {
+fn checked(root: &Path, token: &str) -> Result<State, String> {
     let state = read(root)?;
     if state.remotes.token != token {
         return Err(STALE.to_owned());
@@ -818,17 +660,22 @@ fn check_new_name(root: &Path, name: &str, state: &State) -> Result<(), String> 
             leftover.join(", ")
         ));
     }
-    let (own, elsewhere) = removed_settings(name, &state.entries);
-    let naming: Vec<_> = own.into_iter().chain(elsewhere).collect();
+    let names = |entry: &&Entry| {
+        let branch = entry.key.starts_with("branch.")
+            && (entry.key.ends_with(".remote") || entry.key.ends_with(".pushremote"));
+        (branch || entry.key == "remote.pushdefault") && entry.value.as_deref() == Some(name)
+    };
+    let naming: Vec<_> = state
+        .entries
+        .iter()
+        .filter(names)
+        .map(shown_setting)
+        .collect();
     if !naming.is_empty() {
         return Err(format!(
             "Settings already name a remote '{name}' ({}): the new remote would take them over. Remove them with Git \
              or choose another name. Nothing was changed",
-            naming
-                .into_iter()
-                .map(show_kept)
-                .collect::<Vec<_>>()
-                .join(", ")
+            naming.join(", ")
         ));
     }
     Ok(())
@@ -874,6 +721,13 @@ fn read_after(root: &Path, what: &str, error: Option<&str>) -> Result<State, Str
                 error.unwrap_or("Git reported success")
             )
         })
+}
+
+/// Runs Git, which may fail, and says why (`point`: a fault injected after Git ran).
+fn run(root: &Path, args: &[&str], point: &'static str) -> Option<String> {
+    let done =
+        branches::run(root, args).and_then(|_| fault(point).map_err(|error| error.to_string()));
+    done.err()
 }
 
 /// Every entry except `remote.<name>.<variable>` for the given variables (all of them when empty).
@@ -1112,138 +966,19 @@ fn updated(
     )
 }
 
-/// Removes the remote `name` with `git remote remove`, after the page confirmed `removal` (the token proves it is
-/// still what Git will do). Returns what was removed, with the ids of the deleted refs.
-pub(crate) fn remove(root: &Path, token: &str, name: &str) -> Result<String, String> {
-    let state = checked(root, token)?;
-    let secrets = secrets(&state, &[]);
-    removing(root, &state, name).map_err(|error| redact_text(&error, &secrets))
-}
-
-fn removing(root: &Path, state: &State, name: &str) -> Result<String, String> {
-    let (_, remote) = find(state, name)?;
+/// Removes the remote `name`, with the refs of its branches and the settings that name it.
+pub(crate) fn remove(root: &Path, name: &str) -> Result<(), String> {
+    let state = read(root)?;
+    let (_, remote) = find(&state, name)?;
     if let Some(reason) = &remote.remove_blocked {
         return Err(format!(
             "'{name}' cannot be removed here: {reason}. Nothing was changed"
         ));
     }
-    let error = run(
-        root,
-        &["remote", "remove", "--", name],
-        "remote-remove-output",
-    );
-    let now = read_after(
-        root,
-        &format!("the remote '{name}' was removed"),
-        error.as_deref(),
-    )?;
-    removed(state, &now, remote, error)
-}
-
-fn removed(
-    before: &State,
-    now: &State,
-    remote: &Remote,
-    error: Option<String>,
-) -> Result<String, String> {
-    let name = remote.name.as_str();
-    let (goes, _) = removed_settings(name, &before.entries);
-    let expected_entries: Vec<_> = others(&before.entries, name, &[])
-        .into_iter()
-        .filter(|entry| !goes.iter().any(|gone| std::ptr::eq(*gone, *entry)))
-        .collect();
-    let gone = |reference: &RemoteRef| remote.removal.refs.contains(reference);
-    let expected_refs: Vec<_> = before
-        .refs
-        .iter()
-        .filter(|reference| !gone(reference))
-        .collect();
-    let list = |values: Vec<String>| {
-        if values.is_empty() {
-            "none".to_owned()
-        } else {
-            values.join(", ")
-        }
-    };
-    let refs = |references: &[&RemoteRef]| {
-        list(
-            references
-                .iter()
-                .map(|reference| format!("{} (was {})", reference.refname, reference.id))
-                .collect(),
-        )
-    };
-    if now.entries.iter().collect::<Vec<_>>() == expected_entries
-        && now.refs.iter().collect::<Vec<_>>() == expected_refs
-    {
-        let mut summary = format!(
-            "Removed the remote '{name}'. Deleted remote-tracking refs: {}. Removed settings: {}",
-            refs(&remote.removal.refs.iter().collect::<Vec<_>>()),
-            list(remote.removal.settings.clone())
-        );
-        if !remote.removal.kept_settings.is_empty() {
-            summary.push_str(&format!(
-                ". Still naming '{name}', left by Git: {}",
-                remote.removal.kept_settings.join(", ")
-            ));
-        }
-        summary.push_str(". Commits only those refs held stay in the object store until Git's garbage collection expires them");
-        return match error {
-            None => Ok(summary),
-            Some(error) => Err(format!(
-                "{summary}. Git reported an error afterwards: {error}"
-            )),
-        };
-    }
-    let error = error.unwrap_or_else(|| "Git reported success".to_owned());
-    if now.remotes.token == before.remotes.token {
-        return Err(format!(
-            "Could not remove the remote '{name}': {error}. Nothing was changed"
-        ));
-    }
-    let deleted: Vec<_> = before
-        .refs
-        .iter()
-        .filter(|reference| {
-            !now.refs
-                .iter()
-                .any(|after| after.refname == reference.refname)
-        })
-        .collect();
-    let left: Vec<_> = remote
-        .removal
-        .refs
-        .iter()
-        .filter(|reference| now.refs.contains(reference))
-        .collect();
-    let still = |entry: &Entry| {
-        now.entries
-            .iter()
-            .any(|after| after.key == entry.key && after.value == entry.value)
-    };
-    Err(format!(
-        "The remote '{name}' was only partly removed ({error}). Its own settings are {}. Deleted refs: {}. Refs still \
-         there: {}. Settings removed: {}. Settings still there: {}. Reload the remotes and review them before going on",
-        if now.raw.iter().any(|after| after.name == name) {
-            "still there"
-        } else {
-            "gone"
-        },
-        refs(&deleted),
-        refs(&left),
-        list(
-            goes.iter()
-                .filter(|entry| !still(entry))
-                .map(|entry| show(entry))
-                .collect()
-        ),
-        list(
-            goes.iter()
-                .filter(|entry| still(entry))
-                .map(|entry| show(entry))
-                .collect()
-        ),
-    ))
+    let removed = branches::run(root, &["remote", "remove", "--", name]);
+    removed
+        .map(drop)
+        .map_err(|error| redact_text(&error, &secrets(&state, &[])))
 }
 
 #[cfg(test)]

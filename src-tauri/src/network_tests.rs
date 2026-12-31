@@ -104,7 +104,7 @@ fn nothing_is_added_when_the_settings_ask_for_nothing() {
                 verify_ssl: false,
                 ..Settings::default()
             },
-            4,
+            3,
         ),
     ] {
         settings::tests::CURRENT.set(Some(settings));

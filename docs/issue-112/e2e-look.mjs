@@ -21,11 +21,11 @@ async function menusGroup() {
   await openRepository(repo);
   await openMenu(`document.querySelector('#history-commit-${base} button')`);
   const ofCommit = await entries();
-  check("the entries for a commit have the icons of the original app", ofCommit === "*Check out…, *New branch from here…, *New tag…, Interactive rebase…, *Revert…, Cherry-pick…, *Reset to it…, *Copy hash", ofCommit);
+  check("the entries for a commit have the icons of the original app", ofCommit === "*Checkout commit, *New branch from here…, *New tag…, Interactive rebase…, *Revert, Cherry-pick, *Reset to it…, *Copy hash", ofCommit);
   check("they are aligned, with an icon or not", await ev(`const lefts=[...${MENU}.querySelectorAll('button')].map((entry)=>{const range=document.createRange();range.selectNodeContents(entry.lastChild);return Math.round(range.getBoundingClientRect().left)});return new Set(lefts).size`) === 1);
   await shot("menu"); await key("Escape", "Escape", 27); await closed();
   await openMenu(branch("topic")); const ofBranch = await entries(); await key("Escape", "Escape", 27); await closed();
-  check("so do those for a branch", ofBranch === "*Switch to…, *New branch from here…, Merge into current…, Rebase current onto it…, *Rename…, Set upstream…, *Delete…, *Copy branch name", ofBranch);
+  check("so do those for a branch", ofBranch === "*Checkout branch, *New branch from here…, Merge into current, Rebase current onto it, *Rename…, Set upstream…, *Delete, *Copy branch name", ofBranch);
 }
 
 async function dialogsGroup() {
@@ -34,8 +34,9 @@ async function dialogsGroup() {
   await openRepository(repo);
   await size(800, 560);
   const named = () => ev(`const dialog=document.querySelector('${DIALOG}'),by=(name)=>document.getElementById(dialog.getAttribute(name));return [dialog.querySelectorAll('.dialog-header > .icon, .dialog-header > * > .icon').length,by('aria-labelledby')?.tagName,!!by('aria-describedby')?.innerText.trim(),dialog.scrollWidth<=dialog.clientWidth,dialog.getBoundingClientRect().height<=innerHeight].join()`);
-  for (const [action, title] of [["Switch to…", "Switch"], ["Merge into current…", "Merge"], ["Rename…", "Rename"], ["Set upstream…", "Upstream"], ["Delete…", "Delete"]]) {
-    await openMenu(branch("topic")); await choose(action);
+  const last = `document.querySelector('#history-commit-${head(repo)} button')`;
+  for (const [on, action, title] of [[branch("topic"), "Rename…", "Rename"], [branch("topic"), "Set upstream…", "Upstream"], [last, "New tag…", "Tag"], [last, "Reset to it…", "Reset"], [branch("origin/main"), "Delete remote branch…", "Delete"]]) {
+    await openMenu(on); await choose(action);
     await wait(`document.querySelector('${DIALOG} h2')&&!/Reading/.test(document.querySelector('${DIALOG}').innerText)`);
     const found = await named();
     check(`${title}: an icon, a title and an explanation that a reader reads, in a small window`, found === "1,H2,true,true,true", `${found} ${await text(`${DIALOG} h2`)}`);
@@ -91,7 +92,7 @@ async function messagesGroup() {
   const long = `feat/${"a-name-that-goes-on-".repeat(5)}end`;
   const repo = create("project", { "f.txt": "1\n" }); git(repo, "branch", "topic"); git(repo, "branch", long);
   await openRepository(repo);
-  const switchTo = async (name) => { await openMenu(branch(name)); await choose("Switch to…"); await click(button(`${DIALOG} footer`, "Switch")); await closed(); };
+  const switchTo = async (name) => { await openMenu(branch(name)); await choose("Checkout branch"); };
   await switchTo("topic");
   check("an operation that ends says so over the page", await said("Switched to topic") && await wait(drawn, 1500) && await ev(`return ${whole}`));
   check("without taking a click nor the focus", await ev(`const {left,top,width,height}=${NOTICE}.getBoundingClientRect();return !document.elementFromPoint(left+width/2,top+height/2).closest('.activity')&&!document.activeElement.closest('.activity')`));

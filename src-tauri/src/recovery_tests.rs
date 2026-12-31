@@ -111,87 +111,62 @@ fn files(repo: &TempRepo) -> BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 
-fn prep(repo: &TempRepo, action: Action) -> (Preparation, Option<Pending>) {
-    let mut pending = None;
-    let preparation = prepare(&repo.path, action, &mut pending).unwrap();
-    assert_eq!(preparation.token.is_some(), pending.is_some());
-    (preparation, pending)
-}
-
-fn codes(preparation: &Preparation) -> Vec<RefusalCode> {
-    preparation
-        .refusals
-        .iter()
-        .map(|refusal| refusal.code)
-        .collect()
-}
-
-fn effects(preparation: &Preparation) -> Vec<(&str, EffectKind)> {
-    preparation
-        .effects
-        .iter()
-        .map(|effect| (effect.path.as_str(), effect.effect))
-        .collect()
-}
-
-/// Prepares and checks that `code` refuses the action, without a token and without writing anything.
-pub(crate) fn refused_with(repo: &TempRepo, action: Action, code: RefusalCode) -> Preparation {
+/// What the action would lose, or why it is refused. Nothing is written to know it.
+fn assessed(repo: &TempRepo, action: Action) -> Result<Vec<String>, Refusal> {
     let before = files(repo);
-    let (preparation, pending) = prep(repo, action);
-    assert!(
-        pending.is_none(),
-        "{action:?} should be refused: {preparation:?}"
-    );
-    assert!(
-        codes(&preparation).contains(&code),
-        "{:?}",
-        preparation.refusals
-    );
-    assert!(preparation.level.is_none());
-    assert_eq!(files(repo), before, "a preparation writes nothing");
-    preparation
+    let observed = observe(&repo.path).unwrap();
+    let lost = assess(&repo.path, &observed, action);
+    assert_eq!(files(repo), before, "reading writes nothing");
+    lost.map(|lost| lost.iter().map(|path| display_git_path(path)).collect())
 }
 
-fn ready(repo: &TempRepo, action: Action) -> (Preparation, Option<Pending>) {
-    let before = files(repo);
-    let (preparation, pending) = prep(repo, action);
-    assert!(
-        preparation.refusals.is_empty(),
-        "{action:?}: {:?}",
-        preparation.refusals
-    );
-    assert_eq!(files(repo), before, "a preparation writes nothing");
-    (preparation, pending)
+pub(crate) fn refused_with(repo: &TempRepo, action: Action, code: RefusalCode) -> Refusal {
+    let refusal = assessed(repo, action).expect_err("refused");
+    assert_eq!(refusal.code, code, "{action:?}: {refusal:?}");
+    refusal
 }
 
+/// Nothing refuses the action, and it loses nothing that the operation did not bring.
+fn ready(repo: &TempRepo, action: Action) {
+    assert_eq!(assessed(repo, action), Ok(Vec::new()), "{action:?}");
+}
+
+/// What Continue commits when nothing is typed.
+fn proposed(repo: &TempRepo) -> Option<String> {
+    proposed_message(&repo.path, &observe(&repo.path).unwrap()).unwrap()
+}
+
+/// As the page does it, from what it shows now; whatever goes with it is accepted.
 fn run_action(
     repo: &TempRepo,
     action: Action,
     message: Option<&str>,
     timeout: Duration,
 ) -> Outcome {
-    let (preparation, mut pending) = ready(repo, action);
-    let token = preparation.token.unwrap();
-    confirm(&repo.path, action, &token, message, &mut pending, timeout)
+    let shown = json(&operation(repo));
+    let lost = assessed(repo, action).unwrap_or_default();
+    super::run_action(&repo.path, action, &shown, message, &lost, timeout)
 }
 
 pub(crate) fn act(repo: &TempRepo, action: Action) -> Outcome {
     run_action(repo, action, None, action.timeout())
 }
 
-/// Confirms an already prepared action and checks it was refused without writing anything.
-fn confirm_refused(
-    repo: &TempRepo,
-    action: Action,
-    token: &str,
-    pending: &mut Option<Pending>,
-) -> RefusalCode {
+/// Runs the action on what the page shows, and checks that it was refused without writing anything.
+fn run_refused(repo: &TempRepo, action: Action, shown: &OperationState) -> Refusal {
     let before = files(repo);
-    let outcome = confirm(&repo.path, action, token, None, pending, action.timeout());
+    let outcome = super::run_action(
+        &repo.path,
+        action,
+        &json(shown),
+        None,
+        &[],
+        action.timeout(),
+    );
     assert_eq!(outcome.kind, OutcomeKind::Refused, "{outcome:?}");
     assert!(outcome.command.is_none() && outcome.exit_code.is_none());
-    assert_eq!(files(repo), before, "a refused confirmation writes nothing");
-    outcome.refusal.unwrap().code
+    assert_eq!(files(repo), before, "a refusal writes nothing");
+    outcome.refusal.unwrap()
 }
 
 fn operation(repo: &TempRepo) -> OperationState {
@@ -284,17 +259,8 @@ fn merge_continue_commits_the_resolution() {
     refused_with(&repo, Action::Continue, RefusalCode::UnresolvedConflicts);
     resolve(&repo);
     let before = head(&repo);
-    let (preparation, _) = ready(&repo, Action::Continue);
-    assert_eq!(preparation.level, Some(Level::Standard));
-    assert!(preparation.message_editable);
-    assert!(
-        preparation
-            .message
-            .as_deref()
-            .unwrap()
-            .starts_with("Merge branch 'topic'")
-    );
-    assert_eq!(preparation.command.as_deref(), Some("git merge --continue"));
+    ready(&repo, Action::Continue);
+    assert!(proposed(&repo).unwrap().starts_with("Merge branch 'topic'"));
     let outcome = act(&repo, Action::Continue);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(outcome.exit_code, Some(0));
@@ -313,16 +279,8 @@ fn merge_continue_uses_a_checked_message() {
     let repo = start_merge();
     resolve(&repo);
     for bad in ["", " \n\n", "a\0b"] {
-        let (preparation, mut pending) = ready(&repo, Action::Continue);
-        let outcome = confirm(
-            &repo.path,
-            Action::Continue,
-            preparation.token.as_deref().unwrap(),
-            Some(bad),
-            &mut pending,
-            GIT_COMMIT_TIMEOUT,
-        );
-        assert_eq!(outcome.refusal.unwrap().code, RefusalCode::InvalidMessage);
+        let refused = run_action(&repo, Action::Continue, Some(bad), GIT_COMMIT_TIMEOUT);
+        assert_eq!(refused.refusal.unwrap().code, RefusalCode::InvalidMessage);
     }
     let outcome = run_action(
         &repo,
@@ -336,15 +294,7 @@ fn merge_continue_uses_a_checked_message() {
 
     // Abort takes no message.
     let repo = start_merge();
-    let (preparation, mut pending) = ready(&repo, Action::Abort);
-    let outcome = confirm(
-        &repo.path,
-        Action::Abort,
-        &preparation.token.unwrap(),
-        Some("x"),
-        &mut pending,
-        GIT_TIMEOUT,
-    );
+    let outcome = run_action(&repo, Action::Abort, Some("x"), GIT_TIMEOUT);
     assert_eq!(outcome.refusal.unwrap().code, RefusalCode::InvalidMessage);
     assert!(matches!(
         operation(&repo).operation,
@@ -353,30 +303,27 @@ fn merge_continue_uses_a_checked_message() {
 }
 
 #[test]
-fn merge_abort_lists_what_it_discards() {
+fn an_abort_asks_before_it_loses_what_the_merge_did_not_bring() {
+    let repo = start_merge();
+    ready(&repo, Action::Abort); // a conflict
+    resolve(&repo);
+    ready(&repo, Action::Abort); // resolved
+
     let repo = start_merge();
     let before = head(&repo);
     repo.write("b.txt", "staged\n");
     repo.git(&["add", "b.txt"]);
     repo.write("z.txt", "unstaged\n");
-    let (preparation, _) = ready(&repo, Action::Abort);
-    assert_eq!(preparation.level, Some(Level::Reinforced));
-    let mut listed = effects(&preparation);
-    listed.sort_by_key(|(path, _)| *path);
-    assert_eq!(
-        listed,
-        [
-            ("a.txt", EffectKind::Discarded),
-            ("b.txt", EffectKind::Discarded)
-        ]
-    );
+    let asked = run_refused(&repo, Action::Abort, &operation(&repo));
+    assert_eq!(asked.code, RefusalCode::WouldLose);
+    assert_eq!(asked.losses, ["b.txt"]);
     let outcome = act(&repo, Action::Abort);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(head(&repo), before);
     assert_eq!(
         fs::read_to_string(repo.path.join("b.txt")).unwrap(),
         "b1\n",
-        "listed as discarded"
+        "told before"
     );
     assert_eq!(
         fs::read_to_string(repo.path.join("z.txt")).unwrap(),
@@ -393,150 +340,58 @@ fn merge_abort_lists_what_it_discards() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Confirmation: token, repository, snapshot
+// What the page showed
 // ---------------------------------------------------------------------------------------------------------------------
 
+/// The page can be late: Continue, Skip and Abort then run on nothing. A conflict solved meanwhile changes nothing to it.
 #[test]
-fn tokens_are_single_use_and_bound_to_their_repository_and_action() {
+fn an_action_runs_only_on_the_step_the_page_showed() {
+    let stale = |repo: &TempRepo, action, shown: &OperationState| {
+        let refusal = run_refused(repo, action, shown);
+        assert_eq!(refusal.code, RefusalCode::Stale, "{action:?}");
+    };
+    // The next commit of the rebase, stopped as well: it is not the one to skip.
+    let repo = TempRepo::new();
+    repo.commit_file("a.txt", "a\n", "base");
+    repo.git(&["switch", "--quiet", "-c", "topic"]);
+    repo.commit_file("a.txt", "one\n", "one");
+    repo.commit_file("a.txt", "two\n", "two");
+    repo.git(&["switch", "--quiet", "main"]);
+    repo.commit_file("a.txt", "main\n", "main");
+    repo.git(&["switch", "--quiet", "topic"]);
+    stop(&repo, &[], &["rebase", "--merge", "main"]);
+    let shown = operation(&repo);
+    repo.write("a.txt", "one of main\n");
+    repo.git(&["add", "a.txt"]);
+    stop(&repo, &[], &["rebase", "--continue"]);
+    stale(&repo, Action::Skip, &shown);
+    stale(&repo, Action::Skip, &OperationState::default());
+
+    // Another merge, then none.
     let repo = start_merge();
-    resolve(&repo);
-    let (preparation, mut pending) = ready(&repo, Action::Continue);
-    let token = preparation.token.unwrap();
-
-    assert_eq!(
-        confirm_refused(&repo, Action::Continue, "forged", &mut pending),
-        RefusalCode::TokenUnknown
-    );
-    assert!(
-        pending.is_some(),
-        "an unknown token does not consume the preparation"
-    );
-    let other = start_merge();
-    resolve(&other);
-    assert_eq!(
-        confirm_refused(&other, Action::Continue, &token, &mut pending),
-        RefusalCode::TokenUnknown
-    );
-    assert!(
-        pending.is_some(),
-        "another repository does not consume it either"
-    );
-    assert_eq!(
-        confirm_refused(&repo, Action::Abort, &token, &mut pending),
-        RefusalCode::ActionMismatch
-    );
-    assert!(
-        pending.is_none(),
-        "a matching token is consumed whatever happens next"
-    );
-    assert_eq!(
-        confirm_refused(&repo, Action::Continue, &token, &mut pending),
-        RefusalCode::TokenUnknown
-    );
-
-    // A new preparation replaces the previous one; concurrent confirmations are serialized by the mutation lock,
-    // so the second one finds the token used.
-    let (first, mut pending) = ready(&repo, Action::Continue);
-    let mut slot = pending.take();
-    let second = prepare(&repo.path, Action::Continue, &mut slot).unwrap();
-    assert_ne!(first.token, second.token);
-    assert_eq!(
-        confirm_refused(
-            &repo,
-            Action::Continue,
-            first.token.as_deref().unwrap(),
-            &mut slot
-        ),
-        RefusalCode::TokenUnknown
-    );
-    let token = second.token.unwrap();
-    let outcome = confirm(
-        &repo.path,
-        Action::Continue,
-        &token,
-        None,
-        &mut slot,
-        GIT_COMMIT_TIMEOUT,
-    );
-    assert_eq!(outcome.kind, OutcomeKind::Completed);
-    let again = confirm(
-        &repo.path,
-        Action::Continue,
-        &token,
-        None,
-        &mut slot,
-        GIT_COMMIT_TIMEOUT,
-    );
-    assert_eq!(again.refusal.unwrap().code, RefusalCode::TokenUnknown);
-}
-
-#[test]
-fn any_relevant_change_after_the_preparation_refuses_the_confirmation() {
-    type Change = fn(&TempRepo);
-    let changes: [(&str, Change); 8] = [
-        ("worktree content, same status line", |repo| {
-            repo.write("b.txt", "b3\n")
-        }),
-        ("index", |repo| {
-            repo.git(&["add", "b.txt"]);
-        }),
-        ("resolution content", |repo| {
-            repo.write("a.txt", "other resolution\n");
-            repo.git(&["add", "a.txt"]);
-        }),
-        ("a ref", |repo| {
-            repo.git(&["branch", "extra"]);
-        }),
-        ("MERGE_MSG", |repo| {
-            fs::write(repo.path.join(".git/MERGE_MSG"), "edited\n").unwrap()
-        }),
-        ("configuration", |repo| {
-            repo.git(&["config", "core.hooksPath", "elsewhere"]);
-        }),
-        ("untracked file", |repo| repo.write("n.txt", "n\n")),
-        ("operation replaced", |repo| {
-            repo.git(&["merge", "--abort"]);
-            repo.git(&["merge", "--quiet", "--no-commit", "--no-ff", "side"]);
-        }),
-    ];
-    for (what, change) in changes {
-        let repo = start_merge();
-        resolve(&repo);
-        repo.write("b.txt", "b2\n");
-        let (preparation, mut pending) = ready(&repo, Action::Continue);
-        change(&repo);
-        let code = confirm_refused(
-            &repo,
-            Action::Continue,
-            preparation.token.as_deref().unwrap(),
-            &mut pending,
-        );
-        assert_eq!(code, RefusalCode::Stale, "{what}");
-    }
-
-    // The operation is gone: the matrix refuses before the comparison.
-    let repo = start_merge();
-    let (preparation, mut pending) = ready(&repo, Action::Abort);
+    let shown = operation(&repo);
     repo.git(&["merge", "--abort"]);
-    let code = confirm_refused(
-        &repo,
+    stale(&repo, Action::Abort, &shown);
+    repo.git(&["merge", "--quiet", "--no-commit", "--no-ff", "side"]);
+    stale(&repo, Action::Abort, &shown);
+    let outcome = super::run_action(
+        &repo.path,
         Action::Abort,
-        &preparation.token.unwrap(),
-        &mut pending,
+        &serde_json::Value::Null,
+        None,
+        &[],
+        GIT_TIMEOUT,
     );
-    assert_eq!(code, RefusalCode::NoOperation);
+    assert_eq!(outcome.refusal.unwrap().code, RefusalCode::Stale);
 
-    // HEAD moved at an edit stop.
-    let repo = start_edit_stop(EDIT_FIRST);
-    let (preparation, mut pending) = ready(&repo, Action::Continue);
-    repo.git(&["commit", "--quiet", "--allow-empty", "-m", "extra"]);
-    let code = confirm_refused(
-        &repo,
-        Action::Continue,
-        &preparation.token.unwrap(),
-        &mut pending,
-    );
-    assert_eq!(code, RefusalCode::Stale);
+    // Solved in a terminal.
+    let repo = start_merge();
+    let shown = operation(&repo);
+    resolve(&repo);
+    let limit = GIT_COMMIT_TIMEOUT;
+    let action = Action::Continue;
+    let outcome = super::run_action(&repo.path, action, &json(&shown), None, &[], limit);
+    assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
 }
 
 #[test]
@@ -544,16 +399,10 @@ fn an_index_lock_is_refused_and_left_alone() {
     // g70 to g72
     let repo = start_merge();
     resolve(&repo);
-    let (preparation, mut pending) = ready(&repo, Action::Continue);
     let lock = repo.path.join(".git/index.lock");
     fs::write(&lock, "").unwrap();
-    let code = confirm_refused(
-        &repo,
-        Action::Continue,
-        &preparation.token.unwrap(),
-        &mut pending,
-    );
-    assert_eq!(code, RefusalCode::IndexLocked);
+    let refusal = run_refused(&repo, Action::Continue, &operation(&repo));
+    assert_eq!(refusal.code, RefusalCode::IndexLocked);
     refused_with(&repo, Action::Abort, RefusalCode::IndexLocked);
     assert!(lock.exists());
 }
@@ -566,9 +415,7 @@ fn an_index_lock_is_refused_and_left_alone() {
 fn rebase_continue_completes_and_rewrites_the_branch() {
     let repo = start_rebase_m();
     resolve(&repo);
-    let (preparation, _) = ready(&repo, Action::Continue);
-    assert!(!preparation.message_editable);
-    assert!(preparation.risks.contains(&Risk::LaterStepsMayBeDropped));
+    ready(&repo, Action::Continue);
     let outcome = act(&repo, Action::Continue);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(repo.text(&["symbolic-ref", "HEAD"]), "refs/heads/topic");
@@ -614,14 +461,7 @@ fn rebase_continue_with_the_head_version_may_drop_the_commit() {
     let repo = start_rebase_m();
     repo.git(&["checkout", "--ours", "a.txt"]);
     repo.git(&["add", "a.txt"]);
-    let (preparation, _) = ready(&repo, Action::Continue);
-    assert_eq!(preparation.level, Some(Level::Reinforced));
-    assert!(
-        preparation
-            .risks
-            .iter()
-            .any(|risk| matches!(risk, Risk::CommitMayBeDropped { .. }))
-    );
+    ready(&repo, Action::Continue);
     let outcome = act(&repo, Action::Continue);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(
@@ -639,17 +479,12 @@ fn rebase_continue_protects_unstaged_and_staged_changes() {
     repo.write("b.txt", "unstaged\n");
     refused_with(&repo, Action::Continue, RefusalCode::UnstagedChanges);
 
-    // g61: a staged change outside the step's commit goes into that commit.
+    // g61: a staged change outside the step's commit goes into that commit, as with Git.
     let repo = start_rebase_m();
     resolve(&repo);
     repo.write("b.txt", "staged elsewhere\n");
     repo.git(&["add", "b.txt"]);
-    let (preparation, _) = ready(&repo, Action::Continue);
-    assert_eq!(
-        effects(&preparation),
-        [("b.txt", EffectKind::CommittedIntoStep)]
-    );
-    assert_eq!(preparation.level, Some(Level::Reinforced));
+    ready(&repo, Action::Continue);
 }
 
 #[test]
@@ -658,23 +493,8 @@ fn rebase_skip_and_abort() {
     repo.write("b.txt", "staged\n");
     repo.git(&["add", "b.txt"]);
     repo.write("x.txt", "unstaged\n");
-    let (preparation, _) = ready(&repo, Action::Skip);
-    let mut listed = effects(&preparation);
-    listed.sort_by_key(|(path, _)| *path);
-    assert_eq!(
-        listed,
-        [
-            ("a.txt", EffectKind::Discarded),
-            ("b.txt", EffectKind::Discarded),
-            ("x.txt", EffectKind::Discarded)
-        ]
-    );
-    assert!(
-        preparation
-            .risks
-            .iter()
-            .any(|risk| matches!(risk, Risk::CommitSkipped { .. }))
-    );
+    let asked = run_refused(&repo, Action::Skip, &operation(&repo));
+    assert_eq!(asked.losses, ["b.txt", "x.txt"]);
     let outcome = act(&repo, Action::Skip);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(repo.text(&["rev-list", "--count", "main..topic"]), "2");
@@ -760,11 +580,6 @@ fn edit_stops_amend_only_the_commit_git_stopped_at() {
     );
     repo.write("b.txt", "amended\n");
     repo.git(&["add", "b.txt"]);
-    let (preparation, _) = ready(&repo, Action::Continue);
-    assert_eq!(
-        effects(&preparation),
-        [("b.txt", EffectKind::AmendedIntoCommit)]
-    );
     let outcome = act(&repo, Action::Continue);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(
@@ -812,32 +627,12 @@ fn collisions_with_untracked_and_ignored_files() {
         fs::write(repo.path.join(".git/info/exclude"), "y.txt\n").unwrap();
         repo.write("y.txt", "precious\n");
     });
-    let (preparation, mut pending) = ready(&repo, Action::Continue);
-    assert_eq!(
-        effects(&preparation),
-        [("y.txt", EffectKind::OverwrittenIgnored)]
-    );
-    assert_eq!(preparation.level, Some(Level::Reinforced));
-    repo.write("y.txt", "changed after the preview\n");
-    let code = confirm_refused(
-        &repo,
-        Action::Continue,
-        &preparation.token.unwrap(),
-        &mut pending,
-    );
-    assert_eq!(
-        code,
-        RefusalCode::Stale,
-        "the ignored file's content is part of the snapshot"
-    );
+    let asked = run_refused(&repo, Action::Continue, &operation(&repo));
+    assert_eq!(asked.losses, ["y.txt"]);
 
     // ar32, g52: an untracked file stops Git.
     let repo = prepared(|repo| repo.write("y.txt", "mine\n"));
-    let (preparation, _) = ready(&repo, Action::Continue);
-    assert_eq!(
-        effects(&preparation),
-        [("y.txt", EffectKind::BlocksUntracked)]
-    );
+    ready(&repo, Action::Continue);
     let outcome = act(&repo, Action::Continue);
     assert_ne!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(
@@ -862,8 +657,6 @@ fn autostash_that_cannot_be_applied_is_reported_kept() {
     repo.git(&["add", "n.txt"]);
     stop(&repo, &[], &["rebase", "--merge", "--autostash", "main"]);
     repo.write("n.txt", "untracked in the way\n");
-    let (preparation, _) = ready(&repo, Action::Abort);
-    assert!(preparation.risks.contains(&Risk::AutostashReapplied));
     let outcome = act(&repo, Action::Abort);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert!(
@@ -912,8 +705,7 @@ fn a_sequence_continues_after_a_manual_commit() {
     let repo = start_pick_seq();
     resolve(&repo);
     repo.git(&["commit", "--quiet", "-m", "by hand"]);
-    let (preparation, _) = ready(&repo, Action::Continue);
-    assert!(!preparation.message_editable && preparation.message.is_none());
+    assert_eq!(proposed(&repo), None);
     let outcome = act(&repo, Action::Continue);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(subject(&repo, "HEAD"), "topic: add y");
@@ -937,9 +729,7 @@ fn the_folder_of_a_submodule_does_not_stop_an_operation() {
         resolve(&repo);
         assert_eq!(repo.text(&["ls-files", "stopped", "later"]), "stopped");
         // What the stopped commit does itself is not the user's.
-        let (preparation, _) = ready(&repo, action);
-        let mut effects = effects(&preparation).into_iter();
-        assert!(effects.all(|(path, _)| path == "a.txt"), "{preparation:?}");
+        ready(&repo, action);
         let outcome = act(&repo, action);
         assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
         let expected = match action {
@@ -976,9 +766,6 @@ fn a_single_revert_is_continued_or_aborted() {
     repo.git(&["add", "staged.txt"]);
     stop(&repo, &[], &["revert", "--no-commit", "main~3"]);
     resolve(&repo);
-    let (preparation, _) = ready(&repo, Action::Continue);
-    let staged = [("staged.txt", EffectKind::CommittedIntoStep)];
-    assert_eq!(effects(&preparation), staged);
     let outcome = act(&repo, Action::Continue);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(subject(&repo, "HEAD"), "Revert \"main: a3\"");
@@ -1023,8 +810,6 @@ fn a_failing_signature_is_reported() {
         &gpg.to_string_lossy().replace('\\', "/"),
     ]);
     repo.git(&["config", "commit.gpgsign", "true"]);
-    let (preparation, _) = ready(&repo, Action::Continue);
-    assert!(preparation.risks.contains(&Risk::Signing));
     let outcome = act(&repo, Action::Continue);
     assert_eq!(outcome.kind, OutcomeKind::Stopped, "{outcome:?}");
     assert!(
@@ -1071,21 +856,8 @@ fn a_linked_worktree_acts_on_its_own_operation() {
         "topic",
     ]);
     run_in(&linked, &[], &["rebase", "main"]);
-    let mut pending = None;
-    let preparation = prepare(&linked, Action::Abort, &mut pending).unwrap();
-    assert!(
-        preparation.worktree_git_dir.contains("worktrees"),
-        "{}",
-        preparation.worktree_git_dir
-    );
-    let outcome = confirm(
-        &linked,
-        Action::Abort,
-        &preparation.token.unwrap(),
-        None,
-        &mut pending,
-        GIT_TIMEOUT,
-    );
+    let shown = json(&crate::repository_status(&linked).unwrap().operation);
+    let outcome = super::run_action(&linked, Action::Abort, &shown, None, &[], GIT_TIMEOUT);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert!(
         matches!(operation(&repo).operation, Operation::Merge { .. }),
@@ -1103,8 +875,7 @@ fn a_linked_merge_msg_is_never_followed() {
     let message = repo.path.join(".git/MERGE_MSG");
     fs::remove_file(&message).unwrap();
     std::os::unix::fs::symlink(&target, &message).unwrap();
-    let preparation = refused_with(&repo, Action::Continue, RefusalCode::Unknown);
-    assert!(preparation.token.is_none());
+    refused_with(&repo, Action::Continue, RefusalCode::Unknown);
     assert_eq!(fs::read_to_string(&target).unwrap(), "outside\n");
 }
 
@@ -1129,13 +900,11 @@ fn hash_side() -> TempRepo {
 fn continue_with(repo: &TempRepo, text: &str, message: Option<&str>) -> (String, String) {
     repo.write("a.txt", text);
     repo.git(&["add", "a.txt"]);
-    let action = Action::Continue;
-    let (shown, mut pending) = ready(repo, action);
-    let (token, timeout) = (shown.token.unwrap(), action.timeout());
-    let outcome = confirm(&repo.path, action, &token, message, &mut pending, timeout);
+    let shown = proposed(repo);
+    let outcome = run_action(repo, Action::Continue, message, GIT_COMMIT_TIMEOUT);
     let written = outcome.details.contains(&Detail::MessageWritten);
     assert_eq!(written, message.is_some(), "{outcome:?}");
-    let shown = shown.message.unwrap_or_default().trim().to_owned();
+    let shown = shown.unwrap_or_default().trim().to_owned();
     let commit = read(&repo.path, &["cat-file", "commit", "HEAD"]).unwrap();
     assert!(!commit.ends_with(b"\n\n"));
     let committed = repo.text(&["log", "-1", "--format=%B"]).trim().to_owned();
@@ -1210,8 +979,7 @@ fn the_commit_that_ends_an_operation_is_signed() {
         repo.git(&SIGN_OFF);
         stop(&repo, &[], start);
         resolve(&repo);
-        let (shown, _) = prep(&repo, Action::Continue);
-        let shown = shown.message.unwrap();
+        let shown = proposed(&repo).unwrap();
         run_action(&repo, Action::Continue, message, GIT_COMMIT_TIMEOUT);
         let message = message.map_or(shown.trim(), |_| "Typed");
         let committed = repo.text(&["log", "-1", "--format=%B"]);
@@ -1226,9 +994,8 @@ fn a_message_that_is_not_utf8_is_typed_again_to_be_signed() {
     repo.git(&SIGN_OFF);
     pick_made_with(&repo, b"caf\xe9\n");
     resolve(&repo);
-    let (shown, mut pending) = ready(&repo, Action::Continue);
-    let refused = confirm_refused(&repo, Action::Continue, &shown.token.unwrap(), &mut pending);
-    assert_eq!(refused, RefusalCode::InvalidMessage);
+    let refused = run_refused(&repo, Action::Continue, &operation(&repo));
+    assert_eq!(refused.code, RefusalCode::InvalidMessage);
     assert_eq!(
         continue_with(&repo, "typed\n", Some("café")).1,
         "café\n\nSigned-off-by: GitMiro Test <gitmiro-test@example.invalid>"
@@ -1345,46 +1112,6 @@ fn trace_events_name_failed_hooks_and_signing_programs() {
 }
 
 #[test]
-fn config_booleans_follow_git() {
-    // Review finding 6: last value wins, a bare key is true.
-    let key = "commit.gpgsign";
-    assert!(config_bool(b"commit.gpgsign\ntrue\x00", key));
-    assert!(!config_bool(b"commit.gpgsign\nfalse\x00", key));
-    assert!(config_bool(b"commit.gpgSign\x00", key));
-    assert!(!config_bool(
-        b"commit.gpgsign\ntrue\x00commit.gpgsign\nfalse\x00",
-        key
-    ));
-    assert!(config_bool(
-        b"commit.gpgsign\nno\x00commit.gpgsign\x00",
-        key
-    ));
-    assert!(config_bool(b"commit.gpgsign\n2\x00", key));
-    assert!(!config_bool(b"commit.gpgsign\n\x00", key));
-    assert!(!config_bool(b"user.name\nx\x00", key));
-}
-
-#[test]
-fn a_message_git_cannot_use_is_put_back() {
-    // Review finding 9: Git did not start after the edited message was written.
-    let repo = start_merge();
-    let observed = observe(&repo.path).unwrap();
-    let path = observed.snapshot.paths.get("MERGE_MSG").to_owned();
-    let original = fs::read(&path).unwrap();
-    fs::write(&path, "edited\n").unwrap();
-    let reason = refusal(RefusalCode::GitNotStarted, "Could not start Git");
-    let outcome = message_not_used(
-        Action::Continue,
-        Some((path.clone(), Some(original.clone()))),
-        reason,
-        &observed,
-    );
-    assert_eq!(outcome.kind, OutcomeKind::Refused);
-    assert_eq!(outcome.refusal.unwrap().code, RefusalCode::GitNotStarted);
-    assert_eq!(fs::read(&path).unwrap(), original);
-}
-
-#[test]
 fn status_records_are_split_by_kind_of_change() {
     let status =
         b"1 M. N... 100644 100644 100644 a a s.txt\x001 .M N... 100644 100644 100644 a a u.txt\x00\
@@ -1408,7 +1135,7 @@ fn status_records_are_split_by_kind_of_change() {
 
 #[test]
 fn an_edited_message_refused_by_a_hook_is_a_stop_without_change() {
-    // Finding 1: the written MERGE_MSG is part of the baseline.
+    // Finding 1: the written MERGE_MSG is part of what the readback compares with.
     let repo = start_merge();
     resolve(&repo);
     hook(&repo, "pre-commit", "#!/bin/sh\nexit 1\n");
@@ -1431,36 +1158,9 @@ fn an_edited_message_refused_by_a_hook_is_a_stop_without_change() {
 fn skip_at_an_edit_stop_keeps_the_commit() {
     // Finding 2, ar29, ar30.
     let repo = start_edit_stop(EDIT_FIRST);
-    let (preparation, _) = ready(&repo, Action::Skip);
-    assert!(
-        !preparation
-            .risks
-            .iter()
-            .any(|risk| matches!(risk, Risk::CommitSkipped { .. })),
-        "{:?}",
-        preparation.risks
-    );
     let outcome = act(&repo, Action::Skip);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(repo.text(&["rev-list", "--count", "side..topic"]), "3");
-}
-
-#[test]
-fn update_refs_branches_count_as_rewritten() {
-    // Finding 4: `rebase --update-refs` moves the stacked branches too.
-    let repo = TempRepo::new();
-    repo.commit_file("a.txt", "a\n", "base");
-    repo.git(&["switch", "--quiet", "-c", "feature"]);
-    repo.commit_file("a.txt", "part1\n", "part 1");
-    repo.git(&["branch", "part1"]);
-    repo.commit_file("b.txt", "part2\n", "part 2");
-    repo.git(&["switch", "--quiet", "main"]);
-    repo.commit_file("a.txt", "main\n", "main");
-    repo.git(&["switch", "--quiet", "feature"]);
-    stop(&repo, &[], &["rebase", "--merge", "--update-refs", "main"]);
-    let mut rewritten = operation::rewritten_branches(&repo.path.join(".git")).unwrap();
-    rewritten.sort();
-    assert_eq!(rewritten, ["refs/heads/feature", "refs/heads/part1"]);
 }
 
 #[test]
@@ -1775,11 +1475,6 @@ fn a_branch_named_detached_is_a_branch() {
     assert_eq!(summary.branch, "(detached)");
     stop(&repo, &[], &["merge", "topic"]);
     resolve(&repo);
-    let (preparation, _) = ready(&repo, Action::Continue);
-    assert_eq!(
-        preparation.head_ref.as_deref(),
-        Some("refs/heads/(detached)")
-    );
     let outcome = act(&repo, Action::Continue);
     assert_eq!(outcome.kind, OutcomeKind::Completed, "{outcome:?}");
     assert_eq!(shown(), attached());

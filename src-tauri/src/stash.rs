@@ -114,9 +114,9 @@ fn find(root: &Path, id: &str) -> Result<(usize, Stash), String> {
         .ok_or_else(|| "This stash is no longer in the list. Nothing was changed".to_owned())
 }
 
-/// `git stash push` ends a merge without a word (`MERGE_HEAD` is gone), and Git stashes no conflict, nor anything before
-/// the first commit.
-fn idle(status: &RepositoryStatus) -> Result<(), String> {
+/// Refuses what needs a commit, no conflict and no operation in progress: `git stash push` for one ends a merge without a word
+/// (`MERGE_HEAD` is gone).
+pub(crate) fn idle(status: &RepositoryStatus) -> Result<(), String> {
     if matches!(status.head, Some(Head::Unborn { .. })) {
         return Err("There is no commit yet. Nothing was changed".to_owned());
     }

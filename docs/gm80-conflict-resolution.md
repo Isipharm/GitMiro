@@ -6,7 +6,7 @@ preview), `src/ConflictResolver.tsx` (UI), `src/App.tsx` (integration), `tests/c
 `docs/gm80/` (JGit comparison, real-app driver, screenshots).
 
 The whole-side resolution (`resolve_conflict_file`: Keep current / Keep incoming) stays on screen above the block
-resolver. Since GM-81 it has the same guarantees (confirmation, snapshot token, backup, staging through `index.lock`):
+resolver. Since GM-81 it has the same guarantees (snapshot token, backup, staging through `index.lock`; its confirmation went with issue #130):
 see [Whole-side resolution (GM-81)](#whole-side-resolution-gm-81).
 
 Since issue #111 the page looks like the original app: the two sides face to face with a box per line, the result under them, and

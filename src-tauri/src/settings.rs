@@ -11,7 +11,6 @@
 //! the file alone. An older file needs no migration as long as its fields keep their meaning: each one is read alone,
 //! over the defaults (`read_fields`).
 
-use crate::push::Mode;
 use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use serde_json::Value;
 use std::{
@@ -25,7 +24,8 @@ use std::{
 };
 
 /// Version 2 (GM-79): Dark Blue and Custom themes, and the custom theme itself. Version 3 (issue #70): all but the theme.
-const CURRENT_VERSION: u64 = 3;
+/// Version 4 (issue #130): `push_with_lease` in place of `push_mode`, what the window of a push proposed first.
+const CURRENT_VERSION: u64 = 4;
 const FILE_NAME: &str = "settings.json";
 /// Longer than any path that Git can open.
 const MAX_TEXT_BYTES: usize = 4096;
@@ -217,11 +217,11 @@ pub(crate) struct Settings {
     /// Where the clone dialog starts; empty for nowhere.
     #[serde(deserialize_with = "line")]
     pub(crate) clone_default_directory: String,
-    // What the dialogs of a merge, a pull and a push propose first.
+    // How a merge, a pull and a force push are done.
     pub(crate) fast_forward_merge: bool,
     pub(crate) auto_stash_on_merge: bool,
     pub(crate) pull_with_rebase: bool,
-    pub(crate) push_mode: Mode,
+    pub(crate) push_with_lease: bool,
     /// `false`: the configuration of Git decides.
     pub(crate) use_proxy: bool,
     pub(crate) proxy_type: ProxyType,
@@ -258,7 +258,7 @@ impl Default for Settings {
             fast_forward_merge: true,
             auto_stash_on_merge: true,
             pull_with_rebase: false,
-            push_mode: Mode::Normal,
+            push_with_lease: true,
             use_proxy: false,
             proxy_type: ProxyType::Http,
             proxy_host_name: String::new(),
@@ -416,6 +416,7 @@ fn read_stored(path: &Path) -> Stored {
             );
         }
     }
+    fields.remove("push_mode");
     let (settings, refused) = read_fields(fields);
     if refused.is_empty() {
         Stored::Valid(settings)
@@ -520,9 +521,10 @@ fn keep_aside(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        CustomTheme, FILE_NAME, LinesHeight, ProxyType, Settings, Theme, load, save, temp_file_name,
+        CURRENT_VERSION, CustomTheme, FILE_NAME, LinesHeight, ProxyType, Settings, Theme, load,
+        save, temp_file_name,
     };
-    use crate::{push::Mode, test_dirs::TempDir};
+    use crate::test_dirs::TempDir;
     use serde_json::{Value, json};
     use std::{cell::RefCell, fs};
 
@@ -614,12 +616,12 @@ pub(crate) mod tests {
         assert_eq!(
             json,
             json!({
-                "version": 3, "theme": "dark", "custom_theme": null, "scale_ui": 100, "lines_height": "spaced",
+                "version": 4, "theme": "dark", "custom_theme": null, "scale_ui": 100, "lines_height": "spaced",
                 "avatar_provider": "gravatar", "swap_status_panes": false, "merge_tracked_branches_in_log": true,
                 "date_format_use_default": true, "date_format_custom_format": "dd MMM yyyy",
                 "date_format_is_24h": true, "date_format_use_relative": true, "clone_default_directory": "",
                 "fast_forward_merge": true, "auto_stash_on_merge": true, "pull_with_rebase": false,
-                "push_mode": "normal", "use_proxy": false, "proxy_type": "http", "proxy_host_name": "",
+                "push_with_lease": true, "use_proxy": false, "proxy_type": "http", "proxy_host_name": "",
                 "proxy_port_number": 80, "proxy_use_auth": false, "proxy_host_user": "", "verify_ssl": true,
                 "cache_credentials_in_memory": true, "terminal_path": ""
             })
@@ -676,7 +678,7 @@ pub(crate) mod tests {
         let content = json!({
             "version": 3, "theme": "dark", "custom_theme": { "primary": "hunter2" }, "scale_ui": 110,
             "lines_height": "compact", "proxy_host_name": "hunter2/", "use_proxy": true, "proxy_type": "socks",
-            "proxy_port_number": 0, "proxy_host_password": "hunter2", "pull_with_rebase": "yes", "push_mode": "force_with_lease"
+            "proxy_port_number": 0, "proxy_host_password": "hunter2", "pull_with_rebase": "yes", "push_with_lease": false
         })
         .to_string();
         fs::write(dir.join(FILE_NAME), &content).unwrap();
@@ -685,7 +687,7 @@ pub(crate) mod tests {
         let expected = Settings {
             lines_height: LinesHeight::Compact,
             proxy_type: ProxyType::Socks,
-            push_mode: Mode::ForceWithLease,
+            push_with_lease: false,
             ..dark()
         };
         assert_eq!(loaded.settings, expected);
@@ -706,7 +708,7 @@ pub(crate) mod tests {
     fn a_file_from_a_newer_version_is_never_replaced() {
         let root = TempDir::new("settings-newer");
         let dir = &root.0;
-        let newer = "{\"version\":4,\"theme\":\"solarized\",\"font\":\"mono\"}";
+        let newer = "{\"version\":5,\"theme\":\"solarized\",\"font\":\"mono\"}";
         fs::write(dir.join(FILE_NAME), newer).unwrap();
 
         let loaded = load(dir);
@@ -858,12 +860,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_file_of_version_1_or_2_keeps_its_theme_and_is_migrated_on_the_next_save() {
+    fn an_older_file_keeps_its_theme_and_is_migrated_on_the_next_save() {
         for (version, name, theme) in [
-            (1, "system", Theme::System),
-            (1, "light", Theme::Light),
-            (1, "dark", Theme::Dark),
-            (2, "dark_blue", Theme::DarkBlue),
+            ("1", "system", Theme::System),
+            ("1", "light", Theme::Light),
+            ("1", "dark", Theme::Dark),
+            ("2", "dark_blue", Theme::DarkBlue),
+            ("3,\n  \"push_mode\": \"normal\"", "light", Theme::Light),
         ] {
             let root = TempDir::new("settings-older");
             let dir = &root.0;
@@ -885,13 +888,13 @@ pub(crate) mod tests {
                 "loading must not migrate the file"
             );
 
-            // Saving what was loaded writes version 3, and a second save gives the same bytes (idempotent).
+            // Saving what was loaded writes the version of today, and a second save gives the same bytes (idempotent).
             save(dir, &load(dir).settings).unwrap();
             let migrated = fs::read(dir.join(FILE_NAME)).unwrap();
             let json: Value = serde_json::from_slice(&migrated).unwrap();
             assert_eq!(
                 [&json["version"], &json["theme"]],
-                [&json!(3), &json!(name)]
+                [&json!(CURRENT_VERSION), &json!(name)]
             );
             save(dir, &load(dir).settings).unwrap();
             assert_eq!(fs::read(dir.join(FILE_NAME)).unwrap(), migrated);

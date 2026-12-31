@@ -1,5 +1,9 @@
 # GM-111: operation banner, confirmations and results
 
+> Changed by issue #130: the confirmation dialog (sections 5 and 12) is gone. The only question left is about changes
+> that the operation did not bring; the message is typed in the commit box, and what went as planned is only said in the
+> status line.
+
 T5.2.4 of US5.2 (GM-39), F5.2 (GM-19). The page side of the GM-109 detector (`docs/gm109-operation-detection.md`) and
 of the GM-110 commands (`docs/gm110-operation-actions.md`), with the owner's decisions C1 to C5 (section 17 of the
 latter). No Rust file, capability, CSP entry or dependency changed.

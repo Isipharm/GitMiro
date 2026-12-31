@@ -191,14 +191,12 @@ export function SettingsDialog({ onSaved, onClose }: { onSaved: () => void; onCl
     </>,
     Environment: line("clone_default_directory", "Default clone folder", "Where the Clone dialog proposes to put a repository.", false, () => void browse("clone_default_directory")),
     Branches: <>
-      <p className="muted">What the dialogs propose first. You can change it each time.</p>
       {flag("fast_forward_merge", "Fast-forward when possible", "For a merge: no merge commit if the current branch has no commit of its own.")}
       {flag("auto_stash_on_merge", "Put the local changes aside (autostash)", "For a merge, a rebase or a pull: they come back when it is done or aborted.")}
     </>,
     "Remote actions": <>
       {flag("pull_with_rebase", "Pull with rebase", "No merge commit: the current branch goes on top of the other.")}
-      {either("push_mode", "Push", [["normal", "Normal push"], ["force_with_lease", "Force-with-lease"]],
-        "Force-with-lease rewrites the remote branch, unless somebody changed it since you looked. A branch that is not on the remote yet starts with a normal push.")}
+      {flag("push_with_lease", "Force push with lease", "A forced push is refused when somebody has changed the remote branch since the last fetch.")}
     </>,
     Proxy: <>
       {flag("use_proxy", "Use a proxy", "For the remotes reached over HTTP or HTTPS, not over SSH. Without it, the configuration of Git decides.")}

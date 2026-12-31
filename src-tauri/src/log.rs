@@ -41,11 +41,10 @@ const ERRORS: [&str; 6] = [
     "!\t",
 ];
 /// How GitMiro ends an error that is no failure: the user stopped the operation, or nobody waits for this reading any more.
-const STOPPED: [&str; 5] = [
+const STOPPED: [&str; 4] = [
     "cancelled",
     "Cancelled",
     "Cancelled. Nothing was changed",
-    "Cancelled. Nothing was deleted",
     "This reading was stopped",
 ];
 
@@ -200,14 +199,6 @@ pub(crate) fn hooks_failed(hooks: &[String]) {
             last.hooks = hooks.to_vec();
         }
     });
-}
-
-/// What the last Git command that failed printed, for an outcome that does not tell it.
-pub(crate) fn last_printed() -> String {
-    FAILED.with_borrow(|failed| {
-        let last = failed.iter().flatten().last();
-        last.map(|last| last.printed.clone()).unwrap_or_default()
-    })
 }
 
 /// The failure in one line, or `None` when it is none. `{:?}` puts in quotes what comes from outside, and escapes the line breaks

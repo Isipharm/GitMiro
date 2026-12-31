@@ -1,5 +1,7 @@
 # GM-105 — Fetch/Pull avec Git 2.48–2.49 et tests de chemins non UTF-8 sur macOS
 
+> L'issue #130 a depuis retiré les cinq scripts de bout en bout cités en section 7, avec les fenêtres qu'ils pilotaient.
+
 État : correction produit et adaptation des fixtures livrées sur la branche `fix/GM-105-fetch-git-compatibility`, base
 `main@b05b4df702f87e685cc14431b3a0cb8e25ff93bd`. Validation macOS native exécutée le 2026-12-19 (section 9) ; le smoke
 test fonctionnel dans l'interface macOS reste à faire.

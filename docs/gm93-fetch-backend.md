@@ -1,5 +1,9 @@
 # GM-93: fetch, explicit prune, progress and cancel (T5.4.3)
 
+> Replaced by issue #130, kept as history. A fetch (`fetch_remotes`) follows the tags and prunes, as in the original
+> app, and answers once: one text for every remote that failed. The report, its events and the prune of its own are
+> gone; `fetch.rs` is the reference.
+
 Task GM-93 (US5.4 / GM-83), Rust backend only: `src-tauri/src/fetch.rs`, tests in `fetch_tests.rs`, two IPC commands in
 `lib.rs`. It implements sections 5.5 to 5.10 of `docs/gm91-remotes-fetch-audit.md` with the owner decisions of its
 sections 8 and 9. Git behaviour was measured with `docs/gm93/probe-fetch.sh` on Git 2.51.0.windows.1 and Git 2.43.0

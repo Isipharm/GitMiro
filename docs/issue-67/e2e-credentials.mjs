@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGitServer } from "../gm112/git-server.mjs";
-import { DIALOG, UNFOLD, askBranch, button, cdp, check, chooseOn, clickOn as click, commit, content, create, env, ev, flat, focusOn, git, gitConfig, head, id, key, main, openDialog, openRepository, press, quit, refusal, run, said, shot, sleep, state, text, type, wait, work, write } from "../gm112/harness.mjs";
+import { DIALOG, UNFOLD, askBranch, branch, button, cdp, check, chooseOn, clickOn as click, closed, commit, content, create, env, ev, flat, focusOn, git, gitConfig, head, key, main, openRepository, press, quit, run, said, shot, sleep, state, text, type, wait, work, write } from "../gm112/harness.mjs";
 
 const WRONG = "wrong-7c2e", RIGHT = "right-4b1d é", NEWER = "newer-9f3a";
 const slashed = (path) => path.replaceAll("\\", "/");
@@ -36,16 +36,15 @@ const none = () => ev(`return !document.querySelector('${ASK}')`);
 async function say(...texts) {
   for (const value of texts) { await cdp("Input.insertText", { text: value }); await key("Enter", "Enter", 13, { text: "\r" }); }
 }
-const FETCH = button(".toolbar", "Fetch"), SUMMARY = "document.getElementById('fetch-summary')";
-const fetchAll = async () => { await ev(UNFOLD); await click(FETCH); await click(button(DIALOG, "Fetch")); await wait(`!${SUMMARY}`); };
-const fetched = async () => { await wait(SUMMARY); return flat(await text(".fetch-panel")); };
+const FETCH = button(".toolbar", "Fetch");
+const fetchAll = async () => { await ev(UNFOLD); await click(FETCH); };
+/** What the page says of what reached a server, once it has ended: its error, else its words. */
+const ended = async () => { await wait("!document.getElementById('network-cancel')"); return flat(await text(".repository-error") || await text(".activity")); };
 const sign = async (message) => { await type("commit-message", message); await click(button(".commit-composer", "Commit staged changes")); };
 const signed = async () => { await wait("document.getElementById('commit-message')?.value===''&&!document.getElementById('commit-message').disabled"); };
 /** Of the last commit: its message, and what Git says of its signature. */
 const last = (repo) => git(repo, "log", "-1", "--format=%s %G?");
 const stage = (repo, path) => { write(repo, path, `${path}\n`); git(repo, "add", path); };
-
-const answered = () => wait("!document.querySelector('dialog[open]')");
 
 /** What still runs of this run, by name. The agent of gpg stays, as it does for any program that signs. */
 const running = () => execFileSync("powershell", ["-NoProfile", "-Command", `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${basename(work)}*' -and $_.ProcessId -ne $PID } | ForEach-Object Name`], { encoding: "utf8" }).split(/\s+/).filter((name) => name && !/^(gpg-agent|scdaemon)/.test(name));
@@ -103,23 +102,23 @@ async function httpGroup() {
   check("the page keeps nothing of it", !await ev(`return document.documentElement.outerHTML.includes(${JSON.stringify(RIGHT)})||JSON.stringify([localStorage,sessionStorage]).includes(${JSON.stringify(RIGHT)})`));
 
   push("Two", { "f.txt": "two\n" }); await fetchAll();
-  const quiet = await fetched();
+  const quiet = await ended();
   check("the next command uses it without a question", git(repo, "rev-parse", "origin/main") !== head(repo), quiet);
 
   door.password = NEWER; await fetchAll();
   const changed = await question();
   check("until the server refuses it", changed === asks(host, REFUSED), changed);
   await key("Escape", "Escape", 27);
-  const cancelled = await fetched();
+  const cancelled = await ended();
   check("Escape cancels the fetch", await none() && /cancelled/i.test(cancelled) && !/authentication/i.test(cancelled), cancelled);
   await shot("http-cancelled");
 
   push("Three", { "f.txt": "three\n" });
-  await click(button(".toolbar", "Pull")); await click(button(DIALOG, "Pull branch"));
+  await click(button(".toolbar", "Pull"));
   const pulled = await question();
   check("the refused one is forgotten: a pull asks as the first time", pulled === asks(host), pulled);
-  await say("tester", NEWER); await answered();
-  check("and goes on with the answer", content(repo, "f.txt") === "three\n", await text(".activity"));
+  await say("tester", NEWER);
+  check("and goes on with the answer", await said("Pulled origin/main into main") && content(repo, "f.txt") === "three\n", await ended());
   await leaves();
 }
 
@@ -173,35 +172,30 @@ async function pushGroup() {
   // What Git LFS does in this hook: it asks Git for a password, here told by its digest.
   write(repo, ".git/hooks/pre-push", `#!/bin/sh\ncat > /dev/null\nprintf 'protocol=http\\nhost=${new URL(url).host}\\n\\n' | git credential fill | sed -n 's/^password=//p' | sha256sum > "$(git rev-parse --absolute-git-dir)/lfs"\n`);
   await openRepository(repo);
-  await click(button(".toolbar", "Push")); await click(button(DIALOG, "Prepare preview")); await click(button(DIALOG, "Observe remote…"));
-  const observed = await question();
-  check("reading the remote before a push asks", observed === asks(host), observed);
+  const push = async () => { await click(button(".toolbar", "Push")); return question(); };
+  const first = await push();
+  check("a push asks", first === asks(host), first);
   await shot("push"); await say("tester", RIGHT);
-  await click(button(DIALOG, "Validate confirmation"));
-  door.password = NEWER;
-  await click(button(DIALOG, "Confirm push"));
-  const pushed = await question();
-  check("so does the push, when the password has changed since", pushed === asks(host, REFUSED), pushed);
+  check("then it is done", await said("Pushed 'main' to 'origin/main'") && git(bare, "rev-parse", "main") === head(repo), await ended());
+  door.password = NEWER; commit(repo, "More", { "more.txt": "more\n" });
+  const pushed = await push();
+  check("the next one asks when the password has changed since", pushed === asks(host, REFUSED), pushed);
   await say(NEWER);
-  check("the push is done", await wait(button(DIALOG, "Done")) && git(bare, "rev-parse", "main") === head(repo), flat(await text(DIALOG)));
+  check("and is done too", await wait("!document.getElementById('network-cancel')") && git(bare, "rev-parse", "main") === head(repo), await ended());
   check("its hook gets the password too, without a question", content(repo, ".git/lfs")?.startsWith(digest(`${NEWER}\n`)), content(repo, ".git/lfs"));
   await openRepository(repo); door.password = RIGHT;
-  await click("[...document.querySelectorAll('.tag-group .reference-item')].find((e)=>e.textContent.includes('v1'))"); await click(id("tag-publish"));
-  await wait("document.querySelector('#tag-publish-remote option:nth-child(2)')");
-  await ev("const s=document.getElementById('tag-publish-remote');s.value='origin';s.dispatchEvent(new Event('change',{bubbles:true}))");
-  await click(id("tag-publish-prepare")); await click(id("tag-publish-observe"));
+  await chooseOn(branch("v1"), "Push to origin");
   check("the publication of a tag asks", await question() === asks(host, REFUSED));
-  await say(RIGHT); await click(id("tag-publish-validate")); await click(id("tag-publish-confirm"));
-  check("and is done", await wait("/Close/.test(document.getElementById('tag-publish-cancel')?.textContent)") && git(bare, "rev-parse", "v1") === head(repo), flat(await text(".tag-publish-review")));
+  await say(RIGHT);
+  check("and is done", await said("Pushed the tag 'v1' to 'origin'") && git(bare, "rev-parse", "v1") === git(repo, "rev-parse", "v1"), await ended());
 
   git(bare, "branch", "old", "main"); git(repo, "update-ref", "refs/remotes/origin/old", "HEAD"); await openRepository(repo); door.password = NEWER;
-  const erase = async () => { await click(`document.querySelector('${DIALOG} footer [type=submit]')`); return question(); };
-  await askBranch("origin/old", "Delete remote branch…", "Delete remote branch");
+  const erase = async () => { await askBranch("origin/old", "Delete remote branch…", "Delete remote branch"); await click(`document.querySelector('${DIALOG} footer [type=submit]')`); return question(); };
   const erased = await erase();
   check("the deletion of a remote branch asks", erased === asks(host, REFUSED), erased); await key("Escape", "Escape", 27);
-  const kept = await refusal();
-  check("Escape: it says that nothing was deleted", kept === "Cancelled. Nothing was deleted" && git(bare, "rev-parse", "old") === head(repo), kept);
-  await shot("delete-cancelled"); await click(id("branch-reload")); await erase(); await say("tester", NEWER);
+  const kept = await ended();
+  check("Escape: nothing is deleted, and it is no error", kept === "Cancelled" && !await ev("return !!document.querySelector('.repository-error')") && git(bare, "rev-parse", "old") === head(repo), kept);
+  await shot("delete-cancelled"); await erase(); await say("tester", NEWER);
   check("and is done", await said("Deleted origin/old on its remote") && git(bare, "branch", "--list", "old") === "");
   await leaves();
 }
@@ -257,16 +251,16 @@ exit 255
   const again = await question();
   check("again when it is wrong", again === `${KEY}Wrong passphrase. Try again. Passphrase Cancel Continue`, again);
   await say(RIGHT);
-  const report = await fetched();
+  const report = await ended();
   check("the fetch is done", git(repo, "rev-parse", "origin/main") === head(seed), report);
-  await fetchAll(); const quiet = await fetched();
+  await fetchAll(); const quiet = await ended();
   check("the next one asks nothing", await none() && !/fail/i.test(quiet), quiet);
 
   writeFileSync(join(home, "code"), ""); await fetchAll();
   const code = await question();
   check("what a server asks is shown as it is", code === "OpenSSH needs an answer It asks: (git@git.example) Verification code: Answer Cancel Continue", code);
   await shot("ssh-other"); await key("Escape", "Escape", 27);
-  const cancelled = await fetched();
+  const cancelled = await ended();
   check("Escape cancels", await none() && /cancelled/i.test(cancelled) && content(home, "given-code") !== "\n", cancelled);
 
   signWithSsh(repo, file); stage(repo, "signed.txt"); await openRepository(repo);
@@ -322,24 +316,20 @@ async function gpgGroup() {
 
 async function gpgMoreGroup() {
   const { repo, forget, asks } = await gpgProject();
-  await openRepository(repo); await askBranch("other", "Merge into current…", "Merge"); await click(button(DIALOG, "Merge"));
-  check("a merge asks", await question() === asks); await say(RIGHT); await answered();
+  await openRepository(repo); await chooseOn(branch("other"), "Merge into current");
+  check("a merge asks", await question() === asks); await say(RIGHT); await said("Merged other into main");
   check("and is signed", last(repo) === "Merge branch 'other' into main G", last(repo));
 
   run(repo, ["merge", "topic"]); write(repo, "f.txt", "both\n"); git(repo, "add", "f.txt"); forget(); await openRepository(repo);
-  await openDialog("continue"); await shot("continue");
-  if (await ev("return !!document.getElementById('operation-acknowledge')")) await ev("document.getElementById('operation-acknowledge').click()");
-  await press("operation-confirm");
+  await press("operation-continue");
   check("so does the end of a merge that stopped", await question() === asks); await shot("continue-asked"); await say(RIGHT);
-  await wait("document.querySelector('.operation-result')");
+  await said("Merge completed");
   check("which is signed", last(repo) === "Merge branch 'topic' G", last(repo));
 
-  forget(); await chooseOn("document.querySelector('.commit-list .commit-subject')", "New tag…"); await wait(`document.querySelector('${DIALOG} #tag-create-title')`);
-  await ev("document.querySelector('dialog[open] input[required]').focus()"); await cdp("Input.insertText", { text: "v1" });
-  await ev(`const s=document.querySelector('${DIALOG} select');s.value='annotated';s.dispatchEvent(new Event('change',{bubbles:true}))`);
-  await wait(`document.querySelector('${DIALOG} textarea')`); await ev(`document.querySelector('${DIALOG} textarea').focus()`); await cdp("Input.insertText", { text: "First" });
-  await click(`document.querySelector('${DIALOG} input[type=checkbox]')`); await click(button(DIALOG, "Review creation")); await click(button(DIALOG, "Confirm creation"));
-  check("a signed tag asks", await question() === asks); await say(RIGHT); await answered();
+  forget(); git(repo, "config", "tag.gpgSign", "true");
+  await chooseOn("document.querySelector('.commit-list .commit-subject')", "New tag…"); await wait("document.getElementById('tag-name')");
+  await type("tag-name", "v1"); await type("tag-message", "First"); await click(button(DIALOG, "Create tag"));
+  check("a signed tag asks", await question() === asks); await say(RIGHT); await said("Created the tag v1"); await closed();
   check("and is signed", /^gpg: Good signature/m.test(run(repo, ["verify-tag", "v1"]).stderr), run(repo, ["verify-tag", "v1"]).stderr);
   await leaves();
 }
@@ -348,11 +338,11 @@ async function togetherGroup() {
   const { url, push, host } = await served(), repo = join(work, "project"), file = sshKey("id_sign");
   git(work, "clone", "-q", join(work, "server", "project.git"), repo); git(repo, "remote", "set-url", "origin", url); push("Two", { "f.txt": "two\n" });
   signWithSsh(repo, file); stage(repo, "one.txt"); await openRepository(repo);
-  await type("commit-message", "One"); await click(FETCH); await wait(`${button(DIALOG, "Fetch")}&&!${button(DIALOG, "Fetch")}.disabled`);
-  await ev(`${button(DIALOG, "Fetch")}.click();setTimeout(()=>${button(".commit-composer", "Commit staged changes")}.click(),100)`);
+  await type("commit-message", "One");
+  await ev(`${FETCH}.click();setTimeout(()=>${button(".commit-composer", "Commit staged changes")}.click(),100)`);
   const two = [];
   for (let i = 0; i < 2; i++) { const asked = await question(); two.push(asked === asks(host) ? "http" : asked.includes(file) ? "sign" : asked); await sleep(1500); await say(...two[i] === "http" ? ["tester", RIGHT] : [RIGHT]); }
-  await signed(); const report = await fetched();
+  await signed(); const report = await ended();
   check("two commands that ask at the same time are answered one after the other", two.sort().join() === "http,sign" && last(repo) === "One G" && git(repo, "rev-parse", "origin/main") !== git(repo, "rev-parse", "HEAD~"), `${two} ${last(repo)} ${report}`);
 
   stage(repo, "two.txt"); await openRepository(repo); const before = head(repo); await sign("Two"); await question();

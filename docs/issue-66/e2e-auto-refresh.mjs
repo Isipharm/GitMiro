@@ -266,10 +266,10 @@ async function stillGroup() {
   await keepsSight("a file above those in sight does not move them", `${UNSTAGED} ul`, () => write(repo, "a first one.txt", "x\n"), `/a first one/.test(document.querySelector(${JSON.stringify(UNSTAGED)}).innerText)`);
   await scrollTo(".reference-sidebar", 900);
   await keepsSight("nor does a branch", ".reference-sidebar", () => git(repo, "branch", "a-first-one"), branch("a-first-one"));
-  const more = "document.querySelector('.load-more')"; // « Loading… » meanwhile
+  const more = "document.querySelector('.load-more')"; // the end of the list, once in sight, loads the next page by itself too
   while (await ev(`return !!${more}`)) {
     const count = await ev("return document.querySelectorAll('.commit-list li').length");
-    await click(more); await wait(`document.querySelectorAll('.commit-list li').length>${count}`);
+    await ev(`${more}?.click()`); await wait(`!${more}||document.querySelectorAll('.commit-list li').length>${count}`);
   }
   await calm();
   await scrollTo(".commit-history", 40000);

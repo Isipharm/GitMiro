@@ -1,5 +1,8 @@
 # GM-81: US5.1 validation, reviews and PR (T5.1.5)
 
+> Changed by issues #111 and #130: the button in the head of each side keeps it at once, without a confirmation.
+> `docs/gm81/e2e-us51.mjs` stays as the evidence of this validation; it does not fit today's page.
+
 Task GM-81 closes US5.1 / GM-38 (keep the Isipharm customizations). It hardens the whole-side conflict resolution,
 fixes the cross-platform check failures, validates the four customizations together and records the two global
 reviews. Earlier task evidence (GM-44, GM-77 to GM-80) is reused, not re-run, except where GM-81 changes the code.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { branchMenu, commitFileMenu, commitMenu, fileMenu, systemPath } from "../src/menus.ts";
+import { branchMenu, commitFileMenu, commitMenu, fileMenu, remoteMenu, systemPath, tagMenu } from "../src/menus.ts";
 
 /** What shows, group by group: "!" before an entry in red, "×" before one that cannot be chosen. */
 const shown = (groups) => groups
@@ -13,41 +13,42 @@ const choose = (groups, label) => groups.flat().find((item) => item?.label === l
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 const onMain = { state: "attached", refname: "refs/heads/main", name: "main", id: A };
-const idle = { busy: false, fetching: undefined };
+const idle = { busy: false };
+const NETWORK = "The network is in use";
 
 const local = (name, extra = {}) => ({
-  refname: `refs/heads/${name}`, name, id: A, symbolic_target: null, current: false, upstream: null, config: { remote: null, merge: null }, worktree: null, prunable: false, ...extra,
+  refname: `refs/heads/${name}`, name, id: A, symbolic_target: null, current: false, upstream: null, worktree: null, prunable: false, ...extra,
 });
 const originMain = { ...local("origin/main"), refname: "refs/remotes/origin/main" };
 
 test("the menu of a branch: what makes no sense on the current one is absent, not blocked", () => {
   assert.deepEqual(shown(branchMenu(local("main", { current: true }), onMain, idle)), [["New branch from here…"], ["Rename…", "Set upstream…"], ["Copy branch name"]]);
-  const followed = local("main", { current: true, config: { remote: "origin", merge: "refs/heads/main" } });
-  assert.deepEqual(shown(branchMenu(followed, onMain, idle))[1], ["Rename…", "Set upstream…", "Remove upstream…"]);
+  const followed = local("main", { current: true, upstream: { refname: "refs/remotes/origin/main", name: "origin/main", gone: false, ahead: 0, behind: 0 } });
+  assert.deepEqual(shown(branchMenu(followed, onMain, idle))[1], ["Rename…", "Set upstream…", "Remove upstream"]);
   assert.deepEqual(shown(branchMenu(local("topic"), onMain, idle)), [
-    ["Switch to…", "New branch from here…", "Merge into current…", "Rebase current onto it…"],
+    ["Checkout branch", "New branch from here…", "Merge into current", "Rebase current onto it"],
     ["Rename…", "Set upstream…"],
-    ["!Delete…"],
+    ["!Delete"],
     ["Copy branch name"],
   ]);
 });
 
-test("the menu of a remote branch: a detached HEAD has no branch to push, a running fetch excludes the network", () => {
+test("the menu of a remote branch: a detached HEAD has no branch to push, and one thing at a time reaches a server", () => {
   const rows = (blocked) => [
-    ["Create local branch…", "Merge into current…", "Rebase current onto it…"],
-    [`${blocked}Push current to it…`, "Pull into current…"],
+    ["Checkout branch", "Merge into current", "Rebase current onto it"],
+    [`${blocked}Push current to it`, "Pull into current"],
     ["!Delete remote branch…"],
     ["Copy branch name"],
   ];
   assert.deepEqual(shown(branchMenu(originMain, onMain, idle)), rows(""));
   assert.deepEqual(shown(branchMenu(originMain, { state: "detached", id: B }, idle)), rows("×"));
-  const fetching = branchMenu(originMain, onMain, { busy: false, fetching: "A fetch is running" });
-  assert.deepEqual(reasons(fetching), [["Push current to it…", "A fetch is running"], ["Pull into current…", "A fetch is running"]]);
+  const online = branchMenu(originMain, onMain, { busy: false, network: NETWORK });
+  assert.deepEqual(reasons(online), ["Push current to it", "Pull into current", "Delete remote branch…"].map((label) => [label, NETWORK]));
 });
 
 test("a branch of another worktree says why it cannot be taken; a busy page blocks all but the copy", () => {
   const elsewhere = branchMenu(local("elsewhere", { worktree: "/tmp/other" }), onMain, idle);
-  assert.deepEqual(reasons(elsewhere).map(([label]) => label), ["Switch to…", "Rename…", "Delete…"]);
+  assert.deepEqual(reasons(elsewhere).map(([label]) => label), ["Checkout branch", "Rename…", "Delete"]);
   assert.deepEqual(shown(branchMenu(local("topic"), onMain, { busy: true })).flat().filter((label) => !label.includes("×")), ["Copy branch name"]);
 });
 
@@ -61,23 +62,43 @@ test("the menu of a commit: the last one is not rebased but can be amended", () 
   const last = commitMenu({ id: A, parents: [B] }, onMain, { ...on, onAmend() {} });
   assert.deepEqual(shown(last), [
     ["Show status to amend this commit"],
-    ["Check out…", "New branch from here…", "New tag…"],
-    ["Revert…", "Cherry-pick…", "!Reset to it…"],
+    ["Checkout commit", "New branch from here…", "New tag…"],
+    ["Revert", "Cherry-pick", "!Reset to it…"],
     ["Copy hash"],
   ]);
   const merge = commitMenu({ id: B, parents: [A, A] }, onMain, on);
   assert.deepEqual(shown(merge), [
-    ["Check out…", "New branch from here…", "New tag…"],
-    ["Interactive rebase…", "×Revert…", "×Cherry-pick…", "!Reset to it…"],
+    ["Checkout commit", "New branch from here…", "New tag…"],
+    ["Interactive rebase…", "×Revert", "×Cherry-pick", "!Reset to it…"],
     ["Copy hash"],
   ]);
   choose(merge, "Reset to it…");
   assert.deepEqual(calls, [["reset", "row"]]);
   assert.deepEqual(shown(commitMenu({ id: B, parents: [A] }, onMain, { ...on, shown: ["detach", "cherry-pick"] })), [
     ["New branch from here…", "New tag…"],
-    ["Interactive rebase…", "Revert…", "!Reset to it…"],
+    ["Interactive rebase…", "Revert", "!Reset to it…"],
     ["Copy hash"],
   ], "without what has a button next to it");
+});
+
+test("the menu of a tag: it is pushed to a remote by its name; one that leads to no commit cannot be checked out", () => {
+  const calls = [];
+  const on = { ...idle, lost: false, remotes: ["origin", "fork"], onPush: (...call) => calls.push(call) };
+  const menu = tagMenu(on);
+  assert.deepEqual(shown(menu), [["Checkout tag's commit"], ["Push to origin", "Push to fork"], ["!Delete tag"], ["Copy tag name"]]);
+  choose(menu, "Push to fork");
+  assert.deepEqual(calls, [["fork", "row"]]);
+  assert.deepEqual(reasons(tagMenu({ ...on, lost: true, network: NETWORK })),
+    [["Checkout tag's commit", "This tag does not lead to a commit"], ["Push to origin", NETWORK], ["Push to fork", NETWORK]]);
+  assert.deepEqual(shown(tagMenu({ ...on, busy: true })).flat().filter((label) => !label.includes("×")), ["Copy tag name"]);
+});
+
+test("the menu of a remote says why it cannot be changed here", () => {
+  const remote = { edit_blocked: null, remove_blocked: null, fetch_blocked: null };
+  assert.deepEqual(shown(remoteMenu(remote, idle)), [["Edit…", "!Remove"], ["Fetch"]]);
+  assert.deepEqual(reasons(remoteMenu({ ...remote, edit_blocked: "it has several URLs" }, idle)), [["Edit…", "it has several URLs"]]);
+  assert.deepEqual(reasons(remoteMenu(remote, { busy: false, network: NETWORK })).length, 3);
+  assert.deepEqual(shown(remoteMenu(remote, { busy: true })), [["×Edit…", "!×Remove"], ["×Fetch"]]);
 });
 
 const entry = (kind, extra = {}) => ({ path: "a/b.txt", path_bytes: [97], kind, submodule: false, other_commit: false, changed_inside: false, ...extra });
@@ -97,7 +118,7 @@ test("the menu of a changed file offers what its list allows", () => {
 test("a conflict is settled, never discarded; a submodule keeps its folder", () => {
   assert.deepEqual(files("conflicting", "unstaged"), [
     ["Stage resolution"],
-    ["Resolve conflict: keep current…", "Resolve conflict: keep incoming…"],
+    ["Resolve conflict: keep current", "Resolve conflict: keep incoming"],
     ["Blame file", "File history", "Show in file explorer"],
     copies,
   ]);

@@ -1,5 +1,7 @@
 # GM-104 — validation globale et stabilisation de US5.6
 
+> Gardé comme historique : l'issue #130 a remplacé les confirmations des tags et retiré le script de GM-103 avec elles.
+
 État : contrôles locaux exécutés; arrêt avant CI finale conformément au point d'arrêt demandé. La PR #14 reste Draft. Ce rapport couvre GM-85 et GM-101 à GM-104 sans refaire les fonctionnalités livrées.
 
 ## Référence, portée et méthode

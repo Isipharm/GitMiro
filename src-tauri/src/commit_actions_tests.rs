@@ -1,8 +1,8 @@
 //! Issue #60: what is done from a commit of the history does what was asked, and never costs the user what the page did not
 //! announce, on throwaway repositories.
-use super::{Action, act, lost, lost_with};
+use super::{Action, Lost, act, lost, lost_with};
 use crate::branches::tests::refused;
-use crate::branches::{Head, head, list};
+use crate::branches::{Head, head};
 use crate::discard::tests::{files, lists};
 use crate::merge::tests::{commit, last, repository};
 use crate::operation::{Operation, detect, unmerged};
@@ -15,9 +15,9 @@ fn id(repo: &TempRepo, revision: &str) -> String {
 
 fn on(repo: &TempRepo, revision: &str, action: Action) -> Result<(), String> {
     let id = id(repo, revision);
-    let token = list(&repo.path).unwrap().token;
-    let lost_commits = lost(&repo.path, &id).unwrap().commit_count;
-    act(&repo.path, &id, &token, action, lost_commits)
+    let resets = matches!(action, Action::Soft | Action::Mixed | Action::Hard);
+    let shown = resets.then(|| lost(&repo.path, &id).unwrap());
+    act(&repo.path, &id, action, shown.as_ref())
 }
 
 /// The action is refused, with nothing changed but for the tree that `git merge-tree` writes at the first try, which
@@ -318,28 +318,46 @@ fn says_which_commits_only_a_remote_branch_holds() {
 }
 
 #[test]
-fn only_a_commit_of_the_repository_as_it_was_shown_is_accepted() {
+fn only_a_commit_of_the_repository_is_accepted() {
     let repo = repository(&[], &[("f.txt", "topic\n")]);
-    let reset = |repo: &TempRepo, id: &str, token: &str| {
-        refused(repo, || act(&repo.path, id, token, Action::Hard, 0))
-    };
-    let token = list(&repo.path).unwrap().token;
-    for unknown in ["topic", "--quiet", &"0".repeat(40)] {
-        let error = reset(&repo, unknown, &token);
-        assert!(error.contains("commit does not exist"), "{error}");
+    let tree = id(&repo, "topic^{tree}");
+    let actions = [Action::Detach, Action::CherryPick, Action::Revert];
+    for unknown in ["topic", "--quiet", &"0".repeat(40), &tree] {
+        for action in actions {
+            refused(&repo, || act(&repo.path, unknown, action, None));
+        }
+        let nothing = Lost::default();
+        refused(&repo, || {
+            act(&repo.path, unknown, Action::Hard, Some(&nothing))
+        });
     }
-    reset(&repo, &id(&repo, "topic^{tree}"), &token);
-    let topic = id(&repo, "topic");
-    let error = reset(&repo, &topic, "stale");
-    assert!(error.contains("changed since"), "{error}");
-    // The page read that another branch held it.
-    commit(&repo, &[], "alone");
-    let error = reset(&repo, &topic, &list(&repo.path).unwrap().token);
-    assert!(error.contains("Other commits"), "{error}");
 
     let empty = TempRepo::new();
     empty.git(&["fetch", "--quiet", repo.path.to_str().unwrap(), "topic"]);
     empty.git(&["read-tree", "--empty"]);
-    let error = reset(&empty, &topic, &list(&empty.path).unwrap().token);
+    let topic = id(&repo, "topic");
+    let error = act(&empty.path, &topic, Action::Hard, Some(&Lost::default())).unwrap_err();
     assert!(error.contains("There is no commit yet"), "{error}");
+}
+
+/// The page may have read it before a commit, or before a file was changed.
+#[test]
+fn a_reset_never_loses_more_than_was_shown() {
+    let repo = repository(&[], &[("f.txt", "topic\n")]);
+    let topic = id(&repo, "topic");
+    let read = || lost(&repo.path, &topic).unwrap();
+    let reset = |shown: Option<&Lost>| act(&repo.path, &topic, Action::Hard, shown);
+    let nothing = read();
+    commit(&repo, &[], "alone");
+    let one_commit = read();
+    repo.write("mine.txt", "mine\n");
+    for shown in [None, Some(&nothing), Some(&one_commit)] {
+        let error = refused(&repo, || reset(shown));
+        assert!(error.starts_with("More would be lost"), "{error}");
+    }
+    // Less is no surprise.
+    let all = read();
+    repo.write("mine.txt", "base\n");
+    reset(Some(&all)).unwrap();
+    assert_eq!(id(&repo, "main"), topic);
 }

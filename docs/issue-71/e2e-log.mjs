@@ -8,7 +8,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, act, askBranch, banner, button, cdp, check, clickOn as click, commit, create, escape, ev, flat, git, head, key, main, openRepository, said, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
+import { act, banner, branch, button, cdp, check, chooseOn, clickOn as click, commit, create, escape, ev, flat, git, head, key, main, openRepository, shot, sleep, text, type, wait, withRemote, work, write } from "../gm112/harness.mjs";
 
 const SECRET = "hunter2", FULL = 1024 * 1024, [, version] = readFileSync(new URL("../../src-tauri/Cargo.toml", import.meta.url), "utf8").match(/^version = "(.+)"/m);
 const folder = join(work, "app"), logs = join(work, "app-data", "logs"), log = join(logs, "gitmiro.log"), noted = join(folder, "noted.txt");
@@ -89,11 +89,10 @@ async function failuresGroup() {
 
   write(bare, "hooks/pre-receive", `#!/bin/sh\necho "${SECRET}" >&2; exit 1\n`);
   await click(button(".toolbar", "Push"));
-  for (const label of ["Prepare preview", "Observe remote", "Validate confirmation", "Confirm push", "Done"]) await click(button(`${DIALOG} footer`, label));
   const pushed = await lines(1);
-  check("a push that the server refuses, without the words of its hook", pushed.startsWith(`ERROR Could not push | ${here} | "'origin' refs/heads/main: ServerRejected\\n`) && pushed.includes("[remote rejected] (pre-receive hook declined)") && !pushed.includes(SECRET), pushed);
+  check("a push that the server refuses, without the words of its hook", pushed.startsWith(`ERROR Could not push | ${here} | "'origin/main' was refused: [remote rejected] (pre-receive hook declined)\\n`) && !pushed.includes(SECRET), pushed);
 
-  await askBranch("topic", "Merge into current…", "Merge"); await click(button(DIALOG, "Merge"));
+  await chooseOn(branch("topic"), "Merge into current");
   await wait("document.querySelector('.operation-banner')");
   check("a merge that stops on conflicts is no failure", /conflict/i.test(await banner()) && await lines(0) === "", flat(await banner()));
   write(repo, "a.txt", "both\n"); git(repo, "add", "a.txt"); hook(repo, "pre-commit", LOOK_FOR_SECRETS); await openRepository(repo);
@@ -101,9 +100,9 @@ async function failuresGroup() {
   check("its end is one when a hook refuses it", kept === `ERROR Could not continue the operation | ${here} | "The pre-commit hook failed\\ngit merge --continue: Stopped\\nGitRefused" (lines of output left out: 2)`, `${stopped} / ${kept}`);
 
   for (const name of ["direct", "missing"]) git(repo, "remote", "add", name, name === "direct" ? `http://me:${SECRET}@127.0.0.1:1/r.git?token=${SECRET}` : join(work, "missing.git"));
-  await openRepository(repo); await click(button(".toolbar", "Fetch")); await click(button(DIALOG, "Fetch")); await wait("document.getElementById('fetch-summary')");
-  const fetched = await lines(2);
-  check("a fetch: one line for each remote that failed", fetched.split("\n").length === 2 && fetched.startsWith(`ERROR Could not fetch | ${here} | "'direct': fatal: unable to access 'http://127.0.0.1:1/r.git?***`) && fetched.includes(`\nERROR Could not fetch | ${here} | "'missing': fatal: `), fetched);
+  await openRepository(repo); await click(button(".toolbar", "Fetch")); await wait("document.querySelector('.repository-error')");
+  const fetched = await lines(1);
+  check("a fetch: what each remote that failed says", fetched.startsWith(`ERROR Could not fetch | ${here} | "Could not fetch 'direct': fatal: unable to access 'http://127.0.0.1:1/r.git?***`) && fetched.includes("\\nCould not fetch 'missing': fatal: "), fetched);
 
   const whole = readFileSync(log, "utf8");
   check("nothing else in the log, no secret and no message", await lines(0) === "" && whole.split("\n").length === read + 1 && ![SECRET, "hunt", "er2", "The message", "Theirs", "about to be"].some((word) => whole.includes(word)), `${read} lines`);

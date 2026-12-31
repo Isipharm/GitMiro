@@ -1,5 +1,9 @@
 # GM-88: branch rename, safe delete and upstream backend (T5.3.3)
 
+> Changed by issue #130: an action on a branch runs at the click, as in the original app. The token and the confirmation
+> are gone. A local branch is deleted with the commits only it has: the answer gives the id that brings it back.
+> `branches.rs` is the reference.
+
 Task GM-88 (US5.3 / GM-82), on top of the GM-87 backend (`docs/gm87-branches-backend.md`, whose IPC rules, token,
 protections and limits all apply here). Code: `src-tauri/src/branches.rs`, commands in `src-tauri/src/lib.rs`, tests
 in `src-tauri/src/branches_tests.rs`. No UI (GM-89); no forced delete, no automatic cleanup of gone branches, no

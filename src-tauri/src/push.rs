@@ -1,980 +1,283 @@
-//! GM-98 preparation and confirmation. All data that could authorize a
-//! future push is held by Rust, and remote refs come only from an observation.
-#[path = "push_execute.rs"]
-mod execution;
-pub(crate) use execution::{Progress, PushReport, RemoteCheck, confirmed_push, delete, recheck};
+//! Pushes (GM-98, GM-103), at the click as in the Kotlin application (issue #130): the current branch where it is followed, else
+//! under its own name, a tag, and the deletion of a remote branch. One `git push` does it all and says what became of each ref.
 
 use crate::{
-    CANCELLED, Collect, MAX_HISTORY_REFS_BYTES, Stop,
-    branches::UpstreamConfig,
-    execute, execute_asking, fetch, git_in, git_output, is_object_id, log, network_error,
-    push_transport::{Config, Scratch, Transport, unsupported_repo_env},
-    remotes, tags,
+    CANCELLED, branches,
+    fetch::Context,
+    git_path, log, network_error,
+    remotes::{self, State},
+    stderr_text,
+    tags::FOLDER as TAGS,
 };
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::{HashMap, HashSet},
-    fmt::{self, Display, Formatter},
-    io::ErrorKind,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError, atomic::Ordering},
-};
+use serde::Deserialize;
+use std::{path::Path, sync::atomic::Ordering};
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+/// Whether the branch of the remote may lose commits.
+#[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Mode {
-    Normal,
-    ForceWithLease,
+pub(crate) enum Force {
+    No,
+    /// Those that were last fetched, and no other.
+    WithLease,
+    Always,
 }
 
-#[derive(Clone, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Request {
-    remote: String,
-    destination: String,
-    mode: Mode,
-    #[serde(default)]
-    set_upstream: bool,
-    /// The local tags go too, those that the remote does not have (issue #61).
-    #[serde(default)]
+/// Pushes the current branch, to the remote-tracking branch `to` when it is not where it usually goes, and with the local tags
+/// that the remote does not have. Says what was done.
+pub(crate) fn branch(
+    root: &Path,
+    to: Option<&str>,
     tags: bool,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub(crate) enum Issue {
-    SnapshotStale,
-    SecurityRefusal { message: String },
-    RemoteUnknown { reason: UnknownReason },
-    ConfirmationMismatch,
-    Unavailable { message: String },
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum UnknownReason {
-    Authentication,
-    Cancelled,
-    Timeout,
-    Transport,
-    InvalidResponse,
-}
-
-impl Issue {
-    fn refused(message: impl Into<String>) -> Self {
-        Self::SecurityRefusal {
-            message: message.into(),
-        }
+    force: Force,
+    context: &Context,
+) -> Result<String, String> {
+    let current = branches::current(root)?
+        .ok_or("HEAD is on no branch: create one there first. Nothing was pushed")?;
+    let name = branches::short_name(&current);
+    let state = remotes::settings(root)?;
+    let (remote, branch, followed) = match to {
+        Some(to) => source(&state, to).map(|(remote, branch)| (remote, branch, true))?,
+        None => destination(&state, name)?,
+    };
+    let there = format!("{remote}/{}", branches::short_name(&branch));
+    let lease = format!("--force-with-lease={branch}");
+    let mut options = Vec::new();
+    if !followed {
+        options.push("--set-upstream");
     }
-
-    pub(crate) fn unavailable(message: impl Into<String>) -> Self {
-        Self::Unavailable {
-            message: message.into(),
-        }
+    if force == Force::WithLease {
+        options.push(&lease);
     }
-}
-
-impl From<String> for Issue {
-    fn from(message: String) -> Self {
-        Self::unavailable(message)
+    let forced = if force == Force::Always { "+" } else { "" };
+    let mut refspecs = vec![format!("{forced}{current}:{branch}")];
+    if tags {
+        // Without force: Git refuses a tag that the remote has for something else.
+        refspecs.push(format!("{TAGS}*:{TAGS}*"));
     }
-}
-
-/// For the log, which filters what Git printed; the page has its own words, without it.
-impl Display for Issue {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::SecurityRefusal { message } | Self::Unavailable { message } => {
-                formatter.write_str(message)
-            }
-            Self::RemoteUnknown {
-                reason: UnknownReason::Cancelled,
-            } => formatter.write_str(CANCELLED),
-            Self::RemoteUnknown { reason } => {
-                write!(formatter, "{reason:?}\n{}", log::last_printed())
-            }
-            Self::SnapshotStale | Self::ConfirmationMismatch => write!(formatter, "{self:?}"),
-        }
-    }
-}
-
-#[derive(Clone, Serialize)]
-pub(crate) struct Target {
-    source_ref: String,
-    source_id: String,
-    remote: String,
-    destination: String,
-    refspec: String,
-    push_url: String,
-    current_upstream: Option<String>,
-    mode: Mode,
-    set_upstream: bool,
-    proposed_tracking_ref: Option<String>,
-    upstream_unavailable_reason: Option<UpstreamUnavailableReason>,
-    /// GM-103: set for a tag publication only; branch DTOs keep their GM-98 shape.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tag: Option<TagSource>,
-}
-
-/// The local tag a publication sends: the direct ref object (the tag object of an
-/// annotated tag, never its peeled commit), under the same name on the remote.
-#[derive(Clone, PartialEq, Serialize)]
-pub(crate) struct TagSource {
-    name: String,
-    mode: tags::TagMode,
-    object_type: String,
-    target_object_type: Option<String>,
-    commit_id: Option<String>,
-}
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum UpstreamUnavailableReason {
-    FetchDestinationNotShared,
-}
-
-#[derive(Serialize)]
-pub(crate) struct LocalPreview {
-    #[serde(flatten)]
-    target: Target,
-    preview_token: String,
-    remote_state: &'static str,
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub(crate) enum RemoteRef {
-    Present { id: String },
-    Absent,
-}
-
-impl RemoteRef {
-    fn read(refs: &HashMap<String, String>, name: &str) -> Self {
-        refs.get(name)
-            .map_or(Self::Absent, |id| Self::Present { id: id.clone() })
-    }
-}
-
-/// A tag: its ref, and the object it holds.
-type Tag = (String, String);
-
-/// What becomes of the local tags pushed with a branch: created on the remote, or left as they are there, because it has
-/// another object under this name. Those that it has already are not listed.
-#[derive(Default, Serialize)]
-pub(crate) struct Tags {
-    new: Vec<String>,
-    different: Vec<String>,
-}
-
-fn local_tags(root: &Path) -> Result<Vec<Tag>, Issue> {
-    let refs = fetch::snapshot(root).map_err(Issue::unavailable)?;
-    // A name that is not UTF-8 reads otherwise than it is.
-    let tag = |name: &str| name.starts_with("refs/tags/") && !name.contains('\u{FFFD}');
-    let tags = refs.into_iter().filter(|held| tag(&held.refname));
-    Ok(tags.map(|held| (held.refname, held.id)).collect())
-}
-
-fn tag_name(refname: &str) -> String {
-    refname
-        .strip_prefix("refs/tags/")
-        .unwrap_or(refname)
-        .to_owned()
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct GraphAnalysis {
-    remote_is_ancestor: Option<bool>,
-    outgoing_count: usize,
-    outgoing_ids: Vec<String>,
-    lost_count: usize,
-    lost_ids: Vec<String>,
-    total_count: usize,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub(crate) enum Preparation {
-    Confirmable {
-        confirmation_token: String,
-        /// `None` for a tag publication, which has no history to prove.
-        graph: Option<GraphAnalysis>,
-    },
-    SecurityRefusal {
-        message: String,
-        graph: Option<GraphAnalysis>,
-    },
-    /// GM-103: the remote tag already has the exact local object id; nothing to push.
-    AlreadyPublished,
-}
-
-#[derive(Serialize)]
-pub(crate) struct RemoteObservation {
-    operation_id: String,
-    #[serde(flatten)]
-    target: Target,
-    remote_state: RemoteRef,
-    tags: Tags,
-    preparation: Preparation,
-}
-
-#[derive(Serialize)]
-pub(crate) struct Confirmation {
-    #[serde(flatten)]
-    target: Target,
-    remote_state: RemoteRef,
-    graph: Option<GraphAnalysis>,
-}
-
-#[derive(PartialEq, Eq)]
-struct Repository {
-    root: PathBuf,
-    git_dir: PathBuf,
-    common_dir: PathBuf,
-    objects: PathBuf,
-    object_format: String,
-}
-
-impl Repository {
-    fn read(root: &Path) -> Result<Self, String> {
-        if unsupported_repo_env() {
-            return Err("The Git environment overrides repository or history paths".to_owned());
-        }
-        let error = "Could not identify the push repository";
-        let output = git_output(
-            root,
-            &[
-                "rev-parse",
-                "--path-format=absolute",
-                "--absolute-git-dir",
-                "--git-common-dir",
-                "--git-path",
-                "objects",
-                "--show-object-format",
-            ],
-        )
-        .map_err(|_| error)?;
-        if !output.status.success() {
-            return Err(error.to_owned());
-        }
-        let text = std::str::from_utf8(&output.stdout).map_err(|_| error)?;
-        let lines: Vec<_> = text.lines().collect();
-        let [git_dir, common_dir, objects, object_format] = lines.as_slice() else {
-            return Err(error.to_owned());
-        };
-        let paths = [git_dir, common_dir, objects].map(PathBuf::from);
-        if !paths.iter().all(|path| path.is_absolute())
-            || !matches!(*object_format, "sha1" | "sha256")
-        {
-            return Err(error.to_owned());
-        }
-        let [git_dir, common_dir, objects] = paths;
-        Ok(Self {
-            root: root.to_owned(),
-            git_dir,
-            common_dir,
-            objects,
-            object_format: (*object_format).to_owned(),
-        })
-    }
-
-    fn check_history(&self) -> Result<(), String> {
-        for (path, message) in [
-            (
-                self.common_dir.join("shallow"),
-                "Cannot prove ancestry in a shallow repository",
-            ),
-            (
-                self.common_dir.join("info/grafts"),
-                "Cannot prove ancestry with grafts configured",
-            ),
-        ] {
-            match std::fs::symlink_metadata(path) {
-                Ok(_) => return Err(message.to_owned()),
-                Err(error) if error.kind() == ErrorKind::NotFound => (),
-                Err(_) => return Err("Cannot check Git history metadata".to_owned()),
-            }
-        }
-        Ok(())
-    }
-}
-
-struct Intent {
-    repository: Repository,
-    request: Request,
-    target: Target,
-    upstream_config: UpstreamConfig,
-    transport: Transport,
-    tracking_ref: Option<String>,
-}
-
-impl Intent {
-    fn read(root: &Path, request: Request) -> Result<Self, Issue> {
-        if !request.destination.starts_with("refs/heads/")
-            || !valid_ref(root, &request.destination)?
-        {
-            return Err(Issue::refused(
-                "The destination must be an exact branch ref",
+    let Sent { rows, error } = send(root, &state, &options, &remote, &refspecs, context)?;
+    let is_tag = |row: &&Row| row.to.starts_with(TAGS);
+    let row = rows.iter().find(|row| row.to == branch);
+    let row = row.ok_or_else(|| error.clone())?;
+    match (row.flag.as_str(), row.summary.as_str()) {
+        ("!", "[rejected] (fetch first)" | "[rejected] (non-fast-forward)") => {
+            return Err(format!(
+                "'{there}' has commits that '{name}' does not have: pull them first"
             ));
         }
-        if !valid_ref(
-            root,
-            &format!("refs/remotes/{}/gitmiro-check", request.remote),
-        )? {
-            return Err(Issue::refused("Invalid push remote name"));
-        }
-        let repository = Repository::read(root).map_err(Issue::refused)?;
-        let (refname, id, current_upstream) = source(root)?;
-        not_rewritten(&repository, &refname)?;
-        let config = Config::read(root).map_err(Issue::refused)?;
-        let branch = refname
-            .strip_prefix("refs/heads/")
-            .expect("source is a branch ref");
-        let upstream_setting = |key| {
-            let key = format!("branch.{branch}.{key}");
-            let values: Vec<_> = config.values(&key).map(Option::unwrap_or_default).collect();
-            (!values.is_empty()).then(|| values.join("\n"))
-        };
-        let upstream_config = UpstreamConfig {
-            remote: upstream_setting("remote"),
-            merge: upstream_setting("merge"),
-        };
-        let transport = Transport::capture(root, &repository.common_dir, &request.remote, &config)
-            .map_err(Issue::refused)?;
-        let shares_fetch_destination = transport.shares_fetch_destination();
-        let can_set_upstream = shares_fetch_destination && request.set_upstream;
-        let tracking_ref = remotes::push_tracking_ref(
-            config.entries(),
-            &request.remote,
-            &request.destination,
-            can_set_upstream,
-        )
-        .map_err(Issue::refused)?;
-        let tracking_ref = match tracking_ref {
-            Some(tracking) if valid_ref(root, &tracking)? && !tracking.ends_with("/HEAD") => {
-                Some(tracking)
-            }
-            _ if can_set_upstream => {
-                return Err(Issue::refused(
-                    "The proposed upstream tracking ref is invalid",
-                ));
-            }
-            _ => None,
-        };
-        let proposed_tracking_ref = can_set_upstream.then(|| tracking_ref.clone()).flatten();
-        let target = Target {
-            source_ref: refname,
-            refspec: format!("{id}:{}", request.destination),
-            source_id: id,
-            remote: request.remote.clone(),
-            destination: request.destination.clone(),
-            push_url: transport.display_url(),
-            current_upstream,
-            mode: request.mode,
-            set_upstream: request.set_upstream,
-            proposed_tracking_ref,
-            upstream_unavailable_reason: (!shares_fetch_destination)
-                .then_some(UpstreamUnavailableReason::FetchDestinationNotShared),
-            tag: None,
-        };
-        Ok(Self {
-            repository,
-            request,
-            target,
-            upstream_config,
-            transport,
-            tracking_ref,
-        })
-    }
-
-    /// GM-103: publish the local tag `refname` under the same name. No remote
-    /// is contacted; the transport is frozen exactly as for a branch push.
-    fn read_tag(root: &Path, remote: &str, refname: &str) -> Result<Self, Issue> {
-        let refused = || {
-            Issue::refused(
-                "Only a direct local tag that resolves to a readable object can be published",
-            )
-        };
-        let name = refname
-            .strip_prefix("refs/tags/")
-            .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
-            .ok_or_else(|| Issue::refused("The tag must be an exact ref under refs/tags/"))?;
-        if !valid_ref(root, refname)? {
-            return Err(Issue::refused(
-                "The tag must be an exact ref under refs/tags/",
+        ("!", "[rejected] (stale info)") => {
+            return Err(format!(
+                "'{there}' has commits that were never fetched: fetch them first, then look at what would be lost"
             ));
         }
-        if !valid_ref(root, &format!("refs/remotes/{remote}/gitmiro-check"))? {
-            return Err(Issue::refused("Invalid push remote name"));
-        }
-        let repository = Repository::read(root).map_err(Issue::refused)?;
-        // Grafts or a shallow boundary change which objects Git packs.
-        repository.check_history().map_err(Issue::refused)?;
-        let tag = tags::read_one(root, refname)
-            .map_err(|_| refused())?
-            .ok_or_else(|| Issue::refused("The local tag does not exist"))?;
-        let (Some(id), Some(object_type), Some(mode), true, None, Some(true)) = (
-            tag.ref_object_id,
-            tag.ref_object_type,
-            tag.mode,
-            tag.resolved,
-            tag.symbolic_target,
-            tag.name.as_deref().map(|tag_name| tag_name == name),
-        ) else {
-            return Err(refused());
-        };
-        if !is_object_id(&id) {
-            return Err(refused());
-        }
-        let config = Config::read(root).map_err(Issue::refused)?;
-        let transport = Transport::capture(root, &repository.common_dir, remote, &config)
-            .map_err(Issue::refused)?;
-        let request = Request {
-            remote: remote.to_owned(),
-            destination: refname.to_owned(),
-            mode: Mode::Normal,
-            set_upstream: false,
-            tags: false,
-        };
-        let target = Target {
-            source_ref: refname.to_owned(),
-            refspec: format!("{id}:{refname}"),
-            source_id: id,
-            remote: remote.to_owned(),
-            destination: refname.to_owned(),
-            push_url: transport.display_url(),
-            current_upstream: None,
-            mode: Mode::Normal,
-            set_upstream: false,
-            proposed_tracking_ref: None,
-            upstream_unavailable_reason: None,
-            tag: Some(TagSource {
-                name: name.to_owned(),
-                mode,
-                object_type,
-                target_object_type: tag.target_object_type,
-                commit_id: tag.commit_id,
-            }),
-        };
-        Ok(Self {
-            repository,
-            request,
-            target,
-            upstream_config: UpstreamConfig::default(),
-            transport,
-            tracking_ref: None,
-        })
+        ("!", summary) => return Err(format!("'{there}' was refused: {summary}\n{error}")),
+        _ => (),
     }
-
-    fn revalidate(&self, root: &Path) -> Result<(), Issue> {
-        // A9: a rebase started since the preparation is a refusal of its own, not a stale preview.
-        if self.target.tag.is_none() {
-            not_rewritten(&self.repository, &self.target.source_ref)?;
-        }
-        let current = match self.target.tag {
-            Some(_) => Self::read_tag(root, &self.request.remote, &self.target.source_ref),
-            None => Self::read(root, self.request.clone()),
-        }
-        .map_err(|_| Issue::SnapshotStale)?;
-        if self.repository != current.repository
-            || self.target.tag != current.target.tag
-            || self.target.source_ref != current.target.source_ref
-            || self.target.source_id != current.target.source_id
-            || self.target.current_upstream != current.target.current_upstream
-            || self.target.proposed_tracking_ref != current.target.proposed_tracking_ref
-            || self.upstream_config != current.upstream_config
-            || self.transport != current.transport
-            || self.tracking_ref != current.tracking_ref
-        {
-            return Err(Issue::SnapshotStale);
-        }
-        Ok(())
-    }
-}
-
-/// A9 (GM-110): a branch that a rebase is rewriting, in this worktree or another one, is not published until the
-/// rebase is over (finished or aborted).
-fn not_rewritten(repository: &Repository, refname: &str) -> Result<(), Issue> {
-    let rewritten =
-        crate::operation::rewritten_branches(&repository.common_dir).map_err(Issue::refused)?;
-    if rewritten.iter().any(|branch| branch == refname) {
-        return Err(Issue::refused(
-            "A rebase is rewriting this branch: continue or abort it before pushing",
+    let mut done = if row.flag == "=" {
+        format!("'{there}' already has '{name}'")
+    } else {
+        format!("Pushed '{name}' to '{there}'")
+    };
+    let refused: Vec<_> = rows
+        .iter()
+        .filter(is_tag)
+        .filter(|row| row.flag == "!")
+        .map(|row| format!("{} {}", &row.to[TAGS.len()..], row.summary))
+        .collect();
+    if !refused.is_empty() {
+        return Err(format!(
+            "{done}, but not these tags: {}",
+            refused.join(", ")
         ));
     }
-    Ok(())
-}
-
-fn source(root: &Path) -> Result<(String, String, Option<String>), Issue> {
-    let refused = || Issue::refused("Push requires a current branch with a local commit");
-    let head = git_output(root, &["symbolic-ref", "--quiet", "HEAD"]).map_err(|_| refused())?;
-    let refname = crate::stdout_text(&head);
-    if !head.status.success() || !refname.starts_with("refs/heads/") {
-        return Err(refused());
-    }
-    // Read only the current ref and its upstream, without status or tracking
-    // ancestry walks, which could inspect missing objects in a partial clone.
-    let mut command = git_in(
-        root,
-        &[
-            "for-each-ref",
-            "--format=%(HEAD)%00%(refname)%00%(objecttype)%00%(objectname)%00%(upstream)",
-            "--",
-            &refname,
-        ],
-    );
-    command
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ALLOW_PROTOCOL", "");
-    let output = crate::execute_ok(command, Collect::default()).map_err(|_| refused())?;
-    let text = std::str::from_utf8(&output.stdout).map_err(|_| refused())?;
-    for line in text.lines() {
-        let fields: Vec<_> = line.split('\0').collect();
-        if let ["*", current, "commit", id, upstream] = fields.as_slice()
-            && *current == refname
-            && is_object_id(id)
-        {
-            return Ok((
-                refname,
-                (*id).to_owned(),
-                upstream
-                    .starts_with("refs/")
-                    .then(|| (*upstream).to_owned()),
-            ));
-        }
-    }
-    Err(refused())
-}
-
-fn valid_ref(root: &Path, name: &str) -> Result<bool, Issue> {
-    if name.contains('\0') {
-        return Ok(false);
-    }
-    git_output(root, &["check-ref-format", name])
-        .map(|output| output.status.success())
-        .map_err(|_| Issue::unavailable("Could not validate a push ref"))
-}
-
-#[derive(Default)]
-pub(crate) struct Pending(Option<(String, Snapshot)>, Option<execution::Recovery>);
-
-enum Snapshot {
-    Preview(Arc<Intent>),
-    Confirmation {
-        intent: Arc<Intent>,
-        remote: RemoteRef,
-        graph: Option<GraphAnalysis>,
-        /// The tags to create there.
-        tags: Vec<Tag>,
-    },
-}
-
-impl Pending {
-    fn replace(&mut self, snapshot: Snapshot) -> String {
-        let token = uuid::Uuid::new_v4().to_string();
-        self.0 = Some((token.clone(), snapshot));
-        token
-    }
-
-    fn get(&self, root: &Path, token: &str) -> Result<&Snapshot, Issue> {
-        self.0
-            .as_ref()
-            .filter(|(current, snapshot)| {
-                let intent = match snapshot {
-                    Snapshot::Preview(intent) | Snapshot::Confirmation { intent, .. } => intent,
-                };
-                current == token && intent.repository.root == root
-            })
-            .map(|(_, snapshot)| snapshot)
-            .ok_or(Issue::SnapshotStale)
-    }
-
-    pub(crate) fn preview(&mut self, root: &Path, request: Request) -> Result<LocalPreview, Issue> {
-        self.prepare(|| Intent::read(root, request))
-    }
-
-    /// GM-103: local preparation of the publication of `refname`; no remote is contacted.
-    pub(crate) fn tag_preview(
-        &mut self,
-        root: &Path,
-        remote: &str,
-        refname: &str,
-    ) -> Result<LocalPreview, Issue> {
-        self.prepare(|| Intent::read_tag(root, remote, refname))
-    }
-
-    fn prepare(
-        &mut self,
-        read: impl FnOnce() -> Result<Intent, Issue>,
-    ) -> Result<LocalPreview, Issue> {
-        self.0 = None;
-        let intent = Arc::new(read()?);
-        let target = intent.target.clone();
-        let preview_token = self.replace(Snapshot::Preview(intent));
-        Ok(LocalPreview {
-            target,
-            preview_token,
-            remote_state: "unknown",
-        })
-    }
-
-    pub(crate) fn validate(
-        &mut self,
-        root: &Path,
-        token: &str,
-        typed_destination: Option<&str>,
-    ) -> Result<Confirmation, Issue> {
-        self.check_confirmation(root, token, typed_destination)?;
-        let Snapshot::Confirmation {
-            intent,
-            remote,
-            graph,
-            ..
-        } = self.get(root, token)?
-        else {
-            return Err(Issue::SnapshotStale);
-        };
-        Ok(Confirmation {
-            target: intent.target.clone(),
-            remote_state: remote.clone(),
-            graph: graph.clone(),
-        })
-    }
-
-    fn check_confirmation(
-        &mut self,
-        root: &Path,
-        token: &str,
-        typed_destination: Option<&str>,
-    ) -> Result<(), Issue> {
-        let Snapshot::Confirmation {
-            intent,
-            remote,
-            graph,
-            tags,
-        } = self.get(root, token)?
-        else {
-            return Err(Issue::SnapshotStale);
-        };
-        let tags_changed = || {
-            let now = local_tags(root).unwrap_or_default();
-            let now: HashSet<_> = now.iter().collect();
-            !tags.iter().all(|tag| now.contains(tag))
-        };
-        // A9: a rebase that started since the preparation is reported as such (`revalidate`).
-        let refusal = match intent.revalidate(root) {
-            Err(issue @ Issue::SecurityRefusal { .. }) => Some(issue),
-            Err(_) => Some(Issue::SnapshotStale),
-            Ok(()) => (!tags.is_empty() && tags_changed()
-                || graph.as_ref().is_some_and(|graph| {
-                    analyze_graph(&intent.repository, &intent.target.source_id, remote).as_ref()
-                        != Ok(graph)
-                }))
-            .then_some(Issue::SnapshotStale),
-        };
-        if let Some(refusal) = refusal {
-            self.0 = None;
-            return Err(refusal);
-        }
-        if intent.request.mode == Mode::ForceWithLease
-            && typed_destination != intent.request.destination.strip_prefix("refs/heads/")
-        {
-            return Err(Issue::ConfirmationMismatch);
-        }
-        Ok(())
-    }
-}
-
-pub(crate) fn observe(
-    root: &Path,
-    token: &str,
-    operation_id: &str,
-    context: &fetch::Context<'_>,
-    pending: &Mutex<Pending>,
-) -> Result<RemoteObservation, Issue> {
-    let intent = {
-        let _mutation = context
-            .mutation
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
-        let Snapshot::Preview(intent) = pending.get(root, token)? else {
-            return Err(Issue::SnapshotStale);
-        };
-        let intent = Arc::clone(intent);
-        if let Err(stale) = intent.revalidate(root) {
-            pending.0 = None;
-            return Err(stale);
-        }
-        intent
-    };
-
-    let destination = intent.target.destination.as_str();
-    let every_tag = intent.request.tags.then_some("refs/tags/*");
-    let patterns: Vec<_> = std::iter::once(destination).chain(every_tag).collect();
-    let remote_refs = remote_refs(&intent.repository, &intent.transport, &patterns, context)?;
-    let remote_state = RemoteRef::read(&remote_refs, destination);
-    let _mutation = context
-        .mutation
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
-    pending.get(root, token)?;
-    pending.0 = None;
-    intent.revalidate(root)?;
-    let local_tags = if intent.request.tags {
-        local_tags(root)?
-    } else {
-        Vec::new()
-    };
-    let (new, known): (Vec<_>, Vec<_>) = local_tags
-        .into_iter()
-        .partition(|(name, _)| !remote_refs.contains_key(name));
-    let tags = Tags {
-        new: new.iter().map(|(name, _)| tag_name(name)).collect(),
-        different: known
-            .iter()
-            .filter(|(name, id)| remote_refs[name] != *id)
-            .map(|(name, _)| tag_name(name))
-            .collect(),
-    };
-    let preparation = if intent.target.tag.is_some() {
-        // Only an observed absence can become a creation; a remote tag is never replaced.
-        match &remote_state {
-            RemoteRef::Absent => Preparation::Confirmable {
-                confirmation_token: pending.replace(Snapshot::Confirmation {
-                    intent: Arc::clone(&intent),
-                    remote: RemoteRef::Absent,
-                    graph: None,
-                    tags: Vec::new(),
-                }),
-                graph: None,
-            },
-            RemoteRef::Present { id } if *id == intent.target.source_id => {
-                Preparation::AlreadyPublished
-            }
-            RemoteRef::Present { .. } => Preparation::SecurityRefusal {
-                message: "The remote already has a different object under this tag name. GitMiro \
-                          never replaces or deletes a remote tag"
-                    .to_owned(),
-                graph: None,
-            },
-        }
-    } else {
-        match analyze_graph(&intent.repository, &intent.target.source_id, &remote_state) {
-            Err(message) => Preparation::SecurityRefusal {
-                message,
-                graph: None,
-            },
-            Ok(graph) => {
-                let refusal = match (intent.request.mode, &remote_state, graph.remote_is_ancestor) {
-                    (Mode::Normal, _, Some(false)) => Some("Normal push requires a fast-forward"),
-                    (Mode::ForceWithLease, RemoteRef::Absent, _) => {
-                        Some("Force-with-lease requires an existing remote branch")
-                    }
-                    _ => None,
-                };
-                match refusal {
-                    Some(message) => Preparation::SecurityRefusal {
-                        message: message.to_owned(),
-                        graph: Some(graph),
-                    },
-                    None => Preparation::Confirmable {
-                        confirmation_token: pending.replace(Snapshot::Confirmation {
-                            intent: Arc::clone(&intent),
-                            remote: remote_state.clone(),
-                            graph: Some(graph.clone()),
-                            tags: new,
-                        }),
-                        graph: Some(graph),
-                    },
-                }
-            }
-        }
-    };
-    if let Preparation::SecurityRefusal { message, .. } = &preparation {
-        log::failed("Could not push", root, message);
-    }
-    Ok(RemoteObservation {
-        operation_id: operation_id.to_owned(),
-        target: intent.target.clone(),
-        remote_state,
-        tags,
-        preparation,
-    })
-}
-
-fn observe_ref(intent: &Intent, context: &fetch::Context<'_>) -> Result<RemoteRef, Issue> {
-    let destination = intent.target.destination.as_str();
-    remote_refs(
-        &intent.repository,
-        &intent.transport,
-        &[destination],
-        context,
-    )
-    .map(|refs| RemoteRef::read(&refs, destination))
-}
-
-/// The refs that match `patterns` where the transport pushes, with what each one holds there now.
-fn remote_refs(
-    repository: &Repository,
-    transport: &Transport,
-    patterns: &[&str],
-    context: &fetch::Context<'_>,
-) -> Result<HashMap<String, String>, Issue> {
-    let unknown = |reason| Issue::RemoteUnknown { reason };
-    if context.cancel.load(Ordering::Relaxed) {
-        return Err(unknown(UnknownReason::Cancelled));
-    }
-    let scratch = Scratch::new(&repository.object_format).map_err(Issue::refused)?;
-    let mut command = transport
-        .command(&scratch, &repository.root, (context.git)())
-        .map_err(Issue::refused)?;
-    command
-        .args([
-            "ls-remote",
-            "--refs",
-            "--upload-pack=git-upload-pack",
-            "--",
-            transport.remote(),
-        ])
-        .args(patterns)
-        .env("GIT_HTTP_LOW_SPEED_LIMIT", "1")
-        .env(
-            "GIT_HTTP_LOW_SPEED_TIME",
-            context.stall.as_secs().to_string(),
-        );
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let (output, _) = execute_asking(
-        command,
-        Collect {
-            stop: Stop::WhenSet(context.cancel),
-            stdout_limit: MAX_HISTORY_REFS_BYTES,
-            ..Collect::default()
-        },
-    )
-    .map_err(|error| {
-        unknown(if error == CANCELLED {
-            UnknownReason::Cancelled
-        } else {
-            UnknownReason::Transport
-        })
-    })?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.contains("[Git output was cut:") {
-        return Err(unknown(UnknownReason::InvalidResponse));
-    }
-    if !output.status.success() {
-        if [301, 302, 303, 307, 308].iter().any(|status| {
-            stderr.contains(&format!("returned error: {status}"))
-                || stderr.contains(&format!("http_code = {status}"))
-        }) {
-            return Err(Issue::refused(
-                "HTTP redirects are disabled for push destination verification",
-            ));
-        }
-        if stderr.contains("transport '") && stderr.contains("' not allowed") {
-            return Err(Issue::refused(
-                "The Git transport protocol is disabled by policy",
-            ));
-        }
-        // Classify with the existing Git mapping but never return text from a
-        // remote, credential helper or SSH program: it may print credentials.
-        let reason = if network_error(&output, "verify the push destination")
-            .starts_with("Authentication failed:")
-        {
-            UnknownReason::Authentication
-        } else {
-            UnknownReason::Transport
-        };
-        return Err(unknown(reason));
-    }
-    let invalid = || unknown(UnknownReason::InvalidResponse);
-    let text = std::str::from_utf8(&output.stdout).map_err(|_| invalid())?;
-    // Read by their full names: ls-remote patterns can also match a slash-delimited suffix.
-    let mut refs = HashMap::new();
-    for line in text.lines() {
-        let (id, name) = line.split_once('\t').ok_or_else(invalid)?;
-        if !is_object_id(id)
-            || id.bytes().all(|byte| byte == b'0')
-            || refs.insert(name.to_owned(), id.to_owned()).is_some()
-        {
-            return Err(invalid());
-        }
-    }
-    Ok(refs)
-}
-
-fn analyze_graph(
-    repository: &Repository,
-    source: &str,
-    observed: &RemoteRef,
-) -> Result<GraphAnalysis, String> {
-    repository.check_history()?;
-    let remote = match observed {
-        RemoteRef::Present { id } => Some(id.as_str()),
-        RemoteRef::Absent => None,
-    };
-    if !is_object_id(source)
-        || remote.is_some_and(|id| id.len() != source.len() || !is_object_id(id))
+    match rows
+        .iter()
+        .filter(is_tag)
+        .filter(|row| row.flag == "*")
+        .count()
     {
-        return Err("The source and remote commit IDs have incompatible formats".to_owned());
+        0 => (),
+        1 => done += ", with 1 tag",
+        count => done += &format!(", with {count} tags"),
     }
-    let scratch = Scratch::new(&repository.object_format)?;
-    let graph_command = || {
-        let mut command = scratch.command(&repository.root, crate::git_command());
-        command
-            .env("GIT_OBJECT_DIRECTORY", &repository.objects)
-            .env("GIT_ALLOW_PROTOCOL", "")
-            .args(["-c", "core.commitGraph=false"]);
-        command
+    Ok(done)
+}
+
+/// Pushes the tag `refname` to `remote`, under the same name.
+pub(crate) fn tag(
+    root: &Path,
+    refname: &str,
+    remote: &str,
+    context: &Context,
+) -> Result<String, String> {
+    let name = refname
+        .strip_prefix(TAGS)
+        .filter(|name| !name.contains([':', '*']));
+    let name = name.ok_or("Choose a tag. Nothing was pushed")?;
+    let state = remotes::settings(root)?;
+    let refspec = [format!("{refname}:{refname}")];
+    let Sent { rows, error } = send(root, &state, &[], remote, &refspec, context)?;
+    match rows
+        .first()
+        .map(|row| (row.flag.as_str(), row.summary.as_str()))
+    {
+        Some(("=", _)) => Ok(format!("'{remote}' already has the tag '{name}'")),
+        Some(("*", _)) => Ok(format!("Pushed the tag '{name}' to '{remote}'")),
+        Some((_, "[rejected] (already exists)")) => {
+            Err(format!("'{remote}' has another tag named '{name}'"))
+        }
+        Some((_, summary)) => Err(format!("'{remote}' did not take it: {summary}\n{error}")),
+        None => Err(error),
+    }
+}
+
+/// Deletes on its remote the branch that `refname` follows (issue #61), unless it has got other commits there than `shown_id`.
+/// Git then deletes `refname`. Every local branch stays.
+pub(crate) fn delete(
+    root: &Path,
+    refname: &str,
+    shown_id: &str,
+    context: &Context,
+) -> Result<(), String> {
+    branches::commit_id(shown_id)?;
+    let state = remotes::settings(root)?;
+    let (remote, branch) = source(&state, refname)?;
+    let lease = format!("--force-with-lease={branch}:{shown_id}");
+    let refspec = [format!(":{branch}")];
+    let Sent { rows, error } = send(root, &state, &[&lease], &remote, &refspec, context)?;
+    match rows
+        .first()
+        .map(|row| (row.flag.as_str(), row.summary.as_str()))
+    {
+        Some(("-", _)) => Ok(()),
+        Some((_, "[rejected] (stale info)")) => Err(format!(
+            "'{remote}' no longer has it as shown: fetch, then look at its commits. Nothing was deleted"
+        )),
+        Some((_, summary)) => Err(format!("'{remote}' did not delete it: {summary}\n{error}")),
+        None => Err(error),
+    }
+}
+
+/// The remote, and its branch, that the remote-tracking branch `refname` follows.
+fn source(state: &State, refname: &str) -> Result<(String, String), String> {
+    let name = branches::remote(refname)?;
+    let mut sources = remotes::sources(state, refname);
+    // No branch has these in its name, and they would make another refspec of it.
+    sources.retain(|(_, branch)| !branch.contains([':', '*']));
+    if sources.len() == 1 {
+        return Ok(sources.remove(0));
+    }
+    Err(format!(
+        "{} remotes fetch '{name}': only one can tell which branch it follows. Nothing was changed",
+        sources.len()
+    ))
+}
+
+/// Where the branch `name` goes: the remote, its branch, and whether `name` follows one already. The configuration may have it
+/// follow a branch of a remote and go to another remote, then under its own name.
+fn destination(state: &State, name: &str) -> Result<(String, String, bool), String> {
+    let setting = |variable: &str| state.setting(&format!("branch.{name}.{variable}"));
+    let followed = setting("remote").filter(|remote| *remote != "."); // a branch of this repository
+    let chosen = setting("pushremote").or_else(|| state.setting("remote.pushdefault"));
+    let usual = || {
+        let remotes: Vec<_> = state.reachable().collect();
+        let only = (remotes.len() == 1).then(|| remotes[0]);
+        only.or_else(|| remotes.into_iter().find(|remote| *remote == "origin"))
     };
-    for id in std::iter::once(source).chain(remote) {
-        let mut command = graph_command();
-        command.args(["cat-file", "-t", id]);
-        let (output, _) =
-            execute(command, Collect::default()).map_err(|_| "Could not inspect commit objects")?;
-        if !output.status.success() || crate::stdout_text(&output) != "commit" {
-            return Err("Cannot prove history; a commit object is missing or invalid".to_owned());
+    let remote = chosen.or(followed).or_else(usual).ok_or(
+        "Nothing says to which remote this branch goes: add a remote, or push it to one of its branches. Nothing was pushed",
+    )?;
+    let merged = setting("merge");
+    let own = format!("refs/heads/{name}");
+    let branch = merged.filter(|_| followed == Some(remote));
+    Ok((
+        remote.to_owned(),
+        branch.map_or(own, str::to_owned),
+        merged.is_some(),
+    ))
+}
+
+/// What Git says of a ref: a flag, and a summary with the reason when it was refused (`!`).
+struct Row {
+    flag: String,
+    to: String,
+    summary: String,
+}
+
+struct Sent {
+    rows: Vec<Row>,
+    /// What Git says of the whole.
+    error: String,
+}
+
+fn send(
+    root: &Path,
+    state: &State,
+    options: &[&str],
+    remote: &str,
+    refspecs: &[String],
+    context: &Context,
+) -> Result<Sent, String> {
+    let secrets = remotes::secrets(state, &[]);
+    let redact = |text: &str| remotes::redact_text(text, &secrets);
+    // Never the URL or the path that a setting may hold in its place.
+    let (_, known) = remotes::find(state, remote).map_err(|error| redact(&error))?;
+    let addresses = if known.push_urls.is_empty() {
+        &known.urls
+    } else {
+        &known.push_urls
+    };
+    let output = context.run(root, |command| {
+        command
+            .args([
+                "push",
+                "--porcelain",
+                "--no-follow-tags",
+                "--no-signed",
+                "--recurse-submodules=no",
+                "--receive-pack=git-receive-pack",
+            ])
+            .args(options)
+            .args(["--", remote])
+            .args(refspecs);
+    });
+    let output = output.map_err(|error| {
+        // Not when the user gave no password: it was asked for before anything was sent.
+        if error == CANCELLED && context.cancel.load(Ordering::Relaxed) {
+            format!("'{remote}' may have done it already: fetch to know. {CANCELLED}")
+        } else {
+            error
         }
-    }
-    let range = remote.map_or_else(|| source.to_owned(), |id| format!("{source}...{id}"));
-    let mut command = graph_command();
-    command.args(["rev-list", "--topo-order", "--left-right", &range, "--"]);
-    let (output, _) = execute(
-        command,
-        Collect {
-            stdout_limit: 8 * 1024 * 1024,
-            ..Collect::default()
-        },
-    )
-    .map_err(|_| "Could not enumerate the complete push history")?;
-    if !output.status.success() {
-        return Err("Cannot prove history; required commit objects may be missing".to_owned());
-    }
-    let text = std::str::from_utf8(&output.stdout).map_err(|_| "Invalid Git history output")?;
-    let mut outgoing_ids = Vec::new();
-    let mut lost_ids = Vec::new();
-    for line in text.lines() {
-        let (bucket, id) = match line.as_bytes().first() {
-            Some(b'<') => (&mut outgoing_ids, &line[1..]),
-            Some(b'>') if remote.is_none() => (&mut outgoing_ids, &line[1..]),
-            Some(b'>') => (&mut lost_ids, &line[1..]),
-            _ => return Err("Invalid Git history output".to_owned()),
-        };
-        if id.len() != source.len() || !is_object_id(id) {
-            return Err("Invalid Git history output".to_owned());
+    })?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let row = |line: &str| {
+        let mut row = line.splitn(3, '\t');
+        let flag = row.next().filter(|flag| flag.len() == 1)?.to_owned();
+        let to = row.next()?.split_once(':')?.1.to_owned();
+        let summary = row.next()?.to_owned();
+        Some(Row { flag, to, summary })
+    };
+    let mut rows: Vec<_> = text.lines().filter_map(row).collect();
+    // It says nothing of the refs when it did not come to them: the hook refused, or there is no such ref here.
+    let said = stderr_text(&output);
+    let hook = output.status.code() == Some(1)
+        && rows.is_empty()
+        && !said.contains("src refspec")
+        && git_path(root, "hooks/pre-push").is_ok_and(|hook| hook.is_file());
+    let error = if hook {
+        log::hooks_failed(&["pre-push".to_owned()]);
+        format!("The pre-push hook refused it\n{said}")
+    } else {
+        redact(&network_error(&output, "push"))
+    };
+    if addresses.len() > 1 {
+        // Git goes to each one in turn, and gives a row of its own for each.
+        if !output.status.success() {
+            return Err(format!("Not every address of '{remote}' took it: {error}"));
         }
-        bucket.push(id.to_owned());
+        rows.sort_by_key(|row| (row.to.clone(), row.flag == "="));
+        rows.dedup_by(|next, kept| next.to == kept.to);
     }
-    Ok(GraphAnalysis {
-        remote_is_ancestor: remote.map(|_| lost_ids.is_empty()),
-        outgoing_count: outgoing_ids.len(),
-        lost_count: lost_ids.len(),
-        total_count: outgoing_ids.len() + lost_ids.len(),
-        outgoing_ids,
-        lost_ids,
-    })
+    Ok(Sent { rows, error })
 }
 
 #[cfg(test)]

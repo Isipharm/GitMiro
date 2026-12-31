@@ -1,5 +1,9 @@
 # GM-94: remotes and fetch UI (T5.4.4)
 
+> Replaced by issue #130, kept as history. A fetch, a prune and the removal of a remote run at the click; only the
+> dialog that adds or edits a remote is left. The driver is gone with what it drove: `docs/issue-130/e2e-actions.mjs`
+> covers the remotes.
+
 Task GM-94 (US5.4 / GM-83): the React side of the GM-92 remote commands and the GM-93 fetch commands
 (`docs/gm91-remotes-fetch-audit.md` section 5.11, `docs/gm93-fetch-backend.md` "IPC contract"). No backend change.
 Code: `src/remotes.ts` (types, texts, IPC helpers, fetch state; tested with `node:test`), `src/RemoteActions.tsx`

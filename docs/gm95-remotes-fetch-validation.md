@@ -1,5 +1,8 @@
 # GM-95: US5.4 remotes and fetch validation (T5.4.5)
 
+> Kept as history: issue #130 has replaced the dialogs and the reports validated here, and removed the drivers of GM-94
+> and GM-95 with them.
+
 Task GM-95, last task of US5.4 / GM-83 ("manage remotes and fetch without loss"). It validates the Story on its final
 version, closes the two checks carried over from GM-93 (Git 2.39, clone message masking), and records the single
 global Code Review and Ponytail Review. Contracts: `docs/gm91-remotes-fetch-audit.md` (sections 5, 8, 9),

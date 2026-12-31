@@ -32,7 +32,9 @@ pub(crate) fn commit(
 }
 
 fn refs(repo: &TempRepo) -> HistoryRefs {
-    history_refs(&repo.path, Some(&repo.text(&["rev-parse", "HEAD"]))).unwrap()
+    let listed = crate::branches::listed(&repo.path).unwrap();
+    let head = repo.text(&["rev-parse", "HEAD"]);
+    history_refs(&repo.path, Some(&head), &listed).unwrap()
 }
 
 /// The commits of the history found, by the first word of their message.

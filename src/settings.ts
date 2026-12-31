@@ -1,6 +1,5 @@
 // Issue #70: the settings of the window. Rust keeps them, checks them and knows their defaults (`src-tauri/src/settings.rs`).
 import { formatPattern } from "./dates.ts";
-import type { PushMode } from "./sync.ts";
 import type { ThemeChoice } from "./theme.ts";
 
 export type Settings = ThemeChoice & {
@@ -18,11 +17,12 @@ export type Settings = ThemeChoice & {
   /** Today and Yesterday. */
   date_format_use_relative: boolean;
   clone_default_directory: string;
-  // What the dialogs propose first.
+  // How the merges, the rebases, the pulls and the pushes are done.
   fast_forward_merge: boolean;
   auto_stash_on_merge: boolean;
   pull_with_rebase: boolean;
-  push_mode: PushMode;
+  /** For a forced push. */
+  push_with_lease: boolean;
   use_proxy: boolean;
   proxy_type: "http" | "socks";
   proxy_host_name: string;

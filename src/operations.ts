@@ -1,7 +1,7 @@
 // GM-111: the page side of the operation in progress (GM-109, docs/gm109-operation-detection.md) and of its Continue,
-// Skip and Abort (GM-110, docs/gm110-operation-actions.md). The types mirror `operation.rs` and `recovery.rs`. Rust alone
-// decides what is available, refused, lost or done; this file only puts words on what it returned.
-import { type Branches, type GitReference, type Head, type Invoke, shortId } from "./branches.ts";
+// Skip and Abort (GM-110, docs/gm110-operation-actions.md), which start at the click (issue #130). The types mirror `operation.rs`
+// and `recovery.rs`. Rust alone decides what is available, refused, lost or done; this file only puts words on what it returned.
+import { type GitReference, shortId } from "./branches.ts";
 
 export type CommitRef = { id: string; subject: string | null };
 export type Step = { number: number; total: number };
@@ -70,35 +70,8 @@ export type OperationState = Operation & {
 };
 
 export type Action = "continue" | "skip" | "abort";
-export type EffectKind = "discarded" | "committed_into_step" | "amended_into_commit" | "overwritten_ignored" | "blocks_untracked";
-export type Effect = { path: string; path_bytes: number[]; effect: EffectKind };
-export type Risk =
-  | { code: "commit_may_be_dropped" | "commit_skipped"; commit: CommitRef | null }
-  | { code: "later_steps_may_be_dropped" | "autostash_reapplied" | "update_refs" | "signing" };
-export type RefusalCode =
-  | "no_operation" | "ambiguous" | "unknown" | "conflicts_only" | "am" | "bisect" | "rebase_merge_step"
-  | "no_commit_sequence" | "not_offered" | "index_locked" | "unresolved_conflicts" | "nothing_to_continue"
-  | "manual_commit_in_sequence" | "head_moved_since_sequence" | "exec_pending"
-  | "todo_not_analyzable" | "unstaged_changes" | "staged_changes_at_stop" | "edit_head_moved_with_staged_changes"
-  | "staged_and_modified" | "directory_collision" | "unverifiable" | "stale" | "token_unknown" | "action_mismatch"
-  | "invalid_message" | "git_not_started";
-export type Refusal = { code: RefusalCode; message: string };
-export type Preparation = {
-  token: string | null;
-  action: Action;
-  repository: string;
-  worktree_git_dir: string;
-  head: string | null;
-  head_ref: string | null;
-  operation: OperationState;
-  command: string | null;
-  message: string | null;
-  message_editable: boolean;
-  level: "standard" | "reinforced" | null;
-  effects: Effect[];
-  risks: Risk[];
-  refusals: Refusal[];
-};
+/** `losses`, for the code `would_lose`: the paths of what the action loses once they are sent back as accepted. */
+export type Refusal = { code: string; message: string; losses: string[] };
 export type Detail =
   | { kind: "new_conflict" | "advanced_partially" | "signature_failed" | "commit_became_empty" | "timeout"
       | "no_expected_effect" | "message_written" | "git_refused" }
@@ -313,7 +286,7 @@ export function composer(state: OperationState, offered: Action[]): Composer {
     case "cherry_pick":
     case "revert":
       return offered.includes("continue")
-        ? { mode: "operation", note: `The commit message is reviewed when you continue the ${operationName(state)}.` }
+        ? { mode: "operation", note: null }
         : { mode: "operation", note: `Commit unavailable: GitMiro cannot finish this ${operationName(state)}. Finish it in a terminal.` };
     default:
       return { mode: "operation", note: "Commit unavailable until this operation is finished in a terminal." };
@@ -355,170 +328,19 @@ export function operationKey(state: OperationState): string {
   }
 }
 
-// --- Confirmation ----------------------------------------------------------------------------------------------------
-
-/** The open confirmation. `preparation` is null while Rust reads the repository, and once it no longer applies. */
-export type OperationPrompt = {
-  action: Action;
-  preparation: Preparation | null;
-  /** Why there is nothing to confirm (read failure, stale preview, refused confirmation). */
-  error: string | null;
-  message: string;
-  /** The message Git proposed when `message` was filled: what tells an edit. */
-  proposed: string | null;
-  acknowledged: boolean;
-  running: boolean;
-};
-
-export const newOperationPrompt = (action: Action): OperationPrompt =>
-  ({ action, preparation: null, error: null, message: "", proposed: null, acknowledged: false, running: false });
-
-/** A preview that no longer applies, dropped by the page or refused by Rust's own check: in both cases nothing ran (the
- * page sent nothing, and a `refused` outcome is returned before any mutation). One line per paragraph. */
-export const STALE = "The repository has changed.\nThe previous preview is no longer valid. Review the current repository state before continuing.\nGitMiro did not apply this action.";
-
-/** What a refused confirmation shows in its dialog. */
-export const refusalText = (refusal: Refusal | null) =>
-  refusal?.code === "stale" ? STALE : refusal?.message ?? "The action was refused. Nothing was changed.";
-
-/** Fills the prompt with a fresh preparation. What the user typed is kept only while Git still proposes the message it
- * was typed on. */
-export function prepared(prompt: OperationPrompt, preparation: Preparation): OperationPrompt {
-  const proposed = preparation.message ?? "";
-  const keep = preparation.message_editable && prompt.proposed === proposed;
-  return { ...prompt, preparation, error: null, message: keep ? prompt.message : proposed, proposed, acknowledged: false };
+/** The message of the commit that Continue makes, without the comments that Git adds under it; null when it makes none. A rebase
+ * keeps the one of the commit that it replays. */
+export function commitMessageOf(state: OperationState, offered: Action[]): string | null {
+  if (!offered.includes("continue") || !(state.kind === "merge" || state.kind === "rebase" || state.kind === "cherry_pick" || state.kind === "revert")) return null;
+  if (state.kind === "rebase" ? !stoppedOnConflicts(state) : state.kind !== "merge" && state.stopped_after_commit) return null;
+  const message = state.message ?? "";
+  // One that GitMiro wrote has no comment: its lines that start with `#` are the user's (issue #94).
+  return message.endsWith("\n\n\n") ? message : message.replace(/\n+(#[^\n]*\n?)+$/, "");
 }
 
-/** The preparation was made on the operation and the HEAD of this status. */
-export function matchesStatus(preparation: Preparation, { operation, head }: { operation: OperationState; head: Head }): boolean {
-  return JSON.stringify(preparation.operation) === JSON.stringify(operation)
-    && preparation.head === (head.state === "unborn" ? null : head.id)
-    && preparation.head_ref === (head.state === "detached" ? null : head.refname);
-}
-
-/** Drops a preparation the repository no longer matches; one being run is left to Rust's own check. */
-export function dropStale(prompt: OperationPrompt | null, status: { operation: OperationState; head: Head }): OperationPrompt | null {
-  if (!prompt?.preparation || prompt.running || matchesStatus(prompt.preparation, status)) return prompt;
-  return { ...prompt, preparation: null, acknowledged: false, error: STALE };
-}
-
-export function confirmable(prompt: OperationPrompt | null): boolean {
-  const preparation = prompt?.preparation;
-  if (!prompt || !preparation?.token || prompt.running || preparation.refusals.length || preparation.action !== prompt.action) return false;
-  if (preparation.level !== "standard" && !prompt.acknowledged) return false;
-  return !preparation.message_editable || prompt.message.trim() !== "";
-}
-
-const TITLES: Record<Action, string> = { continue: "Continue", skip: "Skip this step of", abort: "Abort" };
-export const promptTitle = (action: Action, state: OperationState | null) =>
-  `${TITLES[action]} the ${state ? operationName(state) : "operation"}?`;
-
-/** What the action does, in Git's own terms. It never promises that everything comes back. */
-export function actionText({ action, operation, head_ref }: Preparation): string {
-  if (operation.kind !== "merge" && operation.kind !== "rebase" && operation.kind !== "cherry_pick" && operation.kind !== "revert") return "";
-  const branch = head_ref ? branchName(head_ref) : "the detached HEAD";
-  if (action === "continue") {
-    if (operation.kind === "merge") return `Git creates the merge commit on ${branch} from what is staged.`;
-    if (operation.kind === "rebase") {
-      if (operation.stop === "edit") return "Git goes on with the next steps. Staged changes are amended into the commit it stopped on.";
-      return operation.stop === "other" && !stoppedOnConflicts(operation) ? "Git goes on with the next steps. It can stop again."
-        : "Git commits what is staged as this step, then goes on with the next ones. It can stop again.";
-    }
-    if (operation.stopped_after_commit) return "Git goes on with the next commits of the sequence. It can stop again.";
-    return `Git commits what is staged on ${branch}${operation.sequence ? ", then goes on with the sequence. It can stop again" : ""}.`;
-  }
-  if (action === "skip") {
-    if (operation.kind === "rebase" && operation.stop === "edit") {
-      return "The commit Git stopped on is already made: it stays. Git puts the tracked files back to it, then goes on with the next steps.";
-    }
-    return `Git leaves this commit out and puts the files back as they were before it${operation.kind === "rebase" || (operation.kind !== "merge" && operation.sequence) ? ", then goes on with the next ones. It can stop again" : ""}.`;
-  }
-  if (operation.kind === "rebase") {
-    return `Git moves ${operation.branch ? branchName(operation.branch) : "HEAD"} back to ${shortId(operation.orig_head)}, where it was before the rebase. The commits replayed so far are left out.`;
-  }
-  return operation.kind !== "merge" && operation.sequence
-    ? `Git moves ${branch} back to where the sequence started. The commits the sequence made so far are left out.`
-    : `HEAD stays where it is. Git puts the files of the ${operationName(operation)} back to HEAD's version.`;
-}
-
-/** `certain`: Git discards it. `possible`: it can be lost, or there may be nothing to lose (GM-110 lists more files
- * rather than fewer). `kept`: no loss, but the action uses the file or stops on it. */
-export type Certainty = "certain" | "possible" | "kept";
-export type EffectGroup = { id: string; certainty: Certainty; title: string; text: string; paths: Effect[] };
-
-export function effectGroups({ effects, operation }: Preparation): EffectGroup[] {
-  const conflicts = new Set(operation.conflicts.map((conflict) => conflict.path_bytes.join(",")));
-  const conflicted = (effect: Effect) => conflicts.has(effect.path_bytes.join(","));
-  const of = (kind: EffectKind) => effects.filter((effect) => effect.effect === kind);
-  const known: EffectKind[] = ["discarded", "overwritten_ignored", "blocks_untracked", "committed_into_step", "amended_into_commit"];
-  const groups: EffectGroup[] = [
-    { id: "discarded", certainty: "certain", title: "Changes that will be lost",
-      text: "Git discards the changes in these files. GitMiro keeps no copy.", paths: of("discarded").filter((effect) => !conflicted(effect)) },
-    { id: "conflicted", certainty: "possible", title: "Conflicted files",
-      text: "Uncommitted edits and conflict resolutions in these files may be lost. A file you did not touch loses nothing.", paths: of("discarded").filter(conflicted) },
-    { id: "overwritten_ignored", certainty: "possible", title: "Ignored files that may be overwritten",
-      text: "Git may write these paths and does not protect ignored files.", paths: of("overwritten_ignored") },
-    { id: "blocks_untracked", certainty: "kept", title: "Untracked files in the way",
-      text: "Git keeps them, but it may stop on them, possibly after other steps are done.", paths: of("blocks_untracked") },
-    { id: "committed_into_step", certainty: "kept", title: "Other staged changes that will be committed",
-      text: "They are staged and do not belong to this commit: they become part of it.", paths: of("committed_into_step") },
-    { id: "amended_into_commit", certainty: "kept", title: "Staged changes that will be amended into the commit",
-      text: "They become part of the commit Git stopped on.", paths: of("amended_into_commit") },
-    // An effect this page does not know is shown at the worst level, never hidden.
-    { id: "other", certainty: "possible", title: "Other affected files",
-      text: "GitMiro reports an effect it cannot describe here.", paths: effects.filter((effect) => !known.includes(effect.effect)) },
-  ];
-  return groups.filter((group) => group.paths.length > 0);
-}
-
-export const CERTAINTY_LABEL: Record<Certainty, string> = { certain: "Certain loss", possible: "Possible loss", kept: "No loss" };
-
-/** Skip and Abort throw changes away: said once, in the summary, whether or not a list is open. */
-export const NO_BACKUP = "GitMiro does not create a backup. Discarded changes may be unrecoverable.";
-
-/** The paths a group shows before "Show all": the rest is one click away, never dropped. */
-export const PREVIEW_PATHS = 5;
-
-/** One line per group for the summary at the top of the dialog: certainty, count and what it is about. */
-export const groupSummary = ({ certainty, title, paths }: EffectGroup) =>
-  `${CERTAINTY_LABEL[certainty]}: ${title.charAt(0).toLowerCase()}${title.slice(1)} (${plural(paths.length, "file")}).`;
-
-export function riskText(risk: Risk): string {
-  const commit = "commit" in risk && risk.commit ? `${shortId(risk.commit.id)}${risk.commit.subject ? ` (${risk.commit.subject})` : ""}` : "This commit";
-  switch (risk.code) {
-    case "commit_may_be_dropped": return `${commit} may disappear: nothing is staged for it, and Git can drop an empty commit without saying so.`;
-    case "commit_skipped": return `${commit} will not be part of the result.`;
-    case "later_steps_may_be_dropped": return "Later commits whose changes are already in the new base may be dropped by Git.";
-    case "autostash_reapplied": return "Git set local changes aside when it started (autostash) and applies them again at the end. If they conflict, it keeps them in the stash.";
-    case "update_refs": return "Other branches move with this rebase (--update-refs).";
-    case "signing": return "The commit will be signed: the passphrase of your key may be asked for.";
-    default: return `GitMiro reports a risk it cannot describe here (${(risk as { code: string }).code}).`;
-  }
-}
-
-/** The arguments of `confirm_operation_action`, only from the preparation shown. An unchanged message is sent as null:
- * Git then uses its own. */
-export function confirmArgs(path: string, prompt: OperationPrompt) {
-  const { preparation } = prompt;
-  if (!preparation?.token || !confirmable(prompt)) throw "There is nothing to confirm. Nothing was run.";
-  const edited = preparation.message_editable && prompt.message !== (preparation.message ?? "");
-  return { path, action: preparation.action, token: preparation.token, message: edited ? prompt.message : null };
-}
-
-export const prepareOperation = (invoke: Invoke, path: string, action: Action) =>
-  invoke<Preparation>("prepare_operation_action", { path, action });
-
-/** Runs a confirmed action once, never again, then reads the repository and its branches whatever the outcome. `outcome`
- * is null when the call itself failed: nothing is known of what happened. */
-export async function runOperation<Summary>(invoke: Invoke, path: string, prompt: OperationPrompt) {
-  const args = confirmArgs(path, prompt);
-  const attempt = <T>(command: string, commandArgs: Record<string, unknown>) =>
-    invoke<T>(command, commandArgs).then((value) => ({ value, error: null }), (error) => ({ value: null, error: String(error) }));
-  const { value: outcome, error } = await attempt<Outcome>("confirm_operation_action", args);
-  const { value: summary, error: reloadError } = await attempt<Summary>("read_repository", { path });
-  const { value: branches, error: branchesError } = await attempt<Branches>("list_branches", { path });
-  return { outcome, error, summary, reloadError, branches, branchesError };
-}
+/** What an action says while it runs. */
+export const runningText = (action: Action, state: OperationState) =>
+  `${{ continue: "Continuing", skip: "Skipping this step of", abort: "Aborting" }[action]} the ${operationName(state)}…`;
 
 // --- Result ----------------------------------------------------------------------------------------------------------
 
@@ -528,6 +350,8 @@ export type ResultView = {
   lines: string[];
   /** Git's own text, for display only. */
   output: string | null;
+  /** The title says it all: the banner shows what is next, if anything. */
+  brief: boolean;
 };
 
 /** Hooks can print anything: credentials inside a URL are masked before Git's text is shown. */
@@ -574,12 +398,14 @@ export function outcomeView(outcome: Outcome, { noIdentity = false } = {}): Resu
   const said = (kind: Detail["kind"]) => (outcome.kind === "completed" && kind === "message_written")
     || (outcome.kind === "stopped" && kind === "new_conflict" && !has("git_refused"));
   const lines = outcome.details.filter(({ kind }) => !said(kind)).map(detailText).filter((line) => line !== null);
-  if (outcome.refusal) lines.unshift(refusalText(outcome.refusal));
+  if (outcome.refusal) lines.unshift(outcome.refusal.message);
   const { before, after } = outcome;
   const moved = before?.head && after?.head && before.head !== after.head ? `HEAD moved from ${shortId(before.head)} to ${shortId(after.head)}.` : null;
   const output = maskUrls([outcome.stdout, outcome.stderr].filter(Boolean).join("\n")) || null;
+  const brief = (outcome.kind === "completed" || outcome.kind === "stopped")
+    && outcome.details.every(({ kind }) => kind === "new_conflict" || kind === "advanced_partially" || kind === "message_written");
   const view = (tone: ResultView["tone"], title: string, ...more: (string | null)[]): ResultView =>
-    ({ tone, title, lines: [...lines, ...more.filter((line) => line !== null)], output });
+    ({ tone, title, lines: [...lines, ...more.filter((line) => line !== null)], output, brief });
   switch (outcome.kind) {
     case "completed":
       return view(has("autostash_kept") || has("not_put_back") ? "stopped" : "done", outcome.action === "abort" ? `${Name} aborted` : `${Name} completed`, moved);
@@ -607,9 +433,10 @@ export function outcomeView(outcome: Outcome, { noIdentity = false } = {}): Resu
 }
 
 /** The IPC call failed: nothing says whether Git ran. */
-export const lostResultView = (command: string | null, error: string): ResultView => ({
+export const lostResultView = (action: Action, error: string): ResultView => ({
   tone: "failed",
-  title: `GitMiro received no result for ${command ?? "the action"}`,
+  title: `GitMiro received no result for the ${action}`,
   lines: [error, "The repository was read again. Check its state: the action is not run again."],
   output: null,
+  brief: false,
 });

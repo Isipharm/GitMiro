@@ -1,12 +1,12 @@
 // Issue #60, Windows E2E: what a commit of the history offers: going to it, a new branch there, its changes made again or
-// undone, and moving the current branch to it, on a real Tauri executable and real Git repositories (harness of GM-112).
+// undone, and moving the current branch to it, on a real Tauri executable and real Git repositories (harness of GM-112). What has
+// nothing to choose starts at the click (issue #130).
 // Usage: node docs/issue-60/e2e-commit-actions.mjs <exe> <out-dir> [commit|conflicts|reset]
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, UP_TO_DATE, act, alerted, banner, box, branch, button, check, choose, clickOn as click, closed, commit, content, create, escape, ev, flat, focusOn, git, has, head, id, last, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, UP_TO_DATE, act, alerted, banner, box, branch, button, check, choose, clickOn as click, closed, commit, content, create, escape, ev, failure, flat, focusOn, git, has, head, id, last, listed, main, menu, openMore, openRepository, refusal, said, shot, state, subjects, text, type, wait, write } from "../gm112/harness.mjs";
 
 const DETAILS = ".commit-details", ACTIONS = ".commit-actions";
-const GO = ["Checkout", "Check out commit"], NEW = ["New branch from here…", "Create and switch"], PICK = ["Cherry-pick", "Cherry-pick commit"],
-  REVERT = ["Revert…", "Revert commit"], RESET = ["Reset to it…", "Reset"];
+const GO = "Checkout", NEW = ["New branch from here…", "Create and switch"], PICK = "Cherry-pick", REVERT = "Revert", RESET = ["Reset to it…", "Reset"];
 const short = (id) => id.slice(0, 7);
 const row = (id) => `document.querySelector('#history-commit-${id} button')`;
 const confirm = ([, verb]) => click(button(DIALOG, verb));
@@ -14,13 +14,17 @@ const select = async (id) => {
   if (!await ev(`return ${row(id)}?.getAttribute('aria-pressed')==='true'`)) await click(row(id));
   await wait(`${UP_TO_DATE}&&${button(DETAILS, "Copy hash")}&&document.querySelector('${DETAILS} h2')`);
 };
-/** Opens the dialog of an action on a commit, which has a button or is under its "…", once it has read the repository. */
-const ask = async (id, [action, verb]) => {
+/** Starts an action on a commit, which has a button or is under its "…". */
+const start = async (id, action) => {
   await select(id);
-  if ([GO, PICK].some(([label]) => label === action)) await click(button(ACTIONS, action)); else { await openMore(ACTIONS); await choose(action); }
+  if ([GO, PICK].includes(action)) await click(button(ACTIONS, action)); else { await openMore(ACTIONS); await choose(action); }
+};
+/** Opens the dialog of an action, once it has read what it says. */
+const ask = async (id, [action, verb]) => {
+  await start(id, action);
   await wait(`${button(DIALOG, verb)}&&(!${button(DIALOG, verb)}.disabled||document.querySelector('#branch-name:not(:disabled)'))`);
 };
-/** What the commit or the stash shown offers: its buttons, then the menu of its "…", and why one is off. */
+/** The buttons of the details, then what their "…" offers. */
 const offered = async () => {
   const buttons = await ev(`return [...document.querySelectorAll('${ACTIONS} button:not([aria-haspopup])')].map((b)=>b.textContent+(b.disabled?' ('+b.title+')':'')).join(', ')`);
   await openMore(ACTIONS); const more = await menu(); await escape();
@@ -36,30 +40,22 @@ async function commitGroup() {
   await openRepository(repo);
 
   await select(topic);
-  check("a commit offers its actions", await offered() === "Checkout, Cherry-pick | New branch from here…, New tag… | Interactive rebase…, Revert…, Reset to it… | Copy hash", await offered());
+  check("a commit offers its actions", await offered() === "Checkout, Cherry-pick | New branch from here…, New tag… | Interactive rebase…, Revert, Reset to it… | Copy hash", await offered());
   await select(merge);
   const why = " (Only a commit with one parent has changes of its own: not a merge, nor the first commit.)";
-  check("a merge cannot be made again nor undone, and nothing comes after the last commit", await offered() === `Checkout, Cherry-pick${why} | New branch from here…, New tag… | Revert…${why}, Reset to it… | Copy hash`, await offered());
+  check("a merge cannot be made again nor undone, and nothing comes after the last commit", await offered() === `Checkout, Cherry-pick${why} | New branch from here…, New tag… | Revert${why}, Reset to it… | Copy hash`, await offered());
   await click("document.querySelector('[aria-label=Stashes] .reference-item')"); await wait(`document.querySelector('[aria-label="Stash details"] h2')`);
-  check("a stash offers its own actions only", await offered() === "Apply stash, Pop stash | Copy hash, Delete…", await offered());
+  check("a stash offers its own actions only", await offered() === "Apply stash, Pop stash | Copy hash, Delete", await offered());
 
-  await ask(topic, PICK);
-  const asked = flat(await text(DIALOG));
-  check("the dialog says what is made again, and where", asked === `Cherry-pick ${short(topic)}? The changes of “${short(topic)} Topic work” are made again on main (${short(merge)}), by a new commit. If they conflict, the cherry-pick stops: resolve the conflicts here, then continue it, or abort it. The local changes stay in place. Git refuses the cherry-pick if it touches one of them, or if some are staged. Refused, with nothing changed, if the repository changes before you confirm. Cancel Cherry-pick commit`, asked);
-  check("it opens on Cancel", await focusOn("branch-cancel"));
-  await shot("cherry-pick-dialog"); await escape();
-  check("Escape changes nothing and gives the focus back", head(repo) === merge && await focusOn("Cherry-pick"));
-  await ask(topic, PICK); await confirm(PICK); await closed();
+  await start(topic, PICK);
   check("the changes are made again by a new commit", await said(`Cherry-picked ${short(topic)}`) && last(repo) === "Topic work < Merge side" && content(repo, "f.txt") === "topic\n", last(repo));
   check("the local changes stay, and the commit too", state(repo) === " M mine.txt" && await has("#commit-back"), state(repo));
-  check("the history shows it", (await subjects()).startsWith("Topic work,"), await subjects());
+  check("the history shows it, and the focus is back on the button", (await subjects()).startsWith("Topic work,") && await focusOn("Cherry-pick"), await subjects());
   const picked = head(repo);
-  await ask(topic, PICK); await confirm(PICK); await closed();
+  await start(topic, PICK);
   check("again, there is nothing to do", await said("Nothing to cherry-pick: its changes are already there") && head(repo) === picked, await text(".activity"));
 
-  await ask(picked, REVERT);
-  check("the dialog says what is undone", flat(await text(DIALOG)).includes(`The changes of “${short(picked)} Topic work” are undone on main (${short(picked)}), by a new commit.`), flat(await text(DIALOG)));
-  await confirm(REVERT); await closed();
+  await start(picked, REVERT);
   check("the changes are undone by a new commit", await said(`Reverted ${short(picked)}`) && last(repo) === "Revert \"Topic work\" < Topic work" && content(repo, "f.txt") === "base\n" && state(repo) === " M mine.txt", last(repo));
 
   await ask(topic, NEW);
@@ -67,9 +63,7 @@ async function commitGroup() {
   await type("branch-name", "from-topic"); await confirm(NEW); await closed();
   check("a branch starts there", await said("Created from-topic and switched to it") && git(repo, "symbolic-ref", "--short", "HEAD") === "from-topic" && head(repo) === topic && state(repo) === " M mine.txt" && await wait(branch("from-topic")), state(repo));
 
-  await ask(base, GO);
-  check("the dialog says that HEAD is then on no branch", flat(await text(DIALOG)).startsWith(`Check out ${short(base)}? HEAD moves to “${short(base)} Base”, on no branch: create one there before committing.`), flat(await text(DIALOG)));
-  await shot("checkout-dialog"); await confirm(GO); await closed();
+  await start(base, GO);
   check("HEAD goes to the commit", await said(`Checked out ${short(base)}`) && head(repo) === base && !git(repo, "branch", "--show-current") && state(repo) === " M mine.txt" && await wait(`document.body.innerText.includes('Detached HEAD at ${short(base)}')`), state(repo));
   await shot("checkout-done");
 }
@@ -81,28 +75,27 @@ async function conflictsGroup() {
   const before = head(repo);
   await openRepository(repo);
   for (const [name, id, action] of [["Cherry-pick", topic, PICK], ["Revert", first, REVERT]]) {
-    await ask(id, action); await confirm(action); await closed();
+    await start(id, action);
     check(`a conflict leads to the screen of the ${name.toLowerCase()} in progress`, await wait(`/^${name} in progress/.test(document.querySelector('.operation-banner')?.innerText)`) && /1 conflict/.test(await banner()), flat(await banner()));
     check("it is said, it is no error, and the conflicts are in view", await said(`The ${name.toLowerCase()} stopped on conflicts: resolve them, then continue or abort it`) && await alerted() === "" && !await has("#commit-back") && !await has(".operation-result") && await listed(UNSTAGED) === "Conflicting f.txt", `${await alerted()} ${await listed(UNSTAGED)}`);
     await shot(`${name.toLowerCase()}-conflict`);
-    await ask(id, RESET); await confirm(RESET); const other = await refusal(); await escape();
-    check("nothing else can be done from a commit meanwhile", other === `A ${name.toLowerCase()} is in progress: finish or abort it before changing branches. Nothing was changed`, other);
+    await start(id, RESET[0]); const other = await refusal(); await escape();
+    check("the branch is not reset meanwhile", other === "A Git operation is in progress: finish or abort it first. Nothing was changed", other);
     const aborted = await act("abort");
     check("aborted, the branch is as before", head(repo) === before && state(repo) === "", aborted);
   }
 
-  await ask(first, REVERT); await confirm(REVERT); await closed();
+  await start(first, REVERT);
   await click(id("operation-resolve")); await wait("document.querySelector('.conflict-blocks')");
-  await click(button("[aria-label='Incoming side']", "Keep incoming")); await wait(`document.querySelector('${DIALOG}')`); await click(button(`${DIALOG} footer`, "Keep incoming")); await closed();
+  await click(button("[aria-label='Incoming side']", "Keep incoming"));
   const continued = await act("continue");
   check("resolved then continued, the commit is there", last(repo) === "Revert \"First\" < Second" && content(repo, "f.txt") === "base\n" && state(repo) === "", `${last(repo)} / ${continued}`);
 
   write(repo, "other.txt", "staged\n"); git(repo, "add", "other.txt"); await openRepository(repo);
-  const dirty = state(repo), start = head(repo);
-  await ask(first, PICK); await confirm(PICK);
-  const refused = await refusal();
-  check("with something staged, Git refuses, and nothing changed", /would be overwritten/.test(refused) && head(repo) === start && state(repo) === dirty, refused);
-  await escape();
+  const dirty = state(repo), staged = head(repo);
+  await start(first, PICK);
+  const refused = await failure();
+  check("with something staged, Git refuses, and nothing changed", /would be overwritten/.test(refused) && head(repo) === staged && state(repo) === dirty, refused);
 }
 
 async function resetGroup() {
@@ -114,15 +107,16 @@ async function resetGroup() {
 
   await ask(base, RESET);
   const asked = flat(await text(DIALOG));
-  check("the dialog says where the branch goes, and which commits it leaves", asked === `Reset to ${short(base)}? main moves from ${short(two)} to “${short(base)} Base”. Refused, with nothing changed, if the repository changes before you confirm. Soft reset Keep the changes in the index (staged) Mixed reset Keep the changes (unstaged) Hard Discard all the changes These 2 commits are on no other branch nor tag: Git only keeps them for a while (reflog). ${short(two)} Two ${short(one)} One Cancel Reset`, asked);
+  check("the dialog says where the branch goes, and which commits it leaves", asked === `Reset to ${short(base)}? main moves from ${short(two)} to “${short(base)} Base”. Soft reset Keep the changes in the index (staged) Mixed reset Keep the changes (unstaged) Hard Discard all the changes These 2 commits are on no other branch nor tag: Git only keeps them for a while (reflog). ${short(two)} Two ${short(one)} One Cancel Reset`, asked);
   check("mixed by default, on Cancel", await ev(`return ${box("Mixed")}.checked`) && await focusOn("branch-cancel"));
   await click(box("Hard"));
   check("hard, it lists the files whose changes are lost, and warns", /The local changes of these 2 files are lost\. This cannot be undone\. f\.txt mine\.txt Cancel Reset$/.test(flat(await text(DIALOG))) && await ev(`return ${button(DIALOG, "Reset")}.matches('.button-danger')`), flat(await text(DIALOG)));
   await shot("reset-hard");
-  write(repo, "f.txt", "changed since\n"); await confirm(RESET);
+  write(repo, "one.txt", "changed since\n"); await confirm(RESET);
   const stale = await refusal();
-  check("a file changed since is not lost", /changed since/.test(stale) && head(repo) === two && content(repo, "f.txt") === "changed since\n", stale);
-  await click(button(DIALOG, "Reload")); await wait(`${button(DIALOG, "Reset")}&&!${button(DIALOG, "Reset")}.disabled`); await confirm(RESET); await closed();
+  check("a file changed since is not lost", stale === "More would be lost than what was shown. Nothing was changed" && head(repo) === two && content(repo, "one.txt") === "changed since\n", stale);
+  check("the dialog then names it", await wait(`/these 3 files are lost\\. This cannot be undone\\.\\s*f\\.txt\\s*mine\\.txt\\s*one\\.txt/.test(document.querySelector('${DIALOG}').innerText)`), flat(await text(DIALOG)));
+  await confirm(RESET); await closed();
   check("hard: the branch, the index and the files go there; the new file stays", await said(`Reset to ${short(base)}`) && head(repo) === base && git(repo, "branch", "--show-current") === "main" && state(repo) === "?? new.txt" && content(repo, "f.txt") === "base\n" && await subjects() === "Base", `${state(repo)} / ${await subjects()}`);
 
   await again(); await ask(one, RESET); await click(box("Soft")); await confirm(RESET); await closed();

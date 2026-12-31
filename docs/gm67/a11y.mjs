@@ -30,7 +30,7 @@ const note = (name, ok, detail) => { out.findings.push({ name, ok, detail }); co
 
 await send("Accessibility.enable");
 await send("Page.enable");
-await waitFor("localStorage"); // refused as long as the page is not the one of the app
+await waitFor("document.querySelector('.titlebar')"); // before that, the page would write its own list over this one
 const big = join(fixtures, "big");
 await ev(`localStorage.removeItem('gitmiro.tabs');localStorage.setItem('gitmiro.recentRepositories', ${JSON.stringify(JSON.stringify([big]))}); location.reload();`);
 await sleep(600);

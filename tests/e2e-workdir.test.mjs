@@ -1,6 +1,5 @@
-// GM-89: the E2E driver may only delete the temporary directory it created itself.
+// GM-89: the end-to-end scripts may only delete the temporary directory they created themselves.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
@@ -8,7 +7,8 @@ import test from "node:test";
 import { WORK_PREFIX, createWorkDir } from "../docs/gm89/e2e-workdir.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
-const driver = join(repoRoot, "docs", "gm89", "e2e-branches.mjs");
+/** What every end-to-end script of the issues runs with. */
+const harness = readFileSync(join(repoRoot, "docs", "gm112", "harness.mjs"), "utf8");
 const inside = (parent, child) => {
   const path = relative(parent, child);
   return path !== "" && !path.startsWith("..") && !isAbsolute(path);
@@ -32,7 +32,7 @@ test("the work directory is new, empty but for its Git config, and directly in t
   }
 });
 
-test("a pre-existing directory with a sentinel survives setup and cleanup, even with the driver's own prefix", () => {
+test("a pre-existing directory with a sentinel survives setup and cleanup, even with the scripts' own prefix", () => {
   const existing = [sentinelDir(), sentinelDir(WORK_PREFIX)];
   try {
     const run = createWorkDir();
@@ -74,25 +74,9 @@ test("no arbitrary path can become a deletion target", () => {
   } finally {
     rmSync(sentinel, { recursive: true });
   }
-  // The driver's only recursive deletion is the helper's; it removes the post-checkout hook file only.
-  const source = readFileSync(driver, "utf8");
-  assert.doesNotMatch(source, /process\.argv\[|mkdtemp|rmdir/);
-  assert.deepEqual(source.match(/rmSync\([^)]*\)/g), ["rmSync(hook)"]);
-});
-
-test("the driver refuses the old <exe> <workDir> <shotsDir> form and a missing exe before touching any file", () => {
-  const existing = sentinelDir();
-  const shots = join(existing, "shots");
-  try {
-    for (const args of [[process.execPath, existing, shots], [join(existing, "missing.exe"), shots], [process.execPath], []]) {
-      const result = spawnSync(process.execPath, [driver, ...args], { encoding: "utf8" });
-      assert.equal(result.status, 2, result.stderr);
-      assert.match(result.stderr, /usage: node docs\/gm89\/e2e-branches\.mjs <exe> <shotsDir>/);
-    }
-    assert.deepEqual(readdirSync(existing), ["sentinel.txt"]);
-  } finally {
-    rmSync(existing, { recursive: true });
-  }
+  // The only recursive deletion of the scripts is the helper's: they remove the folder around it, once empty.
+  assert.doesNotMatch(harness, /rmSync|mkdtemp|unlink/);
+  assert.deepEqual(harness.match(/rmdirSync\([^)]*\)/g), ["rmdirSync(neutral)"]);
 });
 
 test("the WebView2 profile and the test repositories stay inside the run's directory", () => {
@@ -100,13 +84,9 @@ test("the WebView2 profile and the test repositories stay inside the run's direc
   try {
     assert.ok(inside(run.work, run.webviewData));
     assert.ok(inside(run.work, run.gitConfig));
-    const source = readFileSync(driver, "utf8");
-    assert.match(source, /WEBVIEW2_USER_DATA_FOLDER: webviewData/);
-    assert.match(source, /GIT_CONFIG_GLOBAL: gitConfig/);
-    // Every fixture path of the driver is built from the work directory.
-    for (const name of ["repo", "origin", "worktree", "empty"]) {
-      assert.match(source, new RegExp(`const ${name} = join\\(work, "`), name);
-    }
+    assert.match(harness, /WEBVIEW2_USER_DATA_FOLDER: webviewData/);
+    assert.match(harness, /GIT_CONFIG_GLOBAL: gitConfig/);
+    for (const repository of [/repo = join\(work, name\)/, /bare = join\(work, "/, /other = join\(work, "/]) assert.match(harness, repository);
   } finally {
     run.cleanup();
   }

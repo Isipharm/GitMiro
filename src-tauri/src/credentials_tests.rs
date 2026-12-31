@@ -9,9 +9,8 @@ use crate::{
     network::tests::proxied,
     network_error, push,
     regression_tests::TempRepo,
-    remotes,
     settings::{ProxyType, Settings},
-    stderr_text, stdout_text, tags,
+    stderr_text, stdout_text,
     test_dirs::TempDir,
 };
 use serde_json::{Value, json};
@@ -596,9 +595,8 @@ fn a_commit_is_signed_with_an_ssh_key() {
     steps[0]["action"] = json!("reword");
     steps[0]["message"] = json!("new");
     let steps: Vec<_> = serde_json::from_value(steps).unwrap();
-    let token = branches::list(&repo.path).unwrap().token;
     let typed = user(&key, &[Some("right"), Some("right")]);
-    interactive_rebase::run(&repo.path, &start, &steps, &token, false).unwrap();
+    interactive_rebase::run(&repo.path, &start, &steps, false).unwrap();
     typed.join().unwrap();
     let log = [("three", true), ("new", true), ("one", false)];
     assert_eq!(signed(&repo), log.map(|(name, is)| (name.to_owned(), is)));
@@ -857,12 +855,11 @@ fn a_cancelled_question_stops_its_remote_only() {
         stall: Duration::from_secs(60),
     };
     let typed = user(&url, &[None]);
-    let token = remotes::list(&repo.path).unwrap().token;
-    let report = fetch::fetch(&repo.path, &token, None, false, "", &context, &mut |_| {});
+    let (fetched, log) = logged(|| fetch::fetch(&repo.path, None, &context));
     typed.join().unwrap();
-    let report = serde_json::to_value(report.unwrap()).unwrap();
-    assert_eq!(report["remotes"][0]["outcome"], "cancelled");
-    assert_eq!(report["remotes"][1]["outcome"], "fetched");
+    assert_eq!(fetched.unwrap_err(), "Could not fetch 'private': Cancelled");
+    assert!(log.is_empty(), "no failure: {log:?}");
+    repo.git(&["rev-parse", "public/main"]);
 
     // The deletion of a remote branch asks before the server does anything.
     let (branch, id) = (
@@ -873,7 +870,7 @@ fn a_cancelled_question_stops_its_remote_only() {
     let typed = user(&url, &[None]);
     let deleted = push::delete(&repo.path, branch, &id, &context);
     typed.join().unwrap();
-    assert_eq!(deleted.unwrap_err(), "Cancelled. Nothing was deleted");
+    assert_eq!(deleted.unwrap_err(), "Cancelled");
 }
 
 /// Git LFS signs in to its own server, with a time limit here.
@@ -929,7 +926,7 @@ fn a_change_of_branch_can_ask() {
     repo.commit_file(".gitattributes", "*.bin filter=large\n", "one");
     repo.git(&["switch", "--quiet", "-c", "other"]);
     repo.commit_file("a.bin", "pointer\n", "two");
-    repo.git(&["tag", "v1"]);
+    let id = repo.text(&["rev-parse", "HEAD"]);
     repo.git(&["switch", "--quiet", "-"]);
     let name = large_files(&repo);
     for args in [
@@ -938,16 +935,14 @@ fn a_change_of_branch_can_ask() {
     ] {
         let _ = fs::remove_file(repo.path.join("a.bin"));
         let typed = user(&name, &[Some("content")]);
-        assert_eq!(branches::run(&repo.path, args, "test"), None);
+        branches::run(&repo.path, args).unwrap();
         typed.join().unwrap();
         assert_eq!(large_file(&repo), "content");
     }
 
     repo.git(&["switch", "--quiet", "-"]);
-    let prepared = tags::prepare_checkout(&repo.path, "refs/tags/v1").unwrap();
-    let token = prepared.token.clone();
     let typed = user(&name, &[Some("content")]);
-    tags::checkout(&repo.path, &prepared, &tags::Confirmation { token }).unwrap();
+    branches::detach(&repo.path, &id).unwrap();
     typed.join().unwrap();
     assert_eq!(large_file(&repo), "content");
 }

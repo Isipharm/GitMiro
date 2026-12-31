@@ -172,7 +172,7 @@ async function saveTheme(mode) {
   check(`${mode}: keyboard reaches the option`, (await chooseMode(mode)) === mode);
   await clickText("Save");
   await waitFor("!document.querySelector('.settings-dialog')");
-  check(`${mode}: saved as version 3`, stored()?.version === 3 && stored()?.theme === mode, JSON.stringify(stored()));
+  check(`${mode}: saved as version 4`, stored()?.version === 4 && stored()?.theme === mode, JSON.stringify(stored()));
 }
 
 try {

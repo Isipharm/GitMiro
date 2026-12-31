@@ -3,31 +3,31 @@
 //! and `git revert` (issue #60). On conflicts they stop: the page resolves them, then continues, skips or aborts (GM-110).
 
 use crate::{
-    Collect, MAX_HISTORY_REFS_BYTES, RepositoryStatus,
-    branches::{self, Head},
-    execute, execute_asking, execute_ok, git_in, git_output, git_text,
+    Collect, MAX_HISTORY_REFS_BYTES, RepositoryStatus, branches, execute, execute_asking,
+    execute_ok, git_in, git_output, git_text,
     hidden::{self, Hidden},
+    log,
     operation::{self, Operation},
     optional_text,
     recovery::range_paths,
-    stash::{self, compare, names, nothing_lost, nothing_replaced, slow, taken, unmark},
+    stash::{self, compare, idle, names, nothing_lost, nothing_replaced, slow, taken, unmark},
     stderr_text, stdout_text, whole_status,
 };
 use std::{collections::BTreeSet, fs, path::Path};
 
-/// Merges the branch `refname`, which must still point to `expected_id`. `fast_forward`: without a merge commit when the
-/// current branch has no commit of its own. The rest is said by `start`.
+/// Merges the branch `refname`, at the commit `id` when a fetch just brought it. `fast_forward`: without a merge commit when
+/// the current branch has no commit of its own. The rest is said by `start`.
 pub(crate) fn merge(
     root: &Path,
     refname: &str,
-    expected_id: &str,
-    token: &str,
+    id: Option<&str>,
     fast_forward: bool,
     autostash: bool,
 ) -> Result<bool, String> {
-    let (current, name) = checked(root, refname, expected_id, token)?;
-    let (tree, _) = merged(root, None, expected_id)?;
-    let writes = compare(root, &["HEAD", &tree])?;
+    let name = branches::named(refname)?;
+    let commit = id.unwrap_or(refname);
+    let current = branches::current(root)?;
+    let current = current.as_deref().map_or("HEAD", branches::short_name);
     // As the Kotlin application names it.
     let message = format!("--message=Merge branch '{name}' into {current}");
     // `--no-squash`, `--commit`: `branch.<name>.mergeOptions` may say otherwise.
@@ -40,30 +40,35 @@ pub(crate) fn merge(
         "--no-overwrite-ignore",
         if fast_forward { "--ff" } else { "--no-ff" },
         &message,
-        expected_id,
+        commit,
     ];
+    let writes = || {
+        let (new, tree) = log::both(|| holds(root, commit), || merged(root, None, commit));
+        let (tree, _) = tree?;
+        if new? {
+            return Ok(None);
+        }
+        compare(root, &["HEAD", &tree]).map(Some)
+    };
     start(root, "merge", &args, writes, autostash, None)
 }
 
-/// Rebases the current branch onto the branch `refname`, which must still point to `expected_id`: a simple rebase, that
+/// Whether the current branch already has the commit.
+fn holds(root: &Path, commit: &str) -> Result<bool, String> {
+    let missing = format!("HEAD..{commit}");
+    git_text(root, &["rev-list", "--max-count=1", &missing]).map(|first| first.is_empty())
+}
+
+/// Rebases the current branch onto the branch `refname`, at the commit `id` when a fetch just brought it: a simple rebase, that
 /// keeps no merge commit and moves no other branch, whatever the settings say. The rest is said by `start`.
 pub(crate) fn rebase(
     root: &Path,
     refname: &str,
-    expected_id: &str,
-    token: &str,
+    id: Option<&str>,
     autostash: bool,
 ) -> Result<bool, String> {
-    checked(root, refname, expected_id, token)?;
-    let (missing, own) = (
-        format!("HEAD..{expected_id}"),
-        format!("{expected_id}..HEAD"),
-    );
-    if git_text(root, &["rev-list", "--max-count=1", &missing])?.is_empty()
-        && git_text(root, &["rev-list", "--max-count=1", "--merges", &own])?.is_empty()
-    {
-        return Ok(false); // already on top of it: Git would write nothing
-    }
+    branches::named(refname)?;
+    let commit = id.unwrap_or(refname);
     let args = [
         "--quiet",
         autostash_option(autostash),
@@ -71,16 +76,19 @@ pub(crate) fn rebase(
         "--no-stat",
         "--no-rebase-merges",
         "--no-update-refs",
-        expected_id,
+        commit,
     ];
-    start(
-        root,
-        "rebase",
-        &args,
-        rebased(root, expected_id)?,
-        autostash,
-        None,
-    )
+    let own = format!("{commit}..HEAD");
+    let writes = || {
+        // Already on top of it: Git would write nothing.
+        if holds(root, commit)?
+            && git_text(root, &["rev-list", "--max-count=1", "--merges", &own])?.is_empty()
+        {
+            return Ok(None);
+        }
+        rebased(root, commit).map(Some)
+    };
+    start(root, "rebase", &args, writes, autostash, None)
 }
 
 /// The files that a rebase of the current branch onto the commit `onto` writes.
@@ -88,9 +96,15 @@ pub(crate) fn rebased(root: &Path, onto: &str) -> Result<Vec<Vec<u8>>, String> {
     // Git goes to that commit, then makes the others again one by one: each step writes files, and may follow the folders
     // that the other side renamed.
     // ponytail: a file moved so by one commit, then removed by a later one, is not seen.
-    let mut writes = range_paths(root, onto, "HEAD")?;
-    writes.extend(compare(root, &["--diff-filter=A", "HEAD", onto])?);
-    let (tree, _) = merged(root, None, onto)?;
+    let (writes, (added, tree)) = log::both(
+        || range_paths(root, onto, "HEAD"),
+        || {
+            let added = ["--diff-filter=A", "HEAD", onto];
+            log::both(|| compare(root, &added), || merged(root, None, onto))
+        },
+    );
+    let (mut writes, (tree, _)) = (writes?, tree?);
+    writes.extend(added?);
     writes.extend(compare(root, &["HEAD", &tree])?);
     Ok(writes.into_iter().collect())
 }
@@ -106,47 +120,31 @@ pub(crate) fn autostash_option(autostash: bool) -> &'static str {
 /// Makes the changes of the commit `id` again on the current branch, or undoes them there (`revert`), by a new commit; does
 /// nothing when that is already so. The rest is said by `start`.
 pub(crate) fn pick(root: &Path, id: &str, revert: bool) -> Result<(), String> {
-    let parents = git_text(root, &["rev-list", "--max-count=1", "--parents", id])?;
-    let mut parents = parents.split(' ').skip(1);
-    let (Some(parent), None) = (parents.next(), parents.next()) else {
-        return Err(
-            "Only a commit with one parent has changes of its own: not a merge, nor the first commit. Nothing was changed"
-                .to_owned(),
-        );
+    branches::commit_id(id)?;
+    let writes = || {
+        let parents = git_text(root, &["rev-list", "--max-count=1", "--parents", id])?;
+        let mut parents = parents.split(' ').skip(1);
+        let (Some(parent), None) = (parents.next(), parents.next()) else {
+            return Err(
+                "Only a commit with one parent has changes of its own: not a merge, nor the first commit. Nothing was changed"
+                    .to_owned(),
+            );
+        };
+        let (base, other) = if revert { (id, parent) } else { (parent, id) };
+        let (tree, conflicts) = merged(root, Some(base), other)?;
+        // Git would stop on an empty commit.
+        let empty = !conflicts && tree == git_text(root, &["rev-parse", "HEAD^{tree}"])?;
+        if empty {
+            return Ok(None);
+        }
+        compare(root, &["HEAD", &tree]).map(Some)
     };
-    let (base, other) = if revert { (id, parent) } else { (parent, id) };
-    let (tree, conflicts) = merged(root, Some(base), other)?;
-    if !conflicts && tree == git_text(root, &["rev-parse", "HEAD^{tree}"])? {
-        return Ok(()); // Git would stop on an empty commit
-    }
-    let writes = compare(root, &["HEAD", &tree])?;
     let action = if revert { "revert" } else { "cherry-pick" };
     start(root, action, &["--no-edit", id], writes, false, None).map(drop)
 }
 
-/// The names of the current branch and of the branch `refname`, when both are as the page showed them.
-fn checked(
-    root: &Path,
-    refname: &str,
-    expected_id: &str,
-    token: &str,
-) -> Result<(String, String), String> {
-    let branches = branches::checked(root, token)?.branches;
-    let current = match branches.head {
-        Head::Attached { name, .. } => name,
-        Head::Detached { .. } => "HEAD".to_owned(),
-        Head::Unborn { .. } => {
-            return Err("There is no commit yet. Nothing was changed".to_owned());
-        }
-    };
-    let listed = if refname.starts_with("refs/heads/") {
-        &branches.local
-    } else {
-        &branches.remote
-    };
-    let branch = branches::find(listed, refname, expected_id)?;
-    Ok((current, branch.name.clone()))
-}
+/// The files that an action writes, `None` when it has nothing to do.
+type Writes = Result<Option<Vec<Vec<u8>>>, String>;
 
 /// Runs an action that writes the files `writes`, unless it would overwrite something else. `autostash`: Git puts the local
 /// changes aside, then back once it is done or aborted. A stop on conflicts is not an error. Returns whether the changes put
@@ -156,11 +154,25 @@ pub(crate) fn start(
     root: &Path,
     action: &str,
     args: &[&str],
-    writes: Vec<Vec<u8>>,
+    writes: impl FnOnce() -> Writes + Send,
     autostash: bool,
     todo: Option<(&str, bool)>,
 ) -> Result<bool, String> {
-    let status = whole_status(root)?;
+    // Nothing of these depends on the others: each one starts Git, which is what takes time (issue #130).
+    let (status, (writes, head)) = log::both(
+        || whole_status(root),
+        || {
+            log::both(writes, || {
+                names(root, &["ls-tree", "-r", "-z", "--name-only", "HEAD"])
+            })
+        },
+    );
+    let status = status?;
+    idle(&status)?;
+    let (Some(writes), head) = (writes?, head?) else {
+        return Ok(false);
+    };
+    let autostash = autostash && !(status.staged.is_empty() && status.unstaged.is_empty());
     // `rerere.autoUpdate` would stage the conflicts it resolves, and Git would stop with nothing to say why. A reworded commit
     // is another one, that `rebase.missingCommitsCheck` would miss.
     let mut options = vec![
@@ -174,12 +186,12 @@ pub(crate) fn start(
         options.extend(["-c", operation::OWN_COMMENTS]);
     }
     options.push(action);
-    let before = last_stash(root)?;
+    let before = if autostash { last_stash(root)? } else { None };
     let result = hidden::kept(root, |hidden| {
         if autostash {
             comes_back(root, &status, hidden)?;
         }
-        nothing_lost(action, &in_the_way(root, writes, &status, hidden)?)?;
+        nothing_lost(action, &in_the_way(root, writes, head, &status, hidden))?;
         if autostash {
             unmark(root)?;
         }
@@ -202,11 +214,13 @@ pub(crate) fn start(
         let state = operation::Paths::read(root)?;
         let _ = fs::write(state.get("rebase-merge").join(operation::HASHES), "");
     }
+    let stays = || Ok(autostash && last_stash(root)? != before);
+    if matches!(&result, Ok((output, _)) if output.status.success()) {
+        return stays();
+    }
     let (after, _, files) = operation::detect_with_files(root, operation::unmerged(root)?)?;
     let error = match result {
-        Ok((output, _)) if output.status.success() || !after.conflicts.is_empty() => {
-            return Ok(last_stash(root)? != before);
-        }
+        Ok(_) if !after.conflicts.is_empty() => return stays(),
         Ok((output, _)) => [stderr_text(&output), stdout_text(&output)]
             .into_iter()
             .find(|text| !text.is_empty())
@@ -307,16 +321,16 @@ fn merged(root: &Path, base: Option<&str>, id: &str) -> Result<(String, bool), S
     }
 }
 
-/// Which of these files to write would take the place of something else than a file of the last commit. Git overwrites an
+/// Which of these files to write would take the place of something else than a file of the last commit, `head`. Git overwrites an
 /// ignored file without a word, but for the fast-forward of a merge, whatever `--no-overwrite-ignore` says; and with an
 /// autostash, the hidden changes of a marked file too.
 fn in_the_way(
     root: &Path,
     mut writes: Vec<Vec<u8>>,
+    mut head: Vec<Vec<u8>>,
     status: &RepositoryStatus,
     hidden: &Hidden,
-) -> Result<Vec<Vec<u8>>, String> {
-    let mut head = names(root, &["ls-tree", "-r", "-z", "--name-only", "HEAD"])?;
+) -> Vec<Vec<u8>> {
     head.retain(|path| !hidden.contains_key(path));
     let mut expected: BTreeSet<_> = head.into_iter().collect();
     writes.retain(|path| !expected.contains(path));
@@ -324,7 +338,7 @@ fn in_the_way(
         expected.remove(&entry.path_bytes);
     }
     writes.retain(|path| taken(root, path, &expected));
-    Ok(writes)
+    writes
 }
 
 #[cfg(test)]

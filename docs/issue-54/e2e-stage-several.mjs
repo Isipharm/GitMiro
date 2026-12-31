@@ -136,7 +136,7 @@ async function mergeGroup() {
   await click(button(".conflict-result", "Mark as resolved")); await click(button("dialog[open]", "Write and stage")); await closed();
   check("the resolution prepared before is written and staged", await wait(`!${row(UNSTAGED, "conflict.txt")}`) && git(repo, "diff", "--name-only", "--diff-filter=U") === "second.txt" && readFileSync(join(repo, "conflict.txt"), "utf8") === "ours\n");
   await click(file(UNSTAGED, "second.txt"));
-  await click(button(".file-diff-view", "Keep incoming")); await click(button("dialog[open]", "Keep incoming")); await closed();
+  await click(button(".file-diff-view", "Keep incoming"));
   check("Keep incoming too", await wait(`${row(STAGED, "second.txt")}`) && git(repo, "diff", "--name-only", "--diff-filter=U") === "" && readFileSync(join(repo, "second.txt"), "utf8") === "theirs\n");
 }
 

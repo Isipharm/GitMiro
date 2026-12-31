@@ -7,16 +7,10 @@
 //! here, and leave a failed addition half staged.
 
 use crate::{
-    CANCELLED, Collect, Stop,
-    branches::{self, Head},
-    discard::standing,
-    display_git_path, execute_asking, execute_ok,
-    fetch::Context,
-    git_in, git_output, git_path, git_path_os_string, git_text, is_gitlink, network_error,
-    operation::Paths,
-    parse_status, remotes, remove_partial_clone,
-    stash::names,
-    validate_clone_source, whole_status,
+    Collect, Stop, branches, discard::standing, display_git_path, execute_asking, execute_ok,
+    fetch::Context, git_in, git_output, git_path, git_path_os_string, git_text, history_head,
+    is_gitlink, network_error, operation::Paths, parse_status, remotes, remove_partial_clone,
+    stash::names, validate_clone_source, whole_status,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -275,7 +269,6 @@ fn network(context: &Context, folder: &Path, args: &[&str], more: &[&OsStr]) -> 
     let output = match execute_asking(command, options) {
         Ok((output, _)) if output.status.success() => return Ok(()),
         Ok((output, _)) => output,
-        Err(error) if error == CANCELLED => return Err("Cancelled".to_owned()),
         Err(error) => return Err(error),
     };
     let error = remotes::redact_text(&network_error(&output, "submodule"), &[]);
@@ -324,24 +317,16 @@ fn bring(root: &Path, path: &[u8], context: &Context) -> Result<(), String> {
 
     // Always the recorded commit, whatever `submodule.<name>.update` asks for.
     let (folder, _) = opened(root, &submodule)?;
-    let ready = || {
-        let state = branches::read(&folder)?;
-        branches::refusal(&folder, &state)?;
-        branches::check_leaving(&folder, &state.branches.head, commit)?;
-        Ok::<_, String>(state)
-    };
-    if matches!(branches::head(&folder)?, Head::Attached { id, .. } | Head::Detached { id } if id == commit)
-    {
+    if history_head(&folder)?.as_deref() == Some(commit) {
         return Ok(());
     }
-    let state = ready()?;
     if branches::known_commit(&folder, commit).is_ok() {
-        return branches::detach(&folder, &state, commit);
+        return branches::detach(&folder, commit);
     }
     drop(mutation);
     fetch(&folder, commit, context)?;
     let _mutation = lock(context);
-    branches::detach(&folder, &ready()?, commit)
+    branches::detach(&folder, commit)
 }
 
 /// Brings the recorded commit in a submodule: with the branches of its remote, or alone.
@@ -381,15 +366,15 @@ fn download(
     let repository = git_path(root, "modules")?.join(name);
     let known = repository.exists();
     if known {
-        // Its folder was emptied, but its repository stayed: Git takes it back, and moves its HEAD.
-        branches::check_leaving(&repository, &branches::head(&repository)?, commit).map_err(
-            |error| {
-                format!(
-                    "its repository is still in {}: {error}",
-                    repository.display()
-                )
-            },
-        )?;
+        // Its folder was emptied, but its repository stayed: Git takes it back, and moves its HEAD. It reads nothing there
+        // while the folder is missing.
+        let _ = fs::create_dir_all(&folder);
+        branches::check_leaving(&repository, commit).map_err(|error| {
+            format!(
+                "its repository is still in {}: {error}",
+                repository.display()
+            )
+        })?;
     }
     let setting = format!("submodule.{name}.url");
     let registered = git_output(root, &["config", "--local", "--get", &setting])?;
