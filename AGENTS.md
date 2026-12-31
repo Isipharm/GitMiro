@@ -73,6 +73,10 @@ it (protocol in `docs/perf/gm66-benchmark-report.md`).
   `tauri::generate_handler!` (`src-tauri/src/lib.rs`). Treat every IPC argument as untrusted.
 - Spawn Git through `git_command()`, which sets `CREATE_NO_WINDOW` on Windows; a bare `Command::new("git")` opens a
   console window per call and costs hundreds of milliseconds (GM-66).
+- On Windows, each Git process costs about 100 ms, whatever it does (issue #131): ask for several things in one, and start those
+  that do not wait for each other with `log::both()`. `docs/issue-131/measure.mjs` counts them and times the everyday actions.
+- What runs in a tab is in refs (`runs()` in `src/App.tsx`), and shows only when it lasts (`src/running.ts`): test the refs before
+  an action, never what shows, and let it wait for its `turn()`.
 - Run with `execute_asking()` a command that may sign or reach a server, as Git LFS does when Git writes files: GitMiro then
   asks for the password or passphrase that Git needs (`src-tauri/src/credentials.rs`, issue #67).
 - Run every operation on a repository through `in_open_repository()` or `log::operation()`: its error is then a line of the log

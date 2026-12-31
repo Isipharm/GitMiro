@@ -145,9 +145,20 @@ async function ev(code) {
   if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description);
   return result.result.value;
 }
+/** Until Git has done what the page shows already (issue #131): a script then looks at the repository. */
+async function done(commands) { for (const end = Date.now() + 60000; Date.now() < end && ipc.some((call) => !call.end && commands.test(call.name));) await sleep(50); }
+/** The page asks for nothing any more, not even by itself. A `git status` run before may keep the index from GitMiro. */
+async function idle() {
+  for (let still = 0, last = -1; still < 5; await sleep(100)) {
+    still = ipc.length === last && ipc.every((call) => call.end) ? still + 1 : 0;
+    last = ipc.length;
+  }
+}
 // Long: it costs nothing when all goes well, and a busy machine starts Git ten times slower.
 async function wait(expression, timeout = 60000) {
-  for (const end = Date.now() + timeout; Date.now() < end; await sleep(50)) { try { if (await ev(`return !!(${expression})`)) return true; } catch { /* reloading */ } }
+  for (const end = Date.now() + timeout; Date.now() < end; await sleep(50)) {
+    try { if (await ev(`return !!(${expression})`)) { await done(/stage_status_entries$/); return true; } } catch { /* reloading */ }
+  }
   return false;
 }
 const id = (name) => `document.getElementById(${JSON.stringify(name)})`;
@@ -211,7 +222,12 @@ const actions = () => ev("return ['continue','skip','abort'].filter((name)=>{con
 const button = (scope, label) => `[...document.querySelectorAll(${JSON.stringify(`${scope} button`)})].find((b)=>b.textContent.trim().startsWith(${JSON.stringify(label)}))`;
 async function click(expression) { if (!await wait(`${expression}&&!${expression}.disabled`, 40000)) throw Error(`cannot click ${expression}`); await ev(`${expression}.click()`); }
 async function type(name, value) { await ev(`${id(name)}.focus();${id(name)}.select?.()`); await cdp("Input.insertText", { text: value }); }
-const closed = () => wait("!document.querySelector('dialog[open]')");
+/** The dialog has gone, which it does at the click, and what it asked for is done. */
+async function closed() {
+  const gone = await wait("!document.querySelector('dialog[open]')");
+  await done(/^(create_|rename_|set_branch_|interactive_rebase$|commit_action$|(add|update|remove)_remote$)/);
+  return gone;
+}
 async function escape() { await key("Escape", "Escape", 27); await closed(); }
 /** Closes the window as a user does and waits for the process: the WebView writes what it keeps. */
 async function quit() {
@@ -274,5 +290,5 @@ async function openWith(settings, repo) {
   await openRepository(repo);
 }
 
-export { DIALOG, STAGED, UNFOLD, UNSTAGED, UP_TO_DATE, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, choose, chooseOn, click, clickOn, closed, commit, content, create, enabled, env, escape, ev, failure, flat, focusOn, gainFocus, git, gitConfig, gitPath,
-  has, head, id, ipc, keeps, key, last, launch, listed, listing, menu, on, openMenu, openMore, openRepository, openWith, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, whyNot, withRemote, work, write };
+export { DIALOG, STAGED, UNFOLD, UNSTAGED, UP_TO_DATE, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, choose, chooseOn, click, clickOn, closed, commit, content, create, enabled, entry, env, escape, ev, failure, flat, focusOn, gainFocus, git, gitConfig, gitPath,
+  has, head, id, idle, ipc, keeps, key, last, launch, listed, listing, menu, on, openMenu, openMore, openRepository, openWith, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, whyNot, withRemote, work, write };

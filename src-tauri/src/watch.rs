@@ -690,7 +690,7 @@ fn counts_everywhere(names: &[&str]) -> bool {
 }
 
 /// The Git folder of a worktree, and the one that all the worktrees share: the same one, but in a linked worktree.
-fn git_folders(root: &Path) -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn git_folders(root: &Path) -> Result<(PathBuf, PathBuf), String> {
     let paths = operation::Paths::read(root)?;
     let git_dir = paths.get("HEAD").parent().unwrap_or(root).to_owned();
     let common_dir = fs::read(git_dir.join("commondir"))

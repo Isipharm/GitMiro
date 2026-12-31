@@ -746,14 +746,14 @@
   background: var(--accent);
 }
 
-/* What is running shows for as long as it does, unless it is soon over. */
+/* What is running shows for as long as it does, unless it is soon over (running.ts). */
 .activity > .running {
   width: 360px;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 14px 12px;
   padding: 14px 16px;
   font-weight: 600;
-  animation: appear 0.15s 0.3s both;
+  animation: appear 0.15s 1s both;
 }
 
 .activity .running .icon {
@@ -762,8 +762,10 @@
   background: none;
 }
 
+/* A server takes its time: what stops it is there earlier. */
 .activity > .running:has(button) {
   grid-template-columns: auto minmax(0, 1fr) auto;
+  animation-delay: 0.3s;
 }
 
 .activity .running::after {

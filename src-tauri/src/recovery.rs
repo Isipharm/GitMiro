@@ -1654,12 +1654,15 @@ fn attempt(
         }
     }
     let mut ran = None;
-    let kept = hidden::kept(root, |_| {
-        if let Some(text) = &text {
-            write_message(&path, text)?;
-        }
-        ran = Some(run(root, kind, action, hashes, timeout)?);
-        Ok(())
+    let marked = hidden::marked(root);
+    let kept = marked.and_then(|marked| {
+        hidden::kept(root, marked, |_| {
+            if let Some(text) = &text {
+                write_message(&path, text)?;
+            }
+            ran = Some(run(root, kind, action, hashes, timeout)?);
+            Ok(())
+        })
     });
     let Some(run) = ran else {
         return Err(refusal(C::GitNotStarted, kept.err().unwrap_or_default()));

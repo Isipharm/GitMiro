@@ -45,6 +45,33 @@ export function fileKey(pathBytes: number[]) {
   return pathBytes.join("-");
 }
 
+/** A path in the order of Git, which is that of its bytes. */
+const inOrder = ({ path_bytes }: StatusEntry) => String.fromCharCode(...path_bytes);
+
+/** What both lists say of one file: null when it is again what the last commit has. */
+function both(staged: StatusEntry["kind"], unstaged: StatusEntry["kind"]) {
+  if (staged === "added") return unstaged === "removed" ? null : staged;
+  return staged === "removed" ? "modified" : unstaged;
+}
+
+/** `status` with `files` gone to the list `to`, as far as the page can tell: it is shown until Git has done it. What only Git
+ * knows stays in place: a conflict, and a submodule with changes of its own. */
+export function movedTo<T extends Record<StatusGroup, StatusEntry[]>>(status: T, files: StatusEntry[], to: StatusGroup): T {
+  const from = to === "staged" ? "unstaged" : "staged";
+  const going = new Set(files.filter((file) => isPlainChange(file) && !file.changed_inside).map(inOrder));
+  const there = new Map(status[to].map((entry) => [inOrder(entry), entry]));
+  const left = status[from].filter((entry) => {
+    const path = inOrder(entry);
+    if (!going.has(path)) return true;
+    const other = there.get(path);
+    const kind = !other ? entry.kind : to === "staged" ? both(other.kind, entry.kind) : both(entry.kind, other.kind);
+    if (kind) there.set(path, { ...entry, kind });
+    else there.delete(path);
+    return false;
+  });
+  return { ...status, [from]: left, [to]: [...there].sort(([one], [other]) => one < other ? -1 : 1).map(([, entry]) => entry) };
+}
+
 /** After a Ctrl click on the file `key`, which adds or removes it, or a Shift click (`range`), which adds the files from
  * the last one selected to it. `selectable` lists the files that can be selected in `group`, `shown` those that have a
  * row, in order: the others stay selected if they are. */

@@ -159,14 +159,14 @@ try {
   await ev("document.getElementById('commit-message').focus()");
   await ev("[...document.querySelectorAll('.status-action')].find(b=>b.getAttribute('aria-label')==='Stage f.txt').click()");
   await waitFor("[...document.querySelectorAll('.status-action')].some(b=>b.getAttribute('aria-label')==='Unstage f.txt')");
-  await sleep(300);
+  await waitFor("/^Staged/.test(document.querySelector('.activity').innerText)"); // the lists do not wait for Git (issue #131)
   check("a stage (state refresh) keeps the focus on the commit message", await ev("return document.activeElement?.id==='commit-message'"));
   check("status line reports the stage", (await statusLine()) === "Staged f.txt", await statusLine());
   // GM-69: unstaging with the keyboard removes the focused button; the focus stays in the staged list.
   await focusLabel("Unstage f.txt");
   await press("Enter");
   await waitFor("[...document.querySelectorAll('.status-action')].some(b=>b.getAttribute('aria-label')==='Stage f.txt')");
-  await sleep(300);
+  await waitFor("/^Unstaged/.test(document.querySelector('.activity').innerText)");
   check("after a keyboard unstage the focus moves to the next row of the staged list", (await activeLabel()) === "Unstage new.txt", await activeLabel());
 
   // --- merge with an empty index: the banner continues it (GM-111)

@@ -45,7 +45,7 @@ export function RebaseProgress({ progress, shown, onShow }: { progress: Progress
 }
 
 /** The commits of an interactive rebase. Their handle moves them, dragged or with the arrow keys. */
-export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: boolean; onChange: (steps: Step[]) => void }) {
+export function RebaseSteps({ steps, onChange }: { steps: Step[]; onChange: (steps: Step[]) => void }) {
   const [dragged, setDragged] = useState<string | null>(null);
   const blocker = stepsBlocker(steps);
   const change = (id: string, value: Partial<Step>) => onChange(steps.map((step) => step.id === id ? { ...step, ...value } : step));
@@ -84,7 +84,6 @@ export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: bo
               type="button"
               aria-label={`Move “${name}”, ${index + 1} of ${steps.length}`}
               title="Drag it, or press the up and down arrows"
-              disabled={busy}
               onPointerDown={(event) => {
                 if (event.button !== 0) return;
                 event.currentTarget.closest("ol")!.setPointerCapture(event.pointerId);
@@ -98,7 +97,6 @@ export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: bo
               aria-label={`What becomes of “${name}”`}
               data-action={action}
               value={action}
-              disabled={busy}
               onChange={(event) => change(id, { action: event.target.value as StepAction })}
             >
               {Object.entries(STEP_LABELS).map(([value, label]) => (
@@ -110,7 +108,6 @@ export function RebaseSteps({ steps, busy, onChange }: { steps: Step[]; busy: bo
                 aria-label={`New message of “${name}”`}
                 rows={2}
                 value={newMessage ?? message}
-                disabled={busy}
                 onChange={(event) => change(id, { newMessage: event.target.value })}
               />
               : <span className={action === "drop" ? "rebase-dropped" : undefined} title={message}>{name}</span>}

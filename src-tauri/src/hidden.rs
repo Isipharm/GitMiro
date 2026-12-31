@@ -11,16 +11,16 @@ use std::{
 /// The marked files that have local changes: where each one is, and its copy.
 pub(crate) type Hidden = BTreeMap<Vec<u8>, (PathBuf, PathBuf)>;
 
-/// Runs `work`, then puts back the marked files whose local changes were overwritten.
+/// Runs `work`, then puts back those of the `marked` files whose local changes were overwritten.
 pub(crate) fn kept<T>(
     root: &Path,
+    marked: BTreeSet<Vec<u8>>,
     work: impl FnOnce(&Hidden) -> Result<T, String>,
 ) -> Result<T, String> {
-    let index = Paths::read(root)?.get("index").to_owned();
-    let marked = marked(root, &index)?;
     if marked.is_empty() {
         return work(&Hidden::new());
     }
+    let index = Paths::read(root)?.get("index").to_owned();
     // In the folder of the repository: these files often hold private settings.
     let folder = index.with_file_name(format!("gitmiro-{}", uuid::Uuid::new_v4()));
     let hidden = copy_changed(root, &index, &marked, &folder).map_err(|error| {
@@ -33,8 +33,12 @@ pub(crate) fn kept<T>(
     result
 }
 
-/// The marked files of this index.
-fn marked(root: &Path, index: &Path) -> Result<BTreeSet<Vec<u8>>, String> {
+/// The marked files of the repository.
+pub(crate) fn marked(root: &Path) -> Result<BTreeSet<Vec<u8>>, String> {
+    marked_in(root, Paths::read(root)?.get("index"))
+}
+
+fn marked_in(root: &Path, index: &Path) -> Result<BTreeSet<Vec<u8>>, String> {
     let mut command = git_in(root, &["ls-files", "-v", "-z"]);
     command.env("GIT_INDEX_FILE", index);
     let options = Collect {
@@ -66,7 +70,7 @@ fn copy_changed(
     let mut refresh = git_in(root, &args);
     refresh.env("GIT_INDEX_FILE", &copy);
     execute_ok(refresh, slow()).map_err(io::Error::other)?;
-    let same = marked(root, &copy).map_err(io::Error::other)?;
+    let same = marked_in(root, &copy).map_err(io::Error::other)?;
 
     let mut hidden = Hidden::new();
     for path in files.difference(&same) {
@@ -109,7 +113,7 @@ fn put_back(hidden: &Hidden) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::kept;
+    use super::{kept, marked};
     use crate::{discard::tests::files, regression_tests::TempRepo};
     use std::fs;
 
@@ -125,7 +129,7 @@ mod tests {
         repo.write("folder/mine.txt", "mine\n");
 
         // The file that was not changed is updated.
-        let reset = kept(&repo.path, |hidden| {
+        let reset = kept(&repo.path, marked(&repo.path).unwrap(), |hidden| {
             assert!(hidden.keys().eq([b"folder/mine.txt"]));
             repo.git(&["reset", "--quiet", "--hard", "HEAD~"]);
             assert_eq!(files(&repo)["folder/mine.txt"], "one\n");
@@ -143,7 +147,7 @@ mod tests {
 
         // When it cannot come back, the error says where to find it.
         let folder = repo.path.join("folder");
-        let error = kept(&repo.path, |_| {
+        let error = kept(&repo.path, marked(&repo.path).unwrap(), |_| {
             fs::remove_dir_all(&folder).unwrap();
             fs::write(&folder, "").unwrap();
             Ok(())

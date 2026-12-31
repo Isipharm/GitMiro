@@ -1,12 +1,12 @@
 // Issue #69, Windows E2E: list, initialize, update, synchronize, open, add and delete submodules, and clone a repository with
 // them, on a real Tauri executable and real Git repositories served over HTTP (harness of GM-112).
 // Usage: node docs/issue-69/e2e-submodules.mjs <exe> <out-dir> [states|inside|change|clone|private|many]
-import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGitServer } from "../gm112/git-server.mjs";
-import { DIALOG, STAGED, UNSTAGED, alerted, banner, box, button, cdp, check, chooseOn, clickOn as click, closed, commit, content, create, env, escape, ev, flat, focusOn, gainFocus, git, has, head, ipc, key, listed, listing, main, menu, openMenu, openRepository, run, said, shot, sleep, state, subjects, text, type, wait, whyNot, work, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, alerted, banner, box, button, cdp, check, chooseOn, clickOn as click, closed, commit, content, create, env, escape, ev, flat, focusOn, gainFocus, git, has, head, idle, ipc, key, listed, listing, main, menu, openMenu, openRepository, run, said, shot, sleep, state, subjects, text, type, wait, whyNot, work, write } from "../gm112/harness.mjs";
 
 const SIDE = "#submodules", PANEL = `${SIDE} .fetch-panel`;
 const short = (id) => id.slice(0, 7);
@@ -67,6 +67,7 @@ async function statesGroup() {
   const fixture = traced(), started = () => traced() - fixture;
   await openRepository(plain); await wait(`/No submodule/.test(document.querySelector('${SIDE}')?.innerText)`);
   check("a repository without submodules says so, and starts no Git for them", flat(await text(SIDE)) === "SUBMODULES 0 Add submodule… No submodule." && started() === 0, `${flat(await text(SIDE))} / ${started()}`);
+  await idle(); // the other one is not read any more
   const from = ipc.length, reads = () => ipc.slice(from).filter(({ name, end }) => name === "list_submodules" && end !== null).length;
   await openRepository(repo);
   check("each submodule is listed with its state", await lists(`${LIB} not initialized,tool not initialized`), await items());
@@ -90,6 +91,7 @@ async function statesGroup() {
   await act("tool", "Initialize"); await said("Submodule tool initialized");
   const recorded = head(inside), mine = commit(inside, "Mine", { "mine.txt": "mine\n" }); write(inside, "new.txt", "new\n");
   await gainFocus();
+  await wait(`/It has changes of its own/.test(${item("tool")}?.title)`, 20000);
   check("another commit and changes inside are told", await lists(`${LIB},tool other commit`) && /It is not at the recorded commit.*It has changes of its own/.test(await details("tool")) && await listed(UNSTAGED) === "Modified tool", `${await items()} / ${await details("tool")}`);
   await click(name("View diff for tool"));
   check("the diff says it in words, and opens the submodule", await wait(`/The submodule goes from commit ${short(recorded)} to ${short(mine)}\\. It also has changes of its own, which are not recorded here\\./.test(document.querySelector('.file-diff-view').innerText)`) && await ev(`return !!${button(".file-diff-view", "Open submodule")}`), flat(await text(".file-diff-view")));
@@ -197,7 +199,7 @@ async function changeGroup() {
   write(folder, "tool.txt", "stashed\n"); git(folder, "stash", "push", "-q"); commit(folder, "Mine", { "mine.txt": "mine\n" }); write(folder, "new é.txt", "new\n"); await gainFocus();
   const before = state(repo);
   await act("tool", "Delete");
-  check("while what it loses is read, nothing else starts", await ev("return document.getElementById('submodule-add').disabled"));
+  check("while what it loses is read, nothing else starts", await ev("const add=document.getElementById('submodule-add');add.click();return add.disabled"));
   await wait(`document.querySelector('${DIALOG} .discard-files')`);
   const lost = flat(await text(DIALOG));
   check("what is nowhere else is named, and has to be confirmed", lost.includes("Lost for good: 1 changed or new file, 1 commit that no remote branch has, 1 stash. tool/new é.txt Type tool to delete it anyway.") && await ev(`return document.querySelector('${DIALOG} footer [type=submit]').disabled`), lost);
@@ -243,6 +245,13 @@ async function cloneGroup() {
   check("the choice is not remembered", await start("bare", false));
   await opened("bare"); await lists(`broken not initialized,${LIB} not initialized,tool not initialized`); await sleep(1000);
   check("without the box, nothing is downloaded", modules(join(work, "bare")) === "" && !await has(PANEL) && !await has(`${SIDE} [role=alert]`), modules(join(work, "bare")));
+
+  // Something runs when they are listed.
+  await ev("window.real=window.fetch;window.fetch=async(url,options)=>{if(/list_submodules$/.test(String(url)))await new Promise((resolve)=>setTimeout(resolve,2000));return window.real(url,options)}");
+  await start("busy"); await opened("busy"); writeFileSync(join(work, "busy/.git/hooks/post-checkout"), "#!/bin/sh\nsleep 3\n");
+  await chooseOn("document.querySelector('.commit-list .commit-subject')", "Checkout commit");
+  check("what runs when they are listed goes first, then they are downloaded", await said("2 of 3 submodules initialized") && content(join(work, "busy"), "tool/tool.txt") === "two\n" && run(join(work, "busy"), ["symbolic-ref", "-q", "HEAD"]).status === 1, `${await text(".activity")} / ${await items()}`);
+  await ev("window.fetch=window.real");
 
   // The address of the first one never answers: the clone can be used without waiting for it.
   let requests = 0;

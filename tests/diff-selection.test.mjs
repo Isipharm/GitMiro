@@ -5,6 +5,7 @@ import {
   hunkRange,
   keepsShownDiff,
   lineKey,
+  movedTo,
   numberLines,
   selectFile,
   selectedKeys,
@@ -84,6 +85,30 @@ test("after an action the diff stays on its group while it lists the file, else 
   assert.equal(diffGroupAfterChange(stagedOnly, [97], "unstaged"), "staged");
   assert.equal(diffGroupAfterChange(stagedOnly, [99], "unstaged"), null);
   assert.equal(diffGroupAfterChange(stagedOnly, [97, 0], "staged"), null); // byte identity, not prefix
+});
+
+test("files that are staged or unstaged change lists before Git has done it, as it will say then", () => {
+  const entry = (path, kind = "modified", more = {}) =>
+    ({ path, path_bytes: [...Buffer.from(path)], kind, submodule: false, other_commit: false, changed_inside: false, ...more });
+  const lists = ({ staged, unstaged }) => [staged, unstaged].map((list) => list.map(({ path, kind }) => `${path} ${kind}`));
+  const status = {
+    staged: [entry("back", "removed"), entry("both"), entry("gone", "added"), entry("new", "added")],
+    unstaged: [entry("B"), entry("a/z"), entry("back", "added"), entry("both", "removed"), entry("conflict", "conflicting"), entry("gone", "removed"),
+      entry("nested/", "added"), entry("new"), entry("sub", "modified", { submodule: true, other_commit: true, changed_inside: true }), entry("é", "added")],
+    seen: 7,
+  };
+  const staged = movedTo(status, status.unstaged, "staged");
+  // Both lists had them: one entry is left, or none for a new file that is deleted. The order is that of the bytes, as Git has it.
+  assert.deepEqual(lists(staged), [
+    ["B modified", "a/z modified", "back modified", "both removed", "new added", "é added"],
+    ["conflict conflicting", "nested/ added", "sub modified"], // only Git knows what is left of those
+  ]);
+  assert.equal(staged.seen, 7);
+  assert.deepEqual(lists(movedTo(status, [status.staged[1], status.staged[3]], "unstaged")), [
+    ["back removed", "gone added"],
+    ["B modified", "a/z modified", "back added", "both removed", "conflict conflicting", "gone removed", "nested/ added", "new added", "sub modified", "é added"],
+  ]);
+  assert.deepEqual(lists(movedTo(status, [entry("elsewhere")], "staged")), lists(status));
 });
 
 test("unstaging every line of a staged new file is recognised, so the page can point to the whole-file Unstage", () => {

@@ -135,7 +135,7 @@ async function networkGroup() {
   check("Cancel stops it, and it is no error", await said("Could not fetch 'origin': Cancelled") && !await has("#network-cancel") && await alerted() === "" && at(repo, "origin/main") === start, `${await text(".activity")} / ${await alerted()}`);
 
   await click(tool("Pull")); await asked(2);
-  check("a pull keeps the files as they are meanwhile", await wait("document.querySelector('#network-cancel')") && await ev("return document.querySelector('.commit-composer .button').disabled"));
+  check("a pull keeps the files as they are meanwhile", await wait("document.querySelector('#network-cancel')&&document.querySelector('.commit-composer .button').disabled"));
   await click("document.querySelector('#network-cancel')");
   check("it is cancelled in the same way", await said("Not pulled: Cancelled") && last(repo) === "Meanwhile < Base" && await alerted() === "", `${await text(".activity")} / ${await alerted()}`);
   await click(tool("Push")); await asked(3); await wait("document.querySelector('#network-cancel')"); await click("document.querySelector('#network-cancel')");

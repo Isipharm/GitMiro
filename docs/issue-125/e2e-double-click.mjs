@@ -101,19 +101,24 @@ async function selection() {
   await click("document.getElementById('diff-back')"); await wait(chip("v1"));
   const at = await ev(`const r=${chip("v1")}.getBoundingClientRect();return {x:r.left+12,y:r.top+r.height/2}`);
   const mouse = (type, more) => cdp("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1, ...more });
-  const look = (part, value) => `getComputedStyle(${chip("v1")},'::${part}').${value}`;
-  const waves = `return ${chip("v1")}.getAnimations({subtree:true}).filter(({effect,transitionProperty})=>effect.pseudoElement==='::before'&&transitionProperty==='scale').length`;
-  check("a name is not lit without the mouse", await ev(`return ${look("after", "opacity")}`) === "0");
+  const light = `getComputedStyle(${chip("v1")},'::after').opacity`;
+  check("a name is not lit without the mouse", await ev(`return ${light}`) === "0");
   await mouse("mouseMoved", { button: "none" });
-  check("it lights up under it", await wait(`${look("after", "opacity")}==='1'`));
-  await mouse("mousePressed");
-  check("a click starts a wave where the mouse is", await ev(`return ${look("before", "opacity")}`) === "0.2" && Math.abs(parseFloat(await ev(`return ${look("before", "left")}`)) - 12) < 1.5, await ev(`return ${look("before", "left")}`));
-  await mouse("mouseReleased");
-  check("it goes through the name once released", await ev(waves) === 1);
-  check("then nothing is left of it", await wait(`${look("before", "opacity")}==='0'`));
+  check("it lights up under it", await wait(`${light}==='1'`));
+  /** The wave of a press on it: how far it is, frame after frame, and where it starts. */
+  const wave = (element) => ev(`const e=${element},r=e.getBoundingClientRect(),place=e.matches('.commit-target-button')?e.closest('li'):e,far=[];
+    e.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,clientX:r.left+12,clientY:r.top+4}));let from='';
+    for(let i=0;i<60&&place.getAnimations().some((animation)=>!('transitionProperty' in animation));i++){const {backgroundImage}=getComputedStyle(place);far.push(parseFloat(getComputedStyle(place).getPropertyValue('--wave')));from=backgroundImage.match(/circle at ([\\d.]+)px/)?.[1]??from;await new Promise(requestAnimationFrame)}
+    return {far,from:parseFloat(from),left:getComputedStyle(place).backgroundImage}`);
+  const goes = ({ far, left }) => far.length > 3 && far.every((now, at) => !at || now >= far[at - 1]) && far.at(-1) > 90 && !left.includes("radial");
+  const pressed = await wave(chip("v1"));
+  check("a wave goes through what is pressed, from the mouse", goes(pressed) && Math.abs(pressed.from - 12) < 1.5, JSON.stringify(pressed));
+  check("through a button too", goes(await wave("document.querySelector('.tool button:not(:disabled)')??document.getElementById('open-settings')")));
+  const other = `[...document.querySelectorAll('.commit-list li:not([aria-current]) .commit-subject')][0]`;
+  check("and through the row of a commit", goes(await wave(other)));
+  check("not through what is disabled", (await wave("document.getElementById('commit-button')")).far.length === 0);
   await cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-  await mouse("mousePressed"); await mouse("mouseReleased");
-  check("no wave when the system asks for less motion", await ev(waves) === 0 && await ev(`return ${look("before", "content")}`) === "none");
+  check("nor when the system asks for less motion", (await wave(chip("v1"))).far.length === 0);
   await cdp("Emulation.setEmulatedMedia", { features: [] });
   check("no error", !/could not|error/i.test(await alerted()), await alerted());
 }
