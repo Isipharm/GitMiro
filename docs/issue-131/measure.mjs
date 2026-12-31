@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { STAGED, UNSTAGED, branch, button, cdp, click, clickOn, entry, env, escape, ev, git, ipc, main, sleep, text, type, wait, work, write } from "../gm112/harness.mjs";
+import { STAGED, UNSTAGED, branch, button, cdp, click, clickOn, entry, env, escape, ev, git, idle, main, sleep, text, type, wait, work, write } from "../gm112/harness.mjs";
 
 const RUNS = Number(process.env.RUNS ?? 5);
 const COMMITS = 3000, BRANCHES = 40;
@@ -44,13 +44,6 @@ const timed = (target, done) => ev(`
     if(shown!==null&&free())return resolve([shown,now]);
     if(now>60000)return reject(Error("no result"));
     requestAnimationFrame(look)};look()})`);
-/** Nothing is asked to Rust any more, not even by the page itself. */
-async function quiet() {
-  for (let still = 0, last = -1; still < 5; await sleep(100)) {
-    still = ipc.length === last && ipc.every((call) => call.end) ? still + 1 : 0;
-    last = ipc.length;
-  }
-}
 
 const trace = join(work, "trace");
 // Which slows each of them. Not GIT_TRACE2_EVENT, which GitMiro sets for some.
@@ -73,11 +66,11 @@ const rows = [];
 async function measure(name, counting, step) {
   for (let run = 0; run < (counting ? 1 : RUNS); run++) {
     const [target, done, justBefore] = await step(run);
-    await quiet();
+    await idle();
     const before = counting && started().length;
     justBefore?.();
     const [shown, free] = await timed(target, done);
-    await quiet();
+    await idle();
     if (counting) {
       const all = started().slice(before), own = all.filter(({ app }) => app);
       rows.push({ name, own: own.length, inside: all.length - own.length, words: own.map(({ words }) => words).join(" ") });

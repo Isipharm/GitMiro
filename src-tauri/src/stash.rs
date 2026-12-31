@@ -361,28 +361,23 @@ fn in_the_way(
         return Ok(Default::default()); // not made by `git stash`, which refuses it
     };
     let paths = |args: &[&str]| compare(root, args).map(BTreeSet::from_iter);
+    let removed = || paths(&["--diff-filter=D", base, index]);
+    let tracked = || paths(&["--diff-filter=D", "HEAD", index]);
+    let untracked = || paths(&["--diff-filter=A", "HEAD", &stash.id]);
+    let written = || compare(root, &[base, &stash.id]);
+    let new_files = || match new.first() {
+        Some(commit) => names(root, &["ls-tree", "-r", "-z", "--name-only", commit]),
+        None => Ok(Vec::new()),
+    };
     // At the same time, for the reason given in `read_history`.
     let (((removed, tracked), (untracked, written)), new_files) = log::both(
         || {
             log::both(
-                || {
-                    log::both(
-                        || paths(&["--diff-filter=D", base, index]),
-                        || paths(&["--diff-filter=D", "HEAD", index]),
-                    )
-                },
-                || {
-                    log::both(
-                        || paths(&["--diff-filter=A", "HEAD", &stash.id]),
-                        || compare(root, &[base, &stash.id]),
-                    )
-                },
+                || log::both(removed, tracked),
+                || log::both(untracked, written),
             )
         },
-        || match new.first() {
-            Some(commit) => names(root, &["ls-tree", "-r", "-z", "--name-only", commit]),
-            None => Ok(Vec::new()),
-        },
+        new_files,
     );
     let (mut expected, tracked): (BTreeSet<_>, BTreeSet<_>) = (removed?, tracked?);
     let (untracked, mut lost): (BTreeSet<_>, _) = (untracked?, written?);

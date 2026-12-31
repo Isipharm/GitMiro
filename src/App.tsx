@@ -293,12 +293,12 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
   tabs: TabHost;
 }) {
   const { settings, follow } = useWindowSettings();
-  // One thing runs at a time (issue #131). `stagingRef`: the files staged or unstaged, which the lists show already and Git does one
-  // after the other, up to `last`; `diff`: the open file is one of them.
+  // One thing runs at a time (issue #131). `stagingRef`: the `files` staged or unstaged, which the lists show already and Git does one
+  // click after the other, up to `last`.
   const openingRef = useRef(false);
   const changingStatusRef = useRef(false);
   const committingRef = useRef(false);
-  const stagingRef = useRef<{ last: Promise<unknown>; diff: boolean; failure: string | null } | null>(null);
+  const stagingRef = useRef<{ last: Promise<unknown>; files: Set<string>; failure: string | null } | null>(null);
   const runs = () => openingRef.current || changingStatusRef.current || committingRef.current || !!stagingRef.current;
   const { shows, ends, began, ended, showNow } = useRunning(runs, shown);
   const opening = shows && openingRef.current;
@@ -1782,7 +1782,8 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     setConflictError(null);
     setDiffLoading(true);
     try {
-      await stagingRef.current?.last; // Git may not have it in this list yet
+      const queue = stagingRef.current;
+      if (queue?.files.has(fileKey(entry.path_bytes))) await queue.last; // Git may not have it in this list yet
       const diff = await readDiff("get_file_diff", {
         path: targetPath,
         pathBytes: entry.path_bytes,
@@ -2049,17 +2050,18 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     if (!repository) return;
     if (changingStatusRef.current || committingRef.current) return showNow();
     const { path } = repository;
-    const queue = stagingRef.current ??= { last: Promise.resolve(), diff: false, failure: null };
+    const queue = stagingRef.current ??= { last: Promise.resolve(), files: new Set(), failure: null };
+    const isOpen = (keys: Set<string>) => !!selectedDiffRef.current && keys.has(fileKey(selectedDiffRef.current.pathBytes));
+    const files = new Set(entries.map(({ path_bytes }) => fileKey(path_bytes)));
+    files.forEach((key) => queue.files.add(key));
     statusRefreshRef.current++; // a status read begun before would show what was there
     setStatusError(null);
     setActivity(running);
     focusTargetRef.current = focusTarget;
     setRepository((current) => current?.path === path ? { ...current, status: movedTo(current.status, entries, next) } : current);
-    const open = selectedDiffRef.current;
-    if (open && entries.some(({ path_bytes }) => samePathBytes(path_bytes, open.pathBytes))) {
-      queue.diff = true;
+    if (isOpen(files)) {
       diffRequestRef.current++; // one still being read is that of the list it leaves
-      selectedDiffRef.current = { ...open, group: next };
+      selectedDiffRef.current = { ...selectedDiffRef.current!, group: next };
       setSelectedDiff(selectedDiffRef.current);
     }
     const mine = queue.last.then(() => invoke<RepositoryStatus>(command, { path, ...args })).catch((error) => {
@@ -2071,7 +2073,7 @@ const RepositoryTab = memo(function RepositoryTab({ id, start, shown, statusLine
     if (status && queue.last === mine) {
       setRepository((current) => current?.path === path ? { ...current, status } : current);
       setActivity(done);
-      if (queue.diff) await refreshOpenDiff(status);
+      if (isOpen(queue.files)) await refreshOpenDiff(status);
     }
     if (queue.last !== mine) return; // another one follows
     stagingRef.current = null;

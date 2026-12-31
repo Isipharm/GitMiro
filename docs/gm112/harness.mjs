@@ -147,6 +147,13 @@ async function ev(code) {
 }
 /** Until Git has done what the page shows already (issue #131): a script then looks at the repository. */
 async function done(commands) { for (const end = Date.now() + 60000; Date.now() < end && ipc.some((call) => !call.end && commands.test(call.name));) await sleep(50); }
+/** The page asks for nothing any more, not even by itself. A `git status` run before may keep the index from GitMiro. */
+async function idle() {
+  for (let still = 0, last = -1; still < 5; await sleep(100)) {
+    still = ipc.length === last && ipc.every((call) => call.end) ? still + 1 : 0;
+    last = ipc.length;
+  }
+}
 // Long: it costs nothing when all goes well, and a busy machine starts Git ten times slower.
 async function wait(expression, timeout = 60000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(50)) {
@@ -284,4 +291,4 @@ async function openWith(settings, repo) {
 }
 
 export { DIALOG, STAGED, UNFOLD, UNSTAGED, UP_TO_DATE, act, actions, alerted, app, askBranch, banner, box, branch, button, cdp, changed, check, choose, chooseOn, click, clickOn, closed, commit, content, create, enabled, entry, env, escape, ev, failure, flat, focusOn, gainFocus, git, gitConfig, gitPath,
-  has, head, id, ipc, keeps, key, last, launch, listed, listing, menu, on, openMenu, openMore, openRepository, openWith, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, whyNot, withRemote, work, write };
+  has, head, id, idle, ipc, keeps, key, last, launch, listed, listing, menu, on, openMenu, openMore, openRepository, openWith, press, quit, refocus, refusal, result, run, said, shot, sleep, snapshot, state, subjects, target, text, theme, type, wait, webviewData, whyNot, withRemote, work, write };

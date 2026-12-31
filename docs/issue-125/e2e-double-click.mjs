@@ -20,8 +20,6 @@ const chosen = (list, path) => wait(`${file(list, path)}?.getAttribute('aria-pre
 const chip = (name) => `[...document.querySelectorAll('.commit-list [data-reference]')].find((e)=>e.querySelector('.ref-name').textContent===${JSON.stringify(name)})`;
 const row = (subject) => `[...document.querySelectorAll('.commit-list .commit-subject')].find((e)=>e.textContent===${JSON.stringify(subject)})`;
 const pressed = (expression) => ev(`return ${expression}.getAttribute('aria-pressed')`);
-/** The lists show it before Git has done it (issue #131). */
-const done = async (repo, expected) => { for (let i = 0; i < 50 && state(repo) !== expected; i++) await sleep(100); return state(repo) === expected; };
 /** Nothing asks, nor has moved. */
 const quiet = async (repo, name) => { await sleep(500); return !await has(DIALOG) && git(repo, "branch", "--show-current") === name; };
 
@@ -30,10 +28,10 @@ async function files() {
   write(repo, "a.txt", "2\n"); write(repo, "b.txt", "2\n");
   await openRepository(repo);
   await doubleClick(file(UNSTAGED, "a.txt"));
-  check("a double click stages the file", await wait(`${listing(STAGED)}==='Modified a.txt'`) && await done(repo, "M  a.txt, M b.txt"), state(repo));
+  check("a double click stages the file", await wait(`${listing(STAGED)}==='Modified a.txt'`) && state(repo) === "M  a.txt, M b.txt", state(repo));
   check("its diff follows it", await chosen(STAGED, "a.txt"));
   await doubleClick(file(STAGED, "a.txt"));
-  check("another one there unstages it", await wait(`${listing(STAGED)}===''`) && await done(repo, " M a.txt, M b.txt"), state(repo));
+  check("another one there unstages it", await wait(`${listing(STAGED)}===''`) && state(repo) === " M a.txt, M b.txt", state(repo));
   check("its diff follows it back", await chosen(UNSTAGED, "a.txt"));
   await doubleClick(file(UNSTAGED, "b.txt"), CTRL); await sleep(500);
   check("with Ctrl, which chooses several files, nothing moves", state(repo) === " M a.txt, M b.txt" && await listed(STAGED) === "", state(repo));
