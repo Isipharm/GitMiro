@@ -5,12 +5,14 @@ use crate::{
     branches::Head,
     change_index,
     discard::{delete as delete_file, standing},
-    execute, execute_ok, git_in, hidden,
+    execute, execute_ok, git_in, hidden, log,
     operation::{self, Operation},
     stderr_text, whole_status,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs, path::Path};
+
+pub(crate) const REF: &str = "refs/stash";
 
 /// An entry of the stash, named by its commit: `stash@{n}` changes with each stash made or deleted.
 #[derive(Clone, Deserialize, Serialize)]
@@ -69,11 +71,21 @@ pub(crate) fn change(root: &Path, action: &Action) -> Result<(), String> {
     }
 }
 
-/// The whole stash, the last entry first.
+/// The whole stash, the last entry first. As `git stash list` does it, which starts this command.
 pub(crate) fn list(root: &Path) -> Result<Vec<Stash>, String> {
+    let format = "--format=%H%x00%P%x00%gs%x00%cI";
     let list = names(
         root,
-        &["stash", "list", "-z", "--format=%H%x00%P%x00%gs%x00%cI"],
+        &[
+            "log",
+            "--walk-reflogs",
+            "--first-parent",
+            "-z",
+            format,
+            "--ignore-missing",
+            REF,
+            "--",
+        ],
     )?;
     let text = |field: &[u8]| String::from_utf8_lossy(field).into_owned();
     Ok(list
@@ -136,7 +148,12 @@ pub(crate) fn idle(status: &RepositoryStatus) -> Result<(), String> {
 }
 
 fn push(root: &Path, message: &str) -> Result<(), String> {
-    let status = whole_status(root)?;
+    // At the same time, for the reason given in `read_history`.
+    let ((status, retyped), (marked, intended)) = log::both(
+        || log::both(|| whole_status(root), || retyped(root)),
+        || log::both(|| hidden::marked(root), || intended(root)),
+    );
+    let status = status?;
     idle(&status)?;
     // Git leaves submodules and nested repositories in place, and says it is done.
     if [&status.staged, &status.unstaged]
@@ -146,14 +163,15 @@ fn push(root: &Path, message: &str) -> Result<(), String> {
     {
         return Err("There is nothing to stash".to_owned());
     }
-    nothing_replaced(root, &status)?;
+    nothing_replaced(root, &status, retyped?)?;
+    let intended = intended?;
 
     let message = format!("--message={message}");
     let mut args = vec!["stash", "push", "--quiet", "--include-untracked"];
     if message != "--message=" {
         args.push(&message);
     }
-    hidden::kept(root, |hidden| {
+    hidden::kept(root, marked?, |hidden| {
         // Git would stop halfway.
         let mut staged = status.staged.iter();
         if let Some(entry) = staged.find(|entry| hidden.contains_key(&entry.path_bytes)) {
@@ -163,24 +181,38 @@ fn push(root: &Path, message: &str) -> Result<(), String> {
                 entry.path
             ));
         }
-        unmark(root)?;
+        change_index(root, &UNMARK, &intended)?;
         execute_ok(git_in(root, &args), slow()).map(drop)
     })
 }
 
 /// Git cannot stash a file marked with `git add --intent-to-add`. Without its mark, it is a new file like the others.
 pub(crate) fn unmark(root: &Path) -> Result<(), String> {
-    let marked = names(
-        root,
-        &["diff-files", "-z", "--name-only", "--diff-filter=A"],
-    )?;
-    change_index(root, &["reset", "--quiet"], &marked)
+    change_index(root, &UNMARK, &intended(root)?)
+}
+
+const UNMARK: [&str; 2] = ["reset", "--quiet"];
+
+/// The files marked with `git add --intent-to-add`.
+fn intended(root: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let args = ["diff-files", "-z", "--name-only", "--diff-filter=A"];
+    names(root, &args)
+}
+
+/// The files whose type is no longer the one of the last commit, for `nothing_replaced`.
+pub(crate) fn retyped(root: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let args = ["diff-index", "-z", "--name-only", "--diff-filter=T", "HEAD"];
+    names(root, &args)
 }
 
 /// Refuses to stash when the place of a file is taken by something else. Git deletes what is there to put the file back, a
 /// nested repository or ignored files too; and a new file, once stashed, cannot be written over the one it replaces. What
 /// is staged comes back.
-pub(crate) fn nothing_replaced(root: &Path, status: &RepositoryStatus) -> Result<(), String> {
+pub(crate) fn nothing_replaced(
+    root: &Path,
+    status: &RepositoryStatus,
+    mut retyped: Vec<Vec<u8>>,
+) -> Result<(), String> {
     let mut kept: BTreeSet<_> = status
         .staged
         .iter()
@@ -193,10 +225,6 @@ pub(crate) fn nothing_replaced(root: &Path, status: &RepositoryStatus) -> Result
         }
     }
     // A repository that takes the place of a file is a change of type.
-    let mut retyped = names(
-        root,
-        &["diff-index", "-z", "--name-only", "--diff-filter=T", "HEAD"],
-    )?;
     retyped.retain(|path| {
         standing(root, path).is_ok_and(|item| {
             item.is_some_and(|item| item.symlink_metadata().is_ok_and(|kind| kind.is_dir()))
@@ -227,14 +255,11 @@ pub(crate) fn slow<'a>() -> Collect<'a> {
 
 /// Puts the changes back, and leaves the stash in the list; whether there was no conflict.
 fn apply(root: &Path, id: &str) -> Result<bool, String> {
-    let (_, stash) = find(root, id)?;
-    let status = whole_status(root)?;
+    let (found, status) = log::both(|| find(root, id), || whole_status(root));
+    let ((_, stash), status) = (found?, status?);
     idle(&status)?;
-    let mut new_files = match stash.parents.get(2) {
-        Some(commit) => names(root, &["ls-tree", "-r", "-z", "--name-only", commit])?,
-        None => Vec::new(),
-    };
-    nothing_lost("stash", &in_the_way(root, &stash, &new_files, &status)?)?;
+    let (lost, mut new_files) = in_the_way(root, &stash, &status)?;
+    nothing_lost("stash", &lost)?;
     new_files.retain(|path| matches!(standing(root, path), Ok(None)));
     let mut error = String::new();
     // What was staged is staged again, unless its staging conflicts (Git then does nothing) or other files are staged
@@ -322,18 +347,46 @@ fn staged_apart(root: &Path, stash: &Stash) -> Result<Option<String>, String> {
     Ok(found.map(|path| String::from_utf8_lossy(path).into_owned()))
 }
 
-/// What stands where the stash would write. Git overwrites an ignored file without a word; for anything else it stops, but
-/// halfway: the new files of the stash are written even when its other changes are refused, and the other way round.
+type Files = Vec<Vec<u8>>;
+
+/// What stands where the stash would write, and the new files that it holds. Git overwrites an ignored file without a word; for
+/// anything else it stops, but halfway: the new files of the stash are written even when its other changes are refused, and the
+/// other way round.
 fn in_the_way(
     root: &Path,
     stash: &Stash,
-    new_files: &[Vec<u8>],
     status: &RepositoryStatus,
-) -> Result<Vec<Vec<u8>>, String> {
-    let [base, index, ..] = stash.parents.as_slice() else {
-        return Ok(Vec::new()); // not made by `git stash`, which refuses it
+) -> Result<(Files, Files), String> {
+    let [base, index, new @ ..] = stash.parents.as_slice() else {
+        return Ok(Default::default()); // not made by `git stash`, which refuses it
     };
     let paths = |args: &[&str]| compare(root, args).map(BTreeSet::from_iter);
+    // At the same time, for the reason given in `read_history`.
+    let (((removed, tracked), (untracked, written)), new_files) = log::both(
+        || {
+            log::both(
+                || {
+                    log::both(
+                        || paths(&["--diff-filter=D", base, index]),
+                        || paths(&["--diff-filter=D", "HEAD", index]),
+                    )
+                },
+                || {
+                    log::both(
+                        || paths(&["--diff-filter=A", "HEAD", &stash.id]),
+                        || compare(root, &[base, &stash.id]),
+                    )
+                },
+            )
+        },
+        || match new.first() {
+            Some(commit) => names(root, &["ls-tree", "-r", "-z", "--name-only", commit]),
+            None => Ok(Vec::new()),
+        },
+    );
+    let (mut expected, tracked): (BTreeSet<_>, BTreeSet<_>) = (removed?, tracked?);
+    let (untracked, mut lost): (BTreeSet<_>, _) = (untracked?, written?);
+    let new_files = new_files?;
     // The changes in the folder of a submodule stay there: neither side of a stash touches it.
     let changed: BTreeSet<_> = [&status.staged, &status.unstaged]
         .into_iter()
@@ -343,20 +396,16 @@ fn in_the_way(
         .collect();
     // A file that the stash removes, and that is still the one of the last commit, makes room for what it adds. By its
     // index: on Windows and macOS, Git keeps both `f` and `F` in the other tree when `f` is renamed.
-    let mut expected: BTreeSet<_> = paths(&["--diff-filter=D", base, index])?;
-    let tracked: BTreeSet<_> = paths(&["--diff-filter=D", "HEAD", index])?;
     expected.retain(|path| tracked.contains(path) && !changed.contains(path));
-    for path in new_files {
+    for path in &new_files {
         expected.remove(path);
     }
-    let untracked: BTreeSet<_> = paths(&["--diff-filter=A", "HEAD", &stash.id])?;
-    let mut lost = compare(root, &[base, &stash.id])?;
     lost.retain(|path| {
         changed.contains(path) || (untracked.contains(path) && taken(root, path, &expected))
     });
-    let new_files = new_files.iter().cloned();
-    lost.extend(new_files.filter(|path| taken(root, path, &expected)));
-    Ok(lost)
+    let taken = new_files.iter().filter(|path| taken(root, path, &expected));
+    lost.extend(taken.cloned());
+    Ok((lost, new_files))
 }
 
 /// Whether something stands at that path, besides the files expected there: the same one with its name in another case,

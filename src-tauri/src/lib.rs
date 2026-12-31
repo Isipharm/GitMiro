@@ -2,13 +2,13 @@ use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -69,9 +69,30 @@ const GIT_COMMIT_TIMEOUT: Duration = Duration::from_secs(600);
 /// it. An HTTP transfer that receives nothing for this long is abandoned by Git itself (`http.lowSpeedTime`).
 const GIT_CLONE_STALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
+/// The Git to start: the one of the `PATH`. That of Git for Windows only prepares the environment, which the real one also does by
+/// itself, then starts that one: about 30 ms more for each command (issue #131).
+fn git_program() -> &'static OsStr {
+    #[cfg(windows)]
+    {
+        static REAL: OnceLock<PathBuf> = OnceLock::new();
+        let real = REAL.get_or_init(|| {
+            let mut command = Command::new("git");
+            command.arg("--exec-path").stdin(Stdio::null());
+            std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
+            let folder = command.output().map(|output| stdout_text(&output));
+            Path::new(&folder.unwrap_or_default()).join("git.exe")
+        });
+        // An update of Git may have moved it since.
+        if real.is_absolute() && real.is_file() {
+            return real.as_os_str();
+        }
+    }
+    OsStr::new("git")
+}
+
 /// Git command that never creates a console window (the release build uses the GUI subsystem, so each spawn would otherwise allocate a console host).
 fn git_command() -> Command {
-    let mut command = Command::new("git");
+    let mut command = Command::new(git_program());
     // Threat model: an opened repository may come from an untrusted source (unzipped copy, shared drive) whose
     // .git/config and hooks Git will honor. Hardened here and in the callers: core.fsmonitor (runs on status),
     // log.showSignature (runs gpg.program on log), diff.external and textconv (--no-ext-diff, --no-textconv),
@@ -112,7 +133,7 @@ struct GitReference {
     upstream: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 struct HistoryRefs {
     tips: Vec<String>,
     references: Vec<GitReference>,
@@ -167,8 +188,8 @@ struct CommitMetadata {
     previous_message: Option<String>,
     /// The message being written to amend this very HEAD (`amend_draft_path`), never the one of another commit.
     amend_draft: Option<String>,
-    local_identity: CommitIdentity,
-    global_identity: CommitIdentity,
+    #[serde(flatten)]
+    identities: identity::Identities,
 }
 
 #[derive(Default, Serialize)]
@@ -409,12 +430,15 @@ struct Collect<'a> {
     stop: Stop<'a>,
     /// Lets Git ask the user for a password or a passphrase (`execute_asking`).
     prompts: Option<credentials::Session>,
+    /// Its `input` when it is not known yet: Git starts meanwhile.
+    later: Option<mpsc::Receiver<Vec<u8>>>,
 }
 
 impl Default for Collect<'_> {
     fn default() -> Self {
         Self {
             input: None,
+            later: None,
             allow_truncated_stdout: false,
             kill_on_truncated_stdout: false,
             stdout_limit: MAX_GIT_STDOUT_BYTES,
@@ -478,6 +502,7 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
         stdout_limit,
         stop,
         mut prompts,
+        later,
     } = options;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
@@ -499,6 +524,11 @@ fn collect_output(child: &mut Child, options: Collect) -> Result<(Output, bool),
         let input = input.to_vec();
         thread::spawn(move || {
             let _ = stdin.write_all(&input);
+        });
+    } else if let Some(later) = later {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        thread::spawn(move || {
+            let _ = stdin.write_all(&later.recv().unwrap_or_default());
         });
     }
     // Poll instead of blocking in wait() so a hung Git (credential or signing prompt, stuck hook) can be killed.
@@ -631,7 +661,7 @@ fn git_in(path: &Path, args: &[&str]) -> Command {
 }
 
 fn execute(mut command: Command, options: Collect) -> Result<(Output, bool), String> {
-    if options.input.is_some() {
+    if options.input.is_some() || options.later.is_some() {
         command.stdin(Stdio::piped());
     }
     let mut child = command.spawn().map_err(|error| {
@@ -966,16 +996,28 @@ fn head_file_holds(path: &Path, id: &str) -> bool {
 }
 
 fn repository_status(path: &Path) -> Result<RepositoryStatus, String> {
-    read_status(
-        path,
-        Collect {
-            allow_truncated_stdout: true,
-            ..Collect::default()
-        },
-    )
+    marked_status(path, marks(path))
 }
 
-/// The same with every change, to act on them: the list above is cut to be shown.
+/// The last file event, and the state of the references (`watch::refs_marks`). Read before the rest: what changes meanwhile is
+/// then one more change for the page.
+type Marks = (u64, (String, String));
+
+fn marks(path: &Path) -> Marks {
+    (watch::last_event(), watch::refs_marks(path))
+}
+
+fn marked_status(path: &Path, marks: Marks) -> Result<RepositoryStatus, String> {
+    let options = Collect {
+        allow_truncated_stdout: true,
+        ..Collect::default()
+    };
+    let mut status = read_status(path, options)?;
+    (status.seen, (status.refs, status.remotes)) = marks;
+    Ok(status)
+}
+
+/// The same with every change and without the marks, to act on them: the list above is cut to be shown.
 fn whole_status(path: &Path) -> Result<RepositoryStatus, String> {
     read_status(
         path,
@@ -987,7 +1029,6 @@ fn whole_status(path: &Path) -> Result<RepositoryStatus, String> {
 }
 
 fn read_status(path: &Path, options: Collect) -> Result<RepositoryStatus, String> {
-    let (seen, (refs, remotes)) = (watch::last_event(), watch::refs_marks(path));
     let (output, truncated) = execute(
         git_in(
             path,
@@ -1001,6 +1042,7 @@ fn read_status(path: &Path, options: Collect) -> Result<RepositoryStatus, String
                 "--branch",
                 "--no-ahead-behind", // no walk to the upstream: only HEAD is read from it
                 "--untracked-files=all",
+                "--no-renames", // both paths are listed: Git would compare the files to pair them, for nothing
             ],
         ),
         options,
@@ -1018,7 +1060,6 @@ fn read_status(path: &Path, options: Collect) -> Result<RepositoryStatus, String
     };
     status.operation = operation::detect(path, conflicts)?;
     status.operation_actions = recovery::offers(&status.operation);
-    (status.seen, status.refs, status.remotes) = (seen, refs, remotes);
     Ok(status)
 }
 
@@ -1703,7 +1744,11 @@ fn change_index(path: &Path, args: &[&str], paths: &[Vec<u8>]) -> Result<(), Str
 
 /// Stages the files listed, or every change, in a folder or not, but the conflicts and the nested repositories.
 fn stage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStatus, String> {
-    let status = whole_status(path)?;
+    let (status, safecrlf) = log::both(
+        || whole_status(path),
+        || git_output(path, &["config", "--type=bool", "--get", "core.safecrlf"]),
+    );
+    let status = status?;
     let listed = matches!(files, StatusFiles::Listed(_));
     let mut paths = Vec::new();
     for entry in files.among(&status.unstaged, "unstaged")? {
@@ -1727,9 +1772,8 @@ fn stage_status_paths(path: &Path, files: &StatusFiles) -> Result<RepositoryStat
 
     // Git warns about each file whose line endings it converts, which would bury the error about one it cannot read.
     // `true` stays: it refuses a conversion that cannot be undone.
-    let safecrlf = git_output(path, &["config", "--type=bool", "--get", "core.safecrlf"])?;
     let mut args = Vec::new();
-    if stdout_text(&safecrlf) != "true" {
+    if stdout_text(&safecrlf?) != "true" {
         args.extend(["-c", "core.safecrlf=false"]);
     }
     // Without `--force`, Git stages the tracked files of an ignored folder, then fails. An untracked file that is ignored
@@ -2125,25 +2169,11 @@ fn amend_draft_path(paths: &operation::Paths, commit: &str) -> PathBuf {
         .join(commit)
 }
 
-fn config_value(path: &Path, scope: &str, key: &str) -> Option<String> {
-    // --includes: a scope flag turns include.path off by default, but identities are often kept in included files.
-    let output = git_output(path, &["config", scope, "--includes", "--get", key]).ok()?;
-    output.status.success().then(|| {
-        String::from_utf8_lossy(&output.stdout)
-            .trim_end()
-            .to_owned()
-    })
-}
-
-fn read_identity(path: &Path, scope: &str) -> CommitIdentity {
-    CommitIdentity {
-        name: config_value(path, scope, "user.name"),
-        email: config_value(path, scope, "user.email"),
-    }
-}
-
 fn commit_message_metadata(path: &Path) -> Result<CommitMetadata, String> {
     let paths = operation::Paths::read(path)?;
+    // At the same time: on Windows, to start Git is most of what each costs (issue #131).
+    let (last, identities) = log::both(|| last_message(path), || identity::read(path));
+    let (head, previous_message) = last?.unzip();
     let merging = paths.merging();
     // Lossy: a message written by another tool in a legacy encoding must not block opening the repository.
     let draft = match fs::read(commit_message_path(&paths)) {
@@ -2160,14 +2190,10 @@ fn commit_message_metadata(path: &Path) -> Result<CommitMetadata, String> {
             .trim()
             .to_owned()
     };
-    let head = history_head(path)?;
     let amend_draft = head
         .as_ref()
         .and_then(|head| fs::read(amend_draft_path(&paths, head)).ok())
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-    let previous_message = head
-        .map(|_| git_text(path, &["log", "-1", "--format=%B"]))
-        .transpose()?;
     let draft = if merging {
         without_comments(&draft)
     } else if previous_message.as_deref().is_some_and(|previous| {
@@ -2183,9 +2209,17 @@ fn commit_message_metadata(path: &Path) -> Result<CommitMetadata, String> {
         draft,
         previous_message,
         amend_draft,
-        local_identity: read_identity(path, "--local"),
-        global_identity: read_identity(path, "--global"),
+        identities,
     })
+}
+
+/// The commit that HEAD is on, and its message; `None` when there is none yet.
+fn last_message(path: &Path) -> Result<Option<(String, String)>, String> {
+    let args = ["log", "-1", "--ignore-missing", "--format=%H%n%B", "HEAD"];
+    let last = git_text(path, &args)?;
+    // The end is trimmed: only the ID is left of a commit without a message.
+    let (id, message) = last.split_once('\n').unwrap_or((&last, ""));
+    Ok((!id.is_empty()).then(|| (id.to_owned(), message.to_owned())))
 }
 
 fn write_commit_message(path: &Path, message: &str) -> Result<(), String> {
@@ -2245,14 +2279,12 @@ fn commit_changes(
     if message.is_empty() {
         return Err("Commit message cannot be empty".to_owned());
     }
-    // Read before the checks: as little as possible runs between them and Git.
-    let CommitMetadata {
-        local_identity: local,
-        global_identity: global,
-        ..
-    } = commit_message_metadata(path)?;
-    let sign_off = sign_off::read(path)?;
-    let status = repository_status(path)?;
+    // At the same time, as everything that Git is asked for before: as little as possible runs between these checks and the commit.
+    let (status, (identities, sign_off)) = log::both(
+        || repository_status(path),
+        || log::both(|| identity::read(path), || sign_off::read(path)),
+    );
+    let (status, sign_off) = (status?, sign_off?);
     if status.head.as_ref() != Some(shown) {
         return Err(HEAD_MOVED.to_owned());
     }
@@ -2270,10 +2302,7 @@ fn commit_changes(
     }
 
     let override_identity = identity.is_some();
-    let identity = identity.unwrap_or(CommitIdentity {
-        name: local.name.or(global.name),
-        email: local.email.or(global.email),
-    });
+    let identity = identity.unwrap_or(identities.in_use());
     let non_empty = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
     let (Some(name), Some(email)) = (non_empty(&identity.name), non_empty(&identity.email)) else {
         return Err("Git author name and email are required".to_owned());
@@ -2282,7 +2311,9 @@ fn commit_changes(
     let user_name = format!("user.name={name}");
     let user_email = format!("user.email={email}");
     let author = format!("--author={name} <{email}>");
-    let mut args = vec!["-c", &user_name, "-c", &user_email, "commit"];
+    let mut args = vec!["-c", &user_name, "-c", &user_email];
+    // ponytail: only a fetch, a merge or a rebase packs the objects then: here, one would wait for it after each commit.
+    args.extend(["-c", "maintenance.auto=false", "commit"]);
     if amend {
         args.extend(["--amend", "--allow-empty"]);
         if override_identity {
@@ -2356,11 +2387,10 @@ fn history_head(path: &Path) -> Result<Option<String>, String> {
     )?)
 }
 
-/// Where the history starts from, in what Git `listed` (`branches::listed`).
-fn history_refs(path: &Path, head: Option<&str>, listed: &str) -> Result<HistoryRefs, String> {
+/// Where the history starts from: `head`, the `stashes` and what Git `listed` (`branches::listed`).
+fn history_refs(head: Option<&str>, listed: &str, stashes: Vec<stash::Stash>) -> HistoryRefs {
     let mut tips = BTreeSet::new();
     let mut references = Vec::new();
-    let mut stashes = Vec::new();
     if let Some(head) = head {
         tips.insert(head.to_owned());
     }
@@ -2377,17 +2407,16 @@ fn history_refs(path: &Path, head: Option<&str>, listed: &str) -> Result<History
             named_kind,
             followed,
         ] = record;
-        if refname == "refs/stash" {
-            stashes = stash::list(path)?;
-            continue;
-        }
         let (id, is_commit) = if named_kind == "commit" {
             (named, true)
         } else {
             (object, kind == "commit")
         };
         // A tag may name something else: it has no place in the history, only in the list of the tags.
-        if is_object_id(id) && (is_commit || refname.starts_with(tags::FOLDER)) {
+        if refname != stash::REF
+            && is_object_id(id)
+            && (is_commit || refname.starts_with(tags::FOLDER))
+        {
             if is_commit {
                 tips.insert(id.to_owned());
             }
@@ -2412,11 +2441,11 @@ fn history_refs(path: &Path, head: Option<&str>, listed: &str) -> Result<History
         }
     }
     references.sort_by(|left, right| left.name.cmp(&right.name));
-    Ok(HistoryRefs {
+    HistoryRefs {
         tips: tips.into_iter().collect(),
         references,
         stashes,
-    })
+    }
 }
 
 fn is_object_id(value: &str) -> bool {
@@ -2464,16 +2493,29 @@ fn commit_page(
     until: Option<usize>,
     graph_state: GraphState,
 ) -> Result<CommitPage, String> {
-    let stashes = &history_refs.stashes;
     let pages = until.map_or(1, |until| {
         until.min(MAX_LISTED_COMMITS).saturating_sub(skip) / COMMIT_PAGE_SIZE + 1
     });
     let size = pages * COMMIT_PAGE_SIZE;
-    let revisions = history_revisions(history_refs)?;
-    if revisions.is_empty() {
-        return Ok(page_commits(Vec::new(), size, graph_state, skip, stashes));
-    }
+    let (send, revisions) = mpsc::channel();
+    let commits = match history_revisions(history_refs)? {
+        none if none.is_empty() => Vec::new(),
+        known => {
+            let _ = send.send(known);
+            list_commits(path, revisions, skip, size)?
+        }
+    };
+    Ok(page_commits(commits, size, graph_state, skip, history_refs))
+}
 
+/// The commits after the first `skip` ones, with one more than `size` when there are others. They start from `revisions`
+/// (`history_revisions`), that Git waits for once it has started.
+fn list_commits(
+    path: &Path,
+    revisions: mpsc::Receiver<Vec<u8>>,
+    skip: usize,
+    size: usize,
+) -> Result<Vec<Commit>, String> {
     let skip_arg = format!("--skip={skip}");
     let limit_arg = format!("--max-count={}", size + 1);
     let args = [
@@ -2489,35 +2531,94 @@ fn commit_page(
     let output = execute_ok(
         git_in(path, &args),
         Collect {
-            input: Some(&revisions),
-            stdout_limit: pages * MAX_GIT_STDOUT_BYTES,
+            later: Some(revisions),
+            stdout_limit: size.div_ceil(COMMIT_PAGE_SIZE) * MAX_GIT_STDOUT_BYTES,
             ..Collect::default()
         },
     )?;
-    let mut commits = parse_commits(&stdout_text(&output));
-    for commit in &mut commits {
-        commit.references = history_refs
-            .references
-            .iter()
-            .filter(|reference| reference.id == commit.id)
-            .cloned()
-            .collect();
-    }
-    Ok(page_commits(commits, size, graph_state, skip, stashes))
+    Ok(parse_commits(&stdout_text(&output)))
 }
 
-fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
-    let root_path = repository_root(path)?;
-    let root = Path::new(&root_path);
-    let status = repository_status(root)?;
+/// What Git `listed`, where the history starts from in it, and the first commits, with one more than a page when there are others.
+struct History {
+    listed: String,
+    refs: HistoryRefs,
+    commits: Vec<Commit>,
+}
+
+/// `head`: the commit that HEAD is on, when it is known already.
+fn read_history(root: &Path, head: Option<String>) -> Result<History, String> {
+    // On Windows, to start Git is most of what each reading costs (issue #131): the one that lists the commits does it meanwhile.
+    let (send, revisions) = mpsc::channel();
+    let (read, commits) = log::both(
+        move || {
+            let (listed, refs) = read_refs(root, head)?;
+            let revisions = history_revisions(&refs)?;
+            let none = revisions.is_empty();
+            let _ = send.send(revisions);
+            Ok::<_, String>((listed, refs, none))
+        },
+        || list_commits(root, revisions, 0, COMMIT_PAGE_SIZE),
+    );
+    let (listed, refs, none) = read?;
+    Ok(History {
+        listed,
+        refs,
+        // Without any commit to start from, Git takes HEAD, and fails when it has none.
+        commits: if none { Vec::new() } else { commits? },
+    })
+}
+
+/// What Git listed (`branches::listed`), and where the history starts from in it.
+fn read_refs(root: &Path, head: Option<String>) -> Result<(String, HistoryRefs), String> {
+    // The stash has this file as long as it holds something, but in the repositories whose refs are in a table.
+    let stashed = || {
+        let folders = watch::git_folders(root);
+        folders.is_ok_and(|(_, common)| common.join("logs").join(stash::REF).exists())
+    };
+    let (listed, stashes) = log::both(
+        || branches::listed(root),
+        || stashed().then(|| stash::list(root)),
+    );
+    let listed = listed?;
+    let mut records = branches::records(&listed).into_iter();
+    let stashes = match records.find(|[refname, ..]| *refname == stash::REF) {
+        Some(_) => stashes.unwrap_or_else(|| stash::list(root))?,
+        None => Vec::new(),
+    };
+    let head = match head {
+        Some(head) => Some(head),
+        None => branches::head_id(root, &listed)?,
+    };
+    let refs = history_refs(head.as_deref(), &listed, stashes);
+    Ok((listed, refs))
+}
+
+/// The whole repository at `root`, for its tab.
+fn repository_summary(root: &Path) -> Result<RepositorySummary, String> {
+    let marks = marks(root);
+    // At the same time, for the reason given in `read_history`. The longest one first: Windows starts one process after the other.
+    let (status, (history, commit)) = log::both(
+        || marked_status(root, marks),
+        || {
+            log::both(
+                || read_history(root, None),
+                || commit_message_metadata(root),
+            )
+        },
+    );
+    let (status, mut history, commit) = (status?, history?, commit?);
     // The branch, the history and the status show one same read of HEAD: the page compares the next status with it.
     let (on, branch, history_head) = match status.head.clone().expect("set by repository_status") {
         branches::Head::Attached { refname, name, id } => (Some(refname), name, Some(id)),
         branches::Head::Detached { id } => (None, "Detached HEAD".to_owned(), Some(id)),
         branches::Head::Unborn { refname, name } => (Some(refname), name, None),
     };
-    let listed = branches::listed(root)?;
-    let history_refs = history_refs(root, history_head.as_deref(), &listed)?;
+    if let Some(head) = history_head.as_ref()
+        && !history.refs.tips.contains(head)
+    {
+        history = read_history(root, Some(head.clone()))?; // it moved meanwhile
+    }
     // As in the Kotlin app: the local changes have a row above the commits, whose line goes down to the one they are made on.
     let has_changes = !status.staged.is_empty() || !status.unstaged.is_empty();
     let graph_state = history_head
@@ -2525,8 +2626,13 @@ fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
         .filter(|_| has_changes)
         .map(|head| (0, head.clone()))
         .collect();
+    let History {
+        listed,
+        refs: history_refs,
+        commits,
+    } = history;
     Ok(RepositorySummary {
-        page: commit_page(root, &history_refs, 0, None, graph_state)?,
+        page: page_commits(commits, COMMIT_PAGE_SIZE, graph_state, 0, &history_refs),
         path: root.display().to_string(),
         name: root
             .file_name()
@@ -2538,7 +2644,7 @@ fn repository_summary(path: &Path) -> Result<RepositorySummary, String> {
         history_refs,
         branches: branches::among(root, on.as_deref(), &listed),
         status,
-        commit: commit_message_metadata(root)?,
+        commit,
         autostash_kept: false,
     })
 }
@@ -2549,13 +2655,18 @@ fn page_commits(
     size: usize,
     mut graph_state: GraphState,
     skip: usize,
-    stashes: &[stash::Stash],
+    history_refs: &HistoryRefs,
 ) -> CommitPage {
     let has_more_commits = commits.len() > size;
     commits.truncate(size);
     let next_skip = skip + commits.len();
+    for commit in &mut commits {
+        let references = history_refs.references.iter();
+        let references = references.filter(|reference| reference.id == commit.id);
+        commit.references = references.cloned().collect();
+    }
     // A stash is one node on the commit it was made on: the commits of its index and of its new files are not shown.
-    for stash in stashes {
+    for stash in &history_refs.stashes {
         commits.retain(|commit| !stash.parents.iter().skip(1).any(|id| *id == commit.id));
         for commit in commits.iter_mut().filter(|commit| commit.id == stash.id) {
             commit.parents.truncate(1);
@@ -2632,7 +2743,17 @@ impl AppState {
 
     /// Opens the repository of `path`. One that is open already stays as it is, with what waits for a confirmation there.
     fn read(&self, path: &str) -> Result<RepositorySummary, String> {
-        let summary = repository_summary(Path::new(path))?;
+        // It is the root of the repository most of the time, as Git named it before: both are read at the same time.
+        let (root, summary) = log::both(
+            || repository_root(Path::new(path)),
+            || repository_summary(Path::new(path)),
+        );
+        let root = root?;
+        let summary = if root == path {
+            summary?
+        } else {
+            repository_summary(Path::new(&root))?
+        };
         let mut open = self.open();
         open.entry(summary.path.clone()).or_insert_with_key(|root| {
             Arc::new(Repository {
@@ -3266,13 +3387,9 @@ async fn read_identities(
     state: tauri::State<'_, AppState>,
     path: String,
 ) -> Result<identity::Identities, String> {
-    in_open_repository(
-        state,
-        path,
-        false,
-        "Could not read the identity",
-        identity::read,
-    )
+    in_open_repository(state, path, false, "Could not read the identity", |root| {
+        Ok(identity::read(root))
+    })
     .await
 }
 
@@ -4897,7 +5014,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
             COMMIT_PAGE_SIZE,
             GraphState::default(),
             0,
-            &[],
+            &Default::default(),
         );
 
         assert_eq!(first_page.commits[0].lane, 0);
@@ -4910,7 +5027,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
             COMMIT_PAGE_SIZE,
             first_page.graph_state,
             first_page.next_skip,
-            &[],
+            &Default::default(),
         );
 
         assert_eq!(second_page.commits[0].passing_lanes, [1]);
@@ -4939,12 +5056,12 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
                 .collect()
         };
 
-        let page = page_commits(commits(3), 2, GraphState::default(), 0, &[]);
+        let page = page_commits(commits(3), 2, GraphState::default(), 0, &Default::default());
 
         assert_eq!(page.commits.len(), 2);
         assert!(page.has_more_commits);
         assert_eq!(page.next_skip, 2);
-        let last = page_commits(commits(2), 2, GraphState::default(), 0, &[]);
+        let last = page_commits(commits(2), 2, GraphState::default(), 0, &Default::default());
         assert!(!last.has_more_commits);
     }
 
@@ -5061,7 +5178,7 @@ u UU N... 100644 100644 100644 100644 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b
 
         let head = history_head(&path).unwrap().unwrap();
         let listed = super::branches::listed(&path).unwrap();
-        let refs = history_refs(&path, Some(&head), &listed).unwrap();
+        let refs = history_refs(Some(&head), &listed, Vec::new());
         let page = commit_page(&path, &refs, 0, None, GraphState::default()).unwrap();
         let subjects = page
             .commits
@@ -5333,8 +5450,13 @@ mod regression_tests {
     fn the_status_tells_every_move_of_head() {
         let repo = TempRepo::new();
         let head = || {
-            repository_status(&repo.path)
-                .map(|status| status.head.expect("a status always has HEAD"))
+            let head = repository_status(&repo.path)?.head;
+            let head = head.expect("a status always has HEAD");
+            // The history starts from the same commit, that it finds in what Git lists.
+            let listed = super::branches::listed(&repo.path)?;
+            let found = super::branches::head_id(&repo.path, &listed)?;
+            assert_eq!(found, super::history_head(&repo.path)?, "{head:?}");
+            Ok::<_, String>(head)
         };
         let attached = |name: &str| Head::Attached {
             refname: format!("refs/heads/{name}"),
@@ -5498,7 +5620,7 @@ mod regression_tests {
         .unwrap();
         repo.git(&["config", "include.path", "identity.inc"]);
 
-        let identity = commit_message_metadata(&repo.path).unwrap().local_identity;
+        let identity = crate::identity::read(&repo.path).local_identity;
 
         assert_eq!(identity.name.as_deref(), Some("Included Author"));
         assert_eq!(identity.email.as_deref(), Some("included@example.invalid"));
@@ -5531,6 +5653,28 @@ mod regression_tests {
             commit_message_metadata(&repo.path).unwrap().draft,
             "work in progress"
         );
+    }
+
+    #[test]
+    fn reads_the_last_message_even_when_there_is_none() {
+        let repo = TempRepo::new();
+        let last = || {
+            commit_message_metadata(&repo.path)
+                .unwrap()
+                .previous_message
+        };
+        assert_eq!(last(), None, "no commit yet");
+        repo.commit_file("file.txt", "one\n", "one\n\nTwo lines\nof text");
+        assert_eq!(last().as_deref(), Some("one\n\nTwo lines\nof text"));
+        repo.git(&[
+            "commit",
+            "--quiet",
+            "--amend",
+            "--allow-empty-message",
+            "-m",
+            "",
+        ]);
+        assert_eq!(last().as_deref(), Some(""));
     }
 
     /// GM-112: a draft (or its clearing) sent before the page saw a merge started in a terminal.
@@ -5613,7 +5757,7 @@ mod regression_tests {
         assert!(output.status.success());
 
         let listed = super::branches::listed(&repo.path).unwrap();
-        let refs = history_refs(&repo.path, Some(&head), &listed).unwrap();
+        let refs = history_refs(Some(&head), &listed, Vec::new());
         assert_eq!(refs.references.len(), 3501, "3500 tags plus main");
         let page = commit_page(&repo.path, &refs, 0, None, Default::default()).unwrap();
         assert_eq!(page.commits.len(), 1);
@@ -5865,7 +6009,7 @@ exit 1
 
         commit_message_metadata(&repo.path).unwrap();
         let listed = super::branches::listed(&repo.path).unwrap();
-        let refs = history_refs(&repo.path, None, &listed).unwrap();
+        let refs = history_refs(None, &listed, Vec::new());
         commit_page(&repo.path, &refs, 0, None, Default::default()).unwrap();
 
         assert!(

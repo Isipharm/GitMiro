@@ -226,20 +226,36 @@ pub(crate) fn os_path(bytes: &[u8]) -> Option<PathBuf> {
     }
 }
 
+/// What the file of HEAD holds; nothing for an old repository that has a link to the ref instead: only Git reads those.
+fn head_file(root: &Path) -> Result<String, String> {
+    let paths = Paths::read(root)?;
+    let head = Some(paths.get("HEAD")).filter(|file| !file.is_symlink());
+    let head = head.and_then(|file| fs::read_to_string(file).ok());
+    Ok(head.unwrap_or_default().trim_end().to_owned())
+}
+
 /// The branch that HEAD is on, even without any commit; `None` when it is on a commit alone. From its file, without Git, but
 /// for the repositories whose refs are in a table: that file then says nothing.
 pub(crate) fn current(root: &Path) -> Result<Option<String>, String> {
-    let paths = Paths::read(root)?;
-    let file = paths.get("HEAD");
-    // An old repository may have a link to the ref instead: only Git reads those.
-    let head = Some(file).filter(|file| !file.is_symlink());
-    let head = head.and_then(|file| fs::read_to_string(file).ok());
-    let head = head.unwrap_or_default();
-    match head.trim_end().strip_prefix("ref: ") {
+    let head = head_file(root)?;
+    match head.strip_prefix("ref: ") {
         Some(refname) if refname != "refs/heads/.invalid" => Ok(Some(refname.to_owned())),
-        None if is_object_id(head.trim_end()) => Ok(None),
+        None if is_object_id(&head) => Ok(None),
         _ => optional_text(git_output(root, &["symbolic-ref", "--quiet", "HEAD"])?),
     }
+}
+
+/// The commit that HEAD is on, `None` when there is none yet: without Git when it `listed` its branch.
+pub(crate) fn head_id(root: &Path, listed: &str) -> Result<Option<String>, String> {
+    let id = match current(root)? {
+        Some(on) => {
+            let mut records = records(listed).into_iter();
+            let branch = records.find(|[refname, ..]| *refname == on);
+            branch.map(|[_, id, ..]| id.to_owned())
+        }
+        None => Some(head_file(root)?).filter(|id| is_object_id(id)),
+    };
+    id.map_or_else(|| history_head(root), |id| Ok(Some(id)))
 }
 
 pub(crate) fn head(root: &Path) -> Result<Head, String> {
@@ -497,7 +513,7 @@ pub(crate) fn create_tracking(root: &Path, refname: &str, name: &str) -> Result<
 fn create_and_switch(root: &Path, name: &str, track: &str, start: &str) -> Result<(), String> {
     check_new_name(root, FOLDER, name)?;
     // Before the switch: `git switch --create` updates the files first, and leaves them so when it cannot write the ref.
-    run(root, &["branch", track, "--", name, start])?;
+    git_text(root, &["branch", track, "--", name, start])?;
     let refname = format!("refs/heads/{name}");
     checkout(root, &refname).inspect_err(|_| {
         // Unless HEAD is there, and only what comes after the switch failed.

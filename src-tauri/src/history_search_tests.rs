@@ -1,7 +1,7 @@
 use super::{MAX_RESULTS, SearchResults, find, read, search};
 use crate::{
-    Collect, GraphState, HistoryRefs, commit_page, execute_ok, git_in, history_refs,
-    history_revisions, regression_tests::TempRepo,
+    Collect, GraphState, HistoryRefs, commit_page, execute_ok, git_in, history_revisions,
+    read_refs, regression_tests::TempRepo,
 };
 use std::{collections::HashSet, path::Path, sync::atomic::AtomicBool};
 
@@ -32,9 +32,7 @@ pub(crate) fn commit(
 }
 
 fn refs(repo: &TempRepo) -> HistoryRefs {
-    let listed = crate::branches::listed(&repo.path).unwrap();
-    let head = repo.text(&["rev-parse", "HEAD"]);
-    history_refs(&repo.path, Some(&head), &listed).unwrap()
+    read_refs(&repo.path, None).unwrap().1
 }
 
 /// The commits of the history found, by the first word of their message.

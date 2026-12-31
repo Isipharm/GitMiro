@@ -10,7 +10,9 @@ use crate::{
     operation::{self, Operation},
     optional_text,
     recovery::range_paths,
-    stash::{self, compare, idle, names, nothing_lost, nothing_replaced, slow, taken, unmark},
+    stash::{
+        self, compare, idle, names, nothing_lost, nothing_replaced, retyped, slow, taken, unmark,
+    },
     stderr_text, stdout_text, whole_status,
 };
 use std::{collections::BTreeSet, fs, path::Path};
@@ -159,8 +161,8 @@ pub(crate) fn start(
     todo: Option<(&str, bool)>,
 ) -> Result<bool, String> {
     // Nothing of these depends on the others: each one starts Git, which is what takes time (issue #130).
-    let (status, (writes, head)) = log::both(
-        || whole_status(root),
+    let ((status, marked), (writes, head)) = log::both(
+        || log::both(|| whole_status(root), || hidden::marked(root)),
         || {
             log::both(writes, || {
                 names(root, &["ls-tree", "-r", "-z", "--name-only", "HEAD"])
@@ -187,7 +189,7 @@ pub(crate) fn start(
     }
     options.push(action);
     let before = if autostash { last_stash(root)? } else { None };
-    let result = hidden::kept(root, |hidden| {
+    let result = hidden::kept(root, marked?, |hidden| {
         if autostash {
             comes_back(root, &status, hidden)?;
         }
@@ -267,7 +269,7 @@ fn put_back(root: &Path, action: &str) -> Result<(), String> {
 /// Refuses what the autostash of Git would lose: it does not put the index back, and restores the files of the last commit
 /// over what took their place.
 fn comes_back(root: &Path, status: &RepositoryStatus, hidden: &Hidden) -> Result<(), String> {
-    nothing_replaced(root, status)?;
+    nothing_replaced(root, status, retyped(root)?)?;
     let unstaged: BTreeSet<_> = status
         .unstaged
         .iter()

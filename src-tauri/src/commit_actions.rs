@@ -4,7 +4,7 @@
 use crate::{
     StatusEntry, StatusKind, branches, execute_asking, git_in, git_text, hidden, merge,
     operation::CommitRef,
-    stash::{compare, idle, names, nothing_lost, nothing_replaced, slow, taken, unmark},
+    stash::{compare, idle, names, nothing_lost, nothing_replaced, retyped, slow, taken, unmark},
     succeeded, whole_status,
 };
 use serde::{Deserialize, Serialize};
@@ -82,7 +82,7 @@ fn reset(root: &Path, id: &str, mode: &str) -> Result<(), String> {
 /// without a word, new or ignored files too.
 fn reset_files(root: &Path, id: &str) -> Result<(), String> {
     let status = whole_status(root)?;
-    nothing_replaced(root, &status)?;
+    nothing_replaced(root, &status, retyped(root)?)?;
     let mut tracked: BTreeSet<_> = names(root, &["ls-files", "-z"])?.into_iter().collect();
     // Marked with `git add --intent-to-add`: a new file like the others.
     for entry in status.unstaged {
@@ -93,7 +93,7 @@ fn reset_files(root: &Path, id: &str) -> Result<(), String> {
     let mut written = compare(root, &["--diff-filter=A", "HEAD", id])?;
     written.retain(|path| !tracked.contains(path) && taken(root, path, &tracked));
     nothing_lost("reset", &written)?;
-    hidden::kept(root, |_| {
+    hidden::kept(root, hidden::marked(root)?, |_| {
         unmark(root)?;
         reset(root, id, "--hard")
     })

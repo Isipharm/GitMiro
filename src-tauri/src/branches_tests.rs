@@ -228,9 +228,16 @@ fn reads_and_changes_a_repository_whose_refs_are_in_a_table() {
     create(&repo.path, "topic", &head).unwrap();
     assert!(local(&list(&repo.path).unwrap().local, "topic").current);
     detach(&repo.path, &head).unwrap();
-    assert_eq!(super::head(&repo.path), Ok(Head::Detached { id: head }));
+    let detached = Head::Detached { id: head.clone() };
+    assert_eq!(super::head(&repo.path), Ok(detached));
     checkout(&repo.path, "refs/heads/main").unwrap();
     assert_eq!(on(&repo), "refs/heads/main");
+    // Nor for the stash.
+    repo.write("f.txt", "two\n");
+    repo.git(&["stash", "push", "--quiet"]);
+    let summary = crate::repository_summary(&repo.path).unwrap();
+    assert_eq!(summary.history_head, Some(head));
+    assert_eq!(summary.history_refs.stashes.len(), 1);
 }
 
 #[test]
