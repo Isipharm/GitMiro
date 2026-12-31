@@ -8,6 +8,14 @@ const SOON = 1000;
 
 export const isBlocked = (control: Element) => control.matches(":disabled, [aria-disabled='true']");
 
+/** Clicks on `control`, unless it has gone meanwhile or cannot be used now. */
+function press(control: HTMLElement) {
+  if (!control.isConnected || isBlocked(control) || control.closest("[inert]") || (document.querySelector("dialog[open]") && !control.closest("dialog"))) return;
+  const { activeElement } = document;
+  if (!activeElement || activeElement === document.body || isBlocked(activeElement)) control.focus(); // else the user is elsewhere now
+  control.click();
+}
+
 /** `runs` tells at once whether something does. `shown`: the page of the tab is the one in the window. */
 export function useRunning(runs: () => boolean, shown: boolean) {
   const [shows, setShows] = useState(false);
@@ -16,12 +24,18 @@ export function useRunning(runs: () => boolean, shown: boolean) {
   showsRef.current = shows;
   const timer = useRef(0);
   const started = useRef<HTMLElement | null>(null);
-  const waiting = useRef<HTMLElement | null>(null);
+  // What was asked for last: it is told whether its turn has come.
+  const waiting = useRef<((goes: boolean) => void) | null>(null);
+  function answer(goes: boolean, next: typeof waiting.current = null) {
+    const waited = waiting.current;
+    waiting.current = next;
+    waited?.(goes);
+  }
 
   // A click on what has to wait is not lost: it is made at the end.
   useEffect(() => {
     if (!shown) return;
-    function wait(event: MouseEvent) {
+    function hold(event: MouseEvent) {
       const control = (event.target as Element).closest<HTMLElement>("button, input");
       if (!control || showsRef.current) return; // what is blocked no longer takes any click
       if (!runs()) {
@@ -32,20 +46,13 @@ export function useRunning(runs: () => boolean, shown: boolean) {
       if (!isBlocked(control)) return flushSync(() => setShows(false));
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (control !== started.current) waiting.current = control; // else it is what runs already
+      if (control !== started.current) answer(false, (goes) => goes && press(control)); // else it is what runs already
     }
-    document.addEventListener("click", wait, true);
-    return () => document.removeEventListener("click", wait, true);
+    document.addEventListener("click", hold, true);
+    return () => document.removeEventListener("click", hold, true);
   }, [shown]);
 
-  useEffect(() => {
-    const control = waiting.current;
-    waiting.current = null;
-    if (!control?.isConnected || isBlocked(control) || control.closest("[inert]") || (document.querySelector("dialog[open]") && !control.closest("dialog"))) return;
-    const { activeElement } = document;
-    if (!activeElement || activeElement === document.body || isBlocked(activeElement)) control.focus(); // else the user is elsewhere now
-    control.click();
-  }, [ends]);
+  useEffect(() => answer(true), [ends]);
 
   return {
     /** What runs is to be seen. */
@@ -56,14 +63,17 @@ export function useRunning(runs: () => boolean, shown: boolean) {
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => setShows(true), SOON);
     },
-    /** `done`: as it was asked for. After anything else, which the user reads first, no click is made. */
+    /** `done`: as it was asked for. After anything else, which the user reads first, nothing goes on by itself. */
     ended(done: boolean) {
       window.clearTimeout(timer.current);
-      if (!done) waiting.current = null;
+      if (!done) answer(false);
       setShows(false);
       countEnd();
     },
-    /** For what is asked for without a click, and is not done. */
-    showNow: () => setShows(true),
+    /** For what is asked for otherwise than by a click, while something runs: whether to do it, once that is over. */
+    turn() {
+      setShows(true);
+      return new Promise<boolean>((resolve) => answer(false, resolve));
+    },
   };
 }

@@ -95,6 +95,7 @@ async function branches() {
   check("its dialog", await heading() === "Edit the remote origin", await heading());
   await escape();
   git(repo, "remote", "add", "team/fork", bare); git(repo, "fetch", "-q", "team/fork"); await press("F5");
+  await wait("[...document.querySelectorAll('.remote-name')].some((remote)=>remote.textContent.includes('team/fork'))");
   await openMenu(reference("Remotes", "team/fork/feature/x")); await choose("Copy branch name");
   check("the name of a remote may hold a slash", await said('"feature/x" copied to clipboard') && (await copied()).split("\n---\n")[2] === "feature/x", await copied());
   check("no error", await alerted() === "", await alerted());

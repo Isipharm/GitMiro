@@ -1,11 +1,11 @@
 // Issue #131, Windows E2E: what is asked for shows at once, as in the original app. A file changes lists at the click, while Git still
-// works; what is soon over disables nothing and says nothing; a click on what has to wait is made at the end; the dialogs go at the
+// works; what is soon over disables nothing and says nothing; what is asked for meanwhile is done at the end; the dialogs go at the
 // click, and come back when it fails. On a real Tauri executable and real Git repositories (harness of GM-112), which hooks slow down.
-// Usage: node docs/issue-131/e2e-at-once.mjs <exe> <out-dir> [staging|waiting|dialogs]
-import { rmSync, writeFileSync } from "node:fs";
+// Usage: node docs/issue-131/e2e-at-once.mjs <exe> <out-dir> [staging|presses|waiting|turns|dialogs]
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIALOG, STAGED, UNSTAGED, alerted, branch, button, cdp, check, chooseOn, click, clickOn, create, escape, ev, focusOn, git, has, idle, ipc, key, last, listed, main, openRepository, said, sleep, state, text, type, wait, write } from "../gm112/harness.mjs";
+import { DIALOG, STAGED, UNSTAGED, alerted, branch, button, cdp, check, chooseOn, click, clickOn, create, entry, escape, ev, focusOn, git, has, idle, ipc, key, last, listed, main, openMenu, openRepository, said, sleep, state, text, type, wait, withRemote, write } from "../gm112/harness.mjs";
 
 const CTRL = 2;
 const row = (list, verb, path) => `document.querySelector(${JSON.stringify(`${list} [data-group][aria-label='${verb} ${path}']`)})`;
@@ -20,6 +20,14 @@ const film = () => ev("return window.film");
 /** Clicks at once, one after the other, and gives what `look` is at the next frame. */
 const clicks = (targets, look) => ev(`for(const target of [${targets.map((target) => `()=>${target}`).join()}]){const e=target();if(!e)throw Error('nothing to click');e.focus();e.click();await new Promise(requestAnimationFrame)}return ${look}`);
 const running = (name) => ipc.some((call) => call.name === name && call.end === null);
+/** Real clicks at the same place, `apart` ms one after the other: a double click when they are close. */
+async function mouse(target, { count = 1, apart = 50, modifiers = 0 } = {}) {
+  const at = await ev(`const r=${target}.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}`);
+  for (let clickCount = 1; clickCount <= count; clickCount++) {
+    if (clickCount > 1) await sleep(apart);
+    for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount, modifiers });
+  }
+}
 
 async function staging() {
   const paths = ["a", "b", "c", "d", "e", "f", "g", "h"].map((name) => `${name}.txt`);
@@ -47,9 +55,7 @@ async function staging() {
   check("the button keeps the focus", await focusOn("diff-stage-file"));
   await idle();
   check("and stays once Git has done it", await ev(`return ${header}`) === after && /^M {2}e\.txt/m.test(state(repo).replaceAll(",", "\n")), state(repo));
-  const at = await ev(`const r=${FILE}.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}`);
-  for (const clickCount of [1, 2]) for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount });
-  await idle();
+  await mouse(FILE, { count: 2 }); await idle();
   check("a double click on it is one click", / M e\.txt/.test(state(repo)) && await ev(`return ${FILE}.innerText`) === "Stage file", state(repo));
   await clicks([row(UNSTAGED, "Stage", "c.txt"), "document.querySelector(\"[aria-label='View diff for f.txt']\")"], "0");
   let opened = ""; for (let i = 0; i < 40 && !opened.includes("f.txt"); i++) { await sleep(50); opened = await ev("return document.querySelector('.file-diff-view .diff-text')?document.querySelector('.file-diff-heading').innerText:''"); }
@@ -78,13 +84,35 @@ async function staging() {
   check("no error is left", !await has(".repository-error"), await alerted());
 }
 
+/** The mouse on the buttons of the lists, whose files move under it; then a Git that says nothing any more. */
+async function presses() {
+  const paths = ["a", "b", "c", "d", "e", "f", "g"].map((name) => `${name}.txt`);
+  const repo = create("project", Object.fromEntries(paths.map((path) => [path, "1\n"])));
+  for (const path of paths) write(repo, path, "2\n");
+  await openRepository(repo);
+  await mouse(row(UNSTAGED, "Stage", "a.txt"), { count: 2 }); await idle();
+  check("a double click on the button of a file stages this one alone", await ev(`return ${names(STAGED)}`) === "a.txt", await listed(STAGED));
+  await mouse(row(UNSTAGED, "Stage", "b.txt"), { count: 2, apart: 350 }); await idle();
+  check("two clicks there stage two files", await ev(`return ${names(STAGED)}`) === "a.txt b.txt c.txt", await listed(STAGED));
+  for (const path of ["d.txt", "e.txt"]) await mouse(`document.querySelector("[aria-label='View diff for ${path}']")`, { modifiers: CTRL });
+  await mouse(button(UNSTAGED, "Stage 2 files"), { count: 2 }); await idle();
+  check("a double click on the button of the files selected takes no other", await ev(`return ${names(STAGED)}`) === "a.txt b.txt c.txt d.txt e.txt", await listed(STAGED));
+
+  const config = join(repo, ".git/config"), before = readFileSync(config);
+  appendFileSync(config, "[bad\n"); await sleep(500);
+  await clicks([row(UNSTAGED, "Stage", "f.txt")], "0");
+  check("when Git can no longer read anything, the lists are as before, with its error", await wait(`/bad config/.test(document.querySelector('.status-column [role=alert]')?.innerText)&&${names(UNSTAGED)}==='f.txt g.txt'&&${names(STAGED)}==='a.txt b.txt c.txt d.txt e.txt'`, 10000), `${await listed(STAGED)} / ${await listed(UNSTAGED)} / ${await alerted()}`);
+  writeFileSync(config, before); await idle();
+  await clicks([row(UNSTAGED, "Stage", "f.txt")], "0"); await idle();
+  check("and it goes on once it can", state(repo).endsWith("M  f.txt, M g.txt") && !await alerted(), `${state(repo)} / ${await alerted()}`);
+}
+
 /** What is disabled, and what the page says that it does. */
 const LOOK = "[...document.querySelectorAll('.repository-view :disabled')].length+' '+[...document.querySelectorAll('.activity .running')].filter((e)=>getComputedStyle(e).opacity>0).map((e)=>e.innerText).join()+' '+document.getElementById('commit-button').innerText";
 const NEW_BRANCH = button(".branches-group", "New branch…");
 
 async function waiting() {
   const repo = create("project", { "a.txt": "1\n", "b.txt": "1\n" });
-  git(repo, "branch", "elsewhere");
   const change = async (path) => { write(repo, path, `${Date.now()}\n`); await clickOn(row(UNSTAGED, "Stage", path)); await wait(row(STAGED, "Unstage", path)); await idle(); };
   await openRepository(repo);
 
@@ -123,10 +151,30 @@ async function waiting() {
   check("the page is free again", await ev(`return !${NEW_BRANCH}.disabled&&!${COMMIT}.disabled&&document.getElementById('commit-message').value==='Refused'`));
 
   hook(repo, "sleep 1");
-  await clicks([COMMIT], "0"); await chooseOn(branch("elsewhere"), "Checkout branch");
-  check("what a menu asks for meanwhile is not done, and the page shows why", await ev(`return ${NEW_BRANCH}.disabled`));
-  await wait("document.querySelector('.commit-list .commit-subject').textContent==='Refused'"); await idle();
-  check("the page is free after each of them", await ev(`return !${NEW_BRANCH}.disabled`) && last(repo) === "Refused < Before a branch" && git(repo, "branch", "--show-current") === "main", last(repo));
+  await ev("document.querySelector('.amend-option input').click()"); await type("commit-message", "Amended"); await clicks([COMMIT], "0"); await type("commit-message", "After the amend");
+  await wait("document.querySelector('.commit-list .commit-subject').textContent==='Amended'"); await sleep(1500); await idle();
+  check("the page is free after each of them", await ev(`return !${NEW_BRANCH}.disabled&&!document.querySelector('.amend-option input').checked`));
+  await openRepository(repo);
+  check("what is typed while a commit is amended is kept, for the next one", await ev("return document.getElementById('commit-message').value") === "After the amend" && last(repo) === "Amended < Twice", `${last(repo)} / ${await ev("return document.getElementById('commit-message').value")}`);
+}
+
+/** What a menu or a shortcut asks for while something runs. */
+async function turns() {
+  const { repo, push } = withRemote({ "a.txt": "1\n" });
+  git(repo, "branch", "topic"); git(repo, "push", "-q", "-u", "origin", "topic");
+  push("On main", { "b.txt": "1\n" }); push("On topic", { "c.txt": "1\n" }, "topic"); git(repo, "fetch", "-q");
+  write(repo, "a.txt", "2\n"); git(repo, "add", "."); hook(repo, "sleep 1.5"); hook(repo, "sleep 1.5", "post-checkout");
+  await openRepository(repo);
+  const checkout = async (name) => { await openMenu(branch(name)); return clicks([entry("Checkout branch")], `${NEW_BRANCH}.disabled`); };
+
+  await type("commit-message", "Mine"); await wait(`!${COMMIT}.disabled`); await clicks([COMMIT], "0");
+  check("what a menu asks for waits, and the page shows why", await checkout("topic") && running("commit_repository") && !running("checkout_branch"));
+  check("then it is done", await said("Switched to topic") && git(repo, "branch", "--show-current") === "topic" && git(repo, "log", "-1", "--format=%s", "main") === "Mine", `${await text(".activity")} / ${await alerted()}`);
+
+  await idle(); await checkout("main"); await said("Switched to main"); await idle();
+  const shown = await checkout("topic"); await key("u", "KeyU", 85, { modifiers: CTRL });
+  check("so does what a shortcut asks for", !shown && running("checkout_branch") && !running("pull_branch") && await ev(`return ${NEW_BRANCH}.disabled`));
+  check("which is then done on the new branch", await said("Pulled origin/topic into topic") && last(repo) === "On topic < On main" && git(repo, "log", "-1", "--format=%s", "main") === "Mine", `${await text(".activity")} / ${last(repo)} / ${await alerted()}`);
 }
 
 async function dialogs() {
@@ -156,4 +204,4 @@ async function dialogs() {
   check("the remote is there once corrected", await wait(`${branch("origin")}`) && git(repo, "remote", "get-url", "origin") === "https://example.invalid/x.git" && !await has(DIALOG), await alerted());
 }
 
-await main(fileURLToPath(import.meta.url), { staging, waiting, dialogs });
+await main(fileURLToPath(import.meta.url), { staging, presses, waiting, turns, dialogs });

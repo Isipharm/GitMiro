@@ -70,7 +70,7 @@ const GIT_COMMIT_TIMEOUT: Duration = Duration::from_secs(600);
 const GIT_CLONE_STALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 /// The Git to start: the one of the `PATH`. That of Git for Windows only prepares the environment, which the real one also does by
-/// itself, then starts that one: about 30 ms more for each command (issue #131).
+/// itself since Git 2.26, then starts that one: about 30 ms more for each command (issue #131).
 fn git_program() -> &'static OsStr {
     #[cfg(windows)]
     {

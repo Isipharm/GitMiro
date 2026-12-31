@@ -54,8 +54,8 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
   busy: boolean;
   /** The repository was just cloned with its submodules, which are still to download. */
   bring: boolean;
-  /** Nothing else changes the repository while an action runs. False when something does already. */
-  onNetwork: (busy: boolean) => boolean;
+  /** Nothing else changes the repository while an action runs. What runs already goes first: false when it failed, nothing starts then. */
+  onNetwork: (busy: boolean) => Promise<boolean>;
   onStep: (text: string) => void;
   onFinished: (message: string) => void;
   /** Where the focus goes once the action is done, if it was lost. */
@@ -77,9 +77,9 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
   const absent = missing(list);
   const changed = changes.filter(({ submodule }) => submodule);
 
-  // One that fails does not stop the next ones, a cancel does.
+  // One that fails does not stop the next ones, a cancel does. False when none could start.
   async function change(steps: Step[], done: string) {
-    if (!onNetwork(true)) return;
+    if (!await onNetwork(true)) return false;
     const failed: string[] = [];
     let succeeded = 0;
     cancelled.current = false;
@@ -102,14 +102,15 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
       opener.current,
       document.getElementById("submodule-add"),
     ].find((element) => element?.isConnected && !element.matches(":disabled")));
-    onNetwork(false);
+    void onNetwork(false);
     // Only an initialization has several steps.
     onFinished(succeeded === steps.length ? done : steps.length > 1 ? `${succeeded} of ${steps.length} submodules initialized` : "");
+    return true;
   }
 
-  function initialize(submodules: Submodule[]) {
+  async function initialize(submodules: Submodule[]) {
     const steps = submodules.map(({ path, path_bytes }) => ({ text: `Initializing ${path}…`, action: { update: { path: path_bytes } } }));
-    if (steps.length) void change(steps, steps.length > 1 ? `${steps.length} submodules initialized` : `Submodule ${submodules[0].path} initialized`);
+    return !steps.length || change(steps, steps.length > 1 ? `${steps.length} submodules initialized` : `Submodule ${submodules[0].path} initialized`);
   }
 
   function cancel() {
@@ -129,10 +130,10 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
 
   /** At once, unless something is lost with it: its dialog asks first. */
   async function askRemoval(submodule: Submodule) {
-    if (!onNetwork(true)) return;
+    if (!await onNetwork(true)) return;
     setFailures([]);
     const read = await invoke<Losses>("submodule_losses", { path, submodule: submodule.path_bytes }).catch(String);
-    onNetwork(false);
+    void onNetwork(false);
     if (typeof read === "string") setFailures([read]);
     else if (lossesText(read)) openDialog({ submodule, losses: read });
     else remove(submodule, read); // at once: what was read is still true
@@ -147,7 +148,7 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
   useEffect(() => {
     if (!bring || !read || busy || brought.current) return;
     brought.current = true;
-    initialize(absent);
+    void initialize(absent).then((started) => { brought.current = started; }); // else once what runs is over
   }, [bring, read, busy]);
 
   // The button that started it is disabled now. After a clone, the focus is on the title of the repository and stays there.
@@ -169,8 +170,8 @@ export function SubmoduleActions({ path, filter, submodules: { read, reload }, c
         // Takes the address of .gitmodules again.
         { label: "Synchronize", icon: "sync" as const, blocker: noAddress, start: step("Synchronizing", { sync: { path: path_bytes } }, "synchronized") },
       ] : [
-        { label: "Initialize", blocker: conflict ?? noAddress, start: () => initialize([submodule]) },
-        ...absent.length > 1 ? [{ label: `Initialize all ${absent.length}`, start: () => initialize(absent) }] : [],
+        { label: "Initialize", blocker: conflict ?? noAddress, start: () => void initialize([submodule]) },
+        ...absent.length > 1 ? [{ label: `Initialize all ${absent.length}`, start: () => void initialize(absent) }] : [],
       ],
       { label: "Delete", icon: "delete" as const, blocker: conflict, start: () => void askRemoval(submodule) },
     ];
