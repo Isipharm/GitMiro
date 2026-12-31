@@ -5,7 +5,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { UNSTAGED, alerted, branch, button, cdp, check, choose, chooseOn, clickOn as click, commit, create, escape, ev, flat, gainFocus, git, has, head, key, main, menu, openMenu, openRepository, run, said, shot, sleep, text, theme, wait, work, write } from "../gm112/harness.mjs";
+import { DIALOG, UNSTAGED, alerted, branch, button, cdp, check, choose, chooseOn, clickOn as click, commit, create, escape, ev, flat, gainFocus, git, has, head, key, main, menu, openMenu, openRepository, run, said, shot, sleep, text, theme, wait, work, write } from "../gm112/harness.mjs";
 import { rowMenu } from "../gm112/row-menu.mjs";
 
 const PENDING = "document.querySelector('.pending-row')", LIST = "document.querySelector('.commit-history')";
